@@ -20,7 +20,7 @@ uv run zizmor --offline .github                   # only when you touch .github/
 ```
 
 The tests never reach prove2me or a model: readers are faked at their transport, and CI runs with empty keys so an
-accidental live call fails. `tests/test_replay.py` needs the replay recordings (`tests/fixtures/README.md`).
+accidental live call fails. `tests/regression/` needs the replay recordings (`tests/fixtures/README.md`).
 
 Optional hooks that run the same commands before a commit: `uvx pre-commit install` (or `prek install`).
 
@@ -87,12 +87,13 @@ heuristic net, not a proof. A line it should accept says why: `# dispatch: ok (<
 
 ### 5. Anything sent to a model has a committed snapshot
 
-`tests/test_prompts.py` captures the exact request each reader backend makes (Qwen, Claude Code, Claude API) at its
-transport, for every member of `Kind`, and compares it with the files in `tests/__snapshots__/test_prompts/`. A change
-to a brief, the rubric or the code that builds a prompt changes those files, so the pull request shows the words a
-model will read. syrupy fails on a missing snapshot (a new kind must get one) and on one no test uses.
+`tests/snapshots/test_prompts.py` captures the exact request each reader backend makes (Qwen, Claude Code, Claude
+API) at its transport, for every member of `Kind`, and compares it with the files in
+`tests/snapshots/__snapshots__/test_prompts/`. A change to a brief, the rubric or the code that builds a prompt changes
+those files, so the pull request shows the words a model will read. syrupy fails on a missing snapshot (a new kind
+must get one) and on one no test uses.
 
-After a deliberate change: `uv run pytest tests/test_prompts.py --snapshot-update`, read the diff, commit it. A
+After a deliberate change: `uv run pytest tests/snapshots --snapshot-update`, read the diff, commit it. A
 reviewer reads the snapshot diff like code.
 
 The same file holds the rules every prompt keeps: its own brief and the rubric, no other kind's brief, every signal
@@ -146,7 +147,7 @@ deleted, not commented out (`ERA` and the unused-code checks enforce it); git ke
 
 1. `main` is green and the change list since the last tag is in the release notes draft.
 2. Read every model-input change since the last tag:
-   `git diff <last tag> -- tests/__snapshots__ src/prove2me_agent/selection/data` and say in the notes what a
+   `git diff <last tag> -- tests/snapshots src/prove2me_agent/selection/data` and say in the notes what a
    reader now sees differently. A rubric change changes `rubric_id`, so selections made with the old text can be
    told apart.
 3. The type-check baseline did not grow and the coverage threshold did not drop since the last tag.

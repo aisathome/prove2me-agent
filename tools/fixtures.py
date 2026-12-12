@@ -52,7 +52,7 @@ FILES = (
     "readings.json",
 )
 # the tests that read the recordings
-REPLAY_TESTS = ["tests/test_replay.py", "tests/test_headless.py", "tests/test_units.py"]
+REPLAY_TESTS = ["tests/regression"]
 
 
 # ----------------------------------------------------------------------------- files

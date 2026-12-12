@@ -3,5 +3,5 @@
 version = 1
 
 [[annotations]]
-path = ["src/prove2me_agent/selection/data/*.json", "examples/*.json", "tests/expected/*.json", "tests/fixtures.lock", ".gitignore", ".basedpyright/baseline.json", "tests/__snapshots__/**"]
+path = ["src/prove2me_agent/selection/data/*.json", "examples/*.json", "tests/expected/*.json", "tests/fixtures.lock", ".gitignore", ".basedpyright/baseline.json", "tests/snapshots/__snapshots__/**"]
 SPDX-License-Identifier = "Apache-2.0"
