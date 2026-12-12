@@ -97,9 +97,8 @@ def trim(files: dict[str, Any]) -> dict[str, Any]:
     """Drop what the replays cannot reach whatever they do: pool rows that are not eligible (looked up or taken by an
     earlier selection, or past their namespace's cap) unless a leaf in hand; earlier lookups, readings and taken ids
     outside the remaining rows' namespaces; the lookup cache's siblings queries of other namespaces."""
-    settings = Settings.from_dict(files["settings.json"])
-    s = files["settings.json"]["selection"]
-    keep = set(s.get("in_hand", {})) | set(s.get("mh_in_hand", {})) | set(s.get("platform_broken", {}))
+    settings = Settings.from_dict(R.converted(files["settings.json"]))
+    keep = set(settings.in_hand) | set(settings.mh_in_hand) | settings.platform_broken
     hist = files["history.json.gz"]
     state = State(files["pool.json.gz"], hist["looked"], set(hist["taken"]), hist["readings"], {}, {})
     eligible = {r["theorem_id"] for r in state.eligible(settings.per_ns, settings.per_ns_proven, settings.in_hand)}

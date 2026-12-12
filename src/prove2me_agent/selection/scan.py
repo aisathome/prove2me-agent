@@ -56,7 +56,7 @@ def scan_window(c: api.Client, rev: str, floor: str, now: str, max_pages: int = 
     return {"asof": now, "floor": floor, "young": young.isoformat(), "first_offset": lo, "rows": rows, "complete": done}
 
 
-def screen_window(scan: dict, rev: str, excluded, own_accounts=frozenset()) -> tuple[list[dict], dict]:
+def screen_window(scan: dict, rev: str, excluded, own_accounts: frozenset[str]) -> tuple[list[dict], dict]:
     """The window's rows (created since the floor) through the static screens: (passed rows, {reason: n})."""
     asof = _t(scan["asof"])
     seen, passed, dropped = set(), [], Counter()

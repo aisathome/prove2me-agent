@@ -93,7 +93,9 @@ def research(tmp_path) -> Path:
 
 def test_migrate_builds_the_state(research, tmp_path):
     out = tmp_path / "state"
-    counts = migrate.migrate(research, out, rev=REV, lookup_cache=research / "cache.json.gz", log=lambda *a: None)
+    counts = migrate.migrate(
+        research, out, rev=REV, own_accounts=frozenset(), lookup_cache=research / "cache.json.gz", log=lambda *a: None
+    )
     st = State.load(out)
     pool = {r["theorem_id"]: r for r in st.pool}
     assert set(pool) == {tid(1), tid(2), tid(5)}  # 3 too long, 4 taken, 6 too young
@@ -108,13 +110,13 @@ def test_migrate_builds_the_state(research, tmp_path):
     assert "meta" not in read_json(out / "lookup-cache.json.gz") and tid(1) in cache.data["theorems"]
     assert read_json(out / "migration.json")["counts"]["pool"] == 3
     with pytest.raises(migrate.MigrationError, match="already holds a state"):
-        migrate.migrate(research, out, rev=REV, log=lambda *a: None)
-    migrate.migrate(research, out, rev=REV, force=True, log=lambda *a: None)
+        migrate.migrate(research, out, rev=REV, own_accounts=frozenset(), log=lambda *a: None)
+    migrate.migrate(research, out, rev=REV, own_accounts=frozenset(), force=True, log=lambda *a: None)
 
 
 def test_migrate_refuses_what_is_not_a_research_folder(tmp_path):
     with pytest.raises(migrate.MigrationError, match="no raw/"):
-        migrate.migrate(tmp_path, tmp_path / "s", rev=REV, log=lambda *a: None)
+        migrate.migrate(tmp_path, tmp_path / "s", rev=REV, own_accounts=frozenset(), log=lambda *a: None)
 
 
 def test_cli_migrate_state(research, tmp_path, capsys):

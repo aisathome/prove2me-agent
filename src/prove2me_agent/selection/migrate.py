@@ -114,7 +114,7 @@ def migrate(
     out: Path,
     *,
     rev: str,
-    own_accounts: frozenset[str] = frozenset(),
+    own_accounts: frozenset[str],
     lookup_cache: Path | None = None,
     force: bool = False,
     log=print,
