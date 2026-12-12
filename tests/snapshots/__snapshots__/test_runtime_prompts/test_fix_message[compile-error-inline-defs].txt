@@ -1,0 +1,55 @@
+# fix (p2m/fix/v3)
+
+Our check of `Solutions/Sol_Toy_halves_add_h1c0ffee.lean` after round 1 of at most 2: **compile_error**: it does not compile.
+
+The first 40 lines of Lean's output from our check (we compile your file alone, in a fresh copy of the project with our own copy of the definitions):
+
+```
+error: Solutions/Sol_Toy_halves_add.lean:5:2: unknown identifier 'half_two'
+  more context
+error: Solutions/Sol_Toy_halves_add.lean:6:0: e6
+error: Solutions/Sol_Toy_halves_add.lean:7:0: e7
+error: Solutions/Sol_Toy_halves_add.lean:8:0: e8
+error: Solutions/Sol_Toy_halves_add.lean:9:0: e9
+error: Solutions/Sol_Toy_halves_add.lean:10:0: e10
+error: Solutions/Sol_Toy_halves_add.lean:11:0: e11
+error: Solutions/Sol_Toy_halves_add.lean:12:0: e12
+error: Solutions/Sol_Toy_halves_add.lean:13:0: e13
+error: Solutions/Sol_Toy_halves_add.lean:14:0: e14
+error: Solutions/Sol_Toy_halves_add.lean:15:0: e15
+error: Solutions/Sol_Toy_halves_add.lean:16:0: e16
+error: Solutions/Sol_Toy_halves_add.lean:17:0: e17
+error: Solutions/Sol_Toy_halves_add.lean:18:0: e18
+error: Solutions/Sol_Toy_halves_add.lean:19:0: e19
+error: Solutions/Sol_Toy_halves_add.lean:20:0: e20
+error: Solutions/Sol_Toy_halves_add.lean:21:0: e21
+error: Solutions/Sol_Toy_halves_add.lean:22:0: e22
+error: Solutions/Sol_Toy_halves_add.lean:23:0: e23
+error: Solutions/Sol_Toy_halves_add.lean:24:0: e24
+error: Solutions/Sol_Toy_halves_add.lean:25:0: e25
+error: Solutions/Sol_Toy_halves_add.lean:26:0: e26
+error: Solutions/Sol_Toy_halves_add.lean:27:0: e27
+error: Solutions/Sol_Toy_halves_add.lean:28:0: e28
+error: Solutions/Sol_Toy_halves_add.lean:29:0: e29
+error: Solutions/Sol_Toy_halves_add.lean:30:0: e30
+error: Solutions/Sol_Toy_halves_add.lean:31:0: e31
+error: Solutions/Sol_Toy_halves_add.lean:32:0: e32
+error: Solutions/Sol_Toy_halves_add.lean:33:0: e33
+error: Solutions/Sol_Toy_halves_add.lean:34:0: e34
+error: Solutions/Sol_Toy_halves_add.lean:35:0: e35
+error: Solutions/Sol_Toy_halves_add.lean:36:0: e36
+error: Solutions/Sol_Toy_halves_add.lean:37:0: e37
+error: Solutions/Sol_Toy_halves_add.lean:38:0: e38
+error: Solutions/Sol_Toy_halves_add.lean:39:0: e39
+error: Solutions/Sol_Toy_halves_add.lean:40:0: e40
+error: Solutions/Sol_Toy_halves_add.lean:41:0: e41
+error: Solutions/Sol_Toy_halves_add.lean:42:0: e42
+error: Solutions/Sol_Toy_halves_add.lean:43:0: e43
+```
+
+The definitions (`half`, `halfR`, `Two`, `Pair`, `Side`, `HasHalf`, `instance`, `one`) belong in your file above the theorem, exactly as in the statement's preamble (copy them back from it if they are gone); keep them as they are; there is no `Definitions` module for this leaf. Without them a name such as `half` (or its namespace) is unknown, and an `import Definitions.*` fails the build.
+
+Fix `Solutions/Sol_Toy_halves_add_h1c0ffee.lean`, the first error first, **in the solution file itself** (work that stays in `Scratch.lean` counts for nothing). Keep it building with `sorry` holes while you work, and hand it in without any. Run `p2m-check` after every write to the file (shell `timeout: 900000`). The task and its rules are as before. Ask Lean (`#check`, `exact?`) in a scratch file rather than searching Mathlib's source.
+
+This round: at most 20 steps and 20 minutes of your own time. End by updating `~/NOTES.md`.
+

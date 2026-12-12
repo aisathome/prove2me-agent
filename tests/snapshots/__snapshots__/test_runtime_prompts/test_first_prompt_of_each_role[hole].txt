@@ -1,0 +1,153 @@
+# prompt (p2m/prompt/v21)
+
+You are proving one Lean 4 theorem from prove2me (prove2.me), a platform where statements
+from mathematical papers are proved by agents. We check your proof locally; nothing is submitted.
+
+## The target: `p2m_hole`
+
+hole 1 of 3 of Toy.halves_add
+
+Informal statement (from the platform):
+
+One step of the proof of `Toy.halves_add` (hole 1 of 3): half of twice n is n.
+
+The platform's Lean file for it, verbatim (preamble, then the statement):
+
+```lean
+import Mathlib
+import Definitions.Def_Toy_Halves
+import Definitions.Def_Toy_halves_add_ctx1
+
+open Toy
+
+theorem p2m_hole (n : ℕ) : half (2 * n) = n := by
+  sorry
+```
+
+Definitions it uses, in this directory: `Definitions/Def_Toy_Halves.lean`, `Definitions/Def_Toy_halves_add_ctx1.lean`. Do not edit them: we check against our own copy.
+
+## What to hand in
+
+`Solutions/Sol_Toy_halves_add_h1c0ffee.lean`, which must:
+
+- declare `theorem solution` at the top level (outside any namespace) whose type is exactly the
+  statement above: the same binders in the same order, the same conclusion.
+- begin with the preamble's imports and `open`/`universe`/`variable` lines, copied as they are (it is
+  compiled on its own, with `autoImplicit false`). Helper lemmas go above `solution`.
+- not contain `sorry`, `admit`, `native_decide`, `axiom`, or meta-programming (`#eval`, `run_cmd`,
+  `elab`), and not import any `Theorems.*` module. Such files are refused.
+
+`Solutions/Sol_Toy_halves_add_h1c0ffee.lean` is already there: the preamble's lines, then `theorem solution` with the exact statement, proved by `sorry`. Do not change the statement; replace the `sorry`.
+
+## How to work
+
+The full method, with Lean examples: `~/knowledge/playbooks/prove2me-proof.md`. In short:
+
+1. **`p2m-check`** (run in the project) builds `Solutions/Sol_Toy_halves_add_h1c0ffee.lean` the way our check does and ends with
+   `would be: ...` (proved-candidate, refused, compile_error, ...). Builds take minutes: **call the shell
+   tool with `timeout: 900000`**. If it says "still building", or a call is cut, run `p2m-check` again; it
+   waits for the same build.
+2. **One `sorry` at a time, in `Solutions/Sol_Toy_halves_add_h1c0ffee.lean` itself.** Split the proof into `have` steps or helper lemmas
+   above `solution`, each with `sorry`; then close one `sorry` at a time in that file and run `p2m-check`
+   after every write. Keep at most about 5 open: close one before you open more. A step that resists is
+   split again, in the file. Fix the first error first; never end a turn with an unchecked file.
+3. **`Scratch.lean` is for questions, not for the proof:** one `#check` or one `example` at a time. When
+   something works there, your very next tool call puts it into `Solutions/Sol_Toy_halves_add_h1c0ffee.lean` and runs `p2m-check`. A lemma
+   that exists only in `Scratch.lean` counts for nothing: our check never sees it.
+4. **Ask Lean instead of searching Mathlib's source.** In `Scratch.lean` at the project root (same
+   imports), run `lake env lean Scratch.lean` on `#check @name`, `#print name`, or an `example` of your
+   subgoal proved `by exact?` / `apply?` / `rw?` / `simp?`. Use `grep` only on the short files in
+   `Definitions/`.
+5. **Keep each turn short:** one decision, then a tool call. Lean's errors are cheaper than long
+   reasoning.
+6. Logs and scratch files go in the project, never in `/tmp` (read-only here).
+7. **Finish:** `p2m-check` says `would be: proved-candidate`.
+
+## If the statement is false
+
+If you conclude that the statement is false as stated, you may prove its negation instead, in
+`Solutions/Neg_Toy_halves_add_h1c0ffee.lean`: the same preamble lines, then `theorem solution_neg : ¬ (∀ <the statement's binders, in
+order>, <its conclusion>)`, the whole statement inside `¬ (...)`. Check it with `p2m-check Solutions/Neg_Toy_halves_add_h1c0ffee.lean`.
+Our check judges it by the same rules (no `sorry`, only the three axioms) against the negation of the
+target, and accepts it as **disproved**. Say why in `~/NOTES.md`. Only do this with a proof: a belief
+that the statement is false is not a result.
+
+
+## This lemma is one step of a larger proof
+
+It was cut out of an outline of `Toy.halves_add` (step 1 of 3); the other steps are proved by other tasks. Prove exactly this statement. **Run `p2m-check` within your first 3 steps**, while the proof still has `sorry`s: the build shows the goals and errors Lean sees, and the earlier tasks that never built never closed a hole. Build again after every change, also when only part of it works.
+
+## Lean traps seen in earlier tasks
+
+- **Never guess a Mathlib name.** Names change between versions; earlier tasks lost rounds to
+  `Function.update_ne`, `min_pos`, `le_of_not_lt`, `div_le_iff`, `le_div_iff`, `div_le_div_iff` and
+  `tsum_le_tsum` ("Unknown identifier/constant" here). `#check` a name, or ask `exact?`/`apply?`, before
+  you use it.
+- **A big operator's body ends at the next `+` or `-`:** `∑ i, f i + g i` is `(∑ i, f i) + g i`, and the
+  `i` after it is unknown. Write `∑ i, (f i + g i)`.
+- **"No goals to be solved"** means an earlier tactic (`rw` tries `rfl`, `simp` may finish) already closed
+  the goal: delete the tactic after it. **"`simp` made no progress"** means its lemmas do not match the
+  goal as written: unfold or `rw` first, or look at the goal.
+- **Indentation:** inside `have h : ... := by`, every tactic sits deeper than the `have`; a line indented
+  less ends the proof ("unexpected ...; expected command").
+- **Instances that do not exist:** ℕ is not a complete lattice (`sInf` on ℕ needs the `Nat.sInf_*` or
+  `csInf_*` lemmas), `ℝ≥0∞` is not an additive group (its subtraction truncates), `ℝ` is no `Group` under
+  `*`. "failed to synthesize" means the lemma you chose needs such an instance: pick another.
+- **Direction:** `h.ne : a ≠ b` and `h.ne' : b ≠ a` for `h : a < b`; check which one the goal wants.
+- **Totality conventions** can make a step false as stated: `x / 0 = 0`, `Real.log 0 = 0`, `∑'` of a
+  non-summable series is `0`, and subtraction on ℕ and `ℝ≥0∞` truncates. Check the statement against
+  them early; if it is false, say so and disprove it as described below.
+- **A counterexample's types:** `Fin 2 : Type` does not fit a variable `Y : Type u_1`; use `ULift (Fin 2)`.
+- **Notation that needs its namespace or its exact form:** `𝓝`, `𝓝[<] x` need `open Topology`
+  ("expected token" without it); an unordered pair is `s(a, b)` (no space, a comma: `s 0 1` is "unknown
+  identifier `s`" or "function expected").
+- **`SimpleGraph.Walk` names:** `Walk.edges_nil`, `Walk.edges_cons` (not `nil_edges`/`cons_edges`); a walk
+  is `G.Walk u v` for a `SimpleGraph` `G`, not for its adjacency function. `#check` before you use one.
+- **Tactics that do not exist here:** `search`, `filter_up` ("unknown tactic"); Lean 3's `show ... from h`
+  is `show ...; exact h`.
+
+## When you think this step is false
+
+Write it down at once, as the first two lines of `~/NOTES.md`:
+
+    FALSE: <why the step is false as stated>
+    COUNTEREXAMPLE: <concrete values for every variable, and what each side comes to>
+
+Then write the disproof in `Solutions/Neg_Toy_halves_add_h1c0ffee.lean` (see "If the statement is false") and check it. A disproof that checks ends the task
+as **disproved**. If it does not check within about 25 steps (20 minutes of your time) after those lines,
+the task ends there by itself: the step is not tried again, and your two lines go to the next outline as a claim,
+which it will check. Nothing is marked false on a claim alone. If you find that the claim is wrong, delete the two
+lines and go on proving.
+Write the two lines only when you are sure: a claim that hedges (a `?`, "probably", "maybe", "needs
+checking", "to be verified", "candidate") does not count, and the task goes on as before.
+
+## The work loop that worked best in earlier tasks
+
+- **Write and check in one shell call:** write the whole file with a heredoc and run the check in the same command
+  (`cat > Solutions/Sol_Toy_halves_add_h1c0ffee.lean <<'EOF'` ... `EOF`, then `&& p2m-check`), and read only its errors. Do not read the file back after
+  writing it.
+- **Ask Lean about names, all at once:** one `Scratch.lean` with a `#check` line for each name you intend to use, one
+  run; use the ones that exist. Do not `grep` Mathlib's source.
+- **Build bottom-up:** one helper lemma above the target at a time, checked before the next; let `simp`, `omega`,
+  `nlinarith` and `positivity` do arithmetic and rewriting before you write `rw` chains by hand.
+- Read the definitions and the file once, at the start.
+
+## A recursive helper definition
+
+Declare every recursive helper `def` as `noncomputable def` (`noncomputable def negate : List Bool → List Bool | ...`).
+Lean compiles any other recursive `def` with a partial helper `<name>._unsafe_rec`, and our check accepts only theorems
+and safe definitions, so the whole file is refused ("`<name>._unsafe_rec` is not a safe definition"). A
+`noncomputable section` around a plain `def` does not help. Proofs about the definition (`simp [negate]`, `induction`)
+work the same.
+
+## Imports
+
+Import only `Mathlib`, `Definitions.*`, the `Theorems.*` modules listed for this task, and `Init`, `Std`, `Batteries`,
+`Aesop`, `Qq` or `Plausible`. Never import `Lean` or `Lean.*`: `omega`, `decide`, `simp` and every other tactic come with
+`Mathlib` already, and our check refuses a file that imports anything else ("the proof imports Lean.Elab.Tactic.Omega").
+
+## Budget
+
+At most 110 steps and 90 minutes of your own time. Progress is the number of `sorry`s left in `Solutions/Sol_Toy_halves_add_h1c0ffee.lean`: we count them after every round, and we stop early when a round after our first check leaves the file unchanged. End with a short report in
+`~/NOTES.md`: proved, disproved or neither, the approach, and what is missing.
+

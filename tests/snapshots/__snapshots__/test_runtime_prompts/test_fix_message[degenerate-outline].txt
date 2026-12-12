@@ -1,0 +1,8 @@
+# fix (p2m/fix/v3)
+
+Our check of `Solutions/Sol_Toy_halves_add.lean` after round 1 of at most 2: **degenerate_outline**: step 1 restates the theorem
+
+Rewrite the outline in `Solutions/Sol_Toy_halves_add.lean` with real steps, each smaller than the theorem; keep `solution`'s statement exactly. The outline's lemmas stay proved by `sorry`: you are done when `p2m-check` says `would be: refused (sorry ×N)` and nothing else. Run `p2m-check` after every write to the file (shell `timeout: 900000`). The task and its rules are as before. Ask Lean (`#check`) in a scratch file rather than searching Mathlib's source.
+
+This round: at most 20 steps and 20 minutes of your own time. End by updating `~/NOTES.md`.
+

@@ -1,0 +1,8 @@
+# fix (p2m/fix/v3)
+
+Our check of `Solutions/Sol_Toy_halves_add_h1c0ffee.lean` after round 1 of at most 2: **refused**: it is refused before compiling, because it contains sorry; native_decide (sorry: line 3; native_decide: lines 1, 2, 3, 4, 5, 6, 7, 8). The file you hand in must not contain `sorry`, `admit`, `native_decide`, `axiom` or meta-programming, and may import no `Theorems.*` module other than those listed under "Proved results you may import".
+
+Fix `Solutions/Sol_Toy_halves_add_h1c0ffee.lean`, the first error first, **in the solution file itself** (work that stays in `Scratch.lean` counts for nothing). Keep it building with `sorry` holes while you work, and hand it in without any. Run `p2m-check` after every write to the file (shell `timeout: 900000`). The task and its rules are as before. Ask Lean (`#check`, `exact?`) in a scratch file rather than searching Mathlib's source.
+
+This round: at most 20 steps and 20 minutes of your own time. End by updating `~/NOTES.md`.
+

@@ -1,0 +1,1 @@
+(The solution file was not proved: {outcome}. While `{sol}` exists, our check judges it whenever the solution file does not prove the statement. If you now think the statement is true after all, delete it and work in `Solutions/Sol_{slug}.lean`.)

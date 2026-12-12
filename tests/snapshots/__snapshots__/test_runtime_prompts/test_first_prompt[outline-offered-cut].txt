@@ -1,0 +1,51 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[outline]
+
+--- outline
++++ outline-offered-cut
+@@ -98,2 +98,46 @@
+ 
++## What earlier outlines of this theorem found (offered, not required)
++
++These come from the theorem's earlier outlines (in this trial and in earlier trials). Use them where your plan needs them; you are free to take
++another route.
++
++### Steps proved in Lean
++
++A lemma with exactly one of these statements (any name; the same binders, hypotheses and conclusion) is proved
++already: state it as it is here, leave it `sorry` in the outline, and its proof is filled in.
++
++```lean
++-- outline 0 step 1
++example (n : ℕ) : half (n + 0) ≤ n + 0 := sorry
++-- outline 1 step 2
++example (n : ℕ) : half (n + 1) ≤ n + 1 := sorry
++-- outline 2 step 3
++example (n : ℕ) : half (n + 2) ≤ n + 2 := sorry
++```
++
++### Steps shown or said to be false (do not use them as stated)
++
++- outline 1 step 2: `(n : ℕ) : 0 < half n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ half n < n ∧ `
++  Evidence: n = 0
++- outline 1 step 3: `(n : ℕ) : half n = 1`
++  Evidence: theorem no : ¬ half 0 = 1 := by decide
++- outline 2 step 1: `(n : ℕ) : half n = 2`
++
++### Reports from steps that were not proved
++
++- outline 2 step 1: `(n : ℕ) : half n ≤ n ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True`
++  The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and o
++- outline 2 step 2: `(n : ℕ) : half n ≤ n ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True`
++  The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and o
++- outline 2 step 3: `(n : ℕ) : half n ≤ n ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True`
++  The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and o
++- outline 2 step 4: `(n : ℕ) : half n ≤ n ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True`
++  The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and o
++- outline 2 step 5: `(n : ℕ) : half n ≤ n ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True`
++  The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and o
++- outline 2 step 6: `(n : ℕ) : half n ≤ n ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True`
++  The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and omega. The report says it tried induction and o
++- outline 2 step 7: `(n : ℕ) : half n ≤ n ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True ∧ True`
++[... cut]
++
+ ## Lean notes for the outline

@@ -1,0 +1,1 @@
+- {where}: **{outcome}**: {text}

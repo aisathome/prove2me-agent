@@ -1,0 +1,3 @@
+# go-on (p2m/go-on/v21)
+
+Go on with the outline in `Solutions/Sol_Example_lemma.lean`: it changed after its last `p2m-check`, so run `p2m-check` on it once more (shell timeout 900000).

@@ -1,0 +1,21 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[outline]
+
+--- outline
++++ outline-rejected-history
+@@ -98,2 +98,16 @@
+ 
++## Why the earlier outlines were refused
++
++Every earlier outline task of this theorem ended without an accepted outline. Our check's reasons, oldest first (do not
++repeat any of them):
++
++- outline 2, round 1: **refused**: reason 1
++- outline 2, round 2: **refused**: reason 2
++- outline 2, round 3: **refused**: reason 3
++- outline 2, round 4: **refused**: reason 4
++- outline 2, round 5: **refused**: reason 5
++- outline 2, round 6: **refused**: reason 6
++- outline 2, round 7: **refused**: reason 7
++- outline 2, round 8: **refused**: reason 8
++
+ ## Lean notes for the outline

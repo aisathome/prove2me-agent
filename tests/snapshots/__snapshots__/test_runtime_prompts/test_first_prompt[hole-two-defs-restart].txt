@@ -1,0 +1,28 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[hole]
+
+--- hole
++++ hole-two-defs-restart
+@@ -108,2 +108,9 @@
+ 
++## This step uses definitions the outline made
++
++`My.weight`, `other` are defined by the outline (the `_ctx` file under `Definitions/`), not by the theorem. First check
++that they say what this step needs (every term of the informal statement, the right sign and domain): an outline's
++own definition made an earlier step false. If it does not, the step may be false as stated: see "When you think this
++step is false".
++
+ ## When you think this step is false
+@@ -134,2 +141,13 @@
+ 
++## An earlier session of this task ran out of context
++
++It stopped at step 40 when its conversation no longer fitted the model's context (not a verdict on the work).
++`Solutions/Sol_Toy_halves_add_h1c0ffee.lean` is that session's last file: continue from it, and run `p2m-check` first. Its notes (`NOTES.md`):
++
++```
++tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; tried omega on the even case; 
++```
++ Keep this session lean: write
++and check in one call, and split what is left into helper lemmas.
++
+ ## A recursive helper definition

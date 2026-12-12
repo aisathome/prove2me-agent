@@ -1,0 +1,1 @@
+it is refused before compiling, because it contains {detail}{where}. The file you hand in must not contain `sorry`, `admit`, `native_decide`, `axiom` or meta-programming, and may import no `Theorems.*` module other than those listed under "Proved results you may import".

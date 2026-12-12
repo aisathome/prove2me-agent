@@ -1,0 +1,539 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/aisathome/prove2me-agent/runtime/scaffold.schema.json",
+  "title": "A proving scaffold: every setting the runtime applies, with no defaults",
+  "description": "RULES.md, part \"Runtime\", gives the reason for each setting. Every key is required and no other key is allowed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "scaffold",
+    "claim_kind",
+    "harness_min",
+    "opencode",
+    "model_options",
+    "messages",
+    "session",
+    "check",
+    "outline",
+    "write_nudge",
+    "drop_switch",
+    "reread_nudge",
+    "false_exit",
+    "disproof_after_refusal",
+    "plan_repair",
+    "offer_proved",
+    "fix_while_falling",
+    "short_round_unscored",
+    "almost_done",
+    "lemma_budget",
+    "asm_repair",
+    "preempt_pause",
+    "step_precheck",
+    "reserve_caps"
+  ],
+  "properties": {
+    "scaffold": {
+      "enum": [
+        "v22"
+      ],
+      "description": "the scaffold's name; a task spec names it"
+    },
+    "claim_kind": {
+      "type": "string",
+      "pattern": "^p2m-v[0-9]+$",
+      "description": "the queue kind a worker claims tasks of this scaffold under"
+    },
+    "harness_min": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "the oldest harness release the scaffold runs on"
+    },
+    "opencode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "keep_tokens"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "keep_tokens": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "model_options": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reasoningEffort",
+        "temperature",
+        "top_p",
+        "top_k",
+        "min_p",
+        "presence_penalty"
+      ],
+      "properties": {
+        "reasoningEffort": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": 0
+        },
+        "top_p": {
+          "type": "number",
+          "minimum": 0
+        },
+        "top_k": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "min_p": {
+          "type": "number",
+          "minimum": 0
+        },
+        "presence_penalty": {
+          "type": "number"
+        }
+      }
+    },
+    "messages": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "prompt",
+        "first-edit",
+        "resume",
+        "loop",
+        "fix",
+        "progress-nudge",
+        "outline-first-edit",
+        "plan-nudge",
+        "drop-switch",
+        "reread-nudge",
+        "write-again",
+        "churn-nudge",
+        "go-on"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "first-edit": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "resume": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "loop": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "fix": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "progress-nudge": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "outline-first-edit": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "plan-nudge": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "drop-switch": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "reread-nudge": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "write-again": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "churn-nudge": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "go-on": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        }
+      },
+      "description": "the template id of every message a session sends, by kind"
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "first_edit_step",
+        "progress_steps"
+      ],
+      "properties": {
+        "first_edit_step": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "progress_steps": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "build_timeout_s",
+        "error_lines",
+        "hole_lines"
+      ],
+      "properties": {
+        "build_timeout_s": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "error_lines": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "hole_lines": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "outline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_step",
+        "main_max_lines",
+        "helper_max_lines",
+        "max_lines",
+        "max_holes",
+        "salvage_tries"
+      ],
+      "properties": {
+        "plan_step": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "main_max_lines": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "helper_max_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_lines": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_holes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "salvage_tries": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "write_nudge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "every",
+        "churn"
+      ],
+      "properties": {
+        "every": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "churn": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "turns",
+            "tokens",
+            "max"
+          ],
+          "properties": {
+            "turns": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "tokens": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "drop_switch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_tokens",
+        "fall"
+      ],
+      "properties": {
+        "min_tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fall": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 1
+        }
+      }
+    },
+    "reread_nudge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repeats"
+      ],
+      "properties": {
+        "repeats": {
+          "type": "integer",
+          "minimum": 2
+        }
+      }
+    },
+    "false_exit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps",
+        "minutes"
+      ],
+      "properties": {
+        "steps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minutes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "disproof_after_refusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps",
+        "minutes"
+      ],
+      "properties": {
+        "steps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minutes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "plan_repair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "depth",
+        "max"
+      ],
+      "properties": {
+        "depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "offer_proved": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max"
+      ],
+      "properties": {
+        "max": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "fix_while_falling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "extra"
+      ],
+      "properties": {
+        "extra": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "short_round_unscored": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "frac",
+        "errors"
+      ],
+      "properties": {
+        "frac": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 1
+        },
+        "errors": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "almost_done": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gaps"
+      ],
+      "properties": {
+        "gaps": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "lemma_budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outlines",
+        "hours"
+      ],
+      "properties": {
+        "outlines": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "hours": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "asm_repair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps",
+        "minutes",
+        "tries"
+      ],
+      "properties": {
+        "steps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tries": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "preempt_pause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "wait_cap_min"
+      ],
+      "properties": {
+        "wait_cap_min": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "step_precheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_tokens",
+        "thinking",
+        "timeout_s",
+        "max_steps"
+      ],
+      "properties": {
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "thinking": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "timeout_s": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_steps": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "reserve_caps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_task_min"
+      ],
+      "properties": {
+        "min_task_min": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

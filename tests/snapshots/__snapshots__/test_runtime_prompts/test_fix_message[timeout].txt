@@ -1,0 +1,14 @@
+# fix (p2m/fix/v3)
+
+Our check of `Solutions/Sol_Toy_halves_add.lean` after round 1 of at most 2: **timeout**: it did not compile within 1200 s on our machine. Make the proof cheaper to elaborate.
+
+The first 1 lines of Lean's output from our check (we compile your file alone, in a fresh copy of the project with our own copy of the definitions):
+
+```
+error: timeout
+```
+
+Fix `Solutions/Sol_Toy_halves_add.lean`, the first error first, **in the solution file itself** (work that stays in `Scratch.lean` counts for nothing). Keep it building with `sorry` holes while you work, and hand it in without any. Run `p2m-check` after every write to the file (shell `timeout: 900000`). The task and its rules are as before. Ask Lean (`#check`, `exact?`) in a scratch file rather than searching Mathlib's source.
+
+This round: at most 20 steps and 20 minutes of your own time. End by updating `~/NOTES.md`.
+

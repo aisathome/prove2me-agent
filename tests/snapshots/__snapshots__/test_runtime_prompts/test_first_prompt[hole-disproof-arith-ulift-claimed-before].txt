@@ -1,0 +1,60 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[hole]
+
+--- hole
++++ hole-disproof-arith-ulift-claimed-before
+@@ -79,2 +79,24 @@
+ 
++## Arithmetic with powers
++
++This goal mixes `/`, `%` or powers with a variable exponent. What usually works:
++
++- **Generalise the power.** Prove the statement for any `B` with `0 < B` (or `1 < B`) in place of `2 ^ t`,
++  then use it at `2 ^ t` (`positivity` gives `0 < 2 ^ t`); first write `2 ^ (k * t)` as `(2 ^ t) ^ k`
++  (`pow_mul'`).
++- **Work with digits.** Write the number as `x1 * B ^ 3 + x2 * B ^ 2 + x3 * B + x4` with every `xi < B` (or
++  `Nat.ofDigits B [x4, x3, x2, x1]`) and compute `/` and `%` one digit at a time.
++- **Lemmas and tactics:** `Nat.div_add_mod`, `Nat.add_mul_div_left`, `Nat.mul_add_mod`,
++  `Nat.add_mul_mod_self_left`, `Nat.div_div_eq_div_mul`, `Nat.mod_mod_of_dvd`; `nlinarith`, `positivity`,
++  and `omega` once the power is a variable.
++
++## This step may be false
++
++An earlier task tried to prove this step and ran out of budget with `sorry` left. Steps cut out of an outline are
++sometimes false as stated (a wrong sign, a missing hypothesis, a case like 0 or an empty set). **This short task
++(at most 40 steps) is a disproof attempt:** look for a concrete counterexample and, if you find one, prove the
++negation in `Solutions/Neg_Toy_halves_add_h1c0ffee.lean` as described under "If the statement is false" below. Do not try to prove the step itself:
++another task does that if it is not false. If you find no counterexample, stop early and say in `~/NOTES.md` which
++cases you tried.
++
+ ## Lean traps seen in earlier tasks
+@@ -110,14 +132,15 @@
+ 
+-Write it down at once, as the first two lines of `~/NOTES.md`:
++Write it down at once: the first line of `~/NOTES.md` is `FALSE:` and why, with the counterexample. Then try
++the disproof in `Solutions/Neg_Toy_halves_add_h1c0ffee.lean` (see "If the statement is false") for at most about 25 more steps. If it does not
++check by then, delete `Solutions/Neg_Toy_halves_add_h1c0ffee.lean` (a disproof that does not compile counts as a compile error) and stop: the step is not tried again, and your note goes to the next outline.
++In earlier tasks no step the model had called false was ever proved; the budget spent after that was lost.
+ 
+-    FALSE: <why the step is false as stated>
+-    COUNTEREXAMPLE: <concrete values for every variable, and what each side comes to>
++## A counterexample when the step has universe variables
+ 
+-Then write the disproof in `Solutions/Neg_Toy_halves_add_h1c0ffee.lean` (see "If the statement is false") and check it. A disproof that checks ends the task
+-as **disproved**. If it does not check within about 25 steps (20 minutes of your time) after those lines,
+-the task ends there by itself: the step is not tried again, and your two lines go to the next outline as a claim,
+-which it will check. Nothing is marked false on a claim alone. If you find that the claim is wrong, delete the two
+-lines and go on proving.
+-Write the two lines only when you are sure: a claim that hedges (a `?`, "probably", "maybe", "needs
+-checking", "to be verified", "candidate") does not count, and the task goes on as before.
++This statement quantifies over `Type u_1` (or `Sort u_1`), so its negation must give a counterexample at every
++universe `u_1`. A counterexample in `Type` lifts: `ULift.{u_1} X` lives in `Type u_1`, and Mathlib carries most
++structures across (`ULift.field`, `ULift.ring`, `ULift.fintype`, ...). Use an existing Mathlib type (`ZMod p`,
++`GaloisField p n`, `FractionRing (Polynomial (ZMod p))`, `Fin n`, `ℚ`), lifted with `ULift`, and transfer what you need
++(`ULift.up`/`ULift.down`, `Equiv.ulift`, `RingEquiv.ulift`). A new `inductive`, `structure`, `class` or `instance` in the
++disproof file is refused by our check.
+ 
+@@ -150,3 +173,3 @@
+ 
+-At most 110 steps and 90 minutes of your own time. Progress is the number of `sorry`s left in `Solutions/Sol_Toy_halves_add_h1c0ffee.lean`: we count them after every round, and we stop early when a round after our first check leaves the file unchanged. End with a short report in
++At most 40 steps and 40 minutes of your own time. Progress is the number of `sorry`s left in `Solutions/Sol_Toy_halves_add_h1c0ffee.lean`: we count them after every round, and we stop early when a round after our first check leaves the file unchanged. End with a short report in
+ `~/NOTES.md`: proved, disproved or neither, the approach, and what is missing.

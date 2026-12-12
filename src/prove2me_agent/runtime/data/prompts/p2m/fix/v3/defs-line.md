@@ -1,0 +1,1 @@
+The definitions ({names}) belong in your file above the theorem, exactly as in the statement's preamble (copy them back from it if they are gone); keep them as they are; there is no `Definitions` module for this leaf. Without them a name such as `{first}` (or its namespace) is unknown, and an `import Definitions.*` fails the build.

@@ -1,0 +1,83 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[hole]
+
+--- hole
++++ hole-inline-defs-restart-bare
+@@ -5,3 +5,3 @@
+ 
+-## The target: `p2m_hole`
++## The target: `step_one`
+ 
+@@ -17,8 +17,20 @@
+ import Mathlib
+-import Definitions.Def_Toy_Halves
+-import Definitions.Def_Toy_halves_add_ctx1
+ 
+-open Toy
++/-- a comment that mentions import Definitions.Foo -/
++namespace Toy
+ 
+-theorem p2m_hole (n : ℕ) : half (2 * n) = n := by
++def half (n : ℕ) : ℕ := n / 2
++noncomputable def halfR (x : ℝ) : ℝ := x / 2
++abbrev Two := Fin 2
++structure Pair where
++  a : ℕ
++  b : ℕ
++inductive Side | left | right
++class HasHalf (α : Type) where half : α → α
++instance : HasHalf ℕ := ⟨half⟩
++def one := 1
++
++end Toy
++
++theorem step_one (n : ℕ) : Toy.half (2 * n) = n := by
+   sorry
+@@ -39,3 +51,3 @@
+ 
+-`Solutions/Sol_Toy_halves_add_h1c0ffee.lean` is already there: the preamble's lines, then `theorem solution` with the exact statement, proved by `sorry`. Do not change the statement; replace the `sorry`.
++Within your first 5 steps, write `Solutions/Sol_Toy_halves_add_h1c0ffee.lean` as a skeleton: the imports, then `theorem solution` with the exact statement and `sorry` as its proof.
+ 
+@@ -77,3 +89,3 @@
+ 
+-It was cut out of an outline of `Toy.halves_add` (step 1 of 3); the other steps are proved by other tasks. Prove exactly this statement. **Run `p2m-check` within your first 3 steps**, while the proof still has `sorry`s: the build shows the goals and errors Lean sees, and the earlier tasks that never built never closed a hole. Build again after every change, also when only part of it works.
++It was cut out of an outline of `Toy.parent` (step 1 of 3); the other steps are proved by other tasks. Prove exactly this statement. **Run `p2m-check` within your first 3 steps**, while the proof still has `sorry`s: the build shows the goals and errors Lean sees, and the earlier tasks that never built never closed a hole. Build again after every change, also when only part of it works.
+ 
+@@ -123,2 +135,11 @@
+ 
++## A counterexample when the step has universe variables
++
++This statement quantifies over `Type v` (or `Sort v`), so its negation must give a counterexample at every
++universe `v`. A counterexample in `Type` lifts: `ULift.{v} X` lives in `Type v`, and Mathlib carries most
++structures across (`ULift.field`, `ULift.ring`, `ULift.fintype`, ...). Use an existing Mathlib type (`ZMod p`,
++`GaloisField p n`, `FractionRing (Polynomial (ZMod p))`, `Fin n`, `ℚ`), lifted with `ULift`, and transfer what you need
++(`ULift.up`/`ULift.down`, `Equiv.ulift`, `RingEquiv.ulift`). A new `inductive`, `structure`, `class` or `instance` in the
++disproof file is refused by our check.
++
+ ## The work loop that worked best in earlier tasks
+@@ -134,2 +155,8 @@
+ 
++## An earlier session of this task ran out of context
++
++It stopped at step ? when its conversation no longer fitted the model's context (not a verdict on the work).
++`Solutions/Sol_Toy_halves_add_h1c0ffee.lean` is that session's last file: continue from it, and run `p2m-check` first. Keep this session lean: write
++and check in one call, and split what is left into helper lemmas.
++
+ ## A recursive helper definition
+@@ -142,7 +169,13 @@
+ 
+-## Imports
++## Imports and the definitions
+ 
+-Import only `Mathlib`, `Definitions.*`, the `Theorems.*` modules listed for this task, and `Init`, `Std`, `Batteries`,
+-`Aesop`, `Qq` or `Plausible`. Never import `Lean` or `Lean.*`: `omega`, `decide`, `simp` and every other tactic come with
+-`Mathlib` already, and our check refuses a file that imports anything else ("the proof imports Lean.Elab.Tactic.Omega").
++The definitions (`half`, `halfR`, `Two`, `Pair`, `Side`, `HasHalf`, `instance`, `one`) are in your file above the theorem; keep them as they are; there is no `Definitions` module for this leaf.
++
++Our check compiles your file alone against the statement's preamble: without these definitions a name such as `half`
++is unknown, and a changed one makes `solution` a different statement. Do not import `Definitions.*`: no such module
++exists here, and the import fails the build.
++
++Import only `Mathlib`, the `Theorems.*` modules listed for this task, and `Init`, `Std`, `Batteries`, `Aesop`, `Qq` or
++`Plausible`. Never import `Lean` or `Lean.*`: `omega`, `decide`, `simp` and every other tactic come with `Mathlib`
++already, and our check refuses a file that imports anything else ("the proof imports Lean.Elab.Tactic.Omega").
+ 

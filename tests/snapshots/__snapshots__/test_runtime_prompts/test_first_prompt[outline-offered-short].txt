@@ -1,0 +1,22 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[outline]
+
+--- outline
++++ outline-offered-short
+@@ -98,2 +98,17 @@
+ 
++## What earlier outlines of this theorem found (offered, not required)
++
++These come from the theorem's earlier outlines. Use them where your plan needs them; you are free to take
++another route.
++
++### Steps proved in Lean
++
++A lemma with exactly one of these statements (any name; the same binders, hypotheses and conclusion) is proved
++already: state it as it is here, leave it `sorry` in the outline, and its proof is filled in.
++
++```lean
++-- outline 0 step 1
++example (n : ℕ) : half (n + 0) ≤ n + 0 := sorry
++```
++
+ ## Lean notes for the outline

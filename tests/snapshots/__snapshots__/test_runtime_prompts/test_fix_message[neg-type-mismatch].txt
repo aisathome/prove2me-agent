@@ -1,0 +1,10 @@
+# fix (p2m/fix/v3)
+
+Our check of `Solutions/Neg_Toy_halves_add_h1c0ffee.lean` (your disproof) after round 1 of at most 2: **type_mismatch**: it compiles, but the type of `solution_neg` is not the negation of the target's statement (the types differ). Write `theorem solution_neg : ¬ (∀ <the statement's binders, in order>, <its conclusion>)`, the whole statement inside `¬ (...)`.
+
+(The solution file was not proved: refused. While `Solutions/Neg_Toy_halves_add_h1c0ffee.lean` exists, our check judges it whenever the solution file does not prove the statement. If you now think the statement is true after all, delete it and work in `Solutions/Sol_Toy_halves_add_h1c0ffee.lean`.)
+
+Fix `Solutions/Neg_Toy_halves_add_h1c0ffee.lean`, the first error first, **in that file itself** (work that stays in `Scratch.lean` counts for nothing). Keep it building with `sorry` holes while you work, and hand it in without any. Run `p2m-check Solutions/Neg_Toy_halves_add_h1c0ffee.lean` after every write to the file (shell `timeout: 900000`). The task and its rules are as before. Ask Lean (`#check`, `exact?`) in a scratch file rather than searching Mathlib's source.
+
+This round: at most 20 steps and 20 minutes of your own time. End by updating `~/NOTES.md`.
+

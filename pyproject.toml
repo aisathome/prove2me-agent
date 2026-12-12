@@ -2,7 +2,7 @@
 [project]
 name = "prove2me-agent"
 version = "0.1.0"
-description = "Chooses which prove2me lemmas an AIs@home trial attempts"
+description = "Chooses which prove2me lemmas an AIs@home trial attempts, and runs the proving tasks"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
@@ -16,6 +16,7 @@ anthropic = ["anthropic"]
 
 [project.scripts]
 p2m-select = "prove2me_agent.selection.cli:main"
+p2m-runtime = "prove2me_agent.runtime.cli:main"
 
 [dependency-groups]
 dev = [
@@ -75,6 +76,10 @@ typeCheckingMode = "standard"
 extraPaths = ["tests"]
 strict = [
     "tools/check_dispatch.py",
+    "src/prove2me_agent/runtime",
+    "tests/snapshots/test_runtime_prompts.py",
+    "tests/snapshots/runtime_cases.py",
+    "tests/unit/test_runtime_units.py",
 ]
 # a `match` over an enum or a Literal must name every member (or end in `case _: assert_never(x)`)
 reportMatchNotExhaustive = "error"

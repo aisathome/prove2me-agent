@@ -1,0 +1,34 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[outline]
+
+--- outline
++++ outline-repair-in-place-only
+@@ -40,3 +40,3 @@
+ 
+-`Solutions/Sol_Toy_halves_add.lean` is already there: the preamble's lines, then `theorem solution` with the exact statement, proved by `sorry`. Do not change the statement; replace the `sorry`.
++Within your first 5 steps, write `Solutions/Sol_Toy_halves_add.lean` as a skeleton: the imports, then `theorem solution` with the exact statement and `sorry` as its proof.
+ 
+@@ -98,2 +98,24 @@
+ 
++## This task repairs an outline
++
++`Solutions/Sol_Toy_halves_add.lean` is already there: the outline of an earlier task (outline 3), not the bare statement. The steps below
++blocked it; its other steps are proved or still running, and their proofs are kept: **a lemma you leave exactly as it
++is (the same statement, character for character) keeps its proof**; a changed statement starts over. Change only what
++the blocking steps need:
++
++- A step that was **not proved** (its task stopped with `sorry` left or with compile errors, and nobody showed it
++  false) is true as far as we know but too big for one task: replace it by 2-3 smaller lemmas, each proved by `sorry`,
++  and prove the step from them in the outline in a few lines (or let `solution` use them directly).
++- A step shown **false**, or that its task said is false, must go: revise that part of the plan (the step and what
++  uses it) using the evidence below, and keep the rest.
++- Keep `solution`'s statement exactly. The outline rules above hold for the new lemmas too.
++
++The blocking steps:
++
++```lean
++-- (no lemma: the in-place steps only)
++```
++
++The outline's in-place steps (the `sorry`s inside `solution` or inside proofs, not in lemmas of their own) were not closed by their task: make each one a lemma of its own above `solution`, proved by `sorry`, or split it.
++
+ ## Lean notes for the outline

@@ -1,0 +1,3 @@
+# loop (p2m/loop/v1)
+
+You have run `read Definitions/Def_Example.lean` 3 times with the same empty or failing result, and running it again will not change that. Stop repeating it: look for something else, ask Lean with `#check` or `#print`, or go on without it.

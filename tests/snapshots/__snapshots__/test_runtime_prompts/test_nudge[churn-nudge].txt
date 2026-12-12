@@ -1,0 +1,3 @@
+# churn-nudge (p2m/churn-nudge/v21)
+
+Your last 2 turns each ran to the thinking limit and only read. Stop deliberating: put the outline into `Solutions/Sol_Example_lemma.lean` now (each step a lemma proved by `sorry`, `solution` combining them; or your fix, if the file is there) and run `p2m-check` (shell timeout 900000). One decision per turn, then a tool call.

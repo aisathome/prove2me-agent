@@ -1,0 +1,58 @@
+# fix (p2m/fix/v3)
+
+Our check of `Solutions/Sol_Toy_halves_add_h1c0ffee.lean` after round 1 of at most 2: **refused**: it is refused before compiling, because it contains sorry. The file you hand in must not contain `sorry`, `admit`, `native_decide`, `axiom`, meta-programming or a `Theorems.*` import.
+
+
+Lean printed no goal for the `sorry` at lines 3, 4 (an error before it, or code that does not run).
+
+The copy did not compile within 1200 s, so there are no goals to show.
+
+The copy does not compile either (with the holes in place). The first 40 lines of Lean's output from the first error:
+
+```
+error: 0
+error: 1
+error: 2
+error: 3
+error: 4
+error: 5
+error: 6
+error: 7
+error: 8
+error: 9
+error: 10
+error: 11
+error: 12
+error: 13
+error: 14
+error: 15
+error: 16
+error: 17
+error: 18
+error: 19
+error: 20
+error: 21
+error: 22
+error: 23
+error: 24
+error: 25
+error: 26
+error: 27
+error: 28
+error: 29
+error: 30
+error: 31
+error: 32
+error: 33
+error: 34
+error: 35
+error: 36
+error: 37
+error: 38
+error: 39
+```
+
+Close the hole whose goal looks smallest, **in `Solutions/Sol_Toy_halves_add_h1c0ffee.lean` itself**: a step that works in `Scratch.lean` counts only once it is in the solution file. Keep the other holes as `sorry` until their turn, and hand the file in without any. Run `p2m-check` after every write to the file (shell `timeout: 900000`). The task and its rules are as before. Ask Lean (`#check`, `exact?`) in a scratch file rather than searching Mathlib's source.
+
+This round: at most 20 steps and 20 minutes of your own time. End by updating `~/NOTES.md`.
+

@@ -1,0 +1,57 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[rest]
+
+--- rest
++++ rest-no-lines-inline-defs
+@@ -5,3 +5,3 @@
+ 
+-## The target: `Toy.halves_add`
++## The target: `Toy.half_one`
+ 
+@@ -17,9 +17,20 @@
+ import Mathlib
+-import Definitions.Def_Toy_Halves
+ 
+-open Toy
++/-- a comment that mentions import Definitions.Foo -/
++namespace Toy
+ 
+-set_option autoImplicit false
++def half (n : ℕ) : ℕ := n / 2
++noncomputable def halfR (x : ℝ) : ℝ := x / 2
++abbrev Two := Fin 2
++structure Pair where
++  a : ℕ
++  b : ℕ
++inductive Side | left | right
++class HasHalf (α : Type) where half : α → α
++instance : HasHalf ℕ := ⟨half⟩
++def one := 1
+ 
+-theorem Toy.halves_add (n : ℕ) : half n + half (n + 1) = n := by
++end Toy
++
++theorem _root_.Toy.half_one : Toy.half 1 = 0 := by
+   sorry
+@@ -78,3 +89,3 @@
+ 
+-`Solutions/Sol_Toy_halves_add.lean` is an outline. The lemmas in its `namespace P2MHole...` blocks are proved by other tasks: leave those blocks exactly as they are, `sorry` included. Your task is the other `sorry`s, at lines 7, 12. Run `p2m-check` within your first 3 steps; you are done when the only `sorry`s left are inside those blocks.
++`Solutions/Sol_Toy_halves_add.lean` is an outline. The lemmas in its `namespace P2MHole...` blocks are proved by other tasks: leave those blocks exactly as they are, `sorry` included. Your task is the other `sorry`s, at lines ?. Run `p2m-check` within your first 3 steps; you are done when the only `sorry`s left are inside those blocks.
+ 
+@@ -135,7 +146,13 @@
+ 
+-## Imports
++## Imports and the definitions
+ 
+-Import only `Mathlib`, `Definitions.*`, the `Theorems.*` modules listed for this task, and `Init`, `Std`, `Batteries`,
+-`Aesop`, `Qq` or `Plausible`. Never import `Lean` or `Lean.*`: `omega`, `decide`, `simp` and every other tactic come with
+-`Mathlib` already, and our check refuses a file that imports anything else ("the proof imports Lean.Elab.Tactic.Omega").
++The definitions (`half`, `halfR`, `Two`, `Pair`, `Side`, `HasHalf`, `instance`, `one`) are in your file above the theorem; keep them as they are; there is no `Definitions` module for this leaf.
++
++Our check compiles your file alone against the statement's preamble: without these definitions a name such as `half`
++is unknown, and a changed one makes `solution` a different statement. Do not import `Definitions.*`: no such module
++exists here, and the import fails the build.
++
++Import only `Mathlib`, the `Theorems.*` modules listed for this task, and `Init`, `Std`, `Batteries`, `Aesop`, `Qq` or
++`Plausible`. Never import `Lean` or `Lean.*`: `omega`, `decide`, `simp` and every other tactic come with `Mathlib`
++already, and our check refuses a file that imports anything else ("the proof imports Lean.Elab.Tactic.Omega").
+ 

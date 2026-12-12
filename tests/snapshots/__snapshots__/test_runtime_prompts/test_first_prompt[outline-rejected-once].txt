@@ -1,0 +1,11 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[outline]
+
+--- outline
++++ outline-rejected-once
+@@ -98,2 +98,6 @@
+ 
++## Why the earlier outline was refused
++
++The outline was refused: too few steps.
++
+ ## Lean notes for the outline

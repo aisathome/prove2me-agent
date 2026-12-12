@@ -1,0 +1,20 @@
+# fix (p2m/fix/v3)
+
+Our check of `Solutions/Sol_Toy_halves_add.lean` after round 1 of at most 2: **refused**: it is refused before compiling, because it contains sorry; axiom (sorry: lines 1, 2; axiom: line 3). The file you hand in must not contain `admit`, `native_decide`, `axiom` or meta-programming, and may import no `Theorems.*` module other than those listed under "Proved results you may import". (`sorry` itself is allowed in the outline; the other reasons are not.)
+
+We compiled a copy of your file with each `sorry` replaced by a stand-in that prints Lean's goal there. The 1 goal it printed (hypotheses above `⊢`):
+
+```
+-- line 10
+n : ℕ
+h : 0 < n
+hh :
+  a long hypothesis
+⊢ half n + half (n + 1) = n
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...
+```
+
+Close the hole whose goal looks smallest, **in `Solutions/Sol_Toy_halves_add.lean` itself**: a step that works in `Scratch.lean` counts only once it is in the solution file. The outline's lemmas stay proved by `sorry`: you are done when `p2m-check` says `would be: refused (sorry ×N)` and nothing else. Run `p2m-check` after every write to the file (shell `timeout: 900000`). The task and its rules are as before. Ask Lean (`#check`) in a scratch file rather than searching Mathlib's source.
+
+This round: at most 20 steps and 20 minutes of your own time. End by updating `~/NOTES.md`.
+
