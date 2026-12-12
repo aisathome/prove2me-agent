@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - name: Lint
+        run: uv run --group dev ruff check . && uv run --group dev ruff format --check .
+      # The replay recordings are a release asset of this repository (tests/fixtures.lock): downloaded once per
+      # version with the job's token, which can read this repository's releases, and cached.
+      - name: Cache the replay recordings
+        uses: actions/cache@v4
+        with:
+          path: tests/fixtures/cache
+          key: recordings-${{ hashFiles('tests/fixtures.lock') }}
+      - name: Tests
+        env:
+          # The tests never reach prove2me or a model API; an empty key makes any accidental call fail fast.
+          P2M_API_KEY: ""
+          ANTHROPIC_API_KEY: ""
+          # only to download the recordings; a missing recording fails the job instead of skipping
+          GH_TOKEN: ${{ github.token }}
+          P2M_RECORDINGS_REQUIRED: "1"
+        run: uv run --group dev pytest

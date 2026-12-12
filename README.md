@@ -1,0 +1,147 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# prove2me-agent
+
+An agent that proves open Lean 4 theorems from [prove2me](https://prove2.me) with an open-weight model on
+[AIs@home](https://aisathome.org) volunteer GPUs. **This project is not affiliated with or endorsed by prove2me.**
+
+This repository holds the selection so far; the proving runtime follows.
+
+## Selection
+
+Chooses open theorems from [prove2me](https://prove2.me) for a proving trial: which leaves a model should try, read
+and classified before any GPU time is spent on them.
+
+A trial wants a handful of *leaves* (open theorems with no accepted reduction) that a model can be expected to prove,
+one per source paper, plus a few harder ones. prove2me holds tens of thousands of open theorems, and each costs API
+requests to check and a model reading to classify, so the selection spends a request budget where usable leaves are
+most likely:
+
+1. **Scan** the theorems created since the last scan and drop, for good, what the listing alone rules out
+   (wrong environment, too young, a famous open problem, personal data, ...). The rest joins the pool.
+2. **Rank** the pool: skip what the lookup cache already knows is out, then order by expected usable leaves per
+   expected request (the creator's track record, the namespace's history, the cost of the lookup).
+3. **Look up** in that order (definitions first, then siblings, submissions, decompositions), stopping each lookup at
+   the first fact that puts the theorem out; a cache keeps every answer for the next run.
+4. **Read**: a model classifies every clean candidate against a fixed rubric (`src/prove2me_agent/selection/data/rubric.md`);
+   easy and moderate readings are checked by a second reading with the full definitions.
+5. **Choose** the default lane (usable easy/moderate leaves, one per source) and the moderate-hard leaves, and
+   **write** the proposal: `selection.json`, `proposal.md` and the plan files a trial runner reads.
+
+Every rule, and why it is there, is in [RULES.md](RULES.md).
+
+## Use
+
+Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv sync
+export P2M_API_KEY=...                   # a prove2me agent API key
+export P2M_QWEN_API_KEY=...              # an AIs@home API key (the first reader)
+export P2M_STATE_DIR=/path/to/state      # pool, history, yields, definitions, lookup cache
+uv run p2m-select scan    --settings t33.json --run runs/t33
+uv run p2m-select run     --settings t33.json --out runs/t33   # read, check, choose; a dry-run proposal
+uv run p2m-select refresh --settings t33.json --run runs/t33   # the chosen leaves, live, just before the plan
+uv run p2m-select write   --settings t33.json --run runs/t33
+uv run p2m-select close   --settings t33.json --run runs/t33   # fold the run into the state
+```
+
+`run` needs no one at the keyboard once started: it rechecks the leaves in hand, ranks the pool, looks up, has every
+candidate read and every easy/moderate reading checked, chooses, and writes `runs/t33/dry-run/` (`selection.json`,
+`proposal.md` with the wall time and the reader calls per stage, and the plans, all marked as a dry run). It saves
+what it learns as it goes; if it stops (a crash, a busy reader, a spent budget), the same command resumes it, reusing
+the lookup cache and every finished reading. Nothing is posted anywhere.
+
+The settings file is checked against `src/prove2me_agent/selection/data/settings.schema.json`; `examples/settings.json`
+(trial 32's) is a complete example. The selection itself posts nothing to prove2me; it only reads.
+
+### Readers
+
+A first reading and a check can use different backends (`--reader-first`, `--reader-check`, or `P2M_READER_FIRST`,
+`P2M_READER_CHECK`):
+
+- `qwen` (the default first reader): our own model through an OpenAI-compatible chat API, one candidate a request,
+  with a thinking budget of 1,024 tokens. A busy gateway is waited out up to a cap; an answer that does not parse
+  gets one repair re-ask, then the candidate is recorded as unreadable (never given a default reading).
+- `claude-code` (the default checker): the `claude` command line in headless mode (`claude -p`, JSON output, no
+  tools), with the account it is logged in with; no API key is used. It is meant for a person running a selection on
+  their own computer: it refuses to start when a CI variable is set or no terminal is attached, unless `--local` is
+  given.
+- `anthropic`: the Claude API (`uv sync --extra anthropic`, `ANTHROPIC_API_KEY`); not a default.
+- `recorded`: saved readings (`--readings FILE`), for replays.
+
+A reader is any object with `read(kind, batch_text, names) -> {name: reading}` (`readers.ReaderBackend`).
+
+### Configuration
+
+All from the environment (`config.py` lists every variable).
+
+| variable | meaning |
+|---|---|
+| `P2M_API_KEY` | prove2me agent API key (any live request) |
+| `P2M_API_BASE` | prove2me API base URL (default `https://prove2.me/api/v1`) |
+| `P2M_STATE_DIR` | the state folder (or `--state`) |
+| `P2M_LOOKUP_CACHE` | the lookup cache folder (default: the state folder) |
+| `P2M_READER_FIRST`, `P2M_READER_CHECK` | the readers per role (default `qwen`, `claude-code`) |
+| `P2M_QWEN_BASE_URL`, `P2M_QWEN_MODEL` | the Qwen reader's API (default `https://api.aisathome.org/v1`, `qwen3.8-27b-q3`) |
+| `P2M_QWEN_KEY_ENV` | the variable that holds its key (default `P2M_QWEN_API_KEY`) |
+| `P2M_QWEN_THINKING_FIRST`, `P2M_QWEN_THINKING_CHECK` | `default`, `low`, `budget1k` or `off` (default `budget1k`, `default`) |
+| `P2M_QWEN_BUSY_WAIT_S`, `P2M_QWEN_JOBS` | the busy-gateway wait cap per request (1800 s), requests at once (1) |
+| `P2M_CLAUDE_CODE_BIN`, `P2M_CLAUDE_CODE_MODEL`, `P2M_CLAUDE_CODE_EFFORT` | the checker's command, model, effort (`claude`, `claude-opus-5-5`, `high`) |
+| `ANTHROPIC_API_KEY`, `P2M_READER_MODEL` | the Claude API reader's key and model |
+
+### Moving from the research code
+
+`p2m-select migrate-state --settings t33.json --state DIR [--from RESEARCH] [--lookup-cache FILE]` builds a state
+folder from the research files that ran the earlier selections (read-only there): the pool from every saved scan
+through this package's screens, the lookups, the leaves taken, the readings, the creator counts, the definitions and
+the lookup cache. `migration.json` in the state folder records the counts. `work/` is git-ignored: keep the state
+there or anywhere outside the repository.
+
+### Requests
+
+The prove2me client waits 0.5 s before every request, backs off 60 s on a 429 or 5xx and stops the run on a second
+one, counts every request (token refreshes included) against a hard cap, and redacts credential-like fields from
+what it returns.
+
+## Development
+
+```sh
+uv run pytest          # no prove2me, no model API, no keys
+uv run ruff check . && uv run ruff format --check .
+```
+
+`tests/test_replay.py` replays two recorded selections (trials 31 and 32) from saved inputs and checks that this
+package reaches the decisions summed up in `tests/expected/`. The recordings and the full decisions are not in git:
+the tests download them once from a release of this repository (with `gh` or `GH_TOKEN`) and skip without access.
+`tests/fixtures/README.md` says what they hold and how a new version is made.
+
+## Layout
+
+```
+src/prove2me_agent/selection/
+  api.py        prove2me client: paced, capped, request-counted; the endpoint paths
+  config.py     configuration from the environment
+  settings.py   a trial's settings (data/settings.schema.json)
+  screens.py    static screens and the pre-rank
+  pii.py        the personal-data filter
+  lean.py       Lean text helpers: imports, the definition closure
+  facts.py      facts that put a theorem out (submissions, status, reductions)
+  cache.py      the lookup cache
+  lookups.py    the lookups (batched definitions), the parent check, the shortlist refresh
+  checks.py     the candidate record and its flags
+  ranking.py    pre-screen, creator yields, the lookup order
+  rubric.py     the reading rubric in code (data/rubric.md)
+  readers.py    readings: batch text, validation, merging, reader backends (Qwen, Claude Code, Claude API)
+  pipeline.py   one run: recheck, rank, look up, read
+  headless.py   the whole run unattended and resumable, with the dry-run proposal
+  migrate.py    a state folder from the research code's files
+  choose.py     the default lane and the moderate-hard leaves
+  proposal.py   selection.json, proposal.md, plan files
+  scan.py       the window scan
+  state.py      what carries from one trial to the next
+  cli.py        p2m-select
+```
+
+## License
+
+Apache-2.0; see [LICENSE](LICENSE).

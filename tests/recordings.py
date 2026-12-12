@@ -1,0 +1,441 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The replay recordings: where the tests find them, and the replay they all run.
+
+The recordings are not in git. The inputs of each recorded selection (pseudonymised and trimmed to what the replays
+read) are a release asset of this repository; `tests/fixtures.lock` names it and its sha256. On first use they are
+downloaded (with `GH_TOKEN`/`GITHUB_TOKEN` over HTTPS, else with an authenticated `gh`), checked against the sha256
+and unpacked into `tests/fixtures/cache/` (git-ignored). `P2M_RECORDINGS=DIR` uses a folder with `t31/`, `t32/`, ...
+instead. Without access the tests that need a recording skip and say why; with `P2M_RECORDINGS_REQUIRED=1` (CI) they
+fail instead.
+
+What the replays must decide is summed up in git, `tests/expected/<trial>.json`: the lane and moderate-hard leaves
+by name, the stage counts, the pre-screen and skip counts, and a sha256 of each long list (eligible pool, lookup
+order, candidates). The lists themselves are in the bundle, `expected-detail/<trial>.json`; when a digest no longer
+matches, the tests diff the replay against them. See tests/fixtures/README.md.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import difflib
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.error
+import urllib.request
+from collections import Counter
+from pathlib import Path
+
+import pytest
+from fakes import FakeClient
+
+from prove2me_agent.selection import checks
+from prove2me_agent.selection.cache import Cache
+from prove2me_agent.selection.pipeline import Run, skip_counts
+from prove2me_agent.selection.readers import RecordedReader
+from prove2me_agent.selection.settings import Settings
+from prove2me_agent.selection.state import State
+from prove2me_agent.selection.store import read_json
+
+TESTS = Path(__file__).parent
+LOCK = TESTS / "fixtures.lock"
+CACHE = TESTS / "fixtures" / "cache"
+EXPECTED = Path(os.environ.get("P2M_EXPECTED") or TESTS / "expected")
+TRIALS = ("t31", "t32")
+API = "https://api.github.com"
+DETAIL = "expected-detail"  # the folder of the full decisions, in the bundle
+LOCAL_DETAIL = TESTS.parent / "work" / "recordings" / DETAIL  # where update-expected writes them (git-ignored)
+DIGESTED = ("eligible", "ranked", "items")  # the long lists: only their sha256 is in git
+FIRST = 10  # a digest mismatch lists this many of each kind of difference
+
+
+class Unavailable(Exception):
+    """The recordings cannot be had here (no access, offline, no lock)."""
+
+
+def lock() -> dict:
+    return json.loads(LOCK.read_text())
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _token() -> str | None:
+    return os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or None
+
+
+def _get(url: str, token: str, accept: str) -> bytes:
+    req = urllib.request.Request(url, headers={"Accept": accept, "X-GitHub-Api-Version": "2022-11-28"})
+    # not sent on to the storage host the asset download redirects to
+    req.add_unredirected_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read()
+
+
+def _download(lk: dict, dest: Path) -> None:
+    """The release asset into `dest`: over HTTPS with a token, else with `gh`."""
+    token = _token()
+    try:
+        if token:
+            rel = json.loads(_get(f"{API}/repos/{lk['repo']}/releases/tags/{lk['tag']}", token, "application/json"))
+            asset = next((a for a in rel.get("assets", []) if a["name"] == lk["asset"]), None)
+            if asset is None:
+                raise Unavailable(f"release {lk['tag']} of {lk['repo']} has no asset {lk['asset']}")
+            dest.write_bytes(_get(asset["url"], token, "application/octet-stream"))
+            return
+        if shutil.which("gh"):
+            cmd = ["gh", "release", "download", lk["tag"], "-R", lk["repo"], "-p", lk["asset"], "-D", str(dest.parent)]
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            if p.returncode != 0:
+                raise Unavailable(f"gh release download {lk['tag']} failed: {p.stderr.strip()[:300]}")
+            (dest.parent / lk["asset"]).replace(dest)
+            return
+    except urllib.error.HTTPError as e:
+        raise Unavailable(f"GitHub answered {e.code} for release {lk['tag']} of {lk['repo']}") from e
+    except (urllib.error.URLError, OSError, subprocess.TimeoutExpired) as e:
+        raise Unavailable(f"could not reach GitHub for release {lk['tag']}: {e}") from e
+    raise Unavailable("no GitHub access: set GH_TOKEN (or GITHUB_TOKEN), or log in with `gh auth login`")
+
+
+def fetch() -> Path:
+    """The unpacked recordings of the locked version, downloaded and checked on first use."""
+    if not LOCK.exists():
+        raise Unavailable(f"no {LOCK.name}")
+    lk = lock()
+    folder = CACHE / lk["version"]
+    if (folder / ".sha256").exists() and (folder / ".sha256").read_text().strip() == lk["sha256"]:
+        return folder
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
+        tar = Path(tmp) / "download" / lk["asset"]
+        tar.parent.mkdir()
+        _download(lk, tar)
+        got = sha256(tar)
+        if got != lk["sha256"]:
+            raise Unavailable(f"{lk['asset']} has sha256 {got}, {LOCK.name} says {lk['sha256']}")
+        out = Path(tmp) / "out"
+        with tarfile.open(tar, "r:gz") as tf:
+            if hasattr(tarfile, "data_filter"):
+                tf.extractall(out, filter="data")
+            else:  # Python before 3.11.4: no extraction filters; refuse anything but plain files and folders
+                if any(not (m.isfile() or m.isdir()) or m.name.startswith(("/", "..")) or "/../" in m.name for m in tf):
+                    raise Unavailable(f"{lk['asset']} holds a link or a path outside its folder")
+                tf.extractall(out)
+        (out / ".sha256").write_text(lk["sha256"] + "\n")
+        if folder.exists():
+            shutil.rmtree(folder)
+        out.replace(folder)
+    return folder
+
+
+_root: Path | Unavailable | None = None
+
+
+def root() -> Path:
+    """The folder holding one subfolder per trial; raises Unavailable (remembered for the session)."""
+    global _root
+    if _root is None:
+        env = os.environ.get("P2M_RECORDINGS")
+        try:
+            _root = Path(env) if env else fetch()
+        except Unavailable as e:
+            _root = e
+    if isinstance(_root, Unavailable):
+        raise _root
+    return _root
+
+
+def trial(name: str) -> Path:
+    """The folder of trial `name`'s recording, or skip the calling test with the reason (fail in CI)."""
+    try:
+        folder = root() / name
+        if not (folder / "settings.json").exists():
+            raise Unavailable(f"no recording {name} in {folder.parent}")
+    except Unavailable as e:
+        msg = f"replay recording {name} not available: {e} (see tests/fixtures/README.md)"
+        if os.environ.get("P2M_RECORDINGS_REQUIRED") == "1":
+            pytest.fail(msg)
+        pytest.skip(msg)
+    return folder
+
+
+def expected(name: str) -> dict:
+    """The summary of what the replay of trial `name` must decide (in git)."""
+    return read_json(EXPECTED / f"{name}.json")
+
+
+def load(folder: Path, start: str):
+    """A run on a trial's recorded inputs: (run, client, reader)."""
+    settings = Settings.load(folder / "settings.json")
+    api = read_json(folder / "api.json.gz")
+    cache = Cache(settings.rule, None, read_json(folder / "cache.json.gz"))
+    client = FakeClient({"recheck": api["recheck"], "lookups": api["lookups"]}, api["definitions"])
+    reader = RecordedReader(read_json(folder / "readings.json"))
+    run = Run(settings, State.load(folder), client, reader, cache, now=start, budget=10**6, log=lambda *a: None)
+    return run, client, reader
+
+
+def replay(name: str, folder: Path, start: str):
+    """The recorded selection run again: (result, run, client, reader)."""
+    run, client, reader = load(folder, start)
+    client.phase = "recheck"
+    run.recheck()
+    client.phase = "lookups"
+    run.rank()
+    stopped = run.lookups()
+    # the recorded trial 31 run parent-checked its three best moderate-hard candidates from the lookups; trial 32's
+    # none (its moderate-hard leaves came from the leaves in hand)
+    if name == "t31":
+        run.mh_parent(3)
+    return run.result(stopped), run, client, reader
+
+
+def item_summary(x: dict) -> dict:
+    """What the detail keeps of a candidate: its reading's outcome and the flags, no row text."""
+    rd = x["reading"] or {}
+    return {
+        "checked": bool(rd.get("checked_by")),
+        "class": rd.get("class"),
+        "flags": x["flags"],
+        "orphan": x["orphan"],
+        "parent_checked": x["parent_checked"],
+        "readable": checks.readable(x),
+        "theorem_id": x["theorem_id"],
+        "theorem_name": x["theorem_name"],
+        "usable": checks.usable(x),
+    }
+
+
+def decisions(res: dict, run) -> dict:
+    """A replay's decisions in full: the content of the bundle's expected-detail/<trial>.json (without `start`)."""
+    rows = run.state.eligible(run.settings.per_ns, run.settings.per_ns_proven, run.settings.in_hand)
+    return {
+        "eligible": [r["theorem_id"] for r in rows],
+        "items": [item_summary(x) for x in res["items"]],
+        "lane": [x["theorem_name"] for x in res["assign"]["default"]],
+        "looked_up": len(run.looked),
+        "moderate_hard": [x["theorem_name"] for x in res["moderate_hard"]],
+        "prescreened": res["ranking"]["prescreened"],
+        "ranked": res["ranked"],
+        "skips": skip_counts(res["lookups"]),
+    }
+
+
+# ----------------------------------------------------------------------------- the summary in git
+
+
+def canonical(key: str, value) -> bytes:
+    """The serialisation a digest is taken of: compact JSON, keys sorted, UTF-8; the candidates sorted by id (their
+    order is the lookup order, which `ranked` already pins down)."""
+    if key == "items":
+        value = sorted(value, key=lambda x: x["theorem_id"])
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+
+
+def digest(key: str, value) -> str:
+    return hashlib.sha256(canonical(key, value)).hexdigest()
+
+
+def counts(dec: dict) -> dict:
+    """The stage counts of a replay's decisions."""
+    its = dec["items"]
+    read = [x for x in its if x["class"]]
+    return {
+        "eligible": len(dec["eligible"]),
+        "ranked": len(dec["ranked"]),
+        "looked_up": dec["looked_up"],
+        "candidates": len(its),
+        "read": len(read),
+        "classes": dict(sorted(Counter(x["class"] for x in read).items())),
+        "checked": sum(x["checked"] for x in its),
+        "parent_checked": sum(x["parent_checked"] for x in its),
+        "orphan": sum(x["orphan"] for x in its),
+        "usable": sum(x["usable"] for x in its),
+    }
+
+
+def summary(dec: dict) -> dict:
+    """What tests/expected/<trial>.json holds of a replay's decisions (besides `start` and recorded notes)."""
+    return {
+        "lane": dec["lane"],
+        "moderate_hard": dec["moderate_hard"],
+        "counts": counts(dec),
+        "prescreened": dict(sorted(dec["prescreened"].items())),
+        "skips": dict(sorted(dec["skips"].items())),
+        "digests": {k: digest(k, dec[k]) for k in DIGESTED},
+    }
+
+
+def dump(o, width: int = 100) -> str:
+    """JSON, one entry per line, except that a list or dict of plain values that fits on its line stays on it."""
+
+    def fmt(o, level: int, used: int) -> str:
+        one = json.dumps(o, ensure_ascii=False)
+        if not isinstance(o, dict | list) or not o:
+            return one
+        vals = o.values() if isinstance(o, dict) else o
+        if not any(isinstance(v, dict | list) for v in vals) and level + used + len(one) <= width:
+            return one
+        pad = " " * (level + 1)
+        if isinstance(o, dict):
+            parts = []
+            for k, v in o.items():
+                key = json.dumps(k, ensure_ascii=False) + ": "
+                parts.append(pad + key + fmt(v, level + 1, len(key)))
+            return "{\n" + ",\n".join(parts) + "\n" + " " * level + "}"
+        return "[\n" + ",\n".join(pad + fmt(v, level + 1, 0) for v in o) + "\n" + " " * level + "]"
+
+    return fmt(o, 0, 0) + "\n"
+
+
+# ----------------------------------------------------------------------------- a digest mismatch, in detail
+
+
+def _rel(p: Path) -> str:
+    try:
+        return str(p.relative_to(TESTS.parent))
+    except ValueError:
+        return str(p)
+
+
+def detail(name: str, key: str, want: str) -> tuple[dict | None, str]:
+    """The full decisions of trial `name` whose `key` has the digest `want`, and where they are from: the bundle's
+    expected-detail/, else update-expected's local copy. A detail with another digest is used if nothing better is
+    there (and said so); (None, why) if there is none."""
+    places = []
+    with contextlib.suppress(Unavailable):
+        places.append(root() / DETAIL / f"{name}.json")
+    places.append(LOCAL_DETAIL / f"{name}.json")
+    other = None
+    for f in places:
+        if f.exists():
+            d = read_json(f)
+            if key in d and digest(key, d[key]) == want:
+                return d, _rel(f)
+            other = other or (d, f)
+    if other:
+        d, f = other
+        return d, f"{_rel(f)}, whose {key} is not the one the summary names either"
+    return None, f"no {DETAIL}/{name}.json in the bundle or in {_rel(LOCAL_DETAIL)}"
+
+
+def _first(lines: list[str], what: str, entries: list[str], n: int) -> None:
+    if entries:
+        lines.append(f"{what} ({len(entries)}{f', the first {n}' if len(entries) > n else ''}):")
+        lines += ["  " + e for e in entries[:n]]
+
+
+def diff_ids(got: list[str], want: list[str], names: dict[str, str] | None = None, n: int = FIRST) -> list[str]:
+    """How id list `got` differs from `want`: the ids that entered or left, and those that moved among the rest
+    (positions count from 1)."""
+    names = names or {}
+    gs, ws = set(got), set(want)
+    pg = {t: i for i, t in enumerate(got, 1)}
+    pw = {t: i for i, t in enumerate(want, 1)}
+
+    def nm(t):
+        return f"{t} {names[t]}" if t in names else t
+
+    entered = [t for t in got if t not in ws]
+    left = [t for t in want if t not in gs]
+    cg = [t for t in got if t in ws]
+    cw = [t for t in want if t in gs]
+    # the ids outside the longest runs both orders share: those that moved, not the ones they pushed along
+    kept = {
+        t
+        for b in difflib.SequenceMatcher(None, cw, cg, autojunk=False).get_matching_blocks()
+        for t in cg[b.b : b.b + b.size]
+    }
+    moved = [t for t in cg if t not in kept]
+    lines = [f"{len(want)} ids expected, {len(got)} now: {len(entered)} entered, {len(left)} left, {len(moved)} moved"]
+    _first(lines, "entered", [f"{nm(t)} at {pg[t]}" for t in entered], n)
+    _first(lines, "left", [f"{nm(t)} was at {pw[t]}" for t in left], n)
+    _first(lines, "moved", [f"{nm(t)} {pw[t]} -> {pg[t]}" for t in moved], n)
+    return lines
+
+
+def diff_items(got: list[dict], want: list[dict], n: int = FIRST) -> list[str]:
+    """How candidate list `got` differs from `want`, by id: who entered or left, whose fields changed (and how often
+    each field did)."""
+    g = {x["theorem_id"]: x for x in got}
+    w = {x["theorem_id"]: x for x in want}
+    entered = [t for t in g if t not in w]
+    left = [t for t in w if t not in g]
+    changed = {t: [k for k in sorted(g[t].keys() | w[t].keys()) if g[t].get(k) != w[t].get(k)] for t in g if t in w}
+    changed = {t: ks for t, ks in changed.items() if ks}
+    lines = [
+        f"{len(w)} candidates expected, {len(g)} now: {len(entered)} entered, {len(left)} left, {len(changed)} changed"
+    ]
+    if changed:
+        per = Counter(k for ks in changed.values() for k in ks)
+        lines.append("fields changed: " + ", ".join(f"{k} {c}" for k, c in per.most_common()))
+
+    def brief(x):
+        return f"{x['theorem_id']} {x['theorem_name']} (class {x['class']}, usable {x['usable']})"
+
+    _first(lines, "entered", [brief(g[t]) for t in entered], n)
+    _first(lines, "left", [brief(w[t]) for t in left], n)
+    _first(
+        lines,
+        "changed",
+        [
+            f"{t} {g[t]['theorem_name']}: " + "; ".join(f"{k} {w[t].get(k)!r} -> {g[t].get(k)!r}" for k in ks)
+            for t, ks in changed.items()
+        ],
+        n,
+    )
+    return lines
+
+
+def diff_summary(got: dict, want: dict, at: str = "") -> list[str]:
+    """How summary `got` differs from `want`, one line per changed value (`counts.classes.easy: 4 -> 5`); a list of
+    names as the names that entered and left, or the new order."""
+    lines = []
+    for k in [*want, *(k for k in got if k not in want)]:
+        g, w, key = got.get(k), want.get(k), f"{at}{k}"
+        if g == w:
+            continue
+        if isinstance(g, dict) and isinstance(w, dict):
+            lines += diff_summary(g, w, key + ".")
+        elif isinstance(g, list) and isinstance(w, list):
+            entered, left = [x for x in g if x not in w], [x for x in w if x not in g]
+            lines.append(
+                f"{key}: "
+                + (
+                    "; ".join(
+                        [f"+ {', '.join(map(str, entered))}"] * bool(entered)
+                        + [f"- {', '.join(map(str, left))}"] * bool(left)
+                    )
+                    or f"new order {g}"
+                )
+            )
+        else:
+            lines.append(f"{key}: {w!r} -> {g!r}")
+    return lines
+
+
+def mismatch(name: str, key: str, dec: dict, exp: dict) -> str | None:
+    """None if the replay's `key` has the digest the summary names; else what differs, from the detail if found."""
+    want, got = exp["digests"][key], digest(key, dec[key])
+    if got == want:
+        return None
+    lines = [f"{name} {key}: the replay's sha256 is {got[:12]}..., tests/expected/{name}.json says {want[:12]}..."]
+    d, where = detail(name, key, want)
+    if d is None:
+        return "\n".join([*lines, f"no list to compare with: {where}"])
+    lines.append(f"compared with {where}:")
+    if key == "items":
+        body = diff_items(dec[key], d[key])
+    else:
+        names = {x["theorem_id"]: x["theorem_name"] for x in d.get("items", []) + dec["items"]}
+        body = diff_ids(dec[key], d[key], names)
+    return "\n".join(lines + ["  " + ln for ln in body])

@@ -1,0 +1,449 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Focused tests of the rules, one module at a time."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+
+import pytest
+from fakes import FakeClient
+from recordings import trial as recording
+
+from prove2me_agent.selection import api, choose, facts, lean, pii, proposal, ranking, readers, rubric, screens
+from prove2me_agent.selection.cache import Cache
+from prove2me_agent.selection.lookups import Lookups, empty_snapshot
+from prove2me_agent.selection.settings import Settings, SettingsError
+from prove2me_agent.selection.state import State
+from prove2me_agent.selection.store import read_json
+
+REV = "0df444a360eaa60ab8c11dca51a86af692955474"
+ASOF = dt.datetime(2026, 12, 10, 12, 0, 0)
+NOW = "2026-12-10T12:00:00"
+
+
+def row(**kw) -> dict:
+    r = {
+        "theorem_id": "00000000-0000-0000-0000-000000000001",
+        "theorem_name": "Paper.lemma_1",
+        "theorem_title": "Lemma 1",
+        "status": "Open",
+        "created_at": "2026-12-01T00:00:00",
+        "created_by_username": "someone",
+        "tags": [],
+        "preamble": "import Mathlib\nimport Definitions.Def_Paper_Graph\n",
+        "formal_statement": "theorem Paper.lemma_1 (n : ℕ) (h : 0 < n) : n ≠ 0 := by sorry",
+        "natural_language_statement": "If n is positive then n is not zero.",
+        "mathlib_rev": REV,
+        "visibility": "public",
+    }
+    r.update(kw)
+    return r
+
+
+def define(name: str, text: str = "def x := 1") -> dict:
+    return {"definition_name": name, "definition": text, "mathlib_rev": REV, "deprecated_at": None}
+
+
+# ----------------------------------------------------------------------------- static screens
+
+
+@pytest.mark.parametrize(
+    ("kw", "why"),
+    [
+        ({"status": "Proved"}, "not open"),
+        ({"deprecated_at": "2026-12-02T00:00:00"}, "deprecated"),
+        ({"mathlib_rev": "f" * 40}, "other environment"),
+        ({"created_at": "2026-12-09T12:00:00"}, "open < 2 days"),
+        ({"created_by_username": "us"}, "created by our account"),
+        ({"preamble": "import Theorems.Thm_X\n"}, "preamble imports a platform theorem"),
+        (
+            {"preamble": "import Definitions.Def_A\nimport Definitions.Def_B\nimport Definitions.Def_C\n"},
+            "more than 2 definition modules",
+        ),
+        ({"formal_statement": "theorem t (h : sorry) : True := by sorry"}, "sorry inside the statement"),
+        ({"preamble": "axiom bad : False\n"}, "statement text declares opaque/axiom"),
+        ({"formal_statement": "theorem t : " + "a = a ∧ " * 60 + "True := by sorry"}, "statement over 400 characters"),
+    ],
+)
+def test_list_screen(kw, why):
+    assert screens.list_screen(row(**kw), REV, ASOF, frozenset({"us"})) == why
+
+
+@pytest.mark.parametrize(
+    ("kw", "why"),
+    [
+        ({"natural_language_statement": "A special case of the Collatz conjecture."}, "research-level word"),
+        ({"natural_language_statement": "A verified computation table."}, "computational certificate"),
+        (
+            {"natural_language_statement": "Mail ola.nordmann@example.no for details."},
+            "personal-data filter (statement)",
+        ),
+        ({"theorem_name": "Erdos.lemma_1"}, "research-level word"),
+        ({"theorem_name": "PvsNP.lemma_1"}, "challenge or famous-problem namespace"),
+        ({"natural_language_statement": "A smoke test of the platform."}, "platform test theorem"),
+        (
+            {"natural_language_statement": "It remains open whether this holds."},
+            "named conjecture, open problem or famous theorem",
+        ),
+        (
+            {"formal_statement": "theorem Paper.lemma_1 : (2 : ℕ) + 2 = 4 := by sorry"},
+            "closed statement about fixed objects (no binders)",
+        ),
+    ],
+)
+def test_content_screen(kw, why):
+    assert screens.content_screen(row(**kw), set()) == why
+
+
+def test_content_screen_passes_and_excludes_taken():
+    assert screens.content_screen(row(), set()) is None
+    assert screens.content_screen(row(), {row()["theorem_id"]}) == "chosen in an earlier trial"
+
+
+def test_prerank_matches_the_recorded_pool():
+    """The pre-rank of every candidate with its full text in trial 31's pool, as the research code computed it."""
+    pool = read_json(recording("t31") / "pool.json.gz")
+    full = [r for r in pool if "formal_statement" in r]
+    assert len(full) > 500
+    assert [screens.prerank(r) for r in full] == [r["prerank"] for r in full]
+
+
+# ----------------------------------------------------------------------------- submissions and out facts
+
+
+def subs(*statuses):
+    return [{"username": "u", "status": s} for s in statuses]
+
+
+def test_submissions_rules():
+    assert facts.subs_keep_out(subs("CE"), "any") == subs("CE")
+    assert facts.subs_keep_out(subs("CE", "WA"), "accepted_or_pending") == []
+    assert len(facts.subs_keep_out(subs("CE", "PENDING"), "accepted_or_pending")) == 1
+    assert len(facts.subs_keep_out(subs("NEWSTATUS"), "accepted_or_pending")) == 1  # unknown keeps it out
+    assert len(facts.subs_keep_out(subs(*["CE"] * 50), "accepted_or_pending")) == 50  # a full page: all count
+    assert facts.subs_keep_out({"error": 500}, "any") == []
+    with pytest.raises(ValueError):
+        facts.subs_keep_out([], "some")
+
+
+def test_failed_note_and_sticky():
+    assert facts.failed_note(subs("CE")) == "failed CE attempt"
+    assert facts.failed_note(subs("CE", "WA")) == "2 failed attempts (CE, WA)"
+    assert facts.failed_note(subs("CE", "PENDING")) is None
+    assert facts.sticky("subs", subs("PENDING"), "accepted_or_pending") is False
+    assert facts.sticky("subs", subs("ACCEPTED"), "accepted_or_pending") is True
+    assert facts.sticky("status", "Proved", "any") is True
+    assert facts.out_value("decomp", {"decompositions": [{"submission_id": "s"}]}, "any") == "not a leaf"
+    assert facts.detail_out({"status": "Open", "audits": [{"decision": "flag"}]}) == "a reviewer flagged the statement"
+
+
+# ----------------------------------------------------------------------------- the lookup cache
+
+
+def test_cache_freshness_and_merge(tmp_path):
+    c = Cache("accepted_or_pending", tmp_path / "lookup-cache.json.gz")
+    c.put("t", "subs", [], "2026-12-01T00:00:00")
+    assert c.fresh(c.get("t", "subs"), "subs", NOW)  # 9.5 days < 14
+    assert not c.fresh(c.get("t", "subs"), "subs", "2026-12-20T00:00:00")
+    c.put_key("ns", "Paper", {"rows": []}, "2026-12-07T00:00:00")
+    assert not c.fresh(c.get_key("ns", "Paper"), "ns", NOW)  # 3.5 days > 2
+    c.put("t", "status", "Proved", "2026-11-01T00:00:00")
+    c.put("t", "status", "Open", "2026-12-09T00:00:00")  # a sticky out fact beats a later clean one
+    assert c.get("t", "status")["v"] == "Proved"
+    assert c.out_reason("t", NOW) == "status Proved"
+    c.save()
+    other = Cache.load(tmp_path, "accepted_or_pending")
+    other.put("u", "decomp", {"decompositions": []}, NOW)
+    other.save()
+    c.save()  # merges, keeping the other process's part
+    assert Cache.load(tmp_path, "accepted_or_pending").get("u", "decomp") is not None
+
+
+# ----------------------------------------------------------------------------- Lean helpers
+
+
+def test_closure_rules():
+    r = row(preamble="import Definitions.Def_A\n")
+    defs = {"A": define("A", "import Definitions.Def_B"), "B": define("B")}
+    assert lean.closure(r, defs) == (["B", "A"], []) or lean.closure(r, defs)[0] == ["A", "B"]
+    assert lean.closure_out(r, defs) is None
+    assert lean.closure_out(r, {"A": define("A", "import Definitions.Def_B"), "B": None}) is not None
+    chain = {c: define(c, f"import Definitions.Def_{n}") for c, n in zip("ABCDE", "BCDEF", strict=True)}
+    assert "more than 4" in lean.closure_out(r, {**chain, "F": define("F")})
+    assert "platform theorem" in lean.closure_out(r, {"A": define("A", "import Theorems.Thm_X")})
+
+
+def test_lean_names():
+    assert lean.namespace("A.B.lemma") == "A.B" and lean.namespace("lemma") == ""
+    assert lean.ns_query("Foo_bar.Baz") == "Foo bar Baz"
+    assert lean.split_parent_id("x__p2m_0123abcd_0123_4567_89ab_0123456789ab") == "0123abcd-0123-4567-89ab-0123456789ab"
+    assert lean.is_leaf({"decompositions": [{"submission_id": None}]})
+
+
+# ----------------------------------------------------------------------------- personal data
+
+
+def test_pii():
+    assert pii.hits("mail ola@example.no")[0]["kind"] == "email"
+    assert pii.hits("card 4111 1111 1111 1111")[0]["masked"].startswith("4111")
+    assert pii.hits("card 4111 1111 1111 1112") == []
+    assert pii.hits("x = 12345678901234 / 98765432109876") == []  # arithmetic, not a number to protect
+    assert pii.hits("IBAN NO93 8601 1117 947")[0]["kind"] == "iban"
+    assert pii.hits("in 2026 and 42") == []
+
+
+# ----------------------------------------------------------------------------- readings
+
+
+def test_classify():
+    assert rubric.classify(["standard", "short_chain"]) == "easy"
+    assert rubric.classify(["finite"]) == "moderate"
+    assert rubric.classify(["long_chain", "standard"]) == "moderate-hard"
+    assert rubric.classify(["analysis", "structure"]) == "hard"
+    assert rubric.classify(["research", "standard"]) == "research-level"
+    with pytest.raises(ValueError):
+        rubric.classify(["easy"])
+
+
+def test_validate_and_merge():
+    with pytest.raises(readers.ReadingError):
+        readers.validate({"A": {"signals": ["nope"]}}, ["A"])
+    with pytest.raises(readers.ReadingError):
+        readers.validate({}, ["A"])
+    rd = {"A": {"signals": ["finite"], "note": "old", "reader": "r0"}}
+    out = readers.validate({"A": {"signals": ["standard"]}, "B": {"signals": ["finite"], "trivial": True}}, ["A", "B"])
+    assert readers.merge_first(rd, out, "r1") == ["B"]  # never over an existing reading
+    readers.merge_check(rd, {"A": {"signals": ["long_chain"], "note": "longer"}}, "c1")
+    assert rd["A"]["checked_by"] == "c1" and rd["A"]["first_reading"]["signals"] == ["finite"]
+    readers.merge_check(rd, {"B": {"signals": ["finite"], "note": ""}}, "c2")
+    assert "first_reading" not in rd["B"] and rd["B"]["checked_by"] == "c2"
+
+
+def test_batch_text_withholds_a_title_with_personal_data():
+    x = {"row": row(theorem_title="ask ola@example.no"), "closure": ["A"], "reading": None}
+    text = readers.batch_text([x], {"A": define("A", "x" * 7000)}, "first")
+    assert readers.WITHHELD in text and "example.no" not in text
+    assert "x" * 6000 in text and "x" * 6001 not in text
+
+
+def test_anthropic_reader_with_a_stub_client():
+    class Msg:
+        stop_reason = "end_turn"
+        content = (type("B", (), {"type": "text", "text": '{"A": {"signals": ["finite"], "note": "n"}}'})(),)
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get_final_message(self):
+            return Msg()
+
+    calls = []
+
+    class Beta:
+        class messages:
+            @staticmethod
+            def stream(**kw):
+                calls.append(kw)
+                return Stream()
+
+    reader = readers.AnthropicReader(client=type("C", (), {"beta": Beta})())
+    assert reader.read("first", "batch", ["A"])["A"]["signals"] == ["finite"]
+    assert calls[0]["extra_body"] == {"fallbacks": "default"} and "Rule" in calls[0]["system"]
+
+
+# ----------------------------------------------------------------------------- ranking
+
+
+def test_yield_estimate_and_ns_factor():
+    est, m = ranking.yield_estimate({"a": [10, 100], "b": [1, 10], "c": [0, 10]})
+    assert m == pytest.approx(1 / 20)
+    assert est["a"] == pytest.approx((10 + 50 * m) / 150)
+    hist = ranking.ns_history(
+        {
+            "P.x": {"signals": ["standard", "short_chain"], "checked_by": "c"},
+            "Q.a": {"signals": ["analysis"]},
+            "Q.b": {"signals": ["analysis"]},
+            "Q.c": {"signals": ["analysis"]},
+        }
+    )
+    assert (
+        ranking.ns_factor("P", hist) == 2.0
+        and ranking.ns_factor("Q", hist) == 0.5
+        and ranking.ns_factor("R", hist) == 1
+    )
+
+
+def test_expected_cost():
+    c = Cache("any")
+    r = row(preamble="import Definitions.Def_A\nimport Definitions.Def_B\n")
+    assert ranking.expected_cost(r, {"A": define("A")}, set(), c, NOW) == pytest.approx(1 + 1 + 1 + 1.3)
+    c.put(r["theorem_id"], "subs", [], NOW)
+    assert ranking.expected_cost(r, {"A": define("A"), "B": define("B")}, {"Paper"}, c, NOW) == 1
+
+
+# ----------------------------------------------------------------------------- lookups
+
+
+def test_lookup_batches_definitions_and_stops_at_the_closure():
+    rows = [
+        row(
+            theorem_id=f"00000000-0000-0000-0000-00000000000{k}",
+            theorem_name=f"P{k}.t",
+            preamble=f"import Definitions.Def_D{k}\n",
+        )
+        for k in range(3)
+    ]
+    defs = [define(f"D{k}") for k in range(3)]
+    client = FakeClient({"lookups": {}}, defs)
+    lk = Lookups(client, Cache("any"), {}, REV, now=NOW)
+    lk.lookahead(rows)
+    snap = empty_snapshot()
+    lk.lookup(rows[0], snap)
+    assert client.paths[0].count("q=") == 3  # one request for the three candidates' definitions
+    assert set(lk.defs) == {"D0", "D1", "D2"}
+    bad = row(theorem_id="00000000-0000-0000-0000-000000000009", preamble="import Theorems.Thm_X\n")
+    lk.lookup(bad, snap)
+    assert lk.counts["skip:closure"] == 1
+
+
+def test_failed_definition_is_not_cached():
+    class Failing(FakeClient):
+        def get(self, path):
+            self.requests += 1
+            return 503, {}
+
+    lk = Lookups(Failing({"lookups": {}}, []), Cache("any"), {}, REV, now=NOW, def_batch=1)
+    assert lk.walk_defs(row()) == {"Paper_Graph"}
+    assert "Paper_Graph" not in lk.defs and lk.cache.get_key("defs", "Paper_Graph") is None
+
+
+# ----------------------------------------------------------------------------- choosing and the proposal
+
+
+def cand(name, source, cls="easy", **kw):
+    signals = {"easy": ["standard", "short_chain"], "moderate-hard": ["long_chain"]}[cls]
+    x = {
+        "theorem_id": name,
+        "theorem_name": name,
+        "source": source,
+        "flags": [],
+        "parent_checked": True,
+        "reuse_likely": False,
+        "orphan": False,
+        "closure": [],
+        "rank": 1,
+        "notes": [],
+        "orphan_parents": [],
+        "reading": {
+            "class": cls,
+            "signals": signals,
+            "trivial": False,
+            "false_risk": False,
+            "checked_by": "c",
+            "uncertain": False,
+        },
+    }
+    x.update(kw)
+    return x
+
+
+def test_assign_one_per_source():
+    cands = [cand("a1", "A"), cand("a2", "A"), cand("b1", "B"), cand("c1", "C", flags=["x"])]
+    a = choose.assign(choose.ordered([], cands), lane=3, reserves=1)
+    assert [x["theorem_name"] for x in a["default"]] == ["a1", "b1"] and a["shortfall"] == 1 and a["reserves"] == []
+
+
+def test_mh_picks_prefers_non_orphans_and_new_sources():
+    xs = [
+        cand("o", "O", "moderate-hard", orphan=True),
+        cand("l", "L", "moderate-hard"),
+        cand("n", "N", "moderate-hard"),
+    ]
+    assert [x["theorem_name"] for x in choose.mh_picks(xs, 2, {"L"})] == ["n", "l"]
+
+
+def test_leaf_id_and_shortlist():
+    assert proposal.leaf_id("abcdef12-0000", {}) == "p2m-abcdef"
+    assert proposal.leaf_id("abcdef12-0000", {"p2m-abcdef": "other"}) == "p2m-abcdef12"
+    assert proposal.shortlist_problems(["t"], empty_snapshot(), NOW, "any")
+    lk = Lookups(
+        FakeClient(
+            {
+                "x": {
+                    "/theorems/t": {"status": "Open"},
+                    "/theorems/t/submissions?limit=50": {"submissions": []},
+                    "/theorems/t/decompositions": {"decompositions": []},
+                }
+            },
+            [],
+        ),
+        Cache("any"),
+        {},
+        REV,
+        now=NOW,
+    )
+    snap = empty_snapshot()
+    assert lk.refresh([{"theorem_id": "t", "theorem_name": "T"}], snap) == []
+    assert proposal.shortlist_problems(["t"], snap, NOW, "any") == []
+    assert proposal.shortlist_problems(["t"], snap, "2026-12-10T15:00:00", "any")
+
+
+# ----------------------------------------------------------------------------- settings and state
+
+
+def settings_dict():
+    from pathlib import Path
+
+    return json.loads((Path(__file__).parents[1] / "examples" / "settings.json").read_text())
+
+
+def test_settings_schema():
+    s = Settings.from_dict(settings_dict())
+    assert s.mh_leaves == 8 and s.rule == "accepted_or_pending"
+    assert s.budget() == min(2300, 4050)
+    d = settings_dict()
+    d["lanes"]["moderate_hard"]["leaves"] = 9
+    with pytest.raises(SettingsError, match="leaves"):
+        Settings.from_dict(d)
+    d = settings_dict()
+    d["selection"]["in_hand"] = dict(list(d["selection"]["mh_in_hand"].items())[:1])
+    with pytest.raises(SettingsError, match="both"):
+        Settings.from_dict(d)
+
+
+def test_state_eligible_caps_namespaces(tmp_path):
+    pool = [{"theorem_id": f"t{k}", "theorem_name": f"P.l{k}", "prerank": k} for k in range(6)]
+    st = State(pool, {"x": "P.old"}, {"t5"}, {}, {}, {}, tmp_path)
+    assert [r["theorem_id"] for r in st.eligible(3, 8)] == ["t0", "t1"]  # 3 a namespace, one looked up before
+    st.readings = {"P.old": {"signals": ["standard", "short_chain"], "checked_by": "c"}}  # a proven namespace
+    assert [r["theorem_id"] for r in st.eligible(3, 8)] == ["t0", "t1", "t2", "t3", "t4"]
+    st.save()
+    assert State.load(tmp_path).looked == {"x": "P.old"}
+
+
+# ----------------------------------------------------------------------------- the prove2me client
+
+
+def test_client_paces_backs_off_and_caps():
+    sent, slept = [], []
+
+    def transport(method, url, headers, body, timeout):
+        sent.append((method, url))
+        if method == "POST":
+            return 200, json.dumps({"access_token": "tok", "expires_at": 10_000}).encode()
+        return (429, b"slow down") if len(sent) == 2 else (200, b'{"x": 1, "email": "a@b.c"}')
+
+    c = api.Prove2meClient("https://p.example/api", "key", transport=transport, sleep=slept.append, clock=lambda: 0)
+    assert c.get("/x") == (200, {"x": 1, "email": "[REDACTED]"})
+    assert c.n429 == 1 and 60 in slept and c.requests == 3
+    assert "key" not in repr(c)
+    capped = api.Prove2meClient(
+        "https://p.example/api", "key", cap=2, transport=transport, sleep=slept.append, clock=lambda: 0
+    )
+    with pytest.raises(api.BudgetSpent):
+        capped.get("/x") and capped.get("/y")

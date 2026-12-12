@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Licensing of the files that cannot carry a header (JSON).
+version = 1
+
+[[annotations]]
+path = ["src/prove2me_agent/selection/data/*.json", "examples/*.json", "tests/expected/*.json", "tests/fixtures.lock", ".gitignore"]
+SPDX-License-Identifier = "Apache-2.0"

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+# Local working state of a selection (state folder, lookup cache, run folders): never committed
+/work/
+# Replay recordings: the downloaded bundle (tests/fixtures/cache/) and any local copy, see tests/fixtures/README.md
+/tests/fixtures/*/

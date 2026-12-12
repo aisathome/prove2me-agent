@@ -1,0 +1,41 @@
+{
+ "start": "2026-12-10T20:20:09",
+ "lane": ["CoupledLayerCodes.lemma_2", "RightEntanglement.lemma_9"],
+ "moderate_hard": [
+  "IntrinsicCutCost.lemma_3_2",
+  "ChainMapGadgets.lemma_B_3",
+  "DenserPlanarSC.lemma_4",
+  "AHU.Arith.theorem_8_15",
+  "IndistCorr.criterion_5_1_prime",
+  "ColourCodeMWD.separated_observation",
+  "WellCondMPF.display_below_eq_9",
+  "PDPCPolar.pdpc_heralded_decomposition"
+ ],
+ "counts": {
+  "eligible": 2462,
+  "ranked": 48,
+  "looked_up": 48,
+  "candidates": 23,
+  "read": 21,
+  "classes": {"easy": 2, "hard": 11, "moderate-hard": 4, "research-level": 4},
+  "checked": 3,
+  "parent_checked": 2,
+  "orphan": 0,
+  "usable": 2
+ },
+ "prescreened": {
+  "cache: reuse-likely": 14,
+  "cache: status Disproved": 5,
+  "cache: status Proved": 866,
+  "closure: closure": 1526,
+  "closure: imports platform theorem Theorems.Thm_NR": 1,
+  "closure: imports platform theorem Theorems.Thm_QA": 2
+ },
+ "skips": {"closure": 27},
+ "recorded_skips": {"closure": 27, "submitted": 12},
+ "digests": {
+  "eligible": "f0566df7f62c99568c386a759c01eb778e7f1403cf551e7cdcda5b22f49fb5ca",
+  "ranked": "8ed6d6022e48ca4f5bdc14928f50cdd29760b9dfd69906fe8519b306a399104f",
+  "items": "e9d77704cdf6d15a471d83393f4f5bb8bd88cd440d29cfa2146bd87161acaf79"
+ }
+}

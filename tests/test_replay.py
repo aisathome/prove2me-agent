@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Characterisation tests: replay trials 31 and 32's selections from their saved inputs (the state before the run,
+the lookup cache as it stood, prove2me's recorded answers and the readers' recorded readings) and check that this
+package reaches the decisions the recorded runs reached.
+
+Trial 32 is replayed under the rule in force now (only an accepted or pending submission drops a leaf). Its recorded
+lookups ran under the earlier rule (any submission drops a leaf) and skipped 12 candidates whose only submission was
+one failed attempt; those 12 were read afterwards under the new rule. So here they are looked up to the end and read,
+no candidate is skipped as submitted, and the usable leaves, lane and moderate-hard leaves are those of the final
+recorded state.
+
+What the replays must reach is summed up in tests/expected/<trial>.json. The long lists (eligible pool, lookup order,
+candidates) are compared by their sha256; on a mismatch the test lists what entered, left, moved or changed, against
+the full lists in the bundle's expected-detail/. See tests/fixtures/README.md.
+"""
+
+from __future__ import annotations
+
+import pytest
+import recordings
+from recordings import trial as recording
+
+from prove2me_agent.selection.pipeline import skip_counts
+from prove2me_agent.selection.store import read_json
+
+
+@pytest.fixture(scope="module", params=recordings.TRIALS)
+def replay(request):
+    exp = recordings.expected(request.param)
+    res, run, client, reader = recordings.replay(request.param, recording(request.param), exp["start"])
+    return request.param, res, run, client, reader, exp
+
+
+@pytest.fixture(scope="module")
+def decisions(replay):
+    _, res, run, _, _, _ = replay
+    return recordings.decisions(res, run)
+
+
+def same_digest(trial, key, dec, exp):
+    """The replay's `key` has the digest the summary names; else fail with what differs (from the bundle's detail)."""
+    msg = recordings.mismatch(trial, key, dec, exp)
+    if msg:
+        pytest.fail(msg, pytrace=False)
+
+
+def test_eligible_pool(replay, decisions):
+    trial, _, _, _, _, exp = replay
+    same_digest(trial, "eligible", decisions, exp)  # its count: test_summary
+
+
+def test_prescreen_and_order(replay, decisions):
+    trial, res, _, _, _, exp = replay
+    same_digest(trial, "ranked", decisions, exp)
+    assert res["ranking"]["prescreened"] == exp["prescreened"]
+
+
+def test_lookups_end_on_rows_and_every_request_was_recorded(replay):
+    _, res, _, client, _, _ = replay
+    assert res["stopped"] == "rows"
+    assert client.misses == []
+
+
+def test_skips(replay):
+    trial, res, _, _, _, exp = replay
+    assert skip_counts(res["lookups"]) == exp["skips"]
+    if trial == "t32":  # the rule change: the recorded run skipped 12 more as "submitted"
+        assert exp["skips"] == {"closure": 27}
+        assert exp["recorded_skips"] == {"closure": 27, "submitted": 12}
+
+
+def test_candidates(replay, decisions):
+    trial, _, _, _, _, exp = replay
+    same_digest(trial, "items", decisions, exp)
+
+
+def test_summary(replay, decisions):
+    """The whole summary but its digests, exactly: a changed count or name shows as one line each."""
+    trial, _, _, _, _, exp = replay
+    got = recordings.summary(decisions)
+    del got["digests"]
+    want = {k: exp[k] for k in got}
+    if got != want:
+        pytest.fail(
+            f"{trial}: the replay's summary differs from tests/expected/{trial}.json\n  "
+            + "\n  ".join(recordings.diff_summary(got, want)),
+            pytrace=False,
+        )
+
+
+def test_lane(replay):
+    _, res, _, _, _, exp = replay
+    assert [x["theorem_name"] for x in res["assign"]["default"]] == exp["lane"]
+    assert len(res["usable"]) == exp["counts"]["usable"]
+
+
+def test_moderate_hard(replay):
+    _, res, _, _, _, exp = replay
+    assert [x["theorem_name"] for x in res["moderate_hard"]] == exp["moderate_hard"]
+
+
+def test_expected_counts_match_the_recorded_runs():
+    """The recorded runs' own numbers, so neither a new bundle nor update-expected can drift unnoticed. Needs only
+    the summaries in git, so it runs without the recordings too."""
+    t31 = recordings.expected("t31")
+    assert t31["counts"]["ranked"] == 607 and t31["counts"]["eligible"] == 2773
+    assert t31["lane"] == [
+        "ColourCodeMWD.lemma_5",
+        "OrderTrotter.lemma_1",
+        "RightEntanglement.sec_2_3_confusability_graph",
+        "ModularHypQEC.eq_S62",
+        "BrandaoWitnessEnt.proposition_2",
+        "CatalyticLorenzRE.lemma_12",
+        "ZSZLPCodes.lemma_D_2",
+        "CoupledLayerCodes.lemma_1",
+    ]
+    t32 = recordings.expected("t32")
+    assert t32["counts"]["ranked"] == 48 and t32["counts"]["eligible"] == 2462
+    assert len(t32["moderate_hard"]) == 8
+    for exp in (t31, t32):
+        c = exp["counts"]
+        assert c["read"] == sum(c["classes"].values()) and c["usable"] <= c["read"] <= c["candidates"]
+        assert c["candidates"] <= c["looked_up"] <= c["ranked"] <= c["eligible"]
+        assert set(exp["digests"]) == set(recordings.DIGESTED)
+
+
+def test_a_digest_mismatch_names_what_changed():
+    """The diff a digest mismatch prints: ids that entered, left or moved, candidates whose fields changed."""
+    lines = recordings.diff_ids(["a", "c", "b", "e"], ["a", "b", "c", "d"], {"e": "E.thm"})
+    assert lines[0] == "4 ids expected, 4 now: 1 entered, 1 left, 1 moved"
+    assert "  e E.thm at 4" in lines and "  d was at 4" in lines
+    assert lines[lines.index("moved (1):") + 1] in ("  b 2 -> 3", "  c 3 -> 2")
+
+    def item(t, **kw):
+        return {"theorem_id": t, "theorem_name": t.upper(), "class": None, "usable": False, **kw}
+
+    want = [item(f"x{k}") for k in range(15)]
+    got = [item(f"x{k}", **{"class": "easy", "usable": True}) for k in range(12)] + [item("y")]
+    lines = recordings.diff_items(got, want, n=3)
+    assert lines[0] == "15 candidates expected, 13 now: 1 entered, 3 left, 12 changed"
+    assert lines[1] == "fields changed: class 12, usable 12"
+    assert "changed (12, the first 3):" in lines
+    assert "  x0 X0: class None -> 'easy'; usable False -> True" in lines
+    assert "  y Y (class None, usable False)" in lines
+    got = {"lane": ["A", "C"], "counts": {"read": 5, "classes": {"easy": 2}}}
+    want = {"lane": ["A", "B"], "counts": {"read": 4, "classes": {"easy": 1}}}
+    assert recordings.diff_summary(got, want) == [
+        "lane: + C; - B",
+        "counts.read: 4 -> 5",
+        "counts.classes.easy: 1 -> 2",
+    ]
+
+
+def test_proposal_and_plans(replay):
+    _trial, res, run, _, _, exp = replay
+    from prove2me_agent.selection import proposal
+
+    sel = proposal.selection_record(run.settings, res, {}, exp["start"], dry_run=True)
+    assert [x["theorem_name"] for x in sel["leaves"]] == exp["lane"]
+    assert all(x["leaf_id"] == "p2m-" + x["theorem_id"].replace("-", "")[:6] for x in sel["leaves"])
+    plans = proposal.plans(run.settings, sel)
+    lane = plans[f"t{run.settings.trial}.json"]
+    assert lane["blocks"][0]["leaves"] == ["p2m-3ad60f"] and len(lane["blocks"][1]["leaves"]) == len(exp["lane"])
+    assert lane["case_cap"]["default"] == run.settings.raw["lanes"]["default"]["case_cap_gpu_h"]
+    mh = plans[f"t{run.settings.trial}-mh.json"]
+    assert len(mh["blocks"][0]["leaves"]) == len(exp["moderate_hard"])
+    assert "dry run" in proposal.markdown(sel)
+
+
+def test_cli_dry_run_writes_the_proposal(replay, tmp_path):
+    _, res, run, _, _, exp = replay
+    from prove2me_agent.selection import cli
+    from prove2me_agent.selection.store import write_json
+
+    out = {k: res[k] for k in ("stopped", "ranking", "ranked", "lookups", "requests", "assign", "moderate_hard")}
+    out["items"] = [cli._slim(x) for x in res["items"]]
+    out["usable"] = [x["theorem_id"] for x in res["usable"]]
+    write_json(tmp_path / "result.json.gz", out, indent=None)
+    fixture = recording(f"t{run.settings.trial}")
+    assert (
+        cli.main(
+            [
+                "write",
+                "--settings",
+                str(fixture / "settings.json"),
+                "--run",
+                str(tmp_path),
+                "--state",
+                str(fixture),
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    sel = read_json(tmp_path / "dry-run" / "selection.json")
+    assert [x["theorem_name"] for x in sel["moderate_hard"]] == exp["moderate_hard"]
+    assert (tmp_path / "dry-run" / "proposal.md").exists()
+    assert (tmp_path / "dry-run" / "plans" / f"t{run.settings.trial}.json").exists()

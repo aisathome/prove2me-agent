@@ -1,0 +1,88 @@
+{
+ "approved": null,
+ "calibration": {
+  "alias": "C07",
+  "leaf_id": "p2m-3ad60f",
+  "selection": "2026-11-09",
+  "theorem_id": "?"
+ },
+ "date": "2026-12-10",
+ "environment": {
+  "mathlib_rev": "0df444a360eaa60ab8c11dca51a86af692955474",
+  "toolchain": "leanprover/lean4:v4.33.1"
+ },
+ "lanes": {
+  "calibration": {
+   "case_cap_gpu_h": 1.5
+  },
+  "default": {
+   "case_cap_gpu_h": 2.0,
+   "pins": {
+    "harness_min": "0.4.1",
+    "scaffold": "v21",
+    "statement_index": "627eb1723e31"
+   },
+   "scaffold": "v21"
+  },
+  "moderate_hard": {
+   "campaign_part": "moderate-hard leaf",
+   "case_cap_gpu_h": 2.5,
+   "leaves": 8,
+   "pins": {
+    "harness_min": "0.4.1",
+    "scaffold": "v21",
+    "statement_index": "627eb1723e31"
+   },
+   "scaffold": "v21"
+  }
+ },
+ "plan": {
+  "fix_minutes": 20,
+  "fix_rounds": 1,
+  "fix_steps": 20,
+  "index": true,
+  "max_tries": 2,
+  "minutes": 110,
+  "outline_min_holes": 1,
+  "steps": 110,
+  "submit": "auto"
+ },
+ "previous": 31,
+ "schema": "p2m-selection/1",
+ "selection": {
+  "in_hand": {},
+  "lane": 14,
+  "lookup_budget": 2300,
+  "mh_in_hand": {
+   "e585f01a-071e-5b1d-af44-3569bc40a2c3": "IntrinsicCutCost.lemma_3_2",
+   "2bd0260f-9751-54e4-82c0-1d58d4be0870": "ChainMapGadgets.lemma_B_3",
+   "35ce2d94-84fd-5a41-92ae-94cd7db35ffb": "DenserPlanarSC.lemma_4",
+   "70bd1f03-cf1d-5999-b028-f8132de91625": "AHU.Arith.theorem_8_15",
+   "b8400580-8e9c-5b2d-9406-99ae869f19ba": "IndistCorr.criterion_5_1_prime",
+   "19d9caa5-ac7e-5b3f-b9fd-f8bfcafdc00d": "ColourCodeMWD.separated_observation",
+   "87953bdb-7243-5198-9706-49160deb979e": "ChainMapGadgets.theorem_3_1",
+   "0af1a6b9-0ee2-592e-81fe-16a911582078": "WellCondMPF.display_below_eq_9",
+   "af7cd326-1c6c-5cb8-9bf5-4677a4350ab7": "PDPCPolar.pdpc_heralded_decomposition",
+   "1d9f9e57-3b97-57df-bf85-81a173821ddc": "LinTimeQEC.proposition_6_2",
+   "818149be-6e8d-565c-8c79-09b752da3a79": "HamSimOptLB.lemma_5",
+   "32700518-f55e-5424-945f-a07da7873f78": "AHU.FFT.theorem_7_5",
+   "cf02ee33-5bc5-5fbc-a520-369e37e02465": "GeneralQPA.lemma_S4_20",
+   "1f3db6bb-71ab-5a0f-bd5c-ccb3a5568bc4": "ExplicitSuperadd.lemma_5",
+   "544cd565-ebfd-5e2e-8dcb-ecd51e0e6b85": "KeylQIT.GraphCodes.eq_4_27",
+   "85b4a77b-7222-5e1a-8774-2f724848bccc": "Werner2Copy.proposition_2_1",
+   "8ae17bea-2199-5c96-8244-4fe42fceb282": "MatDiffQ.lemma_4",
+   "c871572e-41cc-5b3e-89d5-c4c8b5fd6d9d": "BoundInfo.lemma_C_1"
+  },
+  "per_ns": 3,
+  "per_ns_proven": 8,
+  "platform_broken": {
+   "ae1f4e6a-543a-4637-8ebe-c73d133eea1d": "burau_cfPair_tail_of_div_zero",
+   "cecf23cd-2040-40a8-8fc0-8aaf877837cf": "burau_cfList_Lm_mul",
+   "e2d39785-ecfe-4bf1-9abe-07f403026cab": "burau_cfList_eq_cfPair"
+  },
+  "req_per_usable": 192,
+  "reserves": 0,
+  "submissions_out": "accepted_or_pending"
+ },
+ "trial": 32
+}

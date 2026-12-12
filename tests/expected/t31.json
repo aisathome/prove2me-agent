@@ -1,0 +1,45 @@
+{
+ "start": "2026-12-10T16:17:34",
+ "lane": [
+  "ColourCodeMWD.lemma_5",
+  "OrderTrotter.lemma_1",
+  "RightEntanglement.sec_2_3_confusability_graph",
+  "ModularHypQEC.eq_S62",
+  "BrandaoWitnessEnt.proposition_2",
+  "CatalyticLorenzRE.lemma_12",
+  "ZSZLPCodes.lemma_D_2",
+  "CoupledLayerCodes.lemma_1"
+ ],
+ "moderate_hard": [
+  "GeneralQPA.lemma_S4_8",
+  "AHU.ArithLB.lemma_12_1",
+  "HaoNing2026.fsx_prop22",
+  "NestedCollisionTS.lemma_B_1"
+ ],
+ "counts": {
+  "eligible": 2773,
+  "ranked": 607,
+  "looked_up": 607,
+  "candidates": 582,
+  "read": 170,
+  "classes": {"easy": 4, "hard": 82, "moderate": 6, "moderate-hard": 39, "research-level": 39},
+  "checked": 23,
+  "parent_checked": 13,
+  "orphan": 1,
+  "usable": 8
+ },
+ "prescreened": {
+  "cache: reuse-likely": 14,
+  "cache: status Disproved": 5,
+  "cache: status Proved": 866,
+  "closure: closure": 1278,
+  "closure: imports platform theorem Theorems.Thm_NR": 1,
+  "closure: imports platform theorem Theorems.Thm_QA": 2
+ },
+ "skips": {"closure": 272, "submitted": 165},
+ "digests": {
+  "eligible": "70e60001d4f603d7b8bc39275438f8477e7c49401cb49b287d8d09cb65a1f2bf",
+  "ranked": "97f1d0c7cab963ed320726a713556e617ec6c0d32162b12526a80d48b0271009",
+  "items": "de08c030072782051060067e3c14cc6e5317145e612163235fb89c98cb50864a"
+ }
+}

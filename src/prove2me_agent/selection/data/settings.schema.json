@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "p2m-selection/1",
+  "title": "prove2me selection settings for one trial",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "trial", "date", "environment", "selection", "lanes", "calibration", "plan"],
+  "properties": {
+    "schema": {"const": "p2m-selection/1"},
+    "trial": {"type": "integer", "minimum": 1, "description": "The trial number; leaf aliases and plan names use it."},
+    "previous": {"type": ["integer", "null"], "description": "The trial whose state this one continues."},
+    "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+    "approved": {"type": ["string", "null"], "description": "Who approved the settings and when; null: a dry run only."},
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mathlib_rev", "toolchain"],
+      "properties": {
+        "mathlib_rev": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "Only theorems of this environment are candidates."},
+        "toolchain": {"type": "string"}
+      }
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lane", "reserves", "lookup_budget", "req_per_usable", "per_ns_proven", "submissions_out", "in_hand", "mh_in_hand"],
+      "properties": {
+        "lane": {"type": "integer", "minimum": 0, "description": "Default-lane leaves wanted (one per source)."},
+        "reserves": {"type": "integer", "minimum": 0},
+        "lookup_budget": {"type": "integer", "minimum": 0, "description": "The most prove2me requests the run may make."},
+        "req_per_usable": {"type": "number", "exclusiveMinimum": 0, "description": "Requests one usable leaf cost lately; sizes the budget."},
+        "per_ns": {"type": "integer", "minimum": 1, "default": 3},
+        "per_ns_proven": {"type": "integer", "minimum": 1},
+        "submissions_out": {"enum": ["any", "accepted_or_pending"]},
+        "in_hand": {"$ref": "#/$defs/theorems"},
+        "mh_in_hand": {"$ref": "#/$defs/theorems"},
+        "own_accounts": {"type": "array", "items": {"type": "string"}, "description": "Our prove2me usernames: their theorems are not candidates."},
+        "platform_broken": {"$ref": "#/$defs/theorems", "description": "Theorems whose proofs prove2me's own check rejects."}
+      }
+    },
+    "lanes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default", "calibration", "moderate_hard"],
+      "properties": {
+        "default": {"$ref": "#/$defs/lane"},
+        "calibration": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["case_cap_gpu_h"],
+          "properties": {"case_cap_gpu_h": {"type": "number", "exclusiveMinimum": 0}}
+        },
+        "moderate_hard": {
+          "allOf": [{"$ref": "#/$defs/lane"}],
+          "required": ["leaves", "campaign_part"],
+          "properties": {
+            "leaves": {"type": "integer", "minimum": 0, "maximum": 8},
+            "campaign_part": {"type": "string"}
+          }
+        }
+      }
+    },
+    "calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["leaf_id", "alias", "selection", "theorem_id"],
+      "properties": {
+        "leaf_id": {"type": "string", "pattern": "^p2m-[0-9a-f]{6,8}$"},
+        "alias": {"type": "string"},
+        "selection": {"type": "string"},
+        "theorem_id": {"type": "string"}
+      }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["submit", "index", "outline_min_holes", "max_tries", "steps", "minutes", "fix_rounds", "fix_steps", "fix_minutes"],
+      "properties": {
+        "submit": {"enum": ["auto", "manual", "never"]},
+        "index": {"type": "boolean"},
+        "outline_min_holes": {"type": "integer", "minimum": 0},
+        "max_tries": {"type": "integer", "minimum": 1},
+        "steps": {"type": "integer", "minimum": 1},
+        "minutes": {"type": "integer", "minimum": 1},
+        "fix_rounds": {"type": "integer", "minimum": 0},
+        "fix_steps": {"type": "integer", "minimum": 0},
+        "fix_minutes": {"type": "integer", "minimum": 0}
+      }
+    }
+  },
+  "$defs": {
+    "theorems": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[0-9a-f-]{36}$"},
+      "additionalProperties": {"type": "string"},
+      "description": "theorem id -> theorem name"
+    },
+    "lane": {
+      "type": "object",
+      "required": ["scaffold", "case_cap_gpu_h"],
+      "properties": {
+        "scaffold": {"type": "string"},
+        "case_cap_gpu_h": {"type": "number", "exclusiveMinimum": 0},
+        "pins": {"type": "object", "additionalProperties": {"type": "string"}},
+        "leaves": true,
+        "campaign_part": true
+      },
+      "additionalProperties": false
+    }
+  }
+}
