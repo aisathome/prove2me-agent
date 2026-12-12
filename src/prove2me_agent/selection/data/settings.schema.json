@@ -23,19 +23,19 @@
     "selection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["lane", "reserves", "lookup_budget", "req_per_usable", "per_ns_proven", "submissions_out", "in_hand", "mh_in_hand"],
+      "required": ["lane", "reserves", "lookup_budget", "req_per_usable", "per_ns", "per_ns_proven", "submissions_out", "in_hand", "mh_in_hand", "own_accounts", "platform_broken"],
       "properties": {
         "lane": {"type": "integer", "minimum": 0, "description": "Default-lane leaves wanted (one per source)."},
         "reserves": {"type": "integer", "minimum": 0},
         "lookup_budget": {"type": "integer", "minimum": 0, "description": "The most prove2me requests the run may make."},
         "req_per_usable": {"type": "number", "exclusiveMinimum": 0, "description": "Requests one usable leaf cost lately; sizes the budget."},
-        "per_ns": {"type": "integer", "minimum": 1, "default": 3},
-        "per_ns_proven": {"type": "integer", "minimum": 1},
+        "per_ns": {"type": "integer", "minimum": 1, "description": "The most candidates a namespace gives, counting earlier lookups."},
+        "per_ns_proven": {"type": "integer", "minimum": 1, "description": "The same in a namespace with a confirmed easy or moderate reading."},
         "submissions_out": {"enum": ["any", "accepted_or_pending"]},
         "in_hand": {"$ref": "#/$defs/theorems"},
         "mh_in_hand": {"$ref": "#/$defs/theorems"},
-        "own_accounts": {"type": "array", "items": {"type": "string"}, "description": "Our prove2me usernames: their theorems are not candidates."},
-        "platform_broken": {"$ref": "#/$defs/theorems", "description": "Theorems whose proofs prove2me's own check rejects."}
+        "own_accounts": {"type": "array", "items": {"type": "string"}, "description": "Our prove2me usernames: their theorems are not candidates. Required, so that a missing list cannot let them through; [] when there are none."},
+        "platform_broken": {"$ref": "#/$defs/theorems", "description": "Theorems whose proofs prove2me's own check rejects; {} when there are none."}
       }
     },
     "lanes": {
@@ -43,7 +43,7 @@
       "additionalProperties": false,
       "required": ["default", "calibration", "moderate_hard"],
       "properties": {
-        "default": {"$ref": "#/$defs/lane"},
+        "default": {"$ref": "#/$defs/lane", "unevaluatedProperties": false},
         "calibration": {
           "type": "object",
           "additionalProperties": false,
@@ -51,12 +51,13 @@
           "properties": {"case_cap_gpu_h": {"type": "number", "exclusiveMinimum": 0}}
         },
         "moderate_hard": {
-          "allOf": [{"$ref": "#/$defs/lane"}],
+          "$ref": "#/$defs/lane",
           "required": ["leaves", "campaign_part"],
           "properties": {
             "leaves": {"type": "integer", "minimum": 0, "maximum": 8},
             "campaign_part": {"type": "string"}
-          }
+          },
+          "unevaluatedProperties": false
         }
       }
     },
@@ -101,11 +102,9 @@
       "properties": {
         "scaffold": {"type": "string"},
         "case_cap_gpu_h": {"type": "number", "exclusiveMinimum": 0},
-        "pins": {"type": "object", "additionalProperties": {"type": "string"}},
-        "leaves": true,
-        "campaign_part": true
+        "pins": {"type": "object", "additionalProperties": {"type": "string"}}
       },
-      "additionalProperties": false
+      "description": "The keys every lane has. Each lane that uses it closes itself with unevaluatedProperties: false."
     }
   }
 }

@@ -8,11 +8,10 @@ from pathlib import Path
 
 import pytest
 from fakes import FakeClient
-from recordings import expected, trial
+from recordings import expected, recorded_settings, settings_file, trial
 
 from prove2me_agent.selection import cli, headless, readers
 from prove2me_agent.selection.cache import Cache
-from prove2me_agent.selection.settings import Settings
 from prove2me_agent.selection.state import State
 from prove2me_agent.selection.store import read_json
 
@@ -23,7 +22,7 @@ def fx() -> Path:
 
 
 def inputs():
-    s = Settings.load(fx() / "settings.json")
+    s = recorded_settings(fx())
     api = read_json(fx() / "api.json.gz")
     client = FakeClient({"all": {**api["lookups"], **api["recheck"]}}, api["definitions"])
     cache = Cache(s.rule, None, read_json(fx() / "cache.json.gz"))
@@ -116,4 +115,14 @@ def test_cli_run_takes_out_and_needs_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("P2M_API_KEY", "")
     monkeypatch.setenv("P2M_QWEN_API_KEY", "")
     with pytest.raises(SystemExit, match="P2M_QWEN_API_KEY"):
-        cli.main(["run", "--settings", str(fx() / "settings.json"), "--out", str(tmp_path), "--state", str(fx())])
+        cli.main(
+            [
+                "run",
+                "--settings",
+                str(settings_file(fx(), tmp_path / "settings")),
+                "--out",
+                str(tmp_path),
+                "--state",
+                str(fx()),
+            ]
+        )

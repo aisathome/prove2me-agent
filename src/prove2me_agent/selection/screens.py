@@ -76,7 +76,7 @@ def _age_days(created_at: str, asof: dt.datetime) -> float:
     return (asof - dt.datetime.fromisoformat(created_at[:19])).total_seconds() / 86400
 
 
-def list_screen(r: dict, rev: str, asof: dt.datetime, own_accounts: frozenset[str] = frozenset()) -> str | None:
+def list_screen(r: dict, rev: str, asof: dt.datetime, own_accounts: frozenset[str]) -> str | None:
     """The first rule a scanned row breaks by its list data and statement text, or None."""
     if r.get("status") != "Open":
         return "not open"
@@ -131,7 +131,7 @@ def content_screen(r: dict, excluded: set[str] | frozenset[str]) -> str | None:
     return None
 
 
-def screen(r: dict, rev: str, asof: dt.datetime, excluded, own_accounts: frozenset[str] = frozenset()) -> str | None:
+def screen(r: dict, rev: str, asof: dt.datetime, excluded, own_accounts: frozenset[str]) -> str | None:
     return list_screen(r, rev, asof, own_accounts) or content_screen(r, excluded)
 
 

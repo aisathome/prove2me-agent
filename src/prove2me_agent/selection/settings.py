@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A trial's selection settings: one JSON file, checked against `data/settings.schema.json`."""
+"""A trial's selection settings: one JSON file, checked against `data/settings.schema.json`.
+
+Every key the code reads is required by the schema and read as `settings[key]`: a key left out is an error that
+names it, never a default.
+"""
 
 from __future__ import annotations
 
@@ -76,7 +80,7 @@ class Settings:
 
     @property
     def per_ns(self) -> int:
-        return self.sel.get("per_ns", 3)
+        return self.sel["per_ns"]
 
     @property
     def per_ns_proven(self) -> int:
@@ -92,11 +96,11 @@ class Settings:
 
     @property
     def own_accounts(self) -> frozenset[str]:
-        return frozenset(self.sel.get("own_accounts", []))
+        return frozenset(self.sel["own_accounts"])
 
     @property
     def platform_broken(self) -> frozenset[str]:
-        return frozenset(self.sel.get("platform_broken", {}))
+        return frozenset(self.sel["platform_broken"])
 
     @property
     def mh_leaves(self) -> int:

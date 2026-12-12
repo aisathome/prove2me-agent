@@ -21,6 +21,7 @@ import recordings
 from recordings import trial as recording
 
 from prove2me_agent.selection.pipeline import skip_counts
+from prove2me_agent.selection.settings import Settings, SettingsError
 from prove2me_agent.selection.store import read_json
 
 
@@ -35,6 +36,21 @@ def replay(request):
 def decisions(replay):
     _, res, run, _, _, _ = replay
     return recordings.decisions(res, run)
+
+
+@pytest.mark.parametrize("name", recordings.TRIALS)
+def test_recorded_settings_lack_only_the_keys_added_since(name):
+    # the conversion adds exactly the keys made required after the recording, and changes nothing it holds
+    recorded = read_json(recording(name) / "settings.json")
+    missing = sorted(set(recordings.ADDED_SINCE_RECORDED) - set(recorded["selection"]))
+    if missing:
+        with pytest.raises(SettingsError, match=f"'{missing[0]}' is a required property"):
+            Settings.from_dict(recorded)
+    conv = recordings.converted(recorded)
+    added = {k: v for k, v in conv["selection"].items() if k not in recorded["selection"]}
+    assert added == {k: recordings.ADDED_SINCE_RECORDED[k] for k in missing}
+    assert {**conv, "selection": None} == {**recorded, "selection": None}
+    assert {k: conv["selection"][k] for k in recorded["selection"]} == recorded["selection"]
 
 
 def same_digest(trial, key, dec, exp):
@@ -182,7 +198,7 @@ def test_cli_dry_run_writes_the_proposal(replay, tmp_path):
             [
                 "write",
                 "--settings",
-                str(fixture / "settings.json"),
+                str(recordings.settings_file(fixture, tmp_path / "settings")),
                 "--run",
                 str(tmp_path),
                 "--state",

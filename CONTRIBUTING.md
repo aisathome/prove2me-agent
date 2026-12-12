@@ -74,10 +74,11 @@ heuristic net, not a proof. A line it should accept says why: `# dispatch: ok (<
 
 ### 4. Configuration has no hidden defaults
 
-- A trial's settings are complete: `data/settings.schema.json` lists every key as `required` and rejects unknown ones
-  (`additionalProperties: false`). The code reads `settings[key]`, not `settings.get(key, default)`. New keys follow
-  this; the optional `selection` keys that predate it (`per_ns`, `own_accounts`, `platform_broken`) are to become
-  required.
+- A trial's settings are complete: `data/settings.schema.json` lists every key the code reads as `required` and
+  rejects unknown ones (`additionalProperties` or `unevaluatedProperties: false`). The code reads `settings[key]`,
+  not `settings.get(key, default)`. An empty value that means "none" (`own_accounts: []`) is written out, never
+  implied by a missing key. When a key becomes required, the replay recordings that predate it get it in
+  `tests/recordings.py` (`ADDED_SINCE_RECORDED`, with the value the recorded run used), not as a code default.
 - Where a default is right (the operator's environment, `config.py`), it is a named constant, listed in the module's
   docstring and the README, and defined in exactly one place.
 - A dataclass that holds configuration takes every field as a keyword, without a default, unless the field is

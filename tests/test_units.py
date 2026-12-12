@@ -416,6 +416,42 @@ def test_settings_schema():
         Settings.from_dict(d)
 
 
+@pytest.mark.parametrize("key", ["own_accounts", "per_ns", "platform_broken"])
+def test_settings_without_a_selection_key_fail_and_name_it(key):
+    d = settings_dict()
+    del d["selection"][key]
+    with pytest.raises(SettingsError) as e:
+        Settings.from_dict(d)
+    assert str(e.value) == f"selection: '{key}' is a required property"
+
+
+def test_settings_read_the_keys_as_given():
+    d = settings_dict()
+    d["selection"] |= {"own_accounts": ["us", "us-too"], "per_ns": 2, "platform_broken": {}}
+    s = Settings.from_dict(d)
+    assert s.own_accounts == frozenset({"us", "us-too"}) and s.per_ns == 2 and s.platform_broken == frozenset()
+    assert Settings.from_dict(settings_dict()).own_accounts == frozenset()  # an explicit [] is "none"
+
+
+@pytest.mark.parametrize("lane", ["default", "moderate_hard"])
+def test_settings_lanes_reject_unknown_keys(lane):
+    d = settings_dict()
+    d["lanes"][lane]["leaf_count"] = 3
+    with pytest.raises(SettingsError, match=rf"^lanes/{lane}: .*'leaf_count' was unexpected"):
+        Settings.from_dict(d)
+
+
+def test_settings_only_the_moderate_hard_lane_has_leaves():
+    d = settings_dict()
+    d["lanes"]["default"]["leaves"] = 3
+    with pytest.raises(SettingsError, match=r"^lanes/default: .*'leaves' was unexpected"):
+        Settings.from_dict(d)
+    d = settings_dict()
+    del d["lanes"]["moderate_hard"]["campaign_part"]
+    with pytest.raises(SettingsError, match=r"^lanes/moderate_hard: 'campaign_part' is a required property"):
+        Settings.from_dict(d)
+
+
 def test_state_eligible_caps_namespaces(tmp_path):
     pool = [{"theorem_id": f"t{k}", "theorem_name": f"P.l{k}", "prerank": k} for k in range(6)]
     st = State(pool, {"x": "P.old"}, {"t5"}, {}, {}, {}, tmp_path)

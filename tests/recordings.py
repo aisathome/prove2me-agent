@@ -51,6 +51,10 @@ DETAIL = "expected-detail"  # the folder of the full decisions, in the bundle
 LOCAL_DETAIL = TESTS.parent / "work" / "recordings" / DETAIL  # where update-expected writes them (git-ignored)
 DIGESTED = ("eligible", "ranked", "items")  # the long lists: only their sha256 is in git
 FIRST = 10  # a digest mismatch lists this many of each kind of difference
+# Settings keys made required after trials 31 and 32 were recorded, with the value each recorded run used. Their
+# settings held no `own_accounts`, and their decisions were reproduced with none, so the list is empty. The replays
+# add these keys to the recorded settings (`converted`); the package itself has no default for any of them.
+ADDED_SINCE_RECORDED: dict[str, object] = {"own_accounts": []}
 
 
 class Unavailable(Exception):
@@ -173,9 +177,32 @@ def expected(name: str) -> dict:
     return read_json(EXPECTED / f"{name}.json")
 
 
+def converted(recorded: dict) -> dict:
+    """A recording's settings in the current schema: the keys made required since it was recorded are added with
+    the values the recorded run used (`ADDED_SINCE_RECORDED`). A key the recording does hold is kept as it is."""
+    d = json.loads(json.dumps(recorded))
+    for key, value in ADDED_SINCE_RECORDED.items():
+        if key not in d["selection"]:
+            d["selection"][key] = json.loads(json.dumps(value))
+    return d
+
+
+def recorded_settings(folder: Path) -> Settings:
+    """A trial's recorded settings, converted to the current schema and checked."""
+    return Settings.from_dict(converted(read_json(folder / "settings.json")))
+
+
+def settings_file(folder: Path, dest: Path) -> Path:
+    """The converted settings of a trial written to `dest/settings.json`, for the command-line tests."""
+    dest.mkdir(parents=True, exist_ok=True)
+    path = dest / "settings.json"
+    path.write_text(json.dumps(converted(read_json(folder / "settings.json")), indent=1) + "\n")
+    return path
+
+
 def load(folder: Path, start: str):
     """A run on a trial's recorded inputs: (run, client, reader)."""
-    settings = Settings.load(folder / "settings.json")
+    settings = recorded_settings(folder)
     api = read_json(folder / "api.json.gz")
     cache = Cache(settings.rule, None, read_json(folder / "cache.json.gz"))
     client = FakeClient({"recheck": api["recheck"], "lookups": api["lookups"]}, api["definitions"])

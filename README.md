@@ -52,7 +52,9 @@ what it learns as it goes; if it stops (a crash, a busy reader, a spent budget),
 the lookup cache and every finished reading. Nothing is posted anywhere.
 
 The settings file is checked against `src/prove2me_agent/selection/data/settings.schema.json`; `examples/settings.json`
-(trial 32's) is a complete example. The selection itself posts nothing to prove2me; it only reads.
+(trial 32's) is a complete example. The keys the selection reads are required: one left out stops the run with an
+error naming it. Put your own prove2me usernames in `selection.own_accounts` (`[]` only if you have none), or theorems
+you created become candidates. The selection itself posts nothing to prove2me; it only reads.
 
 ### Readers
 
