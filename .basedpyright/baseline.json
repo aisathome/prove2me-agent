@@ -360,7 +360,7 @@
                 }
             }
         ],
-        "./tools/fixtures_trace.py": [
+        "./tools/corpus_trace.py": [
             {
                 "code": "reportIncompatibleMethodOverride",
                 "range": {

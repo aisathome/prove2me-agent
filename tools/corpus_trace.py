@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A pytest plugin for `tools/fixtures.py publish`: records which parts of the recordings the tests read.
+"""A pytest plugin for `tools/corpus.py build`: records which parts of the selection's recordings the tests read.
 
-Every JSON file the package loads from under P2M_RECORDINGS is handed out as dicts and lists that note each key and
+Every JSON file the package loads from under P2M_CORPUS is handed out as dicts and lists that note each key and
 index read, and each dict or list whose size or full set of keys was taken. At the end the notes go to
 P2M_TRACE_OUT (a pickle of {"read": set of paths, "whole": set of paths}; a path is (file, key, key, ...)).
 """
@@ -141,7 +141,7 @@ def wrap(o, p: tuple):
 
 def pytest_configure(config):
     global _ROOT
-    _ROOT = Path(os.environ["P2M_RECORDINGS"]).resolve()
+    _ROOT = Path(os.environ["P2M_CORPUS"]).resolve()
     import prove2me_agent.selection as sel
     from prove2me_agent.selection import store
 

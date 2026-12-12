@@ -11,7 +11,7 @@ recorded state.
 
 What the replays must reach is summed up in tests/expected/<trial>.json. The long lists (eligible pool, lookup order,
 candidates) are compared by their sha256; on a mismatch the test lists what entered, left, moved or changed, against
-the full lists in the bundle's expected-detail/. See tests/fixtures/README.md.
+the full lists in the corpus's selection/expected-detail/. See tests/regression/README.md.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def test_recorded_settings_lack_only_the_keys_added_since(name):
 
 
 def same_digest(trial, key, dec, exp):
-    """The replay's `key` has the digest the summary names; else fail with what differs (from the bundle's detail)."""
+    """The replay's `key` has the digest the summary names; else fail with what differs (from the corpus's detail)."""
     msg = recordings.mismatch(trial, key, dec, exp)
     if msg:
         pytest.fail(msg, pytrace=False)
@@ -117,7 +117,7 @@ def test_moderate_hard(replay):
 
 
 def test_expected_counts_match_the_recorded_runs():
-    """The recorded runs' own numbers, so neither a new bundle nor update-expected can drift unnoticed. Needs only
+    """The recorded runs' own numbers, so neither a new corpus nor update-expected can drift unnoticed. Needs only
     the summaries in git, so it runs without the recordings too."""
     t31 = recordings.expected("t31")
     assert t31["counts"]["ranked"] == 607 and t31["counts"]["eligible"] == 2773

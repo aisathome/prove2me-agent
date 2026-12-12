@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The replay recordings: where the tests find them, and the replay they all run.
+"""The test corpus: where the tests find it, and the selection's replay.
 
-The recordings are not in git. The inputs of each recorded selection (pseudonymised and trimmed to what the replays
-read) are a release asset of this repository; `tests/fixtures.lock` names it and its sha256. On first use they are
-downloaded (with `GH_TOKEN`/`GITHUB_TOKEN` over HTTPS, else with an authenticated `gh`), checked against the sha256
-and unpacked into `tests/fixtures/cache/` (git-ignored). `P2M_RECORDINGS=DIR` uses a folder with `t31/`, `t32/`, ...
-instead. Without access the tests that need a recording skip and say why; with `P2M_RECORDINGS_REQUIRED=1` (CI) they
-fail instead.
+The corpus is not in git. It is one versioned release asset of this repository (pseudonymised and trimmed to what the
+tests read); `tests/corpus.lock` names its version and sha256. On first use it is downloaded (from the public release,
+else with `GH_TOKEN`/`GITHUB_TOKEN` or an authenticated `gh`), checked against the sha256 and unpacked into
+`tests/regression/cache/` (git-ignored). `P2M_CORPUS=DIR` uses an unpacked corpus folder instead. Without it the tests
+that need it skip and say why; with `P2M_CORPUS_REQUIRED=1` (CI) they fail instead.
 
-What the replays must decide is summed up in git, `tests/expected/<trial>.json`: the lane and moderate-hard leaves
-by name, the stage counts, the pre-screen and skip counts, and a sha256 of each long list (eligible pool, lookup
-order, candidates). The lists themselves are in the bundle, `expected-detail/<trial>.json`; when a digest no longer
-matches, the tests diff the replay against them. See tests/fixtures/README.md.
+The selection's part is `selection/<trial>/`, the recorded inputs of each selection. What the replays must decide is
+summed up in git, `tests/expected/<trial>.json`: the lane and moderate-hard leaves by name, the stage counts, the
+pre-screen and skip counts, and a sha256 of each long list (eligible pool, lookup order, candidates). The lists
+themselves are in the corpus, `selection/expected-detail/<trial>.json`; when a digest no longer matches, the tests
+diff the replay against them. The runtime's part is tests/runtime_corpus.py. See tests/regression/README.md.
 """
 
 from __future__ import annotations
@@ -42,12 +42,15 @@ from prove2me_agent.selection.state import State
 from prove2me_agent.selection.store import read_json
 
 TESTS = Path(__file__).parent
-LOCK = TESTS / "fixtures.lock"
-CACHE = TESTS / "fixtures" / "cache"
+LOCK = TESTS / "corpus.lock"
+CACHE = TESTS / "regression" / "cache"
+ENV = "P2M_CORPUS"  # an unpacked corpus folder to use instead of the download
+REQUIRED = "P2M_CORPUS_REQUIRED"  # "1": a test that needs the corpus fails instead of skipping (CI)
+SELECTION = "selection"  # the selection's folder in the corpus
 EXPECTED = Path(os.environ.get("P2M_EXPECTED") or TESTS / "expected")
 TRIALS = ("t31", "t32")
 API = "https://api.github.com"
-DETAIL = "expected-detail"  # the folder of the full decisions, in the bundle
+DETAIL = "expected-detail"  # the folder of the full decisions, in the corpus's selection/
 LOCAL_DETAIL = TESTS.parent / "work" / "recordings" / DETAIL  # where update-expected writes them (git-ignored)
 DIGESTED = ("eligible", "ranked", "items")  # the long lists: only their sha256 is in git
 FIRST = 10  # a digest mismatch lists this many of each kind of difference
@@ -58,7 +61,7 @@ ADDED_SINCE_RECORDED: dict[str, object] = {"own_accounts": []}
 
 
 class Unavailable(Exception):
-    """The recordings cannot be had here (no access, offline, no lock)."""
+    """The corpus cannot be had here (offline, no access, no lock)."""
 
 
 def lock() -> dict:
@@ -86,9 +89,17 @@ def _get(url: str, token: str, accept: str) -> bytes:
 
 
 def _download(lk: dict, dest: Path) -> None:
-    """The release asset into `dest`: over HTTPS with a token, else with `gh`."""
+    """The release asset into `dest`: from the public release, else over the API with a token, else with `gh`."""
     token = _token()
     try:
+        try:
+            url = f"https://github.com/{lk['repo']}/releases/download/{lk['tag']}/{lk['asset']}"
+            with urllib.request.urlopen(url, timeout=60) as r:
+                dest.write_bytes(r.read())
+            return
+        except urllib.error.HTTPError:
+            if not (token or shutil.which("gh")):
+                raise
         if token:
             rel = json.loads(_get(f"{API}/repos/{lk['repo']}/releases/tags/{lk['tag']}", token, "application/json"))
             asset = next((a for a in rel.get("assets", []) if a["name"] == lk["asset"]), None)
@@ -107,11 +118,11 @@ def _download(lk: dict, dest: Path) -> None:
         raise Unavailable(f"GitHub answered {e.code} for release {lk['tag']} of {lk['repo']}") from e
     except (urllib.error.URLError, OSError, subprocess.TimeoutExpired) as e:
         raise Unavailable(f"could not reach GitHub for release {lk['tag']}: {e}") from e
-    raise Unavailable("no GitHub access: set GH_TOKEN (or GITHUB_TOKEN), or log in with `gh auth login`")
+    raise Unavailable("no GitHub access")
 
 
 def fetch() -> Path:
-    """The unpacked recordings of the locked version, downloaded and checked on first use."""
+    """The unpacked corpus of the locked version, downloaded and checked on first use."""
     if not LOCK.exists():
         raise Unavailable(f"no {LOCK.name}")
     lk = lock()
@@ -145,10 +156,10 @@ _root: Path | Unavailable | None = None
 
 
 def root() -> Path:
-    """The folder holding one subfolder per trial; raises Unavailable (remembered for the session)."""
+    """The corpus folder (`selection/`, `runtime/`); raises Unavailable (remembered for the session)."""
     global _root
     if _root is None:
-        env = os.environ.get("P2M_RECORDINGS")
+        env = os.environ.get(ENV)
         try:
             _root = Path(env) if env else fetch()
         except Unavailable as e:
@@ -161,12 +172,12 @@ def root() -> Path:
 def trial(name: str) -> Path:
     """The folder of trial `name`'s recording, or skip the calling test with the reason (fail in CI)."""
     try:
-        folder = root() / name
+        folder = root() / SELECTION / name
         if not (folder / "settings.json").exists():
             raise Unavailable(f"no recording {name} in {folder.parent}")
     except Unavailable as e:
-        msg = f"replay recording {name} not available: {e} (see tests/fixtures/README.md)"
-        if os.environ.get("P2M_RECORDINGS_REQUIRED") == "1":
+        msg = f"test corpus not available: {e} (see tests/regression/README.md)"
+        if os.environ.get(REQUIRED) == "1":
             pytest.fail(msg)
         pytest.skip(msg)
     return folder
@@ -243,7 +254,7 @@ def item_summary(x: dict) -> dict:
 
 
 def decisions(res: dict, run) -> dict:
-    """A replay's decisions in full: the content of the bundle's expected-detail/<trial>.json (without `start`)."""
+    """A replay's decisions in full: the content of the corpus's expected-detail/<trial>.json (without `start`)."""
     rows = run.state.eligible(run.settings.per_ns, run.settings.per_ns_proven, run.settings.in_hand)
     return {
         "eligible": [r["theorem_id"] for r in rows],
@@ -335,12 +346,12 @@ def _rel(p: Path) -> str:
 
 
 def detail(name: str, key: str, want: str) -> tuple[dict | None, str]:
-    """The full decisions of trial `name` whose `key` has the digest `want`, and where they are from: the bundle's
+    """The full decisions of trial `name` whose `key` has the digest `want`, and where they are from: the corpus's
     expected-detail/, else update-expected's local copy. A detail with another digest is used if nothing better is
     there (and said so); (None, why) if there is none."""
     places = []
     with contextlib.suppress(Unavailable):
-        places.append(root() / DETAIL / f"{name}.json")
+        places.append(root() / SELECTION / DETAIL / f"{name}.json")
     places.append(LOCAL_DETAIL / f"{name}.json")
     other = None
     for f in places:
@@ -352,7 +363,7 @@ def detail(name: str, key: str, want: str) -> tuple[dict | None, str]:
     if other:
         d, f = other
         return d, f"{_rel(f)}, whose {key} is not the one the summary names either"
-    return None, f"no {DETAIL}/{name}.json in the bundle or in {_rel(LOCAL_DETAIL)}"
+    return None, f"no {DETAIL}/{name}.json in the corpus or in {_rel(LOCAL_DETAIL)}"
 
 
 def _first(lines: list[str], what: str, entries: list[str], n: int) -> None:

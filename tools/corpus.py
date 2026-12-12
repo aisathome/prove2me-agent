@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The replay recordings, kept out of git (tests/fixtures/README.md).
+"""The test corpus: one versioned release asset, kept out of git (tests/regression/README.md).
 
-    uv run python tools/fixtures.py update-expected      # re-run the replays, rewrite the summaries in tests/expected/
-    uv run python tools/fixtures.py publish vN           # build, scrub, check, release, write tests/fixtures.lock
-    uv run python tools/fixtures.py check [DIR]          # the pseudonym check alone (default: the locked bundle)
+    uv run python tools/corpus.py build vN             # build and check corpus-vN from the private recordings
+    uv run python tools/corpus.py publish vN           # build, then release it and write tests/corpus.lock
+    uv run python tools/corpus.py check [DIR]          # the pseudonym and denylist checks (default: the locked corpus)
+    uv run python tools/corpus.py update-expected      # replay the corpus, rewrite the summaries in tests/expected/
 
-`publish` and `check` read the full local recordings (`--from`, default work/recordings/: one folder per trial as
-the research code exported it). They are the only steps that see the creators' real names, and nothing they write
-into the repository holds one.
+`build`, `publish` and `check` read the private recordings (`--from`, default work/recordings/: the selection's
+trials as the research code exported them, one folder each, and `runtime/`, research v22's rendered messages). They
+are the only steps that see the creators' real names, and nothing they write into the repository holds one.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ TESTS = ROOT / "tests"
 sys.path.insert(0, str(TESTS))
 
 import recordings as R  # noqa: E402
+import runtime_corpus as RC  # noqa: E402
 
 from prove2me_agent.selection import lean, pii, screens  # noqa: E402
 from prove2me_agent.selection.checks import ns_key  # noqa: E402
@@ -51,8 +53,11 @@ FILES = (
     "api.json.gz",
     "readings.json",
 )
-# the tests that read the recordings
-REPLAY_TESTS = ["tests/regression"]
+# the tests that replay the selection (traced to prune its recordings), and all that read the corpus
+SELECTION_TESTS = ["tests/regression/test_replay.py", "tests/regression/test_headless.py"]
+REGRESSION_TESTS = ["tests/regression"]
+# the runtime's private export, in `--from`/runtime/: the recorded tasks and the perturbed inputs, with research's texts
+RUNTIME_SOURCE = ("recorded.json", "synthetic.json")
 
 
 # ----------------------------------------------------------------------------- files
@@ -77,6 +82,7 @@ def write(path: Path, obj: Any) -> None:
 
 
 def read_bundle(folder: Path) -> dict[str, dict[str, Any]]:
+    """The selection's recordings in `folder` (one subfolder per trial)."""
     return {t: {f: read(folder / t / f) for f in FILES if (folder / t / f).exists()} for t in R.TRIALS}
 
 
@@ -241,26 +247,29 @@ def reduce(files: dict[str, Any]) -> dict[str, Any]:
 # ----------------------------------------------------------------------------- trace and prune: what they do read
 
 
-def run_tests(bundle: Path, expected: Path, extra: list[str], env: dict[str, str] | None = None) -> None:
-    """The replay tests on `bundle` against `expected`; they must pass, none skipped."""
-    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rs", *extra, *REPLAY_TESTS]
-    e = {**os.environ, "P2M_RECORDINGS": str(bundle), "P2M_EXPECTED": str(expected), "P2M_RECORDINGS_REQUIRED": "1"}
+def run_tests(
+    corpus: Path, expected: Path, extra: list[str], tests: list[str], env: dict[str, str] | None = None
+) -> None:
+    """The regression tests `tests` on the corpus folder `corpus` against `expected`; they must pass, none skipped."""
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rs", *extra, *tests]
+    e = {**os.environ, R.ENV: str(corpus), "P2M_EXPECTED": str(expected), R.REQUIRED: "1"}
     e.update(env or {})
     p = subprocess.run(cmd, cwd=ROOT, env=e, capture_output=True, text=True)
     if p.returncode != 0 or " skipped" in p.stdout:
         sys.stderr.write(p.stdout[-4000:] + p.stderr[-2000:])
-        raise SystemExit(f"the replay tests do not pass on {bundle}")
+        raise SystemExit(f"the regression tests do not pass on {corpus}")
 
 
-def trace(bundle: Path, expected: Path) -> dict[str, set]:
-    """Run the replay tests on `bundle` with tools/fixtures_trace.py: the paths they read."""
+def trace(corpus: Path, expected: Path) -> dict[str, set]:
+    """Run the selection's replay tests on the corpus folder `corpus` with tools/corpus_trace.py: the paths they
+    read."""
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "trace.pickle"
         env = {
             "P2M_TRACE_OUT": str(out),
             "PYTHONPATH": os.pathsep.join([str(ROOT / "tools"), os.environ.get("PYTHONPATH", "")]),
         }
-        run_tests(bundle, expected, ["-p", "fixtures_trace"], env)
+        run_tests(corpus, expected, ["-p", "corpus_trace"], SELECTION_TESTS, env)
         with open(out, "rb") as f:
             return pickle.load(f)
 
@@ -281,7 +290,7 @@ def prune(o: Any, p: tuple, t: dict[str, set]) -> Any:
 def prune_bundle(bundle: dict[str, dict[str, Any]], t: dict[str, set]) -> dict[str, dict[str, Any]]:
     # settings are read through Settings.load (not traced): kept whole
     return {
-        tr: {f: (o if f == "settings.json" else prune(o, (f"{tr}/{f}",), t)) for f, o in files.items()}
+        tr: {f: (o if f == "settings.json" else prune(o, (f"{R.SELECTION}/{tr}/{f}",), t)) for f, o in files.items()}
         for tr, files in bundle.items()
     }
 
@@ -295,7 +304,8 @@ MIN_WORD = 4  # shorter names are matched only as whole values: as words they wo
 
 
 def originals(src: Path) -> tuple[set[str], dict[str, str | None]]:
-    """The creator names and account ids in the full recordings: ({name}, {id: the name it goes with, or None})."""
+    """The creator names and account ids in the full recordings, and the people their texts name (`people`):
+    ({name}, {id: the name it goes with, or None})."""
     names: set[str] = set()
     ids: dict[str, str | None] = {}
 
@@ -318,11 +328,38 @@ def originals(src: Path) -> tuple[set[str], dict[str, str | None]]:
             if (src / t / f).exists():
                 o = read(src / t / f)
                 walk(o)
+                names.update(people(strings(o)))
                 if f == "yields.json":
                     names.update(o["counts"])
+    for f in RUNTIME_SOURCE:
+        if (src / "runtime" / f).exists():
+            names.update(people(strings(read(src / "runtime" / f))))
     names.discard("?")
     names.discard("")
     return names, ids
+
+
+# where a text names a person: a proof's author or copyright line, a mention, a GitHub account
+PEOPLE = (
+    re.compile(r"\bby @([A-Za-z][\w-]+)"),
+    re.compile(r"(?m)^[\s-]*Authors?:\s*([^\n.]+)"),
+    re.compile(r"Copyright \(c\) \d{4} ([^\n.]+)\."),
+    re.compile(r"github\.com/([\w-]+)/"),
+)
+
+
+# organisations those places name, which stay as they are
+ORGANISATIONS = {"Anthropic", "PBC", "openai", "leanprover-community", "sigact-stoc", "LeanLevy Contributors"}
+
+
+def people(texts: list[str]) -> set[str]:
+    """The names a text gives for people (PEOPLE), one entry per name in a list of authors."""
+    out: set[str] = set()
+    for t in texts:
+        for rx in PEOPLE:
+            for m in rx.finditer(t):
+                out.update(n.strip() for n in re.split(r",| and ", m.group(1)) if n.strip())
+    return out - ORGANISATIONS
 
 
 def codes(src: Path, names: set[str]) -> dict[str, str]:
@@ -422,7 +459,8 @@ def check_objects(objs: dict[str, Any], names: set[str], ids: dict[str, str | No
     return hits
 
 
-def check(folders: list[Path], src: Path) -> list[str]:
+def check_names(folders: list[Path], src: Path) -> list[str]:
+    """The pseudonym check over every JSON file under `folders`."""
     names, ids = originals(src)
     objs = {}
     for folder in folders:
@@ -431,13 +469,143 @@ def check(folders: list[Path], src: Path) -> list[str]:
     return check_objects(objs, names, ids)
 
 
+# ----------------------------------------------------------------------------- the denylist
+
+# What no file of the corpus may hold, whatever its source: e-mail addresses, private paths, cloud storage and
+# account ids, and the research code's task ids (`t31-p2m-1a2b3c-s1`, `bench-...`, case ids derived from them).
+# Private words (names, hosts, bucket names) are read from `--from`/denylist.txt, one per line, so they are never in
+# the repository; a hit prints the word's line number in that file, not the word.
+DENY = {
+    "an e-mail address": pii.EMAIL,
+    "a home directory path": re.compile(r"/home/|/Users/|/root/|[A-Za-z]:\\\\Users"),
+    "a private path": re.compile(r"~/(?!NOTES\.md|knowledge\b)[\w.-]+|/tmp/"),
+    "a cloud storage address": re.compile(r"\b(?:s3|gs)://|arn:aws:|amazonaws\.com|cloudflarestorage\.com"),
+    "an account id": re.compile(r"(?<![\w.-])\d{12}(?![\w.-])"),
+    "a research task id": re.compile(r"\b(?:t\d+|bench)-[\w-]*?p2m-[0-9a-f]{6}|\bp2m-[0-9a-f]{6}-(?:s\d|submit)"),
+    "a hashed case id": re.compile(r"^c[0-9a-f]{10}$"),
+    "a prove2me submission link": re.compile(r"prove2\.me/submissions/(?!0{8}-0{4}-0{4}-0{4}-)"),
+    "a GitHub account": re.compile(r"github\.com/(?!aisathome/|leanprover-community/|c\d{3}x*/)[\w-]+"),
+    "a named author": re.compile(r"\bby @(?!c\d{3}x*\b)\w|(?i:authors?:)\s*(?!c\d{3}x*\b)[A-Z]|\(c\) \d{4} (?!c\d{3})"),
+}
+
+
+def private_words(src: Path) -> list[tuple[int, str]]:
+    path = src / "denylist.txt"
+    if not path.exists():
+        return []
+    lines = path.read_text().splitlines()
+    return [(n, w.strip().lower()) for n, w in enumerate(lines, 1) if w.strip() and not w.startswith("#")]
+
+
+def strings(o: Any) -> list[str]:
+    """Every string in a JSON value, its keys included."""
+    if isinstance(o, dict):
+        return [x for k, v in o.items() for x in [str(k), *strings(v)]]
+    if isinstance(o, list):
+        return [x for v in o for x in strings(v)]
+    return [o] if isinstance(o, str) else []
+
+
+def check_denylist(folders: list[Path], src: Path) -> list[str]:
+    """Where a denied pattern or a private word occurs in any file under `folders` (as `file: what`)."""
+    words = private_words(src)
+    hits: list[str] = []
+    for folder in folders:
+        for p in sorted(x for x in folder.rglob("*") if x.is_file() and not x.name.startswith(".")):
+            where = str(p.relative_to(folder.parent))
+            texts = strings(read(p) if ".json" in p.name else p.read_text())
+            for what, rx in DENY.items():
+                if any(rx.search(t) for t in texts):
+                    hits.append(f"{where}: {what}")
+            low = [t.lower() for t in texts]
+            hits += [f"{where}: private word {n} of denylist.txt" for n, w in words if any(w in t for t in low)]
+    return hits
+
+
+def check(folders: list[Path], src: Path) -> list[str]:
+    """Both checks: the pseudonyms and the denylist."""
+    return check_names(folders, src) + check_denylist(folders, src)
+
+
+# ----------------------------------------------------------------------------- the runtime's messages
+
+
+def runtime_doc(src: Path) -> dict[str, Any]:
+    """The runtime part from the private export in `src`/runtime/: the recorded cases renamed `<role>-NN` in their
+    order (the export's ids are derived from task ids), a research task id quoted in a repair prompt replaced by
+    `outline-task-g<gen>` in the input and the text alike, and only the fields the tests read."""
+    missing = [f for f in RUNTIME_SOURCE if not (src / "runtime" / f).exists()]
+    if missing:
+        raise SystemExit(f"{src / 'runtime'}: missing {', '.join(missing)}")
+    rec, syn = (read(src / "runtime" / f) for f in RUNTIME_SOURCE)
+    n: dict[str, int] = {}
+    recorded = []
+    for c in rec["cases"]:
+        role = c["leaf"]["task"]["role"]
+        n[role] = n.get(role, 0) + 1
+        prompt = c["prompt"]
+        rep = c["leaf"]["task"].get("repair")
+        if rep and rep.get("from_task"):
+            tid, code = rep["from_task"], f"outline-task-g{rep['from_gen']}"
+            if prompt.count(tid) != 1 or tid in json.dumps(c["followups"]):
+                raise SystemExit(f"case {role}-{n[role]:02d}: the repaired task's id is not quoted once in the prompt")
+            rep["from_task"], prompt = code, prompt.replace(tid, code)
+        recorded.append(
+            {
+                "case": f"{role}-{n[role]:02d}",
+                "leaf": c["leaf"],
+                "steps": c["steps"],
+                "minutes": c["minutes"],
+                "prompt": prompt,
+                "followups": [{k: m[k] for k in ("why", "kind", "params", "text")} for m in c["followups"]],
+            }
+        )
+
+    def keep(cases: list[dict], keys: tuple[str, ...]) -> list[dict]:
+        return [{k: c[k] for k in keys} for c in cases]
+
+    perturbed = {
+        "prompts": keep(syn["prompts"], ("case", "leaf", "steps", "minutes", "prompt")),
+        "fixes": keep(syn["fixes"], ("case", "fix", "text")),
+        "nudges": keep(syn["nudges"], ("case", "kind", "slug", "params", "text")),
+    }
+    return relink({"scaffold": "v22", "recorded": recorded, "perturbed": perturbed})
+
+
+SUBMISSION = re.compile(r"(?<=prove2\.me/submissions/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def relink(doc: Any) -> Any:
+    """Every prove2me submission id in a text (it leads to the submitter) replaced by a counter of the same length,
+    in the inputs and the texts alike."""
+    found = sorted({m for t in strings(doc) for m in SUBMISSION.findall(t)})
+    new = {u: f"00000000-0000-0000-0000-{k:012d}" for k, u in enumerate(found, 1)}
+
+    def walk(o: Any) -> Any:
+        if isinstance(o, dict):
+            return {walk(k): walk(v) for k, v in o.items()}
+        if isinstance(o, list):
+            return [walk(v) for v in o]
+        return SUBMISSION.sub(lambda m: new[m.group(0)], o) if isinstance(o, str) else o
+
+    return walk(doc)
+
+
+def write_runtime_expected(doc: dict[str, Any], folder: Path) -> dict[str, Any]:
+    summary = RC.summary(doc)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / RC.SUMMARY).write_text(R.dump(summary))
+    return summary
+
+
 # ----------------------------------------------------------------------------- expected decisions
 
 
-def decisions(bundle: Path, starts: dict[str, str]) -> dict[str, dict]:
+def decisions(selection: Path, starts: dict[str, str]) -> dict[str, dict]:
+    """The selection replays' decisions on the recordings in `selection` (one subfolder per trial)."""
     out = {}
     for t in R.TRIALS:
-        res, run, _, _ = R.replay(t, bundle / t, starts[t])
+        res, run, _, _ = R.replay(t, selection / t, starts[t])
         out[t] = R.decisions(res, run)
     return out
 
@@ -465,10 +633,10 @@ def starts() -> dict[str, str]:
 
 def update_expected(args) -> None:
     try:
-        bundle = R.root()
+        corpus = R.root()
     except R.Unavailable as e:
-        raise SystemExit(f"no recordings: {e}") from e
-    dec = decisions(bundle, starts())
+        raise SystemExit(f"no test corpus: {e}") from e
+    dec = decisions(corpus / R.SELECTION, starts())
     for t in R.TRIALS:  # what changed in the long lists, against the detail of the summary in place
         old = R.expected(t)
         for k in R.DIGESTED if "digests" in old else ():
@@ -477,66 +645,79 @@ def update_expected(args) -> None:
                 print(msg)
     to = Path(args.detail)
     write_expected(dec, R.EXPECTED, to)
-    print(f"rewrote the summaries in {R.EXPECTED}/ from the replays on {bundle}; the full decisions are in {to}/")
+    doc = json.loads((corpus / RC.FILE).read_text(encoding="utf-8"))
+    if (R.EXPECTED / RC.SUMMARY).exists():
+        old = RC.expected()
+        for which in RC.SETS:
+            print(RC.explain(doc, which, old))
+    write_runtime_expected(doc, R.EXPECTED)
+    print(
+        f"rewrote the summaries in {R.EXPECTED}/ from the corpus in {corpus}; "
+        f"the selection's full decisions are in {to}/"
+    )
 
 
-# ----------------------------------------------------------------------------- publish
+# ----------------------------------------------------------------------------- build and publish
 
 
 def build(src: Path, out: Path, expected: Path) -> dict:
-    """The bundle from the full recordings in `src`, into `out`: trimmed, pruned to what the replay tests read,
-    scrubbed and checked, with the full expected decisions in `out`/expected-detail/; and their summaries into
-    `expected`. Returns the steps' sizes."""
+    """The corpus from the private recordings in `src`, into the folder `out`: the selection's recordings trimmed,
+    pruned to what the replay tests read, scrubbed, with the full expected decisions in selection/expected-detail/;
+    the runtime's messages renamed and scrubbed. Both checks run on the result and the regression tests must pass on
+    it with nothing skipped. The summaries go into `expected`. Returns the steps' sizes."""
     for t in R.TRIALS:
         missing = [f for f in FILES if not (src / t / f).exists()]
         if missing:
             raise SystemExit(f"{src / t}: missing {', '.join(missing)}")
-    sizes = {"recordings": sum(size(src / t) for t in R.TRIALS)}
+    sel = out / R.SELECTION
+    sizes = {"recordings": sum(size(src / t) for t in R.TRIALS) + size(src / "runtime")}
     names, ids = originals(src)
     code = codes(src, names)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        print("replaying the full recordings ...")
+        print("replaying the selection's full recordings ...")
         full = decisions(src, starts())
         full_files = read_bundle(src)
         trimmed = {t: reduce(trim(full_files[t])) for t in R.TRIALS}
-        write_bundle(tmp / "trimmed", trimmed)
-        if decisions(tmp / "trimmed", starts()) != full:
+        write_bundle(tmp / "trimmed" / R.SELECTION, trimmed)
+        if decisions(tmp / "trimmed" / R.SELECTION, starts()) != full:
             raise SystemExit("the trimmed and reduced recordings do not replay to the same decisions")
-        sizes["trimmed"] = size(tmp / "trimmed")
+        sizes["selection trimmed"] = size(tmp / "trimmed")
         print("tracing what the replay tests read ...")
         write_expected(full, tmp / "expected")  # real names: only in this temporary folder
         pruned = prune_bundle(trimmed, trace(tmp / "trimmed", tmp / "expected"))
-    write_bundle(out, {t: {f: scrub(o, code, ids) for f, o in files.items()} for t, files in pruned.items()})
-    sizes["pruned and scrubbed"] = size(out)
+    write_bundle(sel, {t: {f: scrub(o, code, ids) for f, o in files.items()} for t, files in pruned.items()})
     dec = {t: scrub(d, code, ids) for t, d in full.items()}
-    write_expected(dec, expected, out / R.DETAIL)  # the summaries for git, the full decisions into the bundle
-    sizes["expected detail"] = size(out / R.DETAIL)
-    hits = check([out / t for t in R.TRIALS] + [out / R.DETAIL, expected], src)
+    write_expected(dec, expected, sel / R.DETAIL)  # the summaries for git, the full decisions into the corpus
+    sizes["selection"] = size(sel)
+    doc = scrub(runtime_doc(src), code, ids)
+    write(out / RC.FILE, doc)
+    runtime = write_runtime_expected(doc, expected)
+    sizes["runtime"] = size(out / "runtime")
+    hits = check([out, expected], src)
     if hits:
-        raise SystemExit("pseudonym check failed:\n  " + "\n  ".join(sorted(set(hits))))
-    print("pseudonym check: no creator name, account id or e-mail address left")
-    print("replaying the bundle ...")
-    if decisions(out, starts()) != dec:
-        raise SystemExit("the bundle does not replay to the recorded decisions")
-    run_tests(out, expected, [])
+        raise SystemExit("corpus check failed:\n  " + "\n  ".join(sorted(set(hits))))
+    print("checks: no creator name, account id, e-mail address, private path or word, cloud id or task id")
+    print("replaying the corpus ...")
+    if decisions(sel, starts()) != dec:
+        raise SystemExit("the corpus does not replay to the recorded decisions")
+    print(
+        f"runtime: {runtime['same_as_research']} of {[c['messages'] for c in runtime['counts'].values()]} "
+        "messages byte-identical to research v22"
+    )
+    run_tests(out, expected, [], REGRESSION_TESTS)
     return sizes
 
 
-def publish(args) -> None:
-    version = args.version
-    if not re.fullmatch(r"v\d+", version):
-        raise SystemExit("the version is v1, v2, ...")
-    tag, asset = f"fixtures-{version}", f"fixtures-{version}.tar.gz"
-    work = ROOT / "work" / "fixtures" / version  # the build folder (git-ignored)
-    if work.exists():
-        shutil.rmtree(work)
-    bundle = work / "bundle"
-    sizes = build(Path(args.src), bundle, work / "expected")
-    tar = work / asset
-    with tarfile.open(tar, "w:gz", compresslevel=9) as tf:
-        for p in sorted(bundle.rglob("*")):
-            info = tf.gettarinfo(str(p), p.relative_to(bundle).as_posix())
+def tarball(folder: Path, tar: Path) -> None:
+    """`folder`'s files as a gzipped tar with fixed times and owners: the same content gives the same bytes."""
+    with (
+        open(tar, "wb") as raw,
+        gzip.GzipFile(filename="", fileobj=raw, mode="wb", compresslevel=9, mtime=0) as gz,
+        tarfile.open(fileobj=gz, mode="w") as tf,
+    ):
+        for p in sorted(folder.rglob("*")):
+            info = tf.gettarinfo(str(p), p.relative_to(folder).as_posix())
             info.mtime, info.uid, info.gid, info.uname, info.gname = 0, 0, 0, "", ""
             info.mode = 0o755 if p.is_dir() else 0o644
             if p.is_file():
@@ -544,17 +725,35 @@ def publish(args) -> None:
                     tf.addfile(info, f)
             else:
                 tf.addfile(info)
+
+
+def build_cmd(args) -> tuple[Path, Path, str, int]:
+    """Build corpus-`version` into work/corpus/`version`/ (git-ignored): (the tarball, the summaries' folder, its
+    sha256, its size)."""
+    version = args.version
+    if not re.fullmatch(r"v\d+", version):
+        raise SystemExit("the version is v3, v4, ...")
+    work = ROOT / "work" / "corpus" / version
+    if work.exists():
+        shutil.rmtree(work)
+    sizes = build(Path(args.src), work / "corpus", work / "expected")
+    tar = work / f"corpus-{version}.tar.gz"
+    tarball(work / "corpus", tar)
     sizes["tarball"] = tar.stat().st_size
-    digest = R.sha256(tar)
     for k, v in sizes.items():
         print(f"{k:>20}: {v / 1e6:6.2f} MB")
-    if args.dry_run:
-        print(f"dry run: {tar} (sha256 {digest}) not released; tests/expected and {R.LOCK.name} not written")
-        return
+    digest = R.sha256(tar)
+    print(f"built {tar.relative_to(ROOT)} (sha256 {digest}); summaries in {(work / 'expected').relative_to(ROOT)}/")
+    return tar, work / "expected", digest, sizes["tarball"]
+
+
+def publish(args) -> None:
+    tar, expected, digest, nbytes = build_cmd(args)
+    tag = f"corpus-{args.version}"
     notes = (
-        f"Replay recordings {version}: test recordings, pseudonymised (creators are creator-NNN codes) and trimmed to "
-        "what the replay tests read. Used by tests/recordings.py through tests/fixtures.lock; see "
-        "tests/fixtures/README.md."
+        f"Test corpus {args.version}: the recorded inputs of two selections and the research runtime's v22 messages, "
+        "pseudonymised (creators are creator-NNN codes) and trimmed to what the regression tests read. Used by "
+        "tests/recordings.py through tests/corpus.lock; see tests/regression/README.md."
     )
     cmd = [
         "gh",
@@ -566,49 +765,51 @@ def publish(args) -> None:
         REPO,
         "--prerelease",
         "--title",
-        f"Test recordings {version}",
+        f"Test corpus {args.version}",
     ]
     subprocess.run([*cmd, "--notes", notes], check=True)
-    for p in sorted((work / "expected").glob("*.json")):
+    for p in sorted(expected.glob("*.json")):
         (R.EXPECTED / p.name).write_text(p.read_text())
-    lk = {"version": version, "repo": REPO, "tag": tag, "asset": asset, "sha256": digest, "size": sizes["tarball"]}
+    lk = {"version": args.version, "repo": REPO, "tag": tag, "asset": tar.name, "sha256": digest, "size": nbytes}
     R.LOCK.write_text(json.dumps(lk, indent=1) + "\n")
-    print(f"released {tag}; wrote {R.LOCK.relative_to(ROOT)}")
+    print(f"released {tag}; wrote {R.LOCK.relative_to(ROOT)} and {R.EXPECTED.relative_to(ROOT)}/")
 
 
 def check_cmd(args) -> None:
     folder = Path(args.dir) if args.dir else R.root()
-    folders = [folder / t for t in R.TRIALS] + [folder / R.DETAIL] * (folder / R.DETAIL).is_dir() + [R.EXPECTED]
-    hits = check(folders, Path(args.src))
+    hits = check([folder, R.EXPECTED], Path(args.src))
     if hits:
         print("\n".join(sorted(set(hits))))
-        raise SystemExit(f"pseudonym check failed: {len(hits)} finding(s)")
-    print(f"pseudonym check: {folder} and tests/expected hold no creator name, account id or e-mail address")
+        raise SystemExit(f"corpus check failed: {len(hits)} finding(s)")
+    print(
+        f"checks: {folder} and tests/expected hold no creator name, account id, e-mail address, private path or "
+        "word, cloud id or task id"
+    )
 
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("update-expected", help="re-run the replays, rewrite the summaries in tests/expected/")
+    src_help = "the private recordings (default work/recordings)"
+    p = sub.add_parser("build", help="build and check a corpus version from the private recordings, release nothing")
+    p.add_argument("version", help="v3, v4, ...")
+    p.add_argument("--from", dest="src", default=str(SOURCE), help=src_help)
+    p.set_defaults(fn=build_cmd)
+    p = sub.add_parser("publish", help="build, release as a pre-release, write tests/corpus.lock and tests/expected/")
+    p.add_argument("version", help="v3, v4, ...")
+    p.add_argument("--from", dest="src", default=str(SOURCE), help=src_help)
+    p.set_defaults(fn=publish)
+    p = sub.add_parser("check", help="the pseudonym and denylist checks on a corpus folder (default: the locked one)")
+    p.add_argument("dir", nargs="?")
+    p.add_argument("--from", dest="src", default=str(SOURCE), help=src_help)
+    p.set_defaults(fn=check_cmd)
+    p = sub.add_parser("update-expected", help="replay the corpus, rewrite the summaries in tests/expected/")
     p.add_argument(
         "--detail",
         default=str(R.LOCAL_DETAIL),
-        help="where to write the full decisions (default work/recordings/expected-detail)",
+        help="where to write the selection's full decisions (default work/recordings/expected-detail)",
     )
     p.set_defaults(fn=update_expected)
-    p = sub.add_parser("publish", help="build from the local recordings, check, release, write the lock")
-    p.add_argument("version", help="v1, v2, ...")
-    p.add_argument(
-        "--from", dest="src", default=str(SOURCE), help="the full local recordings (default work/recordings)"
-    )
-    p.add_argument("--dry-run", action="store_true", help="build and check, but release nothing")
-    p.set_defaults(fn=publish)
-    p = sub.add_parser("check", help="the pseudonym check on a bundle folder (default: the locked bundle)")
-    p.add_argument("dir", nargs="?")
-    p.add_argument(
-        "--from", dest="src", default=str(SOURCE), help="the full local recordings (default work/recordings)"
-    )
-    p.set_defaults(fn=check_cmd)
     a = ap.parse_args(argv)
     a.fn(a)
 

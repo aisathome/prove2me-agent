@@ -1,0 +1,19 @@
+{
+ "scaffold": "v22",
+ "counts": {
+  "recorded": {
+   "tasks": 100,
+   "outline": 40,
+   "hole": 51,
+   "rest": 9,
+   "followups": 148,
+   "messages": 248
+  },
+  "perturbed": {"prompts": 16, "fixes": 32, "nudges": 6, "messages": 54}
+ },
+ "same_as_research": {"recorded": 248, "perturbed": 54},
+ "digests": {
+  "recorded": "73d9c0fd01790db0bc7dab08259209d423e0f3e518379cde955b7c477f9c342f",
+  "perturbed": "d868fc0132a848ee8407607a4f5beb61d354acf5c2cfaff08b60159ee6cec6a4"
+ }
+}

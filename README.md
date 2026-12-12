@@ -116,7 +116,9 @@ in [RULES.md](RULES.md#runtime-rules). This package holds so far:
   and the runtime refuses one that does not validate;
 - the **scaffold declaration**, validated at load: every key required, no defaults, one template id per message kind;
 - every **message** a model reads (first prompts, fix rounds, nudges, the resume text), as templates under
-  `data/prompts/`, rendered by `prompts.py`. Each has a snapshot (`tests/snapshots/test_runtime_prompts.py`).
+  `data/prompts/`, rendered by `prompts.py`. Each has a snapshot (`tests/snapshots/test_runtime_prompts.py`), and
+  they are byte-identical to the research runtime's v22 texts for every recorded task in the test corpus
+  (`tests/regression/test_runtime_v22.py`).
 
 ### Use
 
@@ -156,10 +158,11 @@ snapshots of everything sent to a model) and every check CI runs. `tests/snapsho
 requests the reader backends send, as files under `tests/snapshots/__snapshots__/`;
 `tests/snapshots/test_runtime_prompts.py` holds every message the runtime sends, rendered from invented inputs.
 
-`tests/regression/test_replay.py` replays two recorded selections (trials 31 and 32) from saved inputs and checks that
-this package reaches the decisions summed up in `tests/expected/`. The recordings and the full decisions are not in git:
-the tests download them once from a release of this repository (with `gh` or `GH_TOKEN`) and skip without access.
-`tests/fixtures/README.md` says what they hold and how a new version is made.
+`tests/regression/` replays the test corpus: two recorded selections (trials 31 and 32), which must reach the
+decisions summed up in `tests/expected/`, and the research runtime's v22 messages, which the runtime must render byte
+for byte. The corpus is not in git: the tests download it once from a release of this repository and skip without
+the network. `tests/regression/README.md` says what it holds and how a new version is made; CONTRIBUTING.md has the
+test data policy.
 
 ## Layout
 

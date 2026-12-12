@@ -79,6 +79,8 @@ strict = [
     "src/prove2me_agent/runtime",
     "tests/snapshots/test_runtime_prompts.py",
     "tests/snapshots/runtime_cases.py",
+    "tests/runtime_corpus.py",
+    "tests/regression/test_runtime_v22.py",
     "tests/unit/test_runtime_units.py",
 ]
 # a `match` over an enum or a Literal must name every member (or end in `case _: assert_never(x)`)
