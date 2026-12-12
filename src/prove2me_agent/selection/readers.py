@@ -212,8 +212,8 @@ class AnthropicReader:
         self.client = client
 
     def system(self, kind: Kind) -> str:
-        brief = rubric.text(brief_file(kind))
-        return brief + "\n\n" + rubric.text("rubric.md")
+        brief = rubric.prompt_text(brief_file(kind))
+        return brief + "\n\n" + rubric.prompt_text("rubric.md")
 
     def read(self, kind: Kind, batch: str, names: list[str]) -> dict[str, dict]:
         self.requests[kind] += 1
@@ -312,10 +312,9 @@ def parse_one(answer: str, name: str) -> dict:
 def one_prompt(kind: Kind, block: str) -> str:
     """The prompt for one candidate: the role's brief (its batch answer format replaced by a one-object answer), the
     rubric, the candidate."""
-    brief = rubric.text(brief_file(kind))
-    brief = "\n".join(x for x in brief.splitlines() if not x.startswith("<!--")).strip()
+    brief = rubric.prompt_text(brief_file(kind)).strip()
     brief = brief.split("\nAnswer with one JSON object")[0].rstrip()
-    rub = "\n".join(x for x in rubric.text("rubric.md").splitlines() if not x.startswith("<!--")).strip()
+    rub = rubric.prompt_text("rubric.md").strip()
     answer = (
         "This request holds one candidate. Answer with exactly one JSON object for it and nothing after it, in this "
         f"form:\n{ANSWER[kind]}\n`signals` holds only names from: {', '.join(rubric.SIGNALS)}."
@@ -627,8 +626,8 @@ def interactive_problem(env: dict | None = None, tty: bool | None = None) -> str
 
 
 def batch_prompt(kind: Kind, batch: str, names: list[str]) -> str:
-    brief = rubric.text(brief_file(kind))
-    rub = rubric.text("rubric.md")
+    brief = rubric.prompt_text(brief_file(kind))
+    rub = rubric.prompt_text("rubric.md")
     return f"{brief}\n\n{rub}\n\nThe batch ({len(names)} candidates):\n\n{batch}"
 
 
