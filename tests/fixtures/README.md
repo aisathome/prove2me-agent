@@ -1,9 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Replay recordings
 
-Two recorded selections (trials 31 and 32, 2026-12-10) let `tests/test_replay.py` (and a few tests in
-`test_headless.py` and `test_units.py`) run this package on the inputs those runs started from, offline, and compare
-its decisions with theirs.
+Two recorded selections (trials 31 and 32, 2026-12-10) let the tests in `tests/regression/` run this package on the
+inputs those runs started from, offline, and compare its decisions with theirs.
 
 - **A summary of what the replays must decide is in git:** `tests/expected/t31.json` and `t32.json`, about 40 lines
   each (below). No creator appears in them.

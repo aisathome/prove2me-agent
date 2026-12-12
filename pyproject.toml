@@ -36,6 +36,8 @@ packages = ["src/prove2me_agent"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# the helpers (fakes, recordings) are imported by name from every folder under tests/
+pythonpath = ["tests"]
 addopts = "-q"
 
 [tool.ruff]

@@ -8,14 +8,12 @@ import json
 
 import pytest
 from fakes import FakeClient
-from recordings import trial as recording
 
 from prove2me_agent.selection import api, choose, facts, lean, pii, proposal, ranking, readers, rubric, screens
 from prove2me_agent.selection.cache import Cache
 from prove2me_agent.selection.lookups import Lookups, empty_snapshot
 from prove2me_agent.selection.settings import Settings, SettingsError
 from prove2me_agent.selection.state import State
-from prove2me_agent.selection.store import read_json
 
 REV = "0df444a360eaa60ab8c11dca51a86af692955474"
 ASOF = dt.datetime(2026, 12, 10, 12, 0, 0)  # noqa: DTZ001 - the screens compare naive UTC times
@@ -99,14 +97,6 @@ def test_content_screen(kw, why):
 def test_content_screen_passes_and_excludes_taken():
     assert screens.content_screen(row(), set()) is None
     assert screens.content_screen(row(), {row()["theorem_id"]}) == "chosen in an earlier trial"
-
-
-def test_prerank_matches_the_recorded_pool():
-    """The pre-rank of every candidate with its full text in trial 31's pool, as the research code computed it."""
-    pool = read_json(recording("t31") / "pool.json.gz")
-    full = [r for r in pool if "formal_statement" in r]
-    assert len(full) > 500
-    assert [screens.prerank(r) for r in full] == [r["prerank"] for r in full]
 
 
 # ----------------------------------------------------------------------------- submissions and out facts
@@ -399,7 +389,7 @@ def test_leaf_id_and_shortlist():
 def settings_dict():
     from pathlib import Path
 
-    return json.loads((Path(__file__).parents[1] / "examples" / "settings.json").read_text())
+    return json.loads((Path(__file__).parents[2] / "examples" / "settings.json").read_text())
 
 
 def test_settings_schema():

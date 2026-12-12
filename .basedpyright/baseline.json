@@ -282,7 +282,7 @@
                 }
             }
         ],
-        "./tests/test_headless.py": [
+        "./tests/regression/test_headless.py": [
             {
                 "code": "reportArgumentType",
                 "range": {
@@ -292,7 +292,7 @@
                 }
             }
         ],
-        "./tests/test_qwen_reader.py": [
+        "./tests/unit/test_qwen_reader.py": [
             {
                 "code": "reportFunctionMemberAccess",
                 "range": {
@@ -310,7 +310,7 @@
                 }
             }
         ],
-        "./tests/test_units.py": [
+        "./tests/unit/test_units.py": [
             {
                 "code": "reportArgumentType",
                 "range": {

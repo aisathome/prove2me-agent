@@ -20,6 +20,7 @@ import pytest
 import recordings
 from recordings import trial as recording
 
+from prove2me_agent.selection import screens
 from prove2me_agent.selection.pipeline import skip_counts
 from prove2me_agent.selection.settings import Settings, SettingsError
 from prove2me_agent.selection.store import read_json
@@ -212,3 +213,11 @@ def test_cli_dry_run_writes_the_proposal(replay, tmp_path):
     assert [x["theorem_name"] for x in sel["moderate_hard"]] == exp["moderate_hard"]
     assert (tmp_path / "dry-run" / "proposal.md").exists()
     assert (tmp_path / "dry-run" / "plans" / f"t{run.settings.trial}.json").exists()
+
+
+def test_prerank_matches_the_recorded_pool():
+    """The pre-rank of every candidate with its full text in trial 31's pool, as the research code computed it."""
+    pool = read_json(recording("t31") / "pool.json.gz")
+    full = [r for r in pool if "formal_statement" in r]
+    assert len(full) > 500
+    assert [screens.prerank(r) for r in full] == [r["prerank"] for r in full]

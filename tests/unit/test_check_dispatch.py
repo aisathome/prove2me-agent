@@ -8,7 +8,7 @@ import importlib.util
 import textwrap
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("check_dispatch", ROOT / "tools" / "check_dispatch.py")
 assert _spec and _spec.loader
 check = importlib.util.module_from_spec(_spec)

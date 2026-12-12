@@ -114,11 +114,11 @@ uv run basedpyright
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the code standard (exhaustive choices over closed sets, no hidden defaults,
-snapshots of everything sent to a model) and every check CI runs. `tests/test_prompts.py` holds the exact requests the
-reader backends send, as files under `tests/__snapshots__/`.
+snapshots of everything sent to a model) and every check CI runs. `tests/snapshots/test_prompts.py` holds the exact
+requests the reader backends send, as files under `tests/snapshots/__snapshots__/`.
 
-`tests/test_replay.py` replays two recorded selections (trials 31 and 32) from saved inputs and checks that this
-package reaches the decisions summed up in `tests/expected/`. The recordings and the full decisions are not in git:
+`tests/regression/test_replay.py` replays two recorded selections (trials 31 and 32) from saved inputs and checks that
+this package reaches the decisions summed up in `tests/expected/`. The recordings and the full decisions are not in git:
 the tests download them once from a release of this repository (with `gh` or `GH_TOKEN`) and skip without access.
 `tests/fixtures/README.md` says what they hold and how a new version is made.
 

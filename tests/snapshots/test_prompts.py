@@ -7,7 +7,7 @@ rubric or the code that assembles them changes a file under `__snapshots__/test_
 words a model will read. The cases come from `typing.get_args(Kind)`: a new reader kind gets no snapshot until one is
 written and reviewed (syrupy fails on a missing snapshot, and on one no test uses).
 
-Update after a deliberate change: `uv run pytest tests/test_prompts.py --snapshot-update`, then read the diff.
+Update after a deliberate change: `uv run pytest tests/snapshots/test_prompts.py --snapshot-update`, then read the diff.
 """
 
 from __future__ import annotations
