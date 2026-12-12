@@ -1,0 +1,153 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Contributing
+
+Bug reports, fixes and tests are welcome. For a new selection rule or a change to what a reader is asked, open an
+issue first: the rules and the prompts decide which theorems a trial spends GPU time on, so a change there needs its
+reason written down (RULES.md holds the reasons). **Never paste API keys, prove2me tokens or private state in an issue
+or a pull request.** Security problems: see [SECURITY.md](SECURITY.md).
+
+## Setup and the checks CI runs
+
+Python 3.11+ and [uv](https://docs.astral.sh/uv/). Every tool runs at the version in `uv.lock`.
+
+```sh
+uv sync --locked
+uv run ruff check . && uv run ruff format --check .
+uv run basedpyright                               # type check (see "Type checking")
+uv run python tools/check_dispatch.py src tools tests
+uv run coverage run -m pytest && uv run coverage report
+uv run zizmor --offline .github                   # only when you touch .github/
+```
+
+The tests never reach prove2me or a model: readers are faked at their transport, and CI runs with empty keys so an
+accidental live call fails. `tests/test_replay.py` needs the replay recordings (`tests/fixtures/README.md`).
+
+Optional hooks that run the same commands before a commit: `uvx pre-commit install` (or `prek install`).
+
+## Code standard
+
+The rules below exist because of one bug class: a choice made by a value from a closed set (a scaffold version, a
+reader kind, a backend name) that falls back to a default when the value is new. In the code this package replaces, a
+function picked a scaffold's prompt texts with `if scaffold == "v2": ... elif ...` and a default at the end; every
+scaffold added later silently got another project's texts, and no test looked at what the model was sent. Each rule
+closes one way that can happen again.
+
+### 1. A closed set is a type
+
+A set of names the code branches on is a `Literal[...]` alias (`readers.Kind`, `facts.SubmissionsRule`) or an `Enum`
+(a `StrEnum` when the values must be listed or stored at run time), never a bare `str`. A value from outside (the
+environment, a settings file, the command line) is checked against the set where it enters (the settings schema's
+`enum`, or an explicit check that raises) and is typed as the set from there on.
+
+### 2. Every choice over a closed set is exhaustive and fails on an unknown value
+
+Write a `match` with one `case` per member and end it with `case _: assert_never(value)`:
+
+```python
+def brief_file(kind: Kind) -> str:
+    match kind:
+        case "first":
+            return "first-brief.md"
+        case "check":
+            return "check-brief.md"
+        case _:
+            assert_never(kind)
+```
+
+Adding a member to `Kind` then fails the type check at every `match` that does not handle it. A table is fine for
+data: index it with `TABLE[key]` and have a test compare its keys with the type's members
+(`set(TABLE) == set(get_args(Kind))`); type checkers do not check that a dict covers a type.
+
+Not allowed: `else` or a trailing `return` as the default of a choice over such a value, `TABLE.get(key, default)`,
+`case _:` that does not raise. `tools/check_dispatch.py` (run by the tests and the hooks) flags these patterns; it is a
+heuristic net, not a proof. A line it should accept says why: `# dispatch: ok (<reason>)`.
+
+### 3. Prompts and scaffolds are declared, not assembled from defaults
+
+- Every text a model reads is a file under `src/prove2me_agent/selection/data/`, loaded by name with
+  `rubric.text(name)`, which raises on a missing file. There is no fallback text.
+- Which file a case uses is chosen by an exhaustive `match` (rule 2), in one function, used by every backend.
+- A new reader kind, scaffold or prompt variant is a new member of its type, its own data files, and its snapshots
+  (rule 5). Nothing is inherited from "the default one".
+- A selection records the rubric it was made against (`rubric` in `selection.json`: `rubric.rubric_id()`, the file's
+  hash). A new prompt input is recorded the same way, so a run's records say which text was used.
+
+### 4. Configuration has no hidden defaults
+
+- A trial's settings are complete: `data/settings.schema.json` lists every key as `required` and rejects unknown ones
+  (`additionalProperties: false`). The code reads `settings[key]`, not `settings.get(key, default)`. New keys follow
+  this; the optional `selection` keys that predate it (`per_ns`, `own_accounts`, `platform_broken`) are to become
+  required.
+- Where a default is right (the operator's environment, `config.py`), it is a named constant, listed in the module's
+  docstring and the README, and defined in exactly one place.
+- A dataclass that holds configuration takes every field as a keyword, without a default, unless the field is
+  optional by design.
+
+### 5. Anything sent to a model has a committed snapshot
+
+`tests/test_prompts.py` captures the exact request each reader backend makes (Qwen, Claude Code, Claude API) at its
+transport, for every member of `Kind`, and compares it with the files in `tests/__snapshots__/test_prompts/`. A change
+to a brief, the rubric or the code that builds a prompt changes those files, so the pull request shows the words a
+model will read. syrupy fails on a missing snapshot (a new kind must get one) and on one no test uses.
+
+After a deliberate change: `uv run pytest tests/test_prompts.py --snapshot-update`, read the diff, commit it. A
+reviewer reads the snapshot diff like code.
+
+The same file holds the rules every prompt keeps: its own brief and the rubric, no other kind's brief, every signal
+name, no unfilled `{placeholder}`, no `None` where a value was missing. A new backend or prompt adds its case there.
+
+### 6. Type checking
+
+[basedpyright](https://docs.basedpyright.com/) (pyright's checker, with a baseline file) checks `src`, `tests` and
+`tools` at pyright's `standard` level plus, as errors: non-exhaustive `match`, comparisons that can never be true
+(`kind == "frist"`), unused imports, variables, functions and classes, and suppressions without a rule.
+
+- The errors the code had when the check was added are in `.basedpyright/baseline.json` and are tolerated. Fixing
+  one removes it from the file; CI fails until the shrunk file is committed, so the baseline only goes down.
+- **A new module is strict**: add it to `strict` in `pyproject.toml` (as `tools/check_dispatch.py` is).
+- The plan: fix the baseline module by module (the untyped settings values first), moving each clean module into
+  `strict`, until `strict` covers `src/` and the baseline is empty.
+- A suppression names the rule and says why: `# pyright: ignore[reportArgumentType] - <reason>`.
+
+### 7. Tests and coverage
+
+- CI measures branch coverage and fails below `fail_under` in `pyproject.toml` (the level when the check was added).
+  Raise it when you add tests; never lower it.
+- A selection rule gets a unit test for the case it keeps out and the case it lets through. A rule over a closed set
+  is tested for every member (parametrize over `get_args(...)`).
+- Property tests (Hypothesis) are welcome for parsers and filters (the personal-data filter, the answer parser); they
+  are not required.
+
+### 8. Lint, and dead code
+
+ruff with the rule groups in `pyproject.toml`. A `# noqa` names the rule and says why. Code that nothing calls is
+deleted, not commented out (`ERA` and the unused-code checks enforce it); git keeps it.
+
+## Pull requests
+
+- One topic per pull request, with a test for the change. Fill in the template (Why / What changed / How it was
+  tested; Compatibility and Follow-ups when they apply).
+- CI must be green; the required check is `test`.
+- A change to model input shows up as a snapshot diff; say in the description why the words changed.
+
+## Dependencies and the supply chain
+
+- Runtime dependencies stay few (today: `jsonschema`; `anthropic` as an extra). A new one needs a reason in the pull
+  request.
+- `uv.lock` pins everything, the dev tools included; CI installs with `--locked`, so a lock that does not match
+  `pyproject.toml` fails.
+- GitHub Actions are pinned by full commit SHA with the tag in a comment, and the token is read-only. Dependabot
+  proposes updates for the actions and `uv.lock` weekly, after a 7-day cooldown.
+
+## Release checklist
+
+1. `main` is green and the change list since the last tag is in the release notes draft.
+2. Read every model-input change since the last tag:
+   `git diff <last tag> -- tests/__snapshots__ src/prove2me_agent/selection/data` and say in the notes what a
+   reader now sees differently. A rubric change changes `rubric_id`, so selections made with the old text can be
+   told apart.
+3. The type-check baseline did not grow and the coverage threshold did not drop since the last tag.
+4. If the replay recordings changed, the new `fixtures-vN` release exists and `tests/fixtures.lock` points to it.
+5. Set `version` in `pyproject.toml`, run `uv lock`, merge that through a pull request.
+6. Tag the merge commit on `main` as `vX.Y.Z` (release tags cannot be moved or deleted) and create the GitHub release
+   with the notes.

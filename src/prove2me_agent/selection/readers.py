@@ -31,7 +31,7 @@ import urllib.error
 import urllib.request
 from collections import Counter
 from collections.abc import Callable, Iterable
-from typing import Literal, Protocol
+from typing import Literal, Protocol, assert_never
 
 from . import pii, rubric
 from .config import QwenConfig
@@ -40,6 +40,28 @@ Kind = Literal["first", "check"]
 FIRST_DEF_CHARS = 6000
 NL_CHARS, PREAMBLE_CHARS, STATEMENT_CHARS = 1200, 3000, 2000
 WITHHELD = "[withheld: the personal-data filter]"
+
+
+def brief_file(kind: Kind) -> str:
+    """The data file that briefs a reader of this kind."""
+    match kind:
+        case "first":
+            return "first-brief.md"
+        case "check":
+            return "check-brief.md"
+        case _:
+            assert_never(kind)
+
+
+def def_chars(kind: Kind) -> int | None:
+    """How much of each definition a reader of this kind sees (None: all of it)."""
+    match kind:
+        case "first":
+            return FIRST_DEF_CHARS
+        case "check":
+            return None
+        case _:
+            assert_never(kind)
 
 
 class ReaderBackend(Protocol):
@@ -73,7 +95,7 @@ def batch_text(items: Iterable[dict], defs: dict, kind: Kind) -> str:
         )
         for d in x["closure"]:
             t = (defs.get(d) or {}).get("definition") or ""
-            lines.append(f"--- DEF {d}\n{t[:FIRST_DEF_CHARS] if kind == 'first' else t}")
+            lines.append(f"--- DEF {d}\n{t[: def_chars(kind)]}")
         if kind == "check" and x["reading"]:
             rd = x["reading"]
             lines.append(
@@ -190,7 +212,7 @@ class AnthropicReader:
         self.client = client
 
     def system(self, kind: Kind) -> str:
-        brief = rubric.text("first-brief.md" if kind == "first" else "check-brief.md")
+        brief = rubric.text(brief_file(kind))
         return brief + "\n\n" + rubric.text("rubric.md")
 
     def read(self, kind: Kind, batch: str, names: list[str]) -> dict[str, dict]:
@@ -290,7 +312,7 @@ def parse_one(answer: str, name: str) -> dict:
 def one_prompt(kind: Kind, block: str) -> str:
     """The prompt for one candidate: the role's brief (its batch answer format replaced by a one-object answer), the
     rubric, the candidate."""
-    brief = rubric.text("first-brief.md" if kind == "first" else "check-brief.md")
+    brief = rubric.text(brief_file(kind))
     brief = "\n".join(x for x in brief.splitlines() if not x.startswith("<!--")).strip()
     brief = brief.split("\nAnswer with one JSON object")[0].rstrip()
     rub = "\n".join(x for x in rubric.text("rubric.md").splitlines() if not x.startswith("<!--")).strip()
@@ -324,7 +346,7 @@ def _reason(e: urllib.error.HTTPError) -> str:
     try:
         err = json.loads(e.read(2048).decode("utf-8", "replace")).get("error")
         return str(err.get("message") if isinstance(err, dict) else err)[:160]
-    except Exception:
+    except Exception:  # noqa: BLE001 - a body that cannot be read just has no message
         return ""
 
 
@@ -605,7 +627,7 @@ def interactive_problem(env: dict | None = None, tty: bool | None = None) -> str
 
 
 def batch_prompt(kind: Kind, batch: str, names: list[str]) -> str:
-    brief = rubric.text("first-brief.md" if kind == "first" else "check-brief.md")
+    brief = rubric.text(brief_file(kind))
     rub = rubric.text("rubric.md")
     return f"{brief}\n\n{rub}\n\nThe batch ({len(names)} candidates):\n\n{batch}"
 
@@ -624,7 +646,7 @@ def parse_batch(text: str, names: list[str]) -> tuple[dict[str, dict], dict[str,
         if isinstance(obj, dict) and any(n in obj for n in names):
             found = obj
     if found is None:
-        return {}, {n: "no JSON object keyed by the candidates' names in the answer" for n in names}
+        return {}, dict.fromkeys(names, "no JSON object keyed by the candidates' names in the answer")
     good, bad = {}, {}
     for n in names:
         if n not in found:

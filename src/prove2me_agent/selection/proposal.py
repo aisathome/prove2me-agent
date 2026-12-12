@@ -207,8 +207,10 @@ def markdown(sel: dict) -> str:
         "## Search",
         "",
         f"- eligible pool: {s['eligible']}; pre-screened out: {sum(s['prescreened'].values())}; ranked: {s['ranked']}",
-        f"- looked up: {s['looked_up']} ({s['requests']} requests, stopped: {s['stopped']}); read: {s['read']}; "
-        f"usable: {s['usable']}",
+        (
+            f"- looked up: {s['looked_up']} ({s['requests']} requests, stopped: {s['stopped']}); read: {s['read']}; "
+            f"usable: {s['usable']}"
+        ),
         "- pre-screen: " + ", ".join(f"{k} {v}" for k, v in sorted(s["prescreened"].items(), key=lambda kv: -kv[1])),
         "",
         f"## Default lane ({len(sel['leaves'])} of {sel['rules']['lane']}, shortfall {sel['shortfall']})",
@@ -242,8 +244,10 @@ def run_lines(run: dict) -> list[str]:
         "## Run",
         "",
         f"- wall time: {run['wall_s']:.0f} s over {run['attempts']} attempt(s); prove2me requests: {run['requests']}",
-        f"- reader: {rd['backend']}; unreadable: {run['unreadable'].get('first', 0)} first, "
-        f"{run['unreadable'].get('check', 0)} check",
+        (
+            f"- reader: {rd['backend']}; unreadable: {run['unreadable'].get('first', 0)} first, "
+            f"{run['unreadable'].get('check', 0)} check"
+        ),
         "",
         "| stage | seconds | reader calls |",
         "|---|---|---|",

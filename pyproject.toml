@@ -19,8 +19,12 @@ p2m-select = "prove2me_agent.selection.cli:main"
 
 [dependency-groups]
 dev = [
+    "basedpyright>=1.40",
+    "coverage>=7.18",
     "pytest>=8",
     "ruff>=0.6",
+    "syrupy>=7.0",
+    "zizmor>=1.33",
 ]
 
 [build-system]
@@ -39,5 +43,58 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+# CONTRIBUTING.md, "Code standard", says why each group beyond the defaults is on.
+select = [
+    "E", "F", "W", "I", "B", "UP", "SIM", "RUF",
+    "A",     # no shadowed builtins
+    "BLE",   # no blind `except Exception` without a stated reason
+    "C4",    # comprehensions
+    "DTZ",   # timezone-aware datetimes
+    "ERA",   # no commented-out code: delete it, git keeps it
+    "ISC",   # implicit string concatenation (a missing comma in a list of strings)
+    "LOG",   # logging misuse
+    "PGH",   # no blanket `# type: ignore` or `# noqa`
+    "PIE",   # unnecessary code, duplicate enum values
+    "PLE",   # pylint errors
+    "RET",   # return consistency
+    "T10",   # no debugger calls
+]
 ignore = ["RUF001", "RUF002", "RUF003"]
+
+# Type checking: basedpyright (pyright's checker plus a baseline file). Every file is checked at pyright's "standard"
+# level with the rules below on top; the errors the code had when the check was added are recorded in
+# .basedpyright/baseline.json and only those are tolerated (fixing one removes it from the file). A new module is
+# strict: add it to `strict`. CONTRIBUTING.md, "Type checking", has the plan for the rest.
+[tool.basedpyright]
+pythonVersion = "3.11"
+include = ["src", "tests", "tools"]
+typeCheckingMode = "standard"
+# the tests import their helpers (fakes, recordings) as pytest puts tests/ on the path
+extraPaths = ["tests"]
+strict = [
+    "tools/check_dispatch.py",
+]
+# a `match` over an enum or a Literal must name every member (or end in `case _: assert_never(x)`)
+reportMatchNotExhaustive = "error"
+# a comparison with a value the type cannot hold (`kind == "frist"`) is a typo or a missing member
+reportUnnecessaryComparison = "error"
+reportUnnecessaryContains = "error"
+# dead code
+reportUnusedImport = "error"
+reportUnusedClass = "error"
+reportUnusedFunction = "error"
+reportUnusedVariable = "error"
+# a suppression names its rule and is removed when it is no longer needed
+reportIgnoreCommentWithoutRule = "error"
+reportUnnecessaryTypeIgnoreComment = "error"
+reportDeprecated = "error"
+
+[tool.coverage.run]
+branch = true
+source = ["prove2me_agent"]
+
+[tool.coverage.report]
+# the branch coverage the tests had when the check was added; raise it as tests are added, never lower it
+fail_under = 85
+show_missing = true
+skip_covered = true

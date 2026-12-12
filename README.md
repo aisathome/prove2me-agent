@@ -108,7 +108,12 @@ what it returns.
 ```sh
 uv run pytest          # no prove2me, no model API, no keys
 uv run ruff check . && uv run ruff format --check .
+uv run basedpyright
 ```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the code standard (exhaustive choices over closed sets, no hidden defaults,
+snapshots of everything sent to a model) and every check CI runs. `tests/test_prompts.py` holds the exact requests the
+reader backends send, as files under `tests/__snapshots__/`.
 
 `tests/test_replay.py` replays two recorded selections (trials 31 and 32) from saved inputs and checks that this
 package reaches the decisions summed up in `tests/expected/`. The recordings and the full decisions are not in git:

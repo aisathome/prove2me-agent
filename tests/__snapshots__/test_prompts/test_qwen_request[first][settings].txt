@@ -1,0 +1,10 @@
+{
+  "max_tokens": 16384,
+  "model": "qwen3.8-27b-q3",
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  },
+  "temperature": 0.2,
+  "thinking_budget_tokens": 1024
+}
