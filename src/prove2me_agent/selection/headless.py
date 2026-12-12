@@ -119,7 +119,7 @@ def run(
             **({"error": error} if error else {}),
         }
         reader_stats = getattr(reader, "stats", None)
-        rec = {
+        return {
             "trial": s.trial,
             "status": status,
             "requests": spent0 + client.requests,
@@ -133,7 +133,6 @@ def run(
             },
             "attempts": [*before.get("attempts", []), attempt],
         }
-        return rec
 
     def save(status: str = "running", error: str | None = None) -> None:
         cache.save()

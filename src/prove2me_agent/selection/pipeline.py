@@ -20,6 +20,7 @@ from collections import Counter
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from typing import assert_never
 
 from . import api, checks, choose, ranking, readers, rubric
 from .cache import Cache
@@ -80,7 +81,7 @@ class Run:
 
     def _read(self, kind: readers.Kind, xs: list[dict]) -> None:
         xs = [x for x in xs if x["theorem_name"] not in self.unreadable[kind]]
-        stage = "first readings" if kind == "first" else "check readings"
+        stage = f"{kind} readings"
         for k in range(0, len(xs), READ_BATCH):
             part = xs[k : k + READ_BATCH]
             names = [x["theorem_name"] for x in part]
@@ -95,17 +96,20 @@ class Run:
                 if n not in out:
                     self.unreadable[kind][n] = why.get(n, "no reading in the answer")
             out = {n: v for n, v in out.items() if n in names}
-            if kind == "first":
-                readers.merge_first(
-                    self.readings,
-                    {n: v for n, v in out.items() if n not in self.state.readings},
-                    readers.label(self.reader, "first"),
-                )
-            else:
-                for n in out:
-                    if n not in self.readings and n in self.state.readings:
-                        self.readings[n] = dict(self.state.readings[n])
-                readers.merge_check(self.readings, out, readers.label(self.reader, "check"))
+            match kind:
+                case "first":
+                    readers.merge_first(
+                        self.readings,
+                        {n: v for n, v in out.items() if n not in self.state.readings},
+                        readers.label(self.reader, "first"),
+                    )
+                case "check":
+                    for n in out:
+                        if n not in self.readings and n in self.state.readings:
+                            self.readings[n] = dict(self.state.readings[n])
+                    readers.merge_check(self.readings, out, readers.label(self.reader, "check"))
+                case _:
+                    assert_never(kind)
             self.events.append(
                 {"what": kind, "n": len(part), **({"unread": len(part) - len(out)} if len(out) < len(part) else {})}
             )

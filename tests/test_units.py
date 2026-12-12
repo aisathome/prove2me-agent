@@ -18,7 +18,7 @@ from prove2me_agent.selection.state import State
 from prove2me_agent.selection.store import read_json
 
 REV = "0df444a360eaa60ab8c11dca51a86af692955474"
-ASOF = dt.datetime(2026, 12, 10, 12, 0, 0)
+ASOF = dt.datetime(2026, 12, 10, 12, 0, 0)  # noqa: DTZ001 - the screens compare naive UTC times
 NOW = "2026-12-10T12:00:00"
 
 

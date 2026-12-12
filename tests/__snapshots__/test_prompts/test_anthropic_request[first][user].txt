@@ -1,0 +1,11 @@
+The batch (1 candidates):
+
+================================================================================
+NAME: Foo.bar_pos
+TITLE: bar is positive
+NL: For every n, bar n is positive.
+PREAMBLE+STATEMENT:
+import Defs.Foo
+theorem Foo.bar_pos (n : Nat) : 0 < Foo.bar n := sorry
+--- DEF Foo.bar
+def Foo.bar (n : Nat) : Nat := n + 1

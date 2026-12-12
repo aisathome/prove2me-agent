@@ -1,0 +1,13 @@
+{
+  "betas": [
+    "server-side-fallback-2026-07-01"
+  ],
+  "extra_body": {
+    "fallbacks": "default"
+  },
+  "max_tokens": 64000,
+  "model": "claude-opus-5-5",
+  "output_config": {
+    "effort": "high"
+  }
+}

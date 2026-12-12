@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Dependabot: weekly grouped update pull requests for the GitHub Actions (pinned by commit SHA) and the
-# Python dependencies locked in uv.lock.
+# Python dependencies locked in uv.lock. A release is proposed only after a week (cooldown): most compromised releases
+# are found and pulled within days.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 2
     groups:
       github-actions:
@@ -15,6 +18,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 2
     groups:
       python:

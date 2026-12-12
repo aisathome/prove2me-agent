@@ -5,7 +5,7 @@ the candidate checks. RULES.md, "After the lookups", gives each rule's reason.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, assert_never
 
 from . import lean
 
@@ -25,9 +25,15 @@ def subs_keep_out(subs, rule: SubmissionsRule) -> list[dict]:
         raise ValueError(f"submissions rule {rule!r}: one of {', '.join(SUBMISSIONS_RULES)}")
     if not isinstance(subs, list):
         return []
-    if rule == "any" or len(subs) >= SUBS_PAGE:
-        return list(subs)
-    return [s for s in subs if not (isinstance(s, dict) and s.get("status") in SUB_FAILED)]
+    match rule:
+        case "any":
+            return list(subs)
+        case "accepted_or_pending":
+            if len(subs) >= SUBS_PAGE:
+                return list(subs)
+            return [s for s in subs if not (isinstance(s, dict) and s.get("status") in SUB_FAILED)]
+        case _:
+            assert_never(rule)
 
 
 def failed_note(subs) -> str | None:
@@ -54,9 +60,15 @@ def sticky(part: str, v, rule: SubmissionsRule) -> bool:
     kept out only by pending submissions, which may still fail; it ages like a clean fact and is asked again."""
     if not out_value(part, v, rule):
         return False
-    if part == "subs" and rule != "any":
-        return any(not isinstance(s, dict) or s.get("status") != "PENDING" for s in subs_keep_out(v, rule))
-    return True
+    if part != "subs":
+        return True
+    match rule:
+        case "any":
+            return True
+        case "accepted_or_pending":
+            return any(not isinstance(s, dict) or s.get("status") != "PENDING" for s in subs_keep_out(v, rule))
+        case _:
+            assert_never(rule)
 
 
 def detail_out(v) -> str | None:

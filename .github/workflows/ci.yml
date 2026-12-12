@@ -1,3 +1,5 @@
+# Checks for every pull request and every push to main. CONTRIBUTING.md, "Code standard", says what each one guards.
+# Actions are pinned by commit SHA (the tag in the comment); Dependabot moves the pin and the comment together.
 # SPDX-License-Identifier: Apache-2.0
 name: ci
 
@@ -6,27 +8,53 @@ on:
     branches: [main]
   pull_request:
 
+# A new commit on a pull request cancels the run of the one before it; runs on main are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
+  # The required status check: its name stays `test` (.github/rulesets/main.json).
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
           python-version: "3.12"
+          enable-cache: false
+      # uv.lock must match pyproject.toml: --locked fails instead of quietly resolving again.
+      - name: Install
+        run: uv sync --locked --group dev
       - name: Lint
-        run: uv run --group dev ruff check . && uv run --group dev ruff format --check .
+        run: uv run --locked ruff check . && uv run --locked ruff format --check .
+      - name: Workflow lint
+        # zizmor lints .github: unpinned actions, persisted credentials, template injection, Dependabot cooldowns
+        run: uv run --locked zizmor --offline .github
+      - name: Type check
+        # basedpyright at the strictness in pyproject.toml. Errors recorded in .basedpyright/baseline.json are
+        # tolerated; a fixed one drops out of the file, and the diff check makes the shrunk baseline part of the PR.
+        run: |
+          uv run --locked basedpyright
+          git diff --exit-code -- .basedpyright/baseline.json || {
+            echo "::error::errors in .basedpyright/baseline.json were fixed: run 'uv run basedpyright' and commit the file"
+            exit 1
+          }
       # The replay recordings are a release asset of this repository (tests/fixtures.lock): downloaded once per
       # version with the job's token, which can read this repository's releases, and cached.
       - name: Cache the replay recordings
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tests/fixtures/cache
           key: recordings-${{ hashFiles('tests/fixtures.lock') }}
-      - name: Tests
+      - name: Tests, with branch coverage
         env:
           # The tests never reach prove2me or a model API; an empty key makes any accidental call fail fast.
           P2M_API_KEY: ""
@@ -34,4 +62,7 @@ jobs:
           # only to download the recordings; a missing recording fails the job instead of skipping
           GH_TOKEN: ${{ github.token }}
           P2M_RECORDINGS_REQUIRED: "1"
-        run: uv run --group dev pytest
+        # syrupy fails on a missing prompt snapshot and on one no test uses; coverage fails under fail_under.
+        run: |
+          uv run --locked coverage run -m pytest
+          uv run --locked coverage report

@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Optional local hooks: `uvx pre-commit install` (or prek, which reads the same file). They run the tools at the
+# versions in uv.lock, the same commands as CI (.github/workflows/ci.yml), so there is one place a version is pinned.
+# CI is the gate; these only catch the same failures before a push.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked ruff format
+        language: system
+        types: [python]
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --locked ruff check --fix
+        language: system
+        types: [python]
+      - id: check-dispatch
+        name: no default-fallback dispatch (tools/check_dispatch.py)
+        entry: uv run --locked python tools/check_dispatch.py src tools tests
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: basedpyright
+        name: basedpyright
+        entry: uv run --locked basedpyright
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: uv-lock
+        name: uv.lock matches pyproject.toml
+        entry: uv lock --check
+        language: system
+        pass_filenames: false
+        files: ^(pyproject\.toml|uv\.lock)$
