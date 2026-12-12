@@ -1,0 +1,86 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[rest]
+
+--- rest
++++ rest-asm-repair-cut
+@@ -76,41 +76,36 @@
+ 
+-## Most steps are proved elsewhere
++## Every step is proved; the assembled file does not compile
+ 
+-`Solutions/Sol_Toy_halves_add.lean` is an outline. The lemmas in its `namespace P2MHole...` blocks are proved by other tasks: leave those blocks exactly as they are, `sorry` included. Your task is the other `sorry`s, at lines 7, 12. Run `p2m-check` within your first 3 steps; you are done when the only `sorry`s left are inside those blocks.
++`Solutions/Sol_Toy_halves_add.lean` is the assembled proof: the outline (its in-place steps as the in-place task last wrote them) with each step's proof inside its `namespace P2MHole<NN>_...` block
++(block `P2MHole03_...` is step 3). Our full check of it failed on Lean's errors below. Your task is the **glue**: fix
++these errors with the smallest edits: imports, `open`/`universe`/`variable`/`set_option` lines, names that clash
++between blocks, how `solution` uses the steps (`P2MHole..solution`), a proof line that refers to its own file's
++context. Do not prove a step again, and do not change a step's statement. If an error can only be fixed by changing a
++step's statement, write `RESTATE: step <n>: <the statement it needs, and why>` as the first line of `~/NOTES.md` and
++stop: that step is sent back alone. Run `p2m-check` first; you are done when it says `would be: proved-candidate`.
+ 
+-## Lean traps seen in earlier tasks
++Lean's errors from our check of the assembled file:
+ 
+-- **Never guess a Mathlib name.** Names change between versions; earlier tasks lost rounds to
+-  `Function.update_ne`, `min_pos`, `le_of_not_lt`, `div_le_iff`, `le_div_iff`, `div_le_div_iff` and
+-  `tsum_le_tsum` ("Unknown identifier/constant" here). `#check` a name, or ask `exact?`/`apply?`, before
+-  you use it.
+-- **A big operator's body ends at the next `+` or `-`:** `∑ i, f i + g i` is `(∑ i, f i) + g i`, and the
+-  `i` after it is unknown. Write `∑ i, (f i + g i)`.
+-- **"No goals to be solved"** means an earlier tactic (`rw` tries `rfl`, `simp` may finish) already closed
+-  the goal: delete the tactic after it. **"`simp` made no progress"** means its lemmas do not match the
+-  goal as written: unfold or `rw` first, or look at the goal.
+-- **Indentation:** inside `have h : ... := by`, every tactic sits deeper than the `have`; a line indented
+-  less ends the proof ("unexpected ...; expected command").
+-- **Instances that do not exist:** ℕ is not a complete lattice (`sInf` on ℕ needs the `Nat.sInf_*` or
+-  `csInf_*` lemmas), `ℝ≥0∞` is not an additive group (its subtraction truncates), `ℝ` is no `Group` under
+-  `*`. "failed to synthesize" means the lemma you chose needs such an instance: pick another.
+-- **Direction:** `h.ne : a ≠ b` and `h.ne' : b ≠ a` for `h : a < b`; check which one the goal wants.
+-- **Totality conventions** can make a step false as stated: `x / 0 = 0`, `Real.log 0 = 0`, `∑'` of a
+-  non-summable series is `0`, and subtraction on ℕ and `ℝ≥0∞` truncates. Check the statement against
+-  them early; if it is false, say so and disprove it as described below.
+-- **A counterexample's types:** `Fin 2 : Type` does not fit a variable `Y : Type u_1`; use `ULift (Fin 2)`.
+-- **Notation that needs its namespace or its exact form:** `𝓝`, `𝓝[<] x` need `open Topology`
+-  ("expected token" without it); an unordered pair is `s(a, b)` (no space, a comma: `s 0 1` is "unknown
+-  identifier `s`" or "function expected").
+-- **`SimpleGraph.Walk` names:** `Walk.edges_nil`, `Walk.edges_cons` (not `nil_edges`/`cons_edges`); a walk
+-  is `G.Walk u v` for a `SimpleGraph` `G`, not for its adjacency function. `#check` before you use one.
+-- **Tactics that do not exist here:** `search`, `filter_up` ("unknown tactic"); Lean 3's `show ... from h`
+-  is `show ...; exact h`.
+-
+-## When you think this step is false
+-
+-Write it down at once: the first line of `~/NOTES.md` is `FALSE:` and why, with the counterexample. Then try
+-the disproof in `Solutions/Neg_Toy_halves_add.lean` (see "If the statement is false") for at most about 25 more steps. If it does not
+-check by then, delete `Solutions/Neg_Toy_halves_add.lean` (a disproof that does not compile counts as a compile error) and stop: the task ends, and the leaf goes to a new outline.
+-In earlier tasks no step the model had called false was ever proved; the budget spent after that was lost.
++```
++error: Solutions/Sol_Toy_halves_add.lean:10:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:11:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:12:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:13:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:14:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:15:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:16:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:17:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:18:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:19:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:20:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:21:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:22:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:23:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:24:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:25:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:26:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:27:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++error: Solutions/Sol_Toy_halves_add.lean:28:2: unsolved goals n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; n : ℕ ⊢ half n ≤ n; 
++[... cut]
++```
+ 
+@@ -126,2 +121,8 @@
+ - Read the definitions and the file once, at the start.
++
++## An earlier session of this task ran out of context
++
++It stopped at step 12 when its conversation no longer fitted the model's context (not a verdict on the work).
++`Solutions/Sol_Toy_halves_add.lean` is that session's last file: continue from it, and run `p2m-check` first. Keep this session lean: write
++and check in one call, and split what is left into helper lemmas.
+ 

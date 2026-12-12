@@ -1,0 +1,79 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[outline]
+
+--- outline
++++ outline-failed-steps
+@@ -63,3 +63,3 @@
+    **Every step must be smaller than the theorem:** an outline is refused when a step restates the
+-   theorem or one of its `∧` parts (with one side rewritten or a definition unfolded), or when fewer than 2 steps are left that simple tactics do not close.
++   theorem or one of its `∧` parts (with one side rewritten or a definition unfolded), or when no step is left that simple tactics do not close.
+ 3. **The outline must compile.** Run `p2m-check` after every write. You are done when it says
+@@ -98,2 +98,69 @@
+ 
++## Steps that failed before
++
++An earlier outline of this theorem had these steps, and their tasks did not prove them (most had one try) or showed them false. Choose a different decomposition that does not need them:
++
++```lean
++-- step 1 (false)
++example (n : ℕ) : half n ≤ n := sorry
++-- step 2 (refused)
++example (n : ℕ) : half (n + 2) = half n + 1 := sorry
++-- step 3 (refused)
++example (n : ℕ) : half n * 2 ≤ n := sorry
++-- step 4 (claimed_false)
++example (n : ℕ) : half n = n / 2 := sorry
++-- step 5 (inplace)
++example  := sorry
++-- step 6 (restate)
++example (n : ℕ) : half n < n := sorry
++-- step 7 (failed)
++example (n : ℕ) : half n + half n ≤ n := sorry
++-- step 8 (false)
++example (n : ℕ) : half 1 = 1 := sorry
++-- step 9 (restate)
++example (n : ℕ) : half n ≤ half (n + 1) := sorry
++-- step 10 (failed)
++example (n : ℕ) : half (n + 0) ≤ n + 0 := sorry
++-- step 11 (failed)
++example (n : ℕ) : half (n + 1) ≤ n + 1 := sorry
++-- step 12 (failed)
++example (n : ℕ) : half (n + 2) ≤ n + 2 := sorry
++```
++
++### Why step 1 is false
++A counterexample:
++
++```
++n = 0 and n = 1
++```
++Its negation, proved and accepted by our check:
++
++```lean
++theorem no : ¬ True
++```
++
++### Step 2 was not proved
++
++Its task stopped with `sorry` left; the step is not tried again. Do not use it as stated: if the report below says it is false or needs a hypothesis, take a route that avoids it or add what it needs.
++The task's report (`NOTES.md`, its beginning):
++
++```
++FALSE: no.
++It needs `2 ≤ n`.
++```
++
++### Step 3 was not proved
++
++Its task stopped with `sorry` left; the step is not tried again. Do not use it as stated: if the report below says it is false or needs a hypothesis, take a route that avoids it or add what it needs.
++
++### Step 4 was claimed false (not verified)
++
++Its task said the step is false as stated and gave the counterexample below, but its disproof did not check in time,
++so nobody has verified the claim. Check the counterexample against the statement first. If it holds, the step must
++change: add the hypothesis it lacks, restrict it to the case the proof uses, or take another route. If it does not
++hold, the step may be true but too big for one task: split it. A lemma with exactly this statement is refused.
++
++The claim: it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops
++The counterexample: n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 
++
+ ## Lean notes for the outline

@@ -1,0 +1,6 @@
+A counterexample:
+
+```
+{counterexample}
+```
+

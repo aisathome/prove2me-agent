@@ -1,0 +1,1 @@
+**the outline is unchanged**: `{sol}` is still the earlier outline as it was given to you. Change the blocking steps as described under "This task repairs an outline" (split a step that was not proved, revise a false one), keep the other lemmas as they are, then run `p2m-check`.

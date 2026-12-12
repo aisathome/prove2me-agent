@@ -93,6 +93,12 @@ API) at its transport, for every member of `Kind`, and compares it with the file
 those files, so the pull request shows the words a model will read. syrupy fails on a missing snapshot (a new kind
 must get one) and on one no test uses.
 
+The runtime's messages follow the same rule in `tests/snapshots/test_runtime_prompts.py`, rendered from invented
+inputs (`tests/snapshots/runtime_cases.py`), and each one carries its template id (`runtime/templates.py`). A changed
+text is a new id with its own files under `runtime/data/prompts/`; the scaffold declaration names the ids it uses, and
+loading it fails when they are not the ones the package renders. Those cases use every template file; a new branch
+gets a new case there.
+
 After a deliberate change: `uv run pytest tests/snapshots --snapshot-update`, read the diff, commit it. A
 reviewer reads the snapshot diff like code.
 

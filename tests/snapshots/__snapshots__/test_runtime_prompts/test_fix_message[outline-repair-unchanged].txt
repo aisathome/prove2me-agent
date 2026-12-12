@@ -1,0 +1,8 @@
+# fix (p2m/fix/v3)
+
+Our check of `Solutions/Sol_Toy_halves_add.lean` after round 1 of at most 2: **refused**: **the outline is unchanged**: `Solutions/Sol_Toy_halves_add.lean` is still the earlier outline as it was given to you. Change the blocking steps as described under "This task repairs an outline" (split a step that was not proved, revise a false one), keep the other lemmas as they are, then run `p2m-check`.
+
+Write the outline in `Solutions/Sol_Toy_halves_add.lean` now; nothing else counts in this round. Run `p2m-check` after every write to the file (shell `timeout: 900000`). The task and its rules are as before. Ask Lean (`#check`) in a scratch file rather than searching Mathlib's source.
+
+This round: at most 20 steps and 20 minutes of your own time. End by updating `~/NOTES.md`.
+

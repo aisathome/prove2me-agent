@@ -1,0 +1,42 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[outline]
+
+--- outline
++++ outline-nested-namespaces
+@@ -5,3 +5,3 @@
+ 
+-## The target: `Toy.halves_add`
++## The target: `A.half_zero`
+ 
+@@ -17,13 +17,15 @@
+ import Mathlib
+-import Definitions.Def_Toy_Halves
++import Definitions.Def_Toy
+ 
+-open Toy
++namespace A
++section S
++namespace B
++-- namespace C
++end B
+ 
+-set_option autoImplicit false
+-
+-theorem Toy.halves_add (n : ℕ) : half n + half (n + 1) = n := by
+-  sorry
++/-- a docstring -/
++@[simp] protected theorem half_zero : Toy.half 0 = 0 := rfl
+ ```
+ 
+-Definitions it uses, in this directory: `Definitions/Def_Toy_Halves.lean`. Do not edit them: we check against our own copy.
++Definitions it uses, in this directory: `Definitions/Def_Toy.lean`, `Definitions/Def_Two.lean`. Do not edit them: we check against our own copy.
+ 
+@@ -34,3 +36,3 @@
+ - declare `theorem solution` at the top level (outside any namespace) whose type is exactly the
+-  statement above: the same binders in the same order, the same conclusion. Write `open Toy` instead of putting `solution` inside `namespace Toy`.
++  statement above: the same binders in the same order, the same conclusion. Write `open A` instead of putting `solution` inside `namespace A`.
+ - begin with the preamble's imports and `open`/`universe`/`variable` lines, copied as they are (it is
+@@ -63,3 +65,3 @@
+    **Every step must be smaller than the theorem:** an outline is refused when a step restates the
+-   theorem or one of its `∧` parts (with one side rewritten or a definition unfolded), or when fewer than 2 steps are left that simple tactics do not close.
++   theorem or one of its `∧` parts (with one side rewritten or a definition unfolded), or when fewer than 3 steps are left that simple tactics do not close.
+ 3. **The outline must compile.** Run `p2m-check` after every write. You are done when it says

@@ -1,0 +1,63 @@
+# fix (p2m/fix/v3)
+
+Our check of `Solutions/Sol_Toy_halves_add_h1c0ffee.lean` after round 1 of at most 2: **refused**: it is refused before compiling, because it contains sorry (sorry: line 10). The file you hand in must not contain `sorry`, `admit`, `native_decide`, `axiom`, meta-programming or a `Theorems.*` import.
+
+`sorry` left in `Solutions/Sol_Toy_halves_add_h1c0ffee.lean`: **1**, at line 10.
+If a fix round leaves the file unchanged with its `sorry`s, we stop the task there.
+
+We compiled a copy of your file with each `sorry` replaced by a stand-in that prints Lean's goal there. The 9 goals it printed (hypotheses above `⊢`):
+
+```
+-- line 10 (3 hypotheses not shown)
+⊢ half n + half (n + 1) = n
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...
+-- line 11 (3 hypotheses not shown)
+⊢ half n + half (n + 1) = n
+-- line 12 (3 hypotheses not shown)
+⊢ half n + half (n + 1) = n
+-- line 13 (3 hypotheses not shown)
+⊢ half n + half (n + 1) = n
+-- line 14 (3 hypotheses not shown)
+⊢ half n + half (n + 1) = n
+-- line 15 (3 hypotheses not shown)
+⊢ half n + half (n + 1) = n
+-- line 16 (3 hypotheses not shown)
+⊢ half n + half (n + 1) = n
+-- line 17 (3 hypotheses not shown)
+⊢ half n + half (n + 1) = n
+-- line 18 (3 hypotheses not shown)
+⊢ half n + half (n + 1) = n
+-- ... and 0 more (line )
+```
+
+Lean printed no goal for the `sorry` at lines 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41 (an error before it, or code that does not run).
+
+The copy does not compile either (with the holes in place). The first 20 lines of Lean's output from the first error:
+
+```
+error: e0
+error: e1
+error: e2
+error: e3
+error: e4
+error: e5
+error: e6
+error: e7
+error: e8
+error: e9
+error: e10
+error: e11
+error: e12
+error: e13
+error: e14
+error: e15
+error: e16
+error: e17
+error: e18
+error: e19
+```
+
+Close the hole whose goal looks smallest, **in `Solutions/Sol_Toy_halves_add_h1c0ffee.lean` itself**: a step that works in `Scratch.lean` counts only once it is in the solution file. Keep the other holes as `sorry` until their turn, and hand the file in without any. Run `p2m-check` after every write to the file (shell `timeout: 900000`). The task and its rules are as before. Ask Lean (`#check`, `exact?`) in a scratch file rather than searching Mathlib's source.
+
+This round: at most 20 steps and 20 minutes of your own time. End by updating `~/NOTES.md`.
+

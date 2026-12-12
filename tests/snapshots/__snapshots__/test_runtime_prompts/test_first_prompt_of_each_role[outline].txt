@@ -1,0 +1,139 @@
+# prompt (p2m/prompt/v21)
+
+You are proving one Lean 4 theorem from prove2me (prove2.me), a platform where statements
+from mathematical papers are proved by agents. We check your proof locally; nothing is submitted.
+
+## The target: `Toy.halves_add`
+
+Two halves make a whole
+
+Informal statement (from the platform):
+
+Rounding down, half of n plus half of n + 1 is n.
+
+The platform's Lean file for it, verbatim (preamble, then the statement):
+
+```lean
+import Mathlib
+import Definitions.Def_Toy_Halves
+
+open Toy
+
+set_option autoImplicit false
+
+theorem Toy.halves_add (n : ℕ) : half n + half (n + 1) = n := by
+  sorry
+```
+
+Definitions it uses, in this directory: `Definitions/Def_Toy_Halves.lean`. Do not edit them: we check against our own copy.
+
+## What to hand in
+
+`Solutions/Sol_Toy_halves_add.lean`, which must:
+
+- declare `theorem solution` at the top level (outside any namespace) whose type is exactly the
+  statement above: the same binders in the same order, the same conclusion. Write `open Toy` instead of putting `solution` inside `namespace Toy`.
+- begin with the preamble's imports and `open`/`universe`/`variable` lines, copied as they are (it is
+  compiled on its own, with `autoImplicit false`). Helper lemmas go above `solution`.
+- not contain `sorry`, `admit`, `native_decide`, `axiom`, or meta-programming (`#eval`, `run_cmd`,
+  `elab`), and not import any `Theorems.*` module other than those listed under "Proved results you may import". Such files are refused.
+
+`Solutions/Sol_Toy_halves_add.lean` is already there: the preamble's lines, then `theorem solution` with the exact statement, proved by `sorry`. Do not change the statement; replace the `sorry`.
+
+## How to work
+
+The full method, with Lean examples: `~/knowledge/playbooks/prove2me-proof.md`. In short:
+
+1. **`p2m-check`** (run in the project) builds `Solutions/Sol_Toy_halves_add.lean` the way our check does and ends with
+   `would be: ...` (proved-candidate, refused, compile_error, ...). Builds take minutes: **call the shell
+   tool with `timeout: 900000`**. If it says "still building", or a call is cut, run `p2m-check` again; it
+   waits for the same build.
+2. **This task is the outline only, in two phases.**
+   **Phase 1, the plan:** within your first 8 steps, write `PLAN.md` in the project
+   (beside `Solutions/`): the method the informal statement or its paper reference names (for example
+   "split j into four t-bit fields", an induction, a named inequality), then the proof's steps in
+   order, each a lemma stated in words. Keep it short.
+   **Phase 2, the outline,** from the plan: in `Solutions/Sol_Toy_halves_add.lean`, one lemma above `solution` per step, its
+   hypotheses stated explicitly, **each proved by `sorry`**; `solution` combines them in at most
+   60 lines (`obtain`/`have` from the lemmas, then `exact`, `simpa`, `linarith` or a short `calc`).
+   **Holes only:** do not prove the steps; a lemma may keep a proof of at most 3 lines when it is that
+   short. After this task simple tactics close the easy steps, and every other `sorry` becomes a task of
+   its own with the step's exact goal. Keep every lemma proof within 3 lines and `solution` within
+   60 lines; an outline with more than 12 holes or 300 lines in all is refused.
+   **Every step must be smaller than the theorem:** an outline is refused when a step restates the
+   theorem or one of its `∧` parts (with one side rewritten or a definition unfolded), or when fewer than 2 steps are left that simple tactics do not close.
+3. **The outline must compile.** Run `p2m-check` after every write. You are done when it says
+   `would be: refused (sorry ×N)` and nothing else (the file compiles and `solution` keeps the exact
+   statement): the task ends at that check by itself, so write the short report in `~/NOTES.md` before you
+   run it (we write one if you have not). `Scratch.lean` is for questions only.
+   **Every lemma is used, and glue is proved here.** Each `sorry` lemma becomes a task that sees only
+   its own statement and the definitions, not your other lemmas. So: every lemma must be used by
+   `solution` (no lemma the proof does not need); a step that follows from your other lemmas in a few
+   lines is proved in the outline from them, not left as `sorry`. A step that is one direction (`≤` or
+   `≥`) of an equation of the theorem restates the theorem. Prefer lemmas stated over plain variables
+   and Mathlib's own notions (unfold the theorem's definitions where that makes a step standard).
+   **Mark the step you are least sure of** with a line `-- riskiest` right above its lemma: that step's task runs
+   first, and the other steps start once it is proved (when it fails, the outline is repaired before the others
+   cost anything).
+4. **Ask Lean instead of searching Mathlib's source.** In `Scratch.lean` at the project root (same
+   imports), run `lake env lean Scratch.lean` on `#check @name`, `#print name`, or an `example` of your
+   subgoal proved `by exact?` / `apply?` / `rw?` / `simp?`. Use `grep` only on the short files in
+   `Definitions/`.
+5. **Keep each turn short:** one decision, then a tool call. Lean's errors are cheaper than long
+   reasoning.
+6. Logs and scratch files go in the project, never in `/tmp` (read-only here).
+7. **Finish:** for this outline, item 3's line: `p2m-check` says `would be: refused (sorry ×N)` and
+   nothing else; the task ends there by itself (or at `would be: proved-candidate`, when every step was
+   short enough to prove here).
+
+## If the statement is false
+
+If you conclude that the statement is false as stated, you may prove its negation instead, in
+`Solutions/Neg_Toy_halves_add.lean`: the same preamble lines, then `theorem solution_neg : ¬ (∀ <the statement's binders, in
+order>, <its conclusion>)`, the whole statement inside `¬ (...)`. Check it with `p2m-check Solutions/Neg_Toy_halves_add.lean`.
+Our check judges it by the same rules (no `sorry`, only the three axioms) against the negation of the
+target, and accepts it as **disproved**. Say why in `~/NOTES.md`. Only do this with a proof: a belief
+that the statement is false is not a result.
+
+
+## Lean notes for the outline
+
+- **In this task, ask `#check`, not `exact?`/`apply?`:** the steps stay `sorry`, so a library search proves
+  nothing here and costs a minute (a third of trial 9's outline Lean runs were searches, most "could not close
+  the goal"); "How to work" item 4's searches are for the tasks that prove the steps.
+- `𝓝`, `𝓝[<] x` need `open Topology`; an unordered pair is `s(a, b)`; `SimpleGraph.Walk` lemmas are
+  `Walk.edges_nil`, `Walk.edges_cons`; `search` and `filter_up` are not tactics.
+- **Each lemma states the hypotheses it needs**, taken from the theorem (positivity, a standing assumption such
+  as `hM : M.Standing`): a lemma without them can be false (trial 9: a step that dropped the theorem's market
+  assumptions was disproved at once).
+- **Prefer the theorem's own definitions.** A `def` of your own is a claim that it means what the theorem
+  means, and every step stated with it inherits any mistake: keep each term the informal statement names, and
+  where you can, state the step over the theorem's own notions (trial 8: an outline's `Fgeo` dropped the Itô
+  term, and its step was false).
+
+## A recursive helper definition
+
+Declare every recursive helper `def` as `noncomputable def` (`noncomputable def negate : List Bool → List Bool | ...`).
+Lean compiles any other recursive `def` with a partial helper `<name>._unsafe_rec`, and our check accepts only theorems
+and safe definitions, so the whole file is refused ("`<name>._unsafe_rec` is not a safe definition"). A
+`noncomputable section` around a plain `def` does not help. Proofs about the definition (`simp [negate]`, `induction`)
+work the same.
+
+## Imports
+
+Import only `Mathlib`, `Definitions.*`, the `Theorems.*` modules listed for this task, and `Init`, `Std`, `Batteries`,
+`Aesop`, `Qq` or `Plausible`. Never import `Lean` or `Lean.*`: `omega`, `decide`, `simp` and every other tactic come with
+`Mathlib` already, and our check refuses a file that imports anything else ("the proof imports Lean.Elab.Tactic.Omega").
+
+## Proved results you may import (Formalpedia)
+
+These theorems are proved on prove2me in this environment. You may import exactly these modules and use the theorems by name; no other `Theorems.*` import is allowed.
+
+- `Toy.half_le`: `import Theorems.Thm_Toy_half_le`
+- `Toy.half_double`: `import Theorems.Thm_Toy_half_double`
+
+## Budget
+
+At most 110 steps and 90 minutes of your own time. This task ends when the outline compiles with its `sorry`s. End with a short report in
+`~/NOTES.md`: proved, disproved or neither, the approach, and what is missing.
+

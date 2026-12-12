@@ -4,7 +4,8 @@
 An agent that proves open Lean 4 theorems from [prove2me](https://prove2.me) with an open-weight model on
 [AIs@home](https://aisathome.org) volunteer GPUs. **This project is not affiliated with or endorsed by prove2me.**
 
-This repository holds the selection so far; the proving runtime follows.
+This repository holds the selection and the first part of the proving runtime: its contract, its scaffold and every
+message it sends a model. The runtime's task loop follows.
 
 ## Selection
 
@@ -105,6 +106,43 @@ The prove2me client waits 0.5 s before every request, backs off 60 s on a 429 or
 one, counts every request (token refreshes included) against a hard cap, and redacts credential-like fields from
 what it returns.
 
+## Runtime
+
+Runs one prove2me task from the queue: an outline, a hole, the in-place steps, an assembly or a submit. It runs one
+scaffold, v22, declared in full in `src/prove2me_agent/runtime/data/scaffolds/v22.json`; every rule and its reason is
+in [RULES.md](RULES.md#runtime-rules). This package holds so far:
+
+- the **task spec** contract, `data/task-spec.schema.json` (version 2): a poster checks a spec with it before posting,
+  and the runtime refuses one that does not validate;
+- the **scaffold declaration**, validated at load: every key required, no defaults, one template id per message kind;
+- every **message** a model reads (first prompts, fix rounds, nudges, the resume text), as templates under
+  `data/prompts/`, rendered by `prompts.py`. Each has a snapshot (`tests/snapshots/test_runtime_prompts.py`).
+
+### Use
+
+```sh
+p2m-runtime scaffold show                 # the declaration, as loaded and checked
+p2m-runtime spec check spec.json          # check a task spec against the contract
+p2m-runtime render prompt leaf.json       # a task's first prompt (the input format: prompts.leaf_from_json)
+p2m-runtime render fix fix.json           # a fix-round message
+p2m-runtime render nudge resume-gateway   # a nudge, with sample values
+p2m-runtime env                           # which variables are set (never their values)
+```
+
+`worker`, `run-task`, `cleanup-task`, `checkpoint-task` and `release` are not in the package yet and exit 2.
+
+### Configuration
+
+Every address and path is the operator's, from the environment; only prove2me's public API base has a default. A part
+is read where it is needed and fails with every missing variable named.
+
+| part | variables |
+|---|---|
+| gateway | `P2M_GATEWAY`, `P2M_QUEUE_PROJECT`, `P2M_QUEUE_KEY` (key file), `P2M_MODEL_KEY` (key file), `P2M_BASE_URL`, `P2M_MODEL` |
+| store | `P2M_S3_BUCKET`, `P2M_S3_REGION` |
+| submit | `P2M_API_BASE` (default `https://prove2.me/api/v1`), `P2M_SUBMIT_KEY_SSM`, `P2M_PROJECT_MD` |
+| host | `P2M_WORK`, `P2M_IMAGE`, `P2M_ELAN_HOME`, `P2M_STATEMENT_INDEX`, `P2M_LANE_TABLE` |
+
 ## Development
 
 ```sh
@@ -115,7 +153,8 @@ uv run basedpyright
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the code standard (exhaustive choices over closed sets, no hidden defaults,
 snapshots of everything sent to a model) and every check CI runs. `tests/snapshots/test_prompts.py` holds the exact
-requests the reader backends send, as files under `tests/snapshots/__snapshots__/`.
+requests the reader backends send, as files under `tests/snapshots/__snapshots__/`;
+`tests/snapshots/test_runtime_prompts.py` holds every message the runtime sends, rendered from invented inputs.
 
 `tests/regression/test_replay.py` replays two recorded selections (trials 31 and 32) from saved inputs and checks that
 this package reaches the decisions summed up in `tests/expected/`. The recordings and the full decisions are not in git:
@@ -147,6 +186,15 @@ src/prove2me_agent/selection/
   scan.py       the window scan
   state.py      what carries from one trial to the next
   cli.py        p2m-select
+
+src/prove2me_agent/runtime/
+  config.py     configuration from the environment, by part
+  spec.py       the task spec contract (data/task-spec.schema.json)
+  scaffold.py   the scaffold declaration (data/scaffolds/v22.json, data/scaffold.schema.json)
+  templates.py  message kinds, template ids, the strict template loader
+  prompts.py    every message: first prompts, fix rounds, nudges, resume (data/prompts/)
+  lean_text.py  Lean text helpers: comment and literal masking, namespaces, the target's name
+  cli.py        p2m-runtime
 ```
 
 ## License

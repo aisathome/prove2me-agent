@@ -1,0 +1,3 @@
+# first-edit (p2m/first-edit/v3)
+
+Work in `Solutions/Sol_Example_lemma.lean` now: replace its `sorry` with your first `have` steps (each with `sorry`) and run `p2m-check` (shell timeout 900000). If the file is missing, write it first: the imports, then `theorem solution` with the exact statement and `sorry`. Ask Lean (`exact?`, `#check`) in a scratch file instead of searching Mathlib's source.

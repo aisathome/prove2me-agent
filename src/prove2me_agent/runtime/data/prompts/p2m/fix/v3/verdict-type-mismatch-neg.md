@@ -1,0 +1,1 @@
+it compiles, but the type of `solution_neg` is not the negation of the target's statement ({detail}). Write `theorem solution_neg : ¬ (∀ <the statement's binders, in order>, <its conclusion>)`, the whole statement inside `¬ (...)`.

@@ -1,0 +1,1 @@
+ `{f}._unsafe_rec` is the partial copy Lean compiles for the recursive definition `{f}`: declare it `noncomputable def {f}` (a `noncomputable section` around a plain `def` does not help); proofs about it are unchanged.

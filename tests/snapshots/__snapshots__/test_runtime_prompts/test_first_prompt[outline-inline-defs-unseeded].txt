@@ -1,0 +1,83 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[outline]
+
+--- outline
++++ outline-inline-defs-unseeded
+@@ -5,5 +5,5 @@
+ 
+-## The target: `Toy.halves_add`
++## The target: `Toy.half_one`
+ 
+-Two halves make a whole
++
+ 
+@@ -11,3 +11,3 @@
+ 
+-Rounding down, half of n plus half of n + 1 is n.
++half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half half  [...]
+ 
+@@ -17,9 +17,20 @@
+ import Mathlib
+-import Definitions.Def_Toy_Halves
+ 
+-open Toy
++/-- a comment that mentions import Definitions.Foo -/
++namespace Toy
+ 
+-set_option autoImplicit false
++def half (n : ℕ) : ℕ := n / 2
++noncomputable def halfR (x : ℝ) : ℝ := x / 2
++abbrev Two := Fin 2
++structure Pair where
++  a : ℕ
++  b : ℕ
++inductive Side | left | right
++class HasHalf (α : Type) where half : α → α
++instance : HasHalf ℕ := ⟨half⟩
++def one := 1
+ 
+-theorem Toy.halves_add (n : ℕ) : half n + half (n + 1) = n := by
++end Toy
++
++theorem _root_.Toy.half_one : Toy.half 1 = 0 := by
+   sorry
+@@ -27,3 +38,3 @@
+ 
+-Definitions it uses, in this directory: `Definitions/Def_Toy_Halves.lean`. Do not edit them: we check against our own copy.
++Definitions it uses, in this directory: none. Do not edit them: we check against our own copy.
+ 
+@@ -38,5 +49,5 @@
+ - not contain `sorry`, `admit`, `native_decide`, `axiom`, or meta-programming (`#eval`, `run_cmd`,
+-  `elab`), and not import any `Theorems.*` module other than those listed under "Proved results you may import". Such files are refused.
++  `elab`), and not import any `Theorems.*` module. Such files are refused.
+ 
+-`Solutions/Sol_Toy_halves_add.lean` is already there: the preamble's lines, then `theorem solution` with the exact statement, proved by `sorry`. Do not change the statement; replace the `sorry`.
++Within your first 5 steps, write `Solutions/Sol_Toy_halves_add.lean` as a skeleton: the imports, then `theorem solution` with the exact statement and `sorry` as its proof.
+ 
+@@ -63,3 +74,3 @@
+    **Every step must be smaller than the theorem:** an outline is refused when a step restates the
+-   theorem or one of its `∧` parts (with one side rewritten or a definition unfolded), or when fewer than 2 steps are left that simple tactics do not close.
++   theorem or one of its `∧` parts (with one side rewritten or a definition unfolded), or when no step is left that simple tactics do not close.
+ 3. **The outline must compile.** Run `p2m-check` after every write. You are done when it says
+@@ -121,14 +132,13 @@
+ 
+-## Imports
++## Imports and the definitions
+ 
+-Import only `Mathlib`, `Definitions.*`, the `Theorems.*` modules listed for this task, and `Init`, `Std`, `Batteries`,
+-`Aesop`, `Qq` or `Plausible`. Never import `Lean` or `Lean.*`: `omega`, `decide`, `simp` and every other tactic come with
+-`Mathlib` already, and our check refuses a file that imports anything else ("the proof imports Lean.Elab.Tactic.Omega").
++The definitions (`half`, `halfR`, `Two`, `Pair`, `Side`, `HasHalf`, `instance`, `one`) are in the statement's preamble above: copy them into your file above the theorem, as they are, and keep them so; there is no `Definitions` module for this leaf.
+ 
+-## Proved results you may import (Formalpedia)
++Our check compiles your file alone against the statement's preamble: without these definitions a name such as `half`
++is unknown, and a changed one makes `solution` a different statement. Do not import `Definitions.*`: no such module
++exists here, and the import fails the build.
+ 
+-These theorems are proved on prove2me in this environment. You may import exactly these modules and use the theorems by name; no other `Theorems.*` import is allowed.
+-
+-- `Toy.half_le`: `import Theorems.Thm_Toy_half_le`
+-- `Toy.half_double`: `import Theorems.Thm_Toy_half_double`
++Import only `Mathlib`, the `Theorems.*` modules listed for this task, and `Init`, `Std`, `Batteries`, `Aesop`, `Qq` or
++`Plausible`. Never import `Lean` or `Lean.*`: `omega`, `decide`, `simp` and every other tactic come with `Mathlib`
++already, and our check refuses a file that imports anything else ("the proof imports Lean.Elab.Tactic.Omega").
+ 

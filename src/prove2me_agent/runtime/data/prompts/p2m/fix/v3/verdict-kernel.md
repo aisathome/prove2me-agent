@@ -1,0 +1,1 @@
+it compiles, but our kernel check refuses it: {detail}. Our check replays every declaration of your file through Lean's kernel and accepts only theorems and safe definitions; this is not about `sorry`.

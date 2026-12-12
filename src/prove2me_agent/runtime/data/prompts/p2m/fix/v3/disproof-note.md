@@ -1,0 +1,1 @@
+(Your disproof `Solutions/Neg_{slug}.lean` is not proved ({outcome}: {detail}), so it does not count and our check judged `{sol}`. A disproof counts only once our check proves it; delete the file if you no longer think the statement is false.)

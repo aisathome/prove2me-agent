@@ -1,0 +1,1 @@
+{todo} Run `p2m-check{target}` after every write to the file (shell `timeout: 900000`). The task and its rules are as before. Ask Lean ({ask}) in a scratch file rather than searching Mathlib's source.

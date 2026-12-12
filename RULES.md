@@ -3,7 +3,8 @@
 
 Every rule the selection applies, in the order it applies them, with the reason for it. The code names the rule; this
 file is where the reason lives. A *leaf* is an open prove2me theorem with no accepted reduction: the unit a trial
-tries to prove.
+tries to prove. The rules of the proving runtime, which runs the tasks a selection's plan creates, are the second part
+of this file, [Runtime rules](#runtime-rules).
 
 ## Static screens (the scan, `screens.py`)
 
@@ -108,3 +109,98 @@ confirmed easy/moderate candidate; an incomplete parent check keeps a leaf out.
 A plan is written only when every chosen leaf's status, submissions and decompositions were fetched live by one
 shortlist refresh in the last 120 minutes and still show it open, unsubmitted and unreduced: the plan never rests on a
 cached fact. The default-lane plan runs the calibration leaf first, then the lane, harder class first.
+
+# Runtime rules
+
+Every rule the proving runtime applies to a prove2me task under scaffold v22, with the reason for it. The numbers are
+in one place, `src/prove2me_agent/runtime/data/scaffolds/v22.json` (the *declaration*); the rule column names the key.
+The declaration is complete: every key is required, an unknown key is refused, and nothing in the code supplies a
+value it lacks. A leaf is proved in parts: an *outline* task writes the proof's plan as lemmas proved by `sorry`, each
+lemma becomes a *hole* task, the gaps that cannot be cut out go to one *in-place* (rest) task, and an *assembly* puts
+the proved parts together. Round 1 is a task's main model session; a *fix round* is a short session after it, started
+from our check's verdict.
+
+The texts and the contract are in this package now (`templates.py`, `prompts.py`, `scaffold.py`, `spec.py`); the
+session, the check and the leaf's decisions are named here by the module that will hold them.
+
+## The contract (`spec.py`, `scaffold.py`, `templates.py`)
+
+| rule | reason |
+|---|---|
+| a task spec must validate against `data/task-spec.schema.json` (version 2, scaffold v22) or the task is refused before any work | a runner that guesses a missing field runs a different experiment than the one posted |
+| the spec's `pins` (harness, claim kind, scaffold, spec version, statement index) must match the runner, or the task is given back | a task run with another harness or index is not comparable, and another runner may have the right one |
+| one scaffold, v22; the declaration is validated against `data/scaffold.schema.json` at load | a default or an inherited setting is how a run silently used another version's texts |
+| every message kind names one template id (`messages`), and the declaration must name exactly the ids this package renders | another version of a text is a new id with its own files, never a stand-in for a missing one |
+| a template is a file under `data/prompts/`; a missing file, a missing field or an extra field raises | a message with a hole in it, or with another task's text, must stop the run, not reach the model |
+| the outline gate's least number of steps is the spec's `outline_min_holes` | the plan decides how far a leaf is split; the runtime keeps no second value that could disagree |
+
+## Every model session (`session.py`, to come)
+
+| rule | reason |
+|---|---|
+| round 1 runs at the spec's `caps.steps` and `caps.minutes` (110 and 110 in the default lane) | one long round gives a model room to build a proof; the caps bound what a try costs |
+| `model_options`: medium reasoning effort and the model card's sampling | the settings the model is meant to run with; the chat template's default effort is not |
+| the thinking budget is the node's own unless the spec's `thinking_budget` sets one | a plan can compare budgets without a new scaffold |
+| opencode 2.4.x only, compaction keeping `opencode.keep_tokens` (15,000) tokens | the session's context handling is part of the experiment; another version changes what the model sees after a compaction |
+| no write to the solution file by step `session.first_edit_step` (8): the first-edit nudge | a model that only reads and plans uses its round without leaving anything our check can judge |
+| a hole or in-place round with no `sorry` closed in `session.progress_steps` (20) steps: the progress nudge | proved parts close their first gap early; a round that has closed none by then has most of its steps left to change course |
+| the same tool call repeated: the loop message (the harness's guard) | a model in a loop spends the round without new information |
+| the same file read `reread_nudge.repeats` (3) times with no edit between: the re-read nudge | rereading a file the model already has is a loop the tool-call guard does not see |
+| a hole or in-place round whose context falls by `drop_switch.fall` (25 %) after at least `drop_switch.min_tokens` (60,000): the drop-switch message (write the state down, split the step) | after a compaction the model has lost its working state; writing it down keeps the round useful |
+| a preempted model request is a pause, up to `preempt_pause.wait_cap_min` (120) minutes per round; then the task is checkpointed and given back | a shared gateway preempts requests under load; that is not the model failing, and the task can resume elsewhere |
+| a resumed session gets the resume text, which says whether a machine stop or a model-gateway error interrupted it | the model must know its work is still in the files and why it stopped |
+
+## The outline task (`watches.py`, `check/outline.py`, to come)
+
+| rule | reason |
+|---|---|
+| `PLAN.md` first, by step `outline.plan_step` (8): the plan nudge | an outline written without a plan tends to restate the theorem as one step |
+| until the solution file is first written, the write nudge again every `write_nudge.every` (4) steps | most outline time went into reading before the first write; a file that compiles is what the task is for |
+| `write_nudge.churn.turns` (2) turns in a row of at least `write_nudge.churn.tokens` (8,000) completion tokens that only read: a firm write-now message, at most `write_nudge.churn.max` (4) times | long thinking turns that change nothing are the most expensive way to not write; messages only, nothing is cut |
+| round 1 ends at the first `p2m-check` that passes as an outline (builds, refused only for `sorry`, within the limits) | once the outline is valid, more outline time proves nothing; the steps are other tasks' work |
+| `solution` at most `outline.main_max_lines` (60) lines, a helper at most `outline.helper_max_lines` (3), the file at most `outline.max_lines` (300), at most `outline.max_holes` (12) holes | an outline is a plan, not a proof: long bodies are proofs in disguise, and too many holes cost more tasks than the leaf is worth |
+| an outline that does not compile has its failing proofs replaced by `sorry`, up to `outline.salvage_tries` (3) times | a nearly right outline is worth keeping; the replaced proofs become holes |
+| refused: an outline whose salvage replaced `solution`'s whole proof, whose step restates the theorem, with `sorry` in a definition, or that re-proposes a step shown false | each is an outline that cannot lead to a proof, and refusing it in its round is cheaper than failing after its holes ran |
+| an outline proved outright (no `sorry`) ends the leaf | there is nothing left to split |
+
+## Hole and in-place tasks (`watches.py`, `rounds.py`, to come)
+
+| rule | reason |
+|---|---|
+| one gap at a time in the solution file; `Scratch.lean` only for questions | work in a scratch file counts for nothing at the check |
+| a model that thinks its step false writes `FALSE:` and why in `NOTES.md` at once | the next outline needs the reason, and a false step cannot be proved however long the try runs |
+| a structured false claim (with a negation file) gets `false_exit.steps` (25) steps and `false_exit.minutes` (20) more for the disproof to check, then the session ends; a hedged claim does not count | a claim with a counterexample usually comes early; the rest of the round would be spent on a step the model believes false. The claim never marks the step false: only our check does |
+| the false-claim exit once per statement | a statement claimed false before needs a full try, not a second quick exit |
+| a hole try refused with `sorry` left gets a short disproof attempt of `disproof_after_refusal.steps` (40) and `.minutes` (40) before a second try | refused holes are often false; finding that after a second full try costs a whole round |
+| a hole statement with universe variables gets the `ULift` hint | a counterexample in `Type` must be lifted, and a new type in the negation file is refused by our check |
+
+## Rounds (`rounds.py`, to come)
+
+| rule | reason |
+|---|---|
+| one fix round of `caps.fix_steps` (20) steps and `caps.fix_minutes` (20) after a fixable verdict | a short fix round often rescues a nearly right file; a second one rarely did |
+| a hole or in-place task gets up to `fix_while_falling.extra` (2) fix rounds more while Lean's errors plus `sorry`s fall | a file that is getting better is worth a few more minutes |
+| no fix round after one that left the holes unchanged | the model is stuck on the same gaps |
+| a round that ended far below its caps (under `short_round_unscored.frac`, a third) with at least `short_round_unscored.errors` (2) gateway errors is unscored and run again | the gateway ended it, not the model |
+| a compile error in every round ends the hole try, after a last fix round that did not lower the errors | the leaf goes to a new or repaired outline sooner; retries after a stalled compile error did not prove |
+
+## The leaf's decisions (`holes/decide.py`, `holes/precheck.py`, `holes/assemble.py`, to come)
+
+| rule | reason |
+|---|---|
+| each accepted outline gets one short model call judging its steps (`step_precheck`: 6,144 tokens with 3,072 thinking, 600 s, at most 12 steps); only the order of its first tasks changes | the step most likely to fail runs first, so a failing outline is found early; no step is dropped on a guess |
+| the riskiest step first while the slots are full; with free slots, every step at once | holding steps back only saves when they would wait anyway |
+| a failed or false step: the next outline repairs the outline, up to `plan_repair.depth` (2) repairs in a row and `plan_repair.max` (2) per leaf | an outline with proved steps is worth repairing; leaves that needed more repairs than that did not prove |
+| every outline after the first is offered the leaf's proved steps (up to `offer_proved.max`, 12), its false steps with their evidence and the reports of the others | a proved lemma is reusable work, and a false one must not come back |
+| one more try of a failed step when at most `almost_done.gaps` (2) gaps are left | a leaf that close is the cheapest to finish |
+| the lemma budget: a leaf stops after `lemma_budget.outlines` (2) accepted outlines in a row with no step proved by a model, or `lemma_budget.hours` (4) GPU-hours since its last proved step | one stopping rule over repairs and retries, so a leaf that is not moving does not keep the runners |
+| each new task's minute cap is at most what the leaf's case cap leaves after its recorded minutes and its live siblings' caps; a task the reserve cannot give `reserve_caps.min_task_min` (15) waits | a leaf's total must not pass its case cap, whatever runs in parallel |
+| every step proved but the assembly fails on Lean errors: a short glue-only task on the assembled file, `asm_repair.steps` (30) and `.minutes` (30), at most `asm_repair.tries` (2) | the parts are proved; what fails is usually the glue between them |
+
+## Messages (`prompts.py`, `data/prompts/`)
+
+| rule | reason |
+|---|---|
+| every message is rendered from its template with exactly its fields, and carries its template id | the record of a session says which text the model read |
+| every message kind of every role has a committed snapshot (`tests/snapshots/__snapshots__/test_runtime_prompts/`) | a change to a text shows in review as the words the model will read |
+| the prompts say that a recursive helper must be `noncomputable def`, and that `omega` and `decide` need no import | our kernel replay refuses a compiled `_unsafe_rec` and imports outside its roots; a refusal at the check costs a round |

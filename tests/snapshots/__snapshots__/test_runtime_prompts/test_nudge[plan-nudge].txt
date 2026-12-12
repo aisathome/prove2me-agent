@@ -1,0 +1,3 @@
+# plan-nudge (p2m/plan-nudge/v7)
+
+Write `PLAN.md` in the project now (phase 1): the method the statement or its paper names, then the proof's steps in order, each a lemma stated in words. Then write the outline in `Solutions/Sol_Example_lemma.lean` from it: each lemma above `solution` proved by `sorry`, `solution` combining them, and run `p2m-check` (shell timeout 900000).

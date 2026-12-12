@@ -1,0 +1,87 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[outline]
+
+--- outline
++++ outline-repair
+@@ -40,3 +40,3 @@
+ 
+-`Solutions/Sol_Toy_halves_add.lean` is already there: the preamble's lines, then `theorem solution` with the exact statement, proved by `sorry`. Do not change the statement; replace the `sorry`.
++`Solutions/Sol_Toy_halves_add.lean` is already there: the earlier outline described under "This task repairs an outline". Keep `solution`'s statement exactly; change only the blocking steps.
+ 
+@@ -98,2 +98,77 @@
+ 
++## This task repairs an outline
++
++`Solutions/Sol_Toy_halves_add.lean` is already there: the outline of an earlier task (outline-task-g1), not the bare statement. The steps below
++blocked it; its other steps are proved or still running, and their proofs are kept: **a lemma you leave exactly as it
++is (the same statement, character for character) keeps its proof**; a changed statement starts over. Change only what
++the blocking steps need:
++
++- A step that was **not proved** (its task stopped with `sorry` left or with compile errors, and nobody showed it
++  false) is true as far as we know but too big for one task: replace it by 2-3 smaller lemmas, each proved by `sorry`,
++  and prove the step from them in the outline in a few lines (or let `solution` use them directly).
++- A step shown **false**, or that its task said is false, must go: revise that part of the plan (the step and what
++  uses it) using the evidence below, and keep the rest.
++- Keep `solution`'s statement exactly. The outline rules above hold for the new lemmas too.
++
++The blocking steps:
++
++```lean
++-- step 1 (false)
++example (n : ℕ) : half n ≤ n := sorry
++-- step 2 (refused)
++example (n : ℕ) : half (n + 2) = half n + 1 := sorry
++-- step 4 (claimed false)
++example (n : ℕ) : half n = n / 2 := sorry
++-- step 6 (restate)
++example (n : ℕ) : half n < n := sorry
++-- step 9 (restate)
++example (n : ℕ) : half n ≤ half (n + 1) := sorry
++```
++
++The outline's in-place steps (the `sorry`s inside `solution` or inside proofs, not in lemmas of their own) were not closed by their task: make each one a lemma of its own above `solution`, proved by `sorry`, or split it.
++
++### Why step 1 is false
++A counterexample:
++
++```
++n = 0 and n = 1
++```
++Its negation, proved and accepted by our check:
++
++```lean
++theorem no : ¬ True
++```
++
++### Step 2 was not proved
++
++Its task stopped with `sorry` left; the step is not tried again. Do not use it as stated: if the report below says it is false or needs a hypothesis, take a route that avoids it or add what it needs.
++The task's report (`NOTES.md`, its beginning):
++
++```
++FALSE: no.
++It needs `2 ≤ n`.
++```
++
++### Step 4 was claimed false (not verified)
++
++Its task said the step is false as stated and gave the counterexample below, but its disproof did not check in time,
++so nobody has verified the claim. Check the counterexample against the statement first. If it holds, the step must
++change: add the hypothesis it lacks, restrict it to the case the proof uses, or take another route. If it does not
++hold, the step may be true but too big for one task: split it. A lemma with exactly this statement is refused.
++
++The claim: it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops a case it drops
++The counterexample: n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 3 n = 
++
++### Step 6 must change its statement
++
++Every step of the earlier outline was proved, but the assembled proof failed, and the assembly repair said this step's
++statement must change: it needs `0 < n`
++Change that lemma's statement (and what uses it) and leave every other lemma exactly as it is: their proofs are kept.
++
++### Step 9 must change its statement
++
++Every step of the earlier outline was proved, but the assembled proof failed, and the assembly repair said this step's
++statement must change: (no reason given)
++Change that lemma's statement (and what uses it) and leave every other lemma exactly as it is: their proofs are kept.
++
+ ## Lean notes for the outline

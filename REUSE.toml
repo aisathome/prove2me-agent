@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# Licensing of the files that cannot carry a header (JSON, and the prompt snapshots, which hold exact model input).
+# Licensing of the files that cannot carry a header (JSON, and the prompt templates and snapshots, which hold exact
+# model input).
 version = 1
 
 [[annotations]]
-path = ["src/prove2me_agent/selection/data/*.json", "examples/*.json", "tests/expected/*.json", "tests/fixtures.lock", ".gitignore", ".basedpyright/baseline.json", "tests/snapshots/__snapshots__/**"]
+path = ["src/prove2me_agent/selection/data/*.json", "examples/*.json", "tests/expected/*.json", "tests/fixtures.lock", ".gitignore", ".basedpyright/baseline.json", "tests/snapshots/__snapshots__/**", "src/prove2me_agent/runtime/data/**"]
 SPDX-License-Identifier = "Apache-2.0"

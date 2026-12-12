@@ -1,0 +1,8 @@
+# fix (p2m/fix/v3)
+
+Our check of `Solutions/Sol_Toy_halves_add_h1c0ffee.lean` after round 1 of at most 2: **refused**: it compiles, but our kernel check refuses it: `a._unsafe_rec` is not a safe definition; `b._unsafe_rec` is not a safe definition; `a._unsafe_rec` again; `c._unsafe_rec`, `d._unsafe_rec`. Our check replays every declaration of your file through Lean's kernel and accepts only theorems and safe definitions; this is not about `sorry`. `a._unsafe_rec` is the partial copy Lean compiles for the recursive definition `a`: declare it `noncomputable def a` (a `noncomputable section` around a plain `def` does not help); proofs about it are unchanged. `b._unsafe_rec` is the partial copy Lean compiles for the recursive definition `b`: declare it `noncomputable def b` (a `noncomputable section` around a plain `def` does not help); proofs about it are unchanged. `c._unsafe_rec` is the partial copy Lean compiles for the recursive definition `c`: declare it `noncomputable def c` (a `noncomputable section` around a plain `def` does not help); proofs about it are unchanged.
+
+Fix `Solutions/Sol_Toy_halves_add_h1c0ffee.lean`, the first error first, **in the solution file itself** (work that stays in `Scratch.lean` counts for nothing). Keep it building with `sorry` holes while you work, and hand it in without any. Run `p2m-check` after every write to the file (shell `timeout: 900000`). The task and its rules are as before. Ask Lean (`#check`, `exact?`) in a scratch file rather than searching Mathlib's source.
+
+This round: at most 20 steps and 20 minutes of your own time. End by updating `~/NOTES.md`.
+

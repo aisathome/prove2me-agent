@@ -1,0 +1,9 @@
+# prompt (p2m/prompt/v21), as a diff from test_first_prompt_of_each_role[rest]
+
+--- rest
++++ rest-one-line
+@@ -78,3 +78,3 @@
+ 
+-`Solutions/Sol_Toy_halves_add.lean` is an outline. The lemmas in its `namespace P2MHole...` blocks are proved by other tasks: leave those blocks exactly as they are, `sorry` included. Your task is the other `sorry`s, at lines 7, 12. Run `p2m-check` within your first 3 steps; you are done when the only `sorry`s left are inside those blocks.
++`Solutions/Sol_Toy_halves_add.lean` is an outline. The lemmas in its `namespace P2MHole...` blocks are proved by other tasks: leave those blocks exactly as they are, `sorry` included. Your task is the other `sorry`, at line 7. Run `p2m-check` within your first 3 steps; you are done when the only `sorry`s left are inside those blocks.
+ 

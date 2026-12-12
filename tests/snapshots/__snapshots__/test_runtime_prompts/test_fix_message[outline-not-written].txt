@@ -1,0 +1,8 @@
+# fix (p2m/fix/v3)
+
+Our check of `Solutions/Sol_Toy_halves_add.lean` after round 1 of at most 2: **refused**: **no outline yet**: `Solutions/Sol_Toy_halves_add.lean` is still the statement proved by one `sorry` (line 12), as it was given to you. This task is the outline only, and `sorry` belongs in it: write the outline in `Solutions/Sol_Toy_halves_add.lean` now, from your `PLAN.md`: one lemma per step above `solution`, each proved by `sorry`, and `solution` combining them. Do not prove the steps here; other tasks prove them. You are done when `p2m-check` says `would be: refused (sorry ×N)` and nothing else. If you found that the statement is false, say so with a proof of its negation in `Solutions/Neg_Toy_halves_add.lean` (see "If the statement is false"); work that stays in `Scratch.lean` counts for nothing.
+
+Write the outline in `Solutions/Sol_Toy_halves_add.lean` now; nothing else counts in this round. Run `p2m-check` after every write to the file (shell `timeout: 900000`). The task and its rules are as before. Ask Lean (`#check`) in a scratch file rather than searching Mathlib's source.
+
+This round: at most 20 steps and 20 minutes of your own time. End by updating `~/NOTES.md`.
+

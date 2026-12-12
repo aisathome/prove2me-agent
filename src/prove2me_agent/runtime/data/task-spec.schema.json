@@ -1,0 +1,629 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/aisathome/prove2me-agent/runtime/task-spec.schema.json",
+  "title": "prove2me task spec, version 2, for scaffold v22",
+  "description": "The contract between whoever posts prove2me tasks to the queue and the runtime that runs them. A spec that does not validate is refused before any work. RULES.md, part \"Runtime\", says what the fields decide.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "trial",
+        "leaf",
+        "leaf_id",
+        "selection",
+        "group",
+        "theorem",
+        "scaffold",
+        "thinking_budget",
+        "allow_pii",
+        "caps",
+        "order",
+        "v5",
+        "pins",
+        "max_tries",
+        "selection_label",
+        "index",
+        "outline_min_holes"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "trial": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]{0,15}$",
+          "description": "the trial or bench the task belongs to"
+        },
+        "leaf": {
+          "type": "string",
+          "description": "the leaf's alias in its selection"
+        },
+        "leaf_id": {
+          "type": "string",
+          "pattern": "^p2m-[0-9a-f]{6}$"
+        },
+        "selection": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}[a-z0-9-]*$",
+          "description": "the selection the leaf comes from (its bundle's name)"
+        },
+        "group": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,32}$"
+        },
+        "theorem": {
+          "type": "string",
+          "description": "the leaf's theorem name"
+        },
+        "scaffold": {
+          "const": "v22"
+        },
+        "thinking_budget": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "allow_pii": {
+          "type": "boolean"
+        },
+        "caps": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "steps",
+            "minutes",
+            "fix_rounds",
+            "fix_steps",
+            "fix_minutes"
+          ],
+          "properties": {
+            "steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minutes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "fix_rounds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fix_steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "fix_minutes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "description": "round 1's steps and minutes, the fix rounds and each fix round's steps and minutes"
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "v5": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "role",
+                "task",
+                "gen"
+              ],
+              "properties": {
+                "role": {
+                  "const": "skeleton"
+                },
+                "task": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9.-]*-p2m-[0-9a-f]{6}-[a-z0-9-]+$",
+                  "description": "a task id: <trial>-<leaf id>-<part>"
+                },
+                "gen": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "parent": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9.-]*-p2m-[0-9a-f]{6}-[a-z0-9-]+$",
+                  "description": "a task id: <trial>-<leaf id>-<part>"
+                },
+                "failed": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "index"
+                    ],
+                    "properties": {
+                      "index": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "additionalProperties": true,
+                    "description": "a step of the outline before, with what is known about it (the ledger's record)"
+                  }
+                },
+                "repair": {
+                  "type": "object",
+                  "description": "the repair of the outline before: its blocking steps"
+                },
+                "rejected": {
+                  "type": "string",
+                  "description": "why the outline before was refused"
+                },
+                "rejected_history": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "precheck": {
+                  "type": "object"
+                },
+                "result": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "role",
+                "task",
+                "gen",
+                "index",
+                "attempt",
+                "key",
+                "parent"
+              ],
+              "properties": {
+                "role": {
+                  "const": "hole"
+                },
+                "task": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9.-]*-p2m-[0-9a-f]{6}-[a-z0-9-]+$",
+                  "description": "a task id: <trial>-<leaf id>-<part>"
+                },
+                "gen": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "attempt": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "parent": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9.-]*-p2m-[0-9a-f]{6}-[a-z0-9-]+$",
+                  "description": "a task id: <trial>-<leaf id>-<part>"
+                },
+                "mode": {
+                  "const": "disproof",
+                  "description": "the short disproof attempt after a refused try"
+                },
+                "claim_exit": {
+                  "const": false,
+                  "description": "the statement was claimed false before: a claim does not end this task"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "role",
+                "task",
+                "gen",
+                "parent",
+                "key"
+              ],
+              "properties": {
+                "role": {
+                  "const": "rest"
+                },
+                "task": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9.-]*-p2m-[0-9a-f]{6}-[a-z0-9-]+$",
+                  "description": "a task id: <trial>-<leaf id>-<part>"
+                },
+                "gen": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "parent": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9.-]*-p2m-[0-9a-f]{6}-[a-z0-9-]+$",
+                  "description": "a task id: <trial>-<leaf id>-<part>"
+                },
+                "key": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "attempt": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "seed_last": {
+                  "type": "boolean"
+                },
+                "asm_repair": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "try",
+                    "from"
+                  ],
+                  "properties": {
+                    "try": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "from": {
+                      "enum": [
+                        "assembly",
+                        "rest"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "role",
+                "task",
+                "gen",
+                "parent",
+                "attempt"
+              ],
+              "properties": {
+                "role": {
+                  "const": "asm"
+                },
+                "task": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9.-]*-p2m-[0-9a-f]{6}-[a-z0-9-]+$",
+                  "description": "a task id: <trial>-<leaf id>-<part>"
+                },
+                "gen": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "parent": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9.-]*-p2m-[0-9a-f]{6}-[a-z0-9-]+$",
+                  "description": "a task id: <trial>-<leaf id>-<part>"
+                },
+                "attempt": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          ]
+        },
+        "pins": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "harness_min",
+            "kind",
+            "scaffold",
+            "spec",
+            "statement_index"
+          ],
+          "properties": {
+            "harness_min": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "kind": {
+              "const": "p2m-v17"
+            },
+            "scaffold": {
+              "const": "v22"
+            },
+            "spec": {
+              "const": 2
+            },
+            "statement_index": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{12}$",
+              "description": "the statement index export the task must run against"
+            }
+          },
+          "description": "what a runner must have to run the task; a runner without it gives the task back"
+        },
+        "max_tries": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "selection_label": {
+          "type": "boolean"
+        },
+        "index": {
+          "type": "boolean",
+          "description": "look the leaf up in the statement index"
+        },
+        "leaf_group": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lane": {
+          "enum": [
+            "default",
+            "hard",
+            "continuation",
+            "calibration"
+          ]
+        },
+        "rubric_class": {
+          "enum": [
+            "easy",
+            "moderate",
+            "moderate-hard",
+            "hard",
+            "research-level"
+          ]
+        },
+        "rubric": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{12}$"
+        },
+        "outline_min_holes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "the outline gate's least number of steps (holes) for this leaf"
+        },
+        "case_cap": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from_gen"
+          ],
+          "properties": {
+            "from_gen": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "gpu_h": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "outlines": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "ledger_isolate": {
+          "type": "boolean",
+          "description": "the plan's own hole ledger (a bench's arms)"
+        },
+        "probe": {
+          "type": "boolean"
+        },
+        "carry": {
+          "type": "boolean"
+        },
+        "formalpedia_gate": {
+          "type": "object"
+        },
+        "band": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "submit": {
+          "const": "auto"
+        },
+        "bundle": {
+          "type": "string",
+          "pattern": "^sha256-[0-9a-f]{64}$"
+        },
+        "repair_gens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "repair_depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hole_leaf": {
+          "type": "object",
+          "description": "a hole task's leaf as its outline made it"
+        },
+        "leaf_caps": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "steps",
+            "minutes",
+            "fix_rounds",
+            "fix_steps",
+            "fix_minutes"
+          ],
+          "properties": {
+            "steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minutes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "fix_rounds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fix_steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "fix_minutes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "description": "round 1's steps and minutes, the fix rounds and each fix round's steps and minutes"
+        },
+        "hole_fix_rounds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hole_attempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "skeletons": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reserve_min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "task": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]*-p2m-[0-9a-f]{6}-[a-z0-9-]+$",
+          "description": "a task id: <trial>-<leaf id>-<part>"
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "worker": {
+          "type": "string"
+        },
+        "task_fields": {
+          "type": "object"
+        }
+      },
+      "description": "a proving task: an outline, a hole, the in-place steps or an assembly"
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "role",
+        "trial",
+        "leaf",
+        "leaf_id",
+        "selection",
+        "theorem",
+        "scaffold",
+        "group",
+        "bundle",
+        "proof"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "role": {
+          "const": "submit"
+        },
+        "trial": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]{0,15}$",
+          "description": "the trial or bench the task belongs to"
+        },
+        "leaf": {
+          "type": "string"
+        },
+        "leaf_id": {
+          "type": "string",
+          "pattern": "^p2m-[0-9a-f]{6}$"
+        },
+        "selection": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}[a-z0-9-]*$"
+        },
+        "theorem": {
+          "type": "string"
+        },
+        "scaffold": {
+          "const": "v22"
+        },
+        "group": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,32}$"
+        },
+        "bundle": {
+          "type": "string",
+          "pattern": "^sha256-[0-9a-f]{64}$"
+        },
+        "proof": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "task",
+            "date",
+            "dir",
+            "solution_sha256",
+            "explanation_sha256"
+          ],
+          "properties": {
+            "task": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]*-p2m-[0-9a-f]{6}-[a-z0-9-]+$",
+              "description": "a task id: <trial>-<leaf id>-<part>"
+            },
+            "date": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "solution_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "explanation_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "task": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]*-p2m-[0-9a-f]{6}-[a-z0-9-]+$",
+          "description": "a task id: <trial>-<leaf id>-<part>"
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "worker": {
+          "type": "string"
+        }
+      },
+      "description": "a submit task: the proof an assembly checked, posted to prove2me"
+    }
+  ]
+}
