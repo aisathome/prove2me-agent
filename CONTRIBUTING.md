@@ -65,7 +65,8 @@ heuristic net, not a proof. A line it should accept says why: `# dispatch: ok (<
 ### 3. Prompts and scaffolds are declared, not assembled from defaults
 
 - Every text a model reads is a file under `src/prove2me_agent/selection/data/`, loaded by name with
-  `rubric.text(name)`, which raises on a missing file. There is no fallback text.
+  `rubric.prompt_text(name)`, which raises on a missing file and drops the file's licence comment. There is no
+  fallback text, and every backend reads the files through that one function.
 - Which file a case uses is chosen by an exhaustive `match` (rule 2), in one function, used by every backend.
 - A new reader kind, scaffold or prompt variant is a new member of its type, its own data files, and its snapshots
   (rule 5). Nothing is inherited from "the default one".
@@ -95,7 +96,8 @@ After a deliberate change: `uv run pytest tests/test_prompts.py --snapshot-updat
 reviewer reads the snapshot diff like code.
 
 The same file holds the rules every prompt keeps: its own brief and the rubric, no other kind's brief, every signal
-name, no unfilled `{placeholder}`, no `None` where a value was missing. A new backend or prompt adds its case there.
+name, no unfilled `{placeholder}`, no `None` where a value was missing, no licence header (`SPDX`). A new backend or
+prompt adds its case there.
 
 ### 6. Type checking
 

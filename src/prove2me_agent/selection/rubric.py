@@ -6,6 +6,7 @@ readers get is `data/rubric.md`; this module is its rule in code.
 from __future__ import annotations
 
 import hashlib
+import re
 from importlib import resources
 
 HARD_SIGNALS = ("analysis", "structure", "long_chain")  # any one moves a theorem out of the default lane
@@ -37,6 +38,16 @@ def classify(signals) -> str:
 def text(name: str) -> str:
     """A data file of the package (rubric.md, first-brief.md, check-brief.md)."""
     return resources.files("prove2me_agent.selection").joinpath("data").joinpath(name).read_text(encoding="utf-8")
+
+
+# a line that is one whole HTML comment: the files' licence headers (`<!-- SPDX-License-Identifier: ... -->`)
+COMMENT_LINE = re.compile(r"^<!--.*-->[ \t]*\n?", re.MULTILINE)
+
+
+def prompt_text(name: str) -> str:
+    """A data file as a model reads it: `text(name)` without its comment lines. The licence header is for the
+    repository's tooling, not for a reader, so every backend builds its prompt from this and none sends it."""
+    return COMMENT_LINE.sub("", text(name))
 
 
 def rubric_id() -> str:

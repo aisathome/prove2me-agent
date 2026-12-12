@@ -1,4 +1,3 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Check reading: check easy and moderate readings against the full definitions
 
 You are a second reader. Every candidate in the batch was classed easy or moderate by a first reader who saw the
@@ -34,7 +33,6 @@ Answer with one JSON object and nothing else, with an entry for every candidate:
   "false_risk": false, "recursive_def": false, "recursive_note": "none"}}
 
 
-<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Reading rubric: how hard is a prove2me leaf for a model?
 
 A reader classifies an open prove2me theorem from its statement and the definitions it imports, before any GPU time

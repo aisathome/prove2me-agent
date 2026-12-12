@@ -192,6 +192,28 @@ def test_no_prompt_has_an_unfilled_placeholder_or_a_missing_value(kind):
         assert "None" not in text, backend  # an f-string field that was missing
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_no_request_carries_a_licence_header(kind):
+    # the data files start with an SPDX comment for the repository's licence tooling; a reader is never sent it
+    requests = {
+        "qwen": json.dumps(qwen_request(kind)),
+        "claude-code": json.dumps(claude_code_request(kind)),
+        "anthropic": json.dumps(anthropic_request(kind)),
+        **prompts(kind),
+    }
+    for backend, text in requests.items():
+        assert "SPDX" not in text, backend
+        assert "<!--" not in text, backend
+
+
+def test_prompt_text_drops_only_the_comment_lines():
+    for name in ("rubric.md", *(readers.brief_file(k) for k in KINDS)):
+        raw = rubric.text(name)
+        assert raw.startswith("<!-- SPDX-License-Identifier:")  # the test is about something
+        kept = [x for x in raw.splitlines(keepends=True) if not x.startswith("<!--")]
+        assert rubric.prompt_text(name) == "".join(kept), name
+
+
 def test_a_first_reading_sees_definitions_cut_and_a_check_sees_them_whole():
     long_def = "x" * (readers.FIRST_DEF_CHARS + 10)
     item = {"row": {"theorem_name": "A", "formal_statement": "s"}, "closure": ["D"], "reading": None}

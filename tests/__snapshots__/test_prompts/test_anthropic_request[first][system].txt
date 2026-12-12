@@ -1,4 +1,3 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
 # First reading: classify prove2me leaves by the rubric
 
 You are one of several independent readers. The rubric follows this brief. Then read every candidate in the batch:
@@ -26,7 +25,6 @@ Answer with one JSON object and nothing else, with an entry for every candidate:
   "uncertain": false, "false_risk": false}}
 
 
-<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Reading rubric: how hard is a prove2me leaf for a model?
 
 A reader classifies an open prove2me theorem from its statement and the definitions it imports, before any GPU time
