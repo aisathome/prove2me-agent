@@ -114,11 +114,22 @@ in [RULES.md](RULES.md#runtime-rules). This package holds so far:
 
 - the **task spec** contract, `data/task-spec.schema.json` (version 2): a poster checks a spec with it before posting,
   and the runtime refuses one that does not validate;
-- the **scaffold declaration**, validated at load: every key required, no defaults, one template id per message kind;
+- the **scaffold declaration**, validated at load: every key required, no defaults, and every text it sends pinned by
+  file and sha256, so a text cannot change under a shipped scaffold;
 - every **message** a model reads (first prompts, fix rounds, nudges, the resume text), as templates under
   `data/prompts/`, rendered by `prompts.py`. Each has a snapshot (`tests/snapshots/test_runtime_prompts.py`), and
   they are byte-identical to the research runtime's v22 texts for every recorded task in the test corpus
   (`tests/regression/test_runtime_v22.py`).
+
+### Prompt texts
+
+`data/prompts/` holds exactly the texts the shipped scaffolds send, under plain names: `first-edit.md`,
+`prompt/<part>.md` for the parts of the first prompt, `fix/<part>.md` for the fix message's. A scaffold's `texts` pin
+each one by file and sha256, and loading the scaffold fails when a file is missing or changed. A text is never edited
+under a scaffold that shipped with it: a later scaffold that changes a text adds a sibling file
+(`outline-first-edit.v23.md`) and its own declaration pointing at it. When a scaffold retires, the files no shipped
+scaffold pins are deleted (a test fails on such a file); history is in git and in the research runtime's records.
+[data/prompts/README.md](src/prove2me_agent/runtime/data/prompts/README.md) has the steps.
 
 ### Use
 
@@ -194,7 +205,7 @@ src/prove2me_agent/runtime/
   config.py     configuration from the environment, by part
   spec.py       the task spec contract (data/task-spec.schema.json)
   scaffold.py   the scaffold declaration (data/scaffolds/v22.json, data/scaffold.schema.json)
-  templates.py  message kinds, template ids, the strict template loader
+  templates.py  message kinds, the pinned text loader, strict fill
   prompts.py    every message: first prompts, fix rounds, nudges, resume (data/prompts/)
   lean_text.py  Lean text helpers: comment and literal masking, namespaces, the target's name
   cli.py        p2m-runtime

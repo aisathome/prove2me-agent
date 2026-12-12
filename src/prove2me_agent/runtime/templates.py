@@ -1,20 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The message templates: every text a model reads is a file under `data/prompts/`, named by its template id.
+"""The message templates: every text a model reads is a file under `data/prompts/`, pinned by a scaffold.
 
-A template id is `p2m/<kind>/<version>`: the kind of message (the first prompt, the first-edit nudge, the fix message,
-...) and the version of its text. The ids are the ones the research runtime records for the same texts, so a session
-log can be compared across the two. A message whose text is one file lives at `data/prompts/<id>.md`; the first
-prompt and the fix message are composed from the parts in `data/prompts/<id>/`.
+A scaffold's `texts` names each text it sends and pins it to a file and that file's sha256 (`data/prompts/README.md`
+says how to change one). A message whose text is one file is named by its kind (`first-edit` is `first-edit.md`);
+the first prompt and the fix message are composed from parts, named `prompt/<part>` and `fix/<part>`. A later
+scaffold that changes a text points its name at a sibling file, `<name>.vN.md`.
 
-`text(path)` reads a file and raises when it is missing; there is no fallback text. `fill(template, **values)` is
-`str.format` that raises unless the values name exactly the template's fields, so a missing value never renders as
-an empty string and a stray one is never silently dropped.
+`load` reads a scaffold's texts and raises when a file is missing or its sha256 differs from the pin, so a text no
+scaffold pinned never reaches a model. `Texts.text(name)` raises for a name the scaffold does not pin; there is no
+fallback text. `fill(template, **values)` is `str.format` that raises unless the values name exactly the template's
+fields, so a missing value never renders as an empty string and a stray one is never silently dropped.
 """
 
 from __future__ import annotations
 
-import functools
+import hashlib
+import re
 import string
+from collections.abc import Mapping
+from dataclasses import dataclass
 from importlib import resources
 from typing import Literal, get_args
 
@@ -35,42 +39,65 @@ MessageKind = Literal[
 ]
 MESSAGE_KINDS: tuple[MessageKind, ...] = get_args(MessageKind)
 
-# The template id this package renders for each kind. A scaffold must name exactly these (scaffold.load checks it):
-# another version of a text is a new id, its own files and code, never a silent stand-in.
-TEMPLATES: dict[MessageKind, str] = {
-    "prompt": "p2m/prompt/v21",
-    "first-edit": "p2m/first-edit/v3",
-    "resume": "p2m/resume/v3",
-    "loop": "p2m/loop/v1",
-    "fix": "p2m/fix/v3",
-    "progress-nudge": "p2m/progress-nudge/v4",
-    "outline-first-edit": "p2m/outline-first-edit/v7",
-    "plan-nudge": "p2m/plan-nudge/v7",
-    "drop-switch": "p2m/drop-switch/v13",
-    "reread-nudge": "p2m/reread-nudge/v15",
-    "write-again": "p2m/write-again/v21",
-    "churn-nudge": "p2m/churn-nudge/v21",
-    "go-on": "p2m/go-on/v21",
-}
-
 
 class TemplateError(ValueError):
-    """A template file is missing or malformed, or a fill does not match its fields."""
+    """A template file is missing, changed or malformed, a name is not pinned, or a fill does not match its fields."""
 
 
-@functools.cache
-def text(path: str) -> str:
-    """The template at `data/prompts/<path>.md`, without the file's final newline. Raises TemplateError when the file
-    is missing or does not end with a newline (an editor that dropped it would change the text)."""
-    *folders, name = path.split("/")
-    f = resources.files("prove2me_agent.runtime").joinpath("data", "prompts", *folders, name + ".md")
+@dataclass(frozen=True, kw_only=True)
+class Texts:
+    """A scaffold's texts by name, each as its file held without the final newline."""
+
+    scaffold: str
+    by_name: Mapping[str, str]
+
+    def text(self, name: str) -> str:
+        """The text `name`; raises TemplateError when the scaffold does not pin it."""
+        try:
+            return self.by_name[name]
+        except KeyError:
+            raise TemplateError(f"scaffold {self.scaffold} pins no text {name}") from None
+
+    def render(self, name: str, **values: str | int) -> str:
+        """The text `name`, filled."""
+        return fill(self.text(name), **values)
+
+
+def read(file: str) -> bytes:
+    """The bytes of `data/prompts/<file>`; raises TemplateError when there is no such file."""
+    f = resources.files("prove2me_agent.runtime").joinpath("data", "prompts", *file.split("/"))
     try:
-        raw = f.read_text(encoding="utf-8")
+        return f.read_bytes()
     except FileNotFoundError:
-        raise TemplateError(f"no template file data/prompts/{path}.md") from None
-    if not raw.endswith("\n"):
-        raise TemplateError(f"data/prompts/{path}.md must end with one newline after the text")
-    return raw[:-1]
+        raise TemplateError(f"no template file data/prompts/{file}") from None
+
+
+def sha256(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def load(scaffold: str, pins: Mapping[str, Mapping[str, str]]) -> Texts:
+    """The texts `pins` names (name -> {"file", "sha256"}), read and checked. Raises TemplateError when a file is not
+    `<name>.md` or `<name>.vN.md`, is missing, has another sha256 than its pin, does not end with a newline (an editor
+    that dropped it would change the text) or has a field that is not a plain name."""
+    out: dict[str, str] = {}
+    for name, pin in pins.items():
+        file = pin["file"]
+        if not re.fullmatch(re.escape(name) + r"(\.v[0-9]+)?\.md", file):
+            raise TemplateError(f"scaffold {scaffold}: text {name} must be {name}.md or {name}.vN.md, not {file}")
+        raw = read(file)
+        if (got := sha256(raw)) != pin["sha256"]:
+            raise TemplateError(
+                f"scaffold {scaffold}: data/prompts/{file} has sha256 {got}, the scaffold pins {pin['sha256']}. A "
+                f"shipped scaffold's texts do not change: a new text is a sibling file in a new scaffold "
+                f"(data/prompts/README.md)"
+            )
+        body = raw.decode("utf-8")
+        if not body.endswith("\n"):
+            raise TemplateError(f"data/prompts/{file} must end with one newline after the text")
+        fields(body[:-1])
+        out[name] = body[:-1]
+    return Texts(scaffold=scaffold, by_name=out)
 
 
 def fields(template: str) -> frozenset[str]:
@@ -92,8 +119,3 @@ def fill(template: str, **values: str | int) -> str:
     if missing or extra:
         raise TemplateError(f"template fields {sorted(want)}: missing {sorted(missing)}, unexpected {sorted(extra)}")
     return template.format(**values)
-
-
-def render(path: str, **values: str | int) -> str:
-    """The template at `path`, filled."""
-    return fill(text(path), **values)

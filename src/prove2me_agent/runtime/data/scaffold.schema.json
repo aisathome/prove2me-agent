@@ -12,6 +12,7 @@
     "opencode",
     "model_options",
     "messages",
+    "texts",
     "session",
     "check",
     "outline",
@@ -178,7 +179,35 @@
           "pattern": "^p2m/[a-z-]+/v[0-9]+$"
         }
       },
-      "description": "the template id of every message a session sends, by kind"
+      "description": "the id each message records, by kind: the research runtime's id for the same text, so session logs compare. A changed text gets a new id in a new scaffold"
+    },
+    "texts": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)?$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "sha256"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)?(\\.v[0-9]+)?\\.md$",
+            "description": "under data/prompts/: <name>.md, or <name>.vN.md for a text scaffold vN changed"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "the file's sha256"
+          }
+        }
+      },
+      "description": "every text the messages are rendered from, by name (a one-file message by its kind, a part of the first prompt or the fix message as prompt/<part> or fix/<part>): its file and the file's sha256. Loading fails when a file is missing or its sha256 differs"
     },
     "session": {
       "type": "object",

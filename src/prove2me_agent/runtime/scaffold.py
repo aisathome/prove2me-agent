@@ -2,8 +2,10 @@
 """The scaffold: one complete declaration of everything a proving task's settings decide.
 
 A scaffold is a JSON file under `data/scaffolds/`, checked against `data/scaffold.schema.json` when it is loaded:
-every key is required and no other key is allowed, so a setting can never come from a default in code. The package
-knows one scaffold, v22. RULES.md (part "Runtime") gives the reason for each setting; the code names the setting.
+every key is required and no other key is allowed, so a setting can never come from a default in code. Its `texts`
+pin every text its messages are rendered from by file and sha256; loading reads them and fails when one is missing or
+changed (`templates.load`). The package knows one scaffold, v22. RULES.md (part "Runtime") gives the reason for each
+setting; the code names the setting.
 """
 
 from __future__ import annotations
@@ -15,14 +17,16 @@ from typing import Any, Literal, assert_never, get_args
 
 import jsonschema
 
-from prove2me_agent.runtime.templates import MESSAGE_KINDS, TEMPLATES, MessageKind
+from prove2me_agent.runtime import templates
+from prove2me_agent.runtime.templates import MESSAGE_KINDS, MessageKind, Texts
 
 ScaffoldName = Literal["v22"]
 SCAFFOLDS: tuple[ScaffoldName, ...] = get_args(ScaffoldName)
 
 
 class ScaffoldError(ValueError):
-    """A scaffold declaration that does not load: unknown, or not valid against the schema or the templates."""
+    """A scaffold declaration that does not load: unknown, not valid against the schema, or a text that is missing
+    or does not match its pin."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -120,6 +124,7 @@ class Scaffold:
     opencode: Opencode
     model_options: dict[str, Any]
     messages: dict[MessageKind, str]
+    texts: Texts
     session: Session
     check: Check
     outline: Outline
@@ -154,22 +159,17 @@ def _file(name: ScaffoldName) -> str:
 
 
 def from_dict(doc: dict[str, Any]) -> Scaffold:
-    """A scaffold from its declaration; raises ScaffoldError when it is not valid against the schema, or names a
-    template id this package does not render for that kind."""
+    """A scaffold from its declaration, with its texts read; raises ScaffoldError when it is not valid against the
+    schema, or a text's file is missing or does not match its sha256."""
     try:
         jsonschema.Draft202012Validator(schema()).validate(doc)  # pyright: ignore[reportUnknownMemberType]
     except jsonschema.ValidationError as e:
         where = "/".join(map(str, e.absolute_path)) or "<root>"
         raise ScaffoldError(f"scaffold declaration, at {where}: {e.message}") from None
-    messages: dict[MessageKind, str] = {}
-    for kind in MESSAGE_KINDS:
-        tid = doc["messages"][kind]
-        if tid != TEMPLATES[kind]:
-            raise ScaffoldError(
-                f"scaffold {doc['scaffold']}: message {kind} names template {tid}; this package renders "
-                f"{TEMPLATES[kind]} for it (a new text is a new template, with its own files)"
-            )
-        messages[kind] = tid
+    try:
+        texts = templates.load(doc["scaffold"], doc["texts"])
+    except templates.TemplateError as e:
+        raise ScaffoldError(str(e)) from None
     o, w = doc["outline"], doc["write_nudge"]
     return Scaffold(
         scaffold=doc["scaffold"],
@@ -177,7 +177,8 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         harness_min=doc["harness_min"],
         opencode=Opencode(**doc["opencode"]),
         model_options=dict(doc["model_options"]),
-        messages=messages,
+        messages={kind: doc["messages"][kind] for kind in MESSAGE_KINDS},
+        texts=texts,
         session=Session(**doc["session"]),
         check=Check(**doc["check"]),
         outline=Outline(**o),

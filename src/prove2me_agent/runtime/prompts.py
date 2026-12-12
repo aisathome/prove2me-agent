@@ -19,7 +19,7 @@ from typing import Any, Literal, assert_never, cast, get_args
 
 from prove2me_agent.runtime import lean_text
 from prove2me_agent.runtime.scaffold import Scaffold
-from prove2me_agent.runtime.templates import TEMPLATES, MessageKind, fields, fill, render, text
+from prove2me_agent.runtime.templates import MessageKind, Texts, fields, fill
 
 Role = Literal["outline", "hole", "rest"]
 ROLES: tuple[Role, ...] = get_args(Role)
@@ -56,8 +56,8 @@ FIX_LINE_MAX = 200  # characters of a goal line in a fix message
 FIX_ERRORS_WITH_GOALS = 15  # error lines kept beside the goals
 FIX_REFUSED_LINES, FIX_UNREACHED_LINES, FIX_PROGRESS_LINES = 8, 12, 20
 
-_PROMPT = TEMPLATES["prompt"] + "/"  # the first prompt's parts
-_FIX = TEMPLATES["fix"] + "/"  # the fix message's parts
+_PROMPT = "prompt/"  # the first prompt's parts
+_FIX = "fix/"  # the fix message's parts
 _DEF_NAME = re.compile(
     r"(?m)^\s*(?:@\[[^\]]*\]\s*)?(?:private\s+|protected\s+)?(?:noncomputable\s+)?(?:def|abbrev)\s+([^\s(:{\[]+)"
 )
@@ -71,7 +71,7 @@ _UNSAFE_REC = re.compile(r"`([^`\s]+)\._unsafe_rec`")
 
 @dataclass(frozen=True, kw_only=True)
 class Message:
-    """One message to the model: its kind, the template id it was rendered from, and its text."""
+    """One message to the model: its kind, the id its scaffold gives that kind (`messages`), and its text."""
 
     kind: MessageKind
     template: str
@@ -243,37 +243,37 @@ def _message(sc: Scaffold, kind: MessageKind, body: str) -> Message:
 # ----------------------------------------------------------------------------- the first prompt
 
 
-def _step_items(steps: list[tuple[int, str, str]]) -> str:
-    return "\n".join(render(_PROMPT + "step-item", n=n, why=why, sig=sig) for n, why, sig in steps)
+def _step_items(tx: Texts, steps: list[tuple[int, str, str]]) -> str:
+    return "\n".join(tx.render(_PROMPT + "step-item", n=n, why=why, sig=sig) for n, why, sig in steps)
 
 
-def _false_steps(failed: tuple[FailedStep, ...]) -> str:
+def _false_steps(tx: Texts, failed: tuple[FailedStep, ...]) -> str:
     out: list[str] = []
     for f in failed:
         if f.why != "false" or not (f.counterexample or f.disproof):
             continue
-        out.append(render(_PROMPT + "false-step", n=f.index + 1))
+        out.append(tx.render(_PROMPT + "false-step", n=f.index + 1))
         if f.counterexample:
-            out.append(render(_PROMPT + "false-step-counterexample", counterexample=f.counterexample.strip()))
+            out.append(tx.render(_PROMPT + "false-step-counterexample", counterexample=f.counterexample.strip()))
         if f.disproof:
-            out.append(render(_PROMPT + "false-step-disproof", disproof=f.disproof.strip()))
+            out.append(tx.render(_PROMPT + "false-step-disproof", disproof=f.disproof.strip()))
     return "".join(out)
 
 
-def _refused_steps(failed: tuple[FailedStep, ...]) -> str:
+def _refused_steps(tx: Texts, failed: tuple[FailedStep, ...]) -> str:
     out: list[str] = []
     for f in failed:
         if f.why != "refused":
             continue
-        out.append(render(_PROMPT + "refused-step", n=f.index + 1))
+        out.append(tx.render(_PROMPT + "refused-step", n=f.index + 1))
         if f.said:
-            out.append(render(_PROMPT + "refused-step-report", said=f.said.strip()))
+            out.append(tx.render(_PROMPT + "refused-step-report", said=f.said.strip()))
     return "".join(out)
 
 
-def _claimed_steps(failed: tuple[FailedStep, ...]) -> str:
+def _claimed_steps(tx: Texts, failed: tuple[FailedStep, ...]) -> str:
     return "".join(
-        render(
+        tx.render(
             _PROMPT + "claimed-step",
             n=f.index + 1,
             claim=(f.claim or "").strip()[:CLAIM_MAX],
@@ -284,12 +284,12 @@ def _claimed_steps(failed: tuple[FailedStep, ...]) -> str:
     )
 
 
-def _failed_section(failed: tuple[FailedStep, ...]) -> str:
-    items = _step_items([(f.index + 1, f.why or "failed", f.sig or "") for f in failed[:FAILED_SHOWN]])
-    return render(_PROMPT + "failed-steps", steps=items)
+def _failed_section(tx: Texts, failed: tuple[FailedStep, ...]) -> str:
+    items = _step_items(tx, [(f.index + 1, f.why or "failed", f.sig or "") for f in failed[:FAILED_SHOWN]])
+    return tx.render(_PROMPT + "failed-steps", steps=items)
 
 
-def _repair_section(t: OutlineTask, rep: Repair, sol: str) -> str:
+def _repair_section(tx: Texts, t: OutlineTask, rep: Repair, sol: str) -> str:
     holes = set(rep.holes)
     failed = tuple(f for f in t.failed if f.index in holes)
     lemmas = [f for f in failed if f.sig]
@@ -301,45 +301,45 @@ def _repair_section(t: OutlineTask, rep: Repair, sol: str) -> str:
             return "false"
         return f.why or "failed"
 
-    steps = _step_items([(f.index + 1, why(f), f.sig or "") for f in lemmas[:FAILED_SHOWN]]) or render(
+    steps = _step_items(tx, [(f.index + 1, why(f), f.sig or "") for f in lemmas[:FAILED_SHOWN]]) or tx.render(
         _PROMPT + "repair-no-lemma"
     )
-    out = render(
+    out = tx.render(
         _PROMPT + "repair",
         sol=sol,
         from_task=rep.from_task or f"outline {rep.from_gen}",
         steps=steps,
     )
     if len(lemmas) < len(failed):
-        out += render(_PROMPT + "repair-in-place")
-    out += _false_steps(failed) + _refused_steps(failed) + _claimed_steps(failed)
+        out += tx.render(_PROMPT + "repair-in-place")
+    out += _false_steps(tx, failed) + _refused_steps(tx, failed) + _claimed_steps(tx, failed)
     restate = "".join(
-        render(_PROMPT + "restate-step", n=f.index + 1, said=(f.said or "(no reason given)").strip()[:RESTATE_MAX])
+        tx.render(_PROMPT + "restate-step", n=f.index + 1, said=(f.said or "(no reason given)").strip()[:RESTATE_MAX])
         for f in t.failed
         if f.why == "restate" and f.index in holes
     )
     return out + restate
 
 
-def _offered_section(off: Offered | None, carry: bool) -> str:
+def _offered_section(tx: Texts, off: Offered | None, carry: bool) -> str:
     if off is None or not (off.proved or off.false or off.notes):
         return ""
-    out = render(_PROMPT + "offered-head", carry=render(_PROMPT + "offered-carry") if carry else "")
+    out = tx.render(_PROMPT + "offered-head", carry=tx.render(_PROMPT + "offered-carry") if carry else "")
     if off.proved:
-        items = "\n".join(render(_PROMPT + "offered-proved-item", where=x.where, sig=x.sig) for x in off.proved)
-        out += render(_PROMPT + "offered-proved", items=items)
+        items = "\n".join(tx.render(_PROMPT + "offered-proved-item", where=x.where, sig=x.sig) for x in off.proved)
+        out += tx.render(_PROMPT + "offered-proved", items=items)
     if off.false:
         rows: list[str] = []
         for x in off.false:
             ev = x.counterexample or x.disproof or ""
-            row = render(_PROMPT + "offered-false-item", where=x.where, sig=x.sig[:OFFERED_SIG_FALSE])
+            row = tx.render(_PROMPT + "offered-false-item", where=x.where, sig=x.sig[:OFFERED_SIG_FALSE])
             if ev:
-                row += render(_PROMPT + "offered-false-evidence", evidence=ev.strip()[:OFFERED_EVIDENCE])
+                row += tx.render(_PROMPT + "offered-false-evidence", evidence=ev.strip()[:OFFERED_EVIDENCE])
             rows.append(row)
-        out += render(_PROMPT + "offered-false", items="\n".join(rows))
+        out += tx.render(_PROMPT + "offered-false", items="\n".join(rows))
     if off.notes:
         items = "\n".join(
-            render(
+            tx.render(
                 _PROMPT + "offered-notes-item",
                 where=x.where,
                 sig=x.sig[:OFFERED_SIG_NOTES],
@@ -347,25 +347,25 @@ def _offered_section(off: Offered | None, carry: bool) -> str:
             )
             for x in off.notes
         )
-        out += render(_PROMPT + "offered-notes", items=items)
+        out += tx.render(_PROMPT + "offered-notes", items=items)
     if len(out) <= OFFERED_MAX:
         return out
-    return out[:OFFERED_MAX].rsplit("\n", 1)[0] + render(_PROMPT + "offered-cut")
+    return out[:OFFERED_MAX].rsplit("\n", 1)[0] + tx.render(_PROMPT + "offered-cut")
 
 
-def _rejected_history(rows: tuple[Refusal, ...]) -> str:
+def _rejected_history(tx: Texts, rows: tuple[Refusal, ...]) -> str:
     out: list[str] = []
     for r in rows[-REJECTED_ROWS:]:
         where = f"outline {r.gen or '?'}" + (f", round {r.round}" if r.round else "")
         out.append(
-            render(
+            tx.render(
                 _PROMPT + "rejected-row",
                 where=where,
                 outcome=r.outcome or "refused",
                 text=(r.text or "").strip()[:REJECTED_ROW_MAX],
             )
         )
-    return render(_PROMPT + "rejected-history", rows="\n".join(out)) if out else ""
+    return tx.render(_PROMPT + "rejected-history", rows="\n".join(out)) if out else ""
 
 
 def outline_defs_used(t: HoleTask) -> list[str]:
@@ -379,13 +379,15 @@ def outline_defs_used(t: HoleTask) -> list[str]:
     return names
 
 
-def _work_sections(sol: str, restart: Restart | None) -> str:
-    out = render(_PROMPT + "work-loop", sol=sol)
+def _work_sections(tx: Texts, sol: str, restart: Restart | None) -> str:
+    out = tx.render(_PROMPT + "work-loop", sol=sol)
     if restart is not None:
         notes = (
-            render(_PROMPT + "restart-notes", notes=restart.notes.strip()[:RESTART_NOTES_MAX]) if restart.notes else ""
+            tx.render(_PROMPT + "restart-notes", notes=restart.notes.strip()[:RESTART_NOTES_MAX])
+            if restart.notes
+            else ""
         )
-        out += render(_PROMPT + "restart", steps=restart.steps or "?", sol=sol, notes=notes)
+        out += tx.render(_PROMPT + "restart", steps=restart.steps or "?", sol=sol, notes=notes)
     return out
 
 
@@ -393,23 +395,23 @@ def _defs_shown(names: list[str]) -> str:
     return ", ".join(f"`{n}`" for n in names[:DEFS_SHOWN]) + (", ..." if len(names) > DEFS_SHOWN else "")
 
 
-def _import_hint(preamble: str, *, in_file: bool) -> str:
+def _import_hint(tx: Texts, preamble: str, *, in_file: bool) -> str:
     names = lean_text.inline_definitions(preamble)
     if not names:
-        return render(_PROMPT + "import-hint")
-    where = render(_PROMPT + ("defs-here" if in_file else "defs-copy"), names=_defs_shown(names))
-    return render(_PROMPT + "import-hint-inline", where=where, first=f"`{names[0]}`")
+        return tx.render(_PROMPT + "import-hint")
+    where = tx.render(_PROMPT + ("defs-here" if in_file else "defs-copy"), names=_defs_shown(names))
+    return tx.render(_PROMPT + "import-hint-inline", where=where, first=f"`{names[0]}`")
 
 
 def _outline_parts(sc: Scaffold, leaf: Leaf, t: OutlineTask, sol: str) -> tuple[str, str]:
     """(items 2-3 of "How to work", the sections after "If the statement is false") of an outline task."""
-    o = sc.outline
+    o, tx = sc.outline, sc.texts
     few = (
-        render(_PROMPT + "outline-few-one")
+        tx.render(_PROMPT + "outline-few-one")
         if t.min_holes == 1
-        else render(_PROMPT + "outline-few", min_holes=t.min_holes)
+        else tx.render(_PROMPT + "outline-few", min_holes=t.min_holes)
     )
-    how = render(
+    how = tx.render(
         _PROMPT + "outline-how",
         plan_step=o.plan_step,
         sol=sol,
@@ -419,32 +421,35 @@ def _outline_parts(sc: Scaffold, leaf: Leaf, t: OutlineTask, sol: str) -> tuple[
         mh=o.max_holes,
         few=few,
     )
-    how += render(_PROMPT + "outline-glue") + render(_PROMPT + "riskiest")
+    how += tx.render(_PROMPT + "outline-glue") + tx.render(_PROMPT + "riskiest")
     extra = ""
     if t.repair is not None:
-        extra = _repair_section(t, t.repair, sol)
+        extra = _repair_section(tx, t, t.repair, sol)
     elif t.failed:
-        extra = _failed_section(t.failed) + _false_steps(t.failed) + _refused_steps(t.failed) + _claimed_steps(t.failed)
-    extra += _offered_section(t.offered, t.carry)
+        failed = t.failed
+        extra = _failed_section(tx, failed) + _false_steps(tx, failed) + _refused_steps(tx, failed)
+        extra += _claimed_steps(tx, failed)
+    extra += _offered_section(tx, t.offered, t.carry)
     if t.rejected_history:
-        extra += _rejected_history(t.rejected_history)
+        extra += _rejected_history(tx, t.rejected_history)
     elif t.rejected:
-        extra += render(_PROMPT + "rejected-once", text=t.rejected.strip())
-    extra += render(_PROMPT + "outline-traps") + render(_PROMPT + "outline-defs")
+        extra += tx.render(_PROMPT + "rejected-once", text=t.rejected.strip())
+    extra += tx.render(_PROMPT + "outline-traps") + tx.render(_PROMPT + "outline-defs")
     return how, extra
 
 
 def _hole_extra(sc: Scaffold, t: HoleTask, sol: str, neg: str, steps: int) -> str:
-    out = render(_PROMPT + "hole-step", parent=t.parent_theorem, n=t.index + 1, of=t.of)
+    tx = sc.texts
+    out = tx.render(_PROMPT + "hole-step", parent=t.parent_theorem, n=t.index + 1, of=t.of)
     if t.arith:
-        out += render(_PROMPT + "arith-hints")
+        out += tx.render(_PROMPT + "arith-hints")
     if t.disproof_try:
-        out += render(_PROMPT + "disproof-try", neg=neg, steps=steps)
-    out += render(_PROMPT + "lean-traps") + render(_PROMPT + "lean-traps-more")
+        out += tx.render(_PROMPT + "disproof-try", neg=neg, steps=steps)
+    out += tx.render(_PROMPT + "lean-traps") + tx.render(_PROMPT + "lean-traps-more")
     names = outline_defs_used(t)
     if names:
         one = len(names) == 1
-        out += render(
+        out += tx.render(
             _PROMPT + "def-flag",
             names=", ".join(f"`{n}`" for n in names),
             verb="is" if one else "are",
@@ -452,28 +457,28 @@ def _hole_extra(sc: Scaffold, t: HoleTask, sol: str, neg: str, steps: int) -> st
             s="s" if one else "",
         )
     if t.claim_exit:
-        out += render(_PROMPT + "false-exit", neg=neg, steps=sc.false_exit.steps, minutes=sc.false_exit.minutes)
-        out += render(_PROMPT + "false-exit-hedge")
+        out += tx.render(_PROMPT + "false-exit", neg=neg, steps=sc.false_exit.steps, minutes=sc.false_exit.minutes)
+        out += tx.render(_PROMPT + "false-exit-hedge")
     else:
-        out += render(_PROMPT + "false-stop", neg=neg, after=render(_PROMPT + "false-stop-after-hole"))
+        out += tx.render(_PROMPT + "false-stop", neg=neg, after=tx.render(_PROMPT + "false-stop-after-hole"))
     if t.levels:
-        out += render(_PROMPT + "ulift-hint", u=t.levels[0])
-    return out + _work_sections(sol, t.restart)
+        out += tx.render(_PROMPT + "ulift-hint", u=t.levels[0])
+    return out + _work_sections(tx, sol, t.restart)
 
 
-def _rest_extra(t: RestTask, sol: str, neg: str) -> str:
+def _rest_extra(tx: Texts, t: RestTask, sol: str, neg: str) -> str:
     if t.asm_repair is not None:
-        errs = t.asm_repair.errors.strip() or render(_PROMPT + "asm-repair-no-errors")
+        errs = t.asm_repair.errors.strip() or tx.render(_PROMPT + "asm-repair-no-errors")
         if len(errs) > ASM_ERRORS_MAX:
-            errs = errs[:ASM_ERRORS_MAX].rsplit("\n", 1)[0] + render(_PROMPT + "asm-repair-cut")
-        rest = render(_PROMPT + "asm-repair-rest") if t.asm_repair.from_rest else ""
-        out = render(_PROMPT + "asm-repair", sol=sol, errors=errs, rest=rest)
+            errs = errs[:ASM_ERRORS_MAX].rsplit("\n", 1)[0] + tx.render(_PROMPT + "asm-repair-cut")
+        rest = tx.render(_PROMPT + "asm-repair-rest") if t.asm_repair.from_rest else ""
+        out = tx.render(_PROMPT + "asm-repair", sol=sol, errors=errs, rest=rest)
     else:
         n = len(t.lines)
-        out = render(_PROMPT + "rest-step", sol=sol, s=_plural(n), lines=_lines(t.lines) or "?")
-        out += render(_PROMPT + "lean-traps") + render(_PROMPT + "lean-traps-more")
-        out += render(_PROMPT + "false-stop", neg=neg, after=render(_PROMPT + "false-stop-after-rest"))
-    return out + _work_sections(sol, t.restart)
+        out = tx.render(_PROMPT + "rest-step", sol=sol, s=_plural(n), lines=_lines(t.lines) or "?")
+        out += tx.render(_PROMPT + "lean-traps") + tx.render(_PROMPT + "lean-traps-more")
+        out += tx.render(_PROMPT + "false-stop", neg=neg, after=tx.render(_PROMPT + "false-stop-after-rest"))
+    return out + _work_sections(tx, sol, t.restart)
 
 
 def first_prompt(sc: Scaffold, leaf: Leaf, steps: int, minutes: int) -> Message:
@@ -488,35 +493,35 @@ def first_prompt(sc: Scaffold, leaf: Leaf, steps: int, minutes: int) -> Message:
     if len(nl) > NL_MAX:
         nl = nl[:NL_MAX] + " [...]"
     defs = ", ".join(f"`Definitions/Def_{s}.lean`" for s in st.closure) or "none"
-    t = leaf.task
-    start = render(_PROMPT + ("start-seeded" if leaf.seeded else "start-unseeded"), sol=sol)
-    finish = render(_PROMPT + "finish")
+    t, tx = leaf.task, sc.texts
+    start = tx.render(_PROMPT + ("start-seeded" if leaf.seeded else "start-unseeded"), sol=sol)
+    finish = tx.render(_PROMPT + "finish")
     match t:
         case OutlineTask():
             how, extra = _outline_parts(sc, leaf, t, sol)
-            progress = render(_PROMPT + "outline-progress")
+            progress = tx.render(_PROMPT + "outline-progress")
             if t.repair is not None and t.seeded_from_outline:
-                start = render(_PROMPT + "start-repair", sol=sol)
-            finish = render(_PROMPT + "outline-finish")
+                start = tx.render(_PROMPT + "start-repair", sol=sol)
+            finish = tx.render(_PROMPT + "outline-finish")
             in_file = leaf.seeded or t.seeded_from_outline
         case HoleTask():
-            how = render(_PROMPT + "work-how", sol=sol)
-            progress = render(_PROMPT + "work-progress", sol=sol)
+            how = tx.render(_PROMPT + "work-how", sol=sol)
+            progress = tx.render(_PROMPT + "work-progress", sol=sol)
             extra = _hole_extra(sc, t, sol, neg, steps)
             in_file = True
         case RestTask():
-            how = render(_PROMPT + "work-how", sol=sol)
-            progress = render(_PROMPT + "work-progress", sol=sol)
-            extra = _rest_extra(t, sol, neg)
-            start = render(_PROMPT + "start-rest", sol=sol)
+            how = tx.render(_PROMPT + "work-how", sol=sol)
+            progress = tx.render(_PROMPT + "work-progress", sol=sol)
+            extra = _rest_extra(tx, t, sol, neg)
+            start = tx.render(_PROMPT + "start-rest", sol=sol)
             in_file = True
         case _:
             assert_never(t)
-    extra += render(_PROMPT + "noncomputable-hint")
-    extra += _import_hint(st.preamble, in_file=in_file)
+    extra += tx.render(_PROMPT + "noncomputable-hint")
+    extra += _import_hint(tx, st.preamble, in_file=in_file)
     if leaf.formalpedia is not None:
         extra += leaf.formalpedia
-    body = render(
+    body = tx.render(
         _PROMPT + "frame",
         full=full,
         title=st.title,
@@ -524,8 +529,8 @@ def first_prompt(sc: Scaffold, leaf: Leaf, steps: int, minutes: int) -> Message:
         stmt=stmt,
         defs=defs,
         sol=sol,
-        open_ns=render(_PROMPT + "open-namespace", ns=ns) if ns else "",
-        fp_rule=render(_PROMPT + "formalpedia-rule") if leaf.formalpedia is not None else "",
+        open_ns=tx.render(_PROMPT + "open-namespace", ns=ns) if ns else "",
+        fp_rule=tx.render(_PROMPT + "formalpedia-rule") if leaf.formalpedia is not None else "",
         start=start,
         how=how,
         finish=finish,
@@ -660,14 +665,14 @@ def _replace(body: str, old: str, new: str) -> str:
     return body.replace(old, new)
 
 
-def progress_lines(sol: str, n: int, pg: Progress) -> list[str]:
+def progress_lines(tx: Texts, sol: str, n: int, pg: Progress) -> list[str]:
     """The `sorry`s left by line, against the round before, and the no-progress rule."""
     if pg.holes_left is None:
         return []
     k, ln = pg.holes_left, pg.hole_lines
-    was = render(_FIX + "progress-was", prev_round=n - 1, prev=pg.holes_prev) if pg.holes_prev is not None else ""
+    was = tx.render(_FIX + "progress-was", prev_round=n - 1, prev=pg.holes_prev) if pg.holes_prev is not None else ""
     at = (
-        render(
+        tx.render(
             _FIX + "progress-at",
             s="s" if k > 1 else "",
             lines=_lines(ln[:FIX_PROGRESS_LINES]),
@@ -676,11 +681,11 @@ def progress_lines(sol: str, n: int, pg: Progress) -> list[str]:
         if k
         else "."
     )
-    out = [render(_FIX + "progress-left", sol=sol, k=k, was=was, at=at)]
+    out = [tx.render(_FIX + "progress-left", sol=sol, k=k, was=was, at=at)]
     if pg.unchanged:
-        out.append(render(_FIX + "progress-unchanged", n=n))
+        out.append(tx.render(_FIX + "progress-unchanged", n=n))
     if k:
-        out.append(render(_FIX + "progress-rule"))
+        out.append(tx.render(_FIX + "progress-rule"))
     return out
 
 
@@ -688,20 +693,20 @@ def _cut(line: str) -> str:
     return line if len(line) <= FIX_LINE_MAX else line[: FIX_LINE_MAX - 3] + "..."
 
 
-def holes_block(hg: HoleGoals, budget: int, timeout_s: int) -> list[str]:
+def holes_block(tx: Texts, hg: HoleGoals, budget: int, timeout_s: int) -> list[str]:
     """The goals at the holes and the copy's errors, at most `budget` lines: each hole with its hypotheses when all
     fit, else the goals only (from `⊢`), else the first holes and a count of the rest."""
     holes, errs = hg.holes, hg.errors
     hb = budget - min(len(errs), FIX_ERRORS_WITH_GOALS) if errs else budget
 
     def full(h: HoleGoal) -> list[str]:
-        return [render(_FIX + "holes-line", line=h.line), *(_cut(x) for x in h.goal.splitlines())]
+        return [tx.render(_FIX + "holes-line", line=h.line), *(_cut(x) for x in h.goal.splitlines())]
 
     def short(h: HoleGoal) -> list[str]:
         g = h.goal.splitlines()
         k = next((i for i, x in enumerate(g) if x.lstrip().startswith("⊢")), 0)
         hyp = sum(1 for x in g[:k] if " : " in x or x.rstrip().endswith(":"))
-        head = render(_FIX + "holes-line", line=h.line) + (render(_FIX + "holes-hidden", k=hyp) if k else "")
+        head = tx.render(_FIX + "holes-line", line=h.line) + (tx.render(_FIX + "holes-hidden", k=hyp) if k else "")
         return [head, *(_cut(x) for x in g[k:])]
 
     body = [x for h in holes for x in full(h)]
@@ -715,35 +720,35 @@ def holes_block(hg: HoleGoals, budget: int, timeout_s: int) -> list[str]:
             out += b
             shown += 1
         rest = [h.line for h in holes[shown:]]
-        body = [*out, render(_FIX + "holes-more", k=len(rest), s="s" if len(rest) > 1 else "", lines=_lines(rest))]
+        body = [*out, tx.render(_FIX + "holes-more", k=len(rest), s="s" if len(rest) > 1 else "", lines=_lines(rest))]
     res: list[str] = []
     if holes:
-        res += [render(_FIX + "holes-goals", k=len(holes), s="s" if len(holes) > 1 else ""), "", "```", *body, "```"]
+        res += [tx.render(_FIX + "holes-goals", k=len(holes), s="s" if len(holes) > 1 else ""), "", "```", *body, "```"]
     if hg.unreached:
         u = hg.unreached
         res += [
             "",
-            render(_FIX + "holes-unreached", s="s" if len(u) > 1 else "", lines=_lines(u[:FIX_UNREACHED_LINES])),
+            tx.render(_FIX + "holes-unreached", s="s" if len(u) > 1 else "", lines=_lines(u[:FIX_UNREACHED_LINES])),
         ]
     if hg.timeout:
-        res += ["", render(_FIX + "holes-timeout", timeout=timeout_s)]
+        res += ["", tx.render(_FIX + "holes-timeout", timeout=timeout_s)]
     if errs:
         e = errs[: budget - len(body)] if holes else errs[:budget]
-        res += ["", render(_FIX + "holes-errors", k=len(e)), "", "```", *e, "```"]
+        res += ["", tx.render(_FIX + "holes-errors", k=len(e)), "", "```", *e, "```"]
     return res
 
 
-def _defs_line(preamble: str) -> str | None:
+def _defs_line(tx: Texts, preamble: str) -> str | None:
     names = lean_text.inline_definitions(preamble)
     if not names:
         return None
-    return render(_FIX + "defs-line", names=_defs_shown(names), first=names[0])
+    return tx.render(_FIX + "defs-line", names=_defs_shown(names), first=names[0])
 
 
 def fix_message(sc: Scaffold, fx: FixInput) -> Message:
     """The message that starts fix round `fx.round + 1`: our verdict on the round's file and Lean's first lines, the
     goals at its holes, what to do next and the round's caps; no proof and no hint from anywhere else."""
-    ck, slug = fx.check, fx.slug
+    ck, slug, tx = fx.check, fx.slug, sc.texts
     neg = ck.neg
     kr = kernel_refusal(ck)
     outline = fx.role == "outline" and not neg
@@ -762,7 +767,7 @@ def fix_message(sc: Scaffold, fx: FixInput) -> Message:
     if neg:
         detail = detail.removeprefix(f"{sol}: ")
     verdict = _fill_verdict(
-        text(_FIX + _verdict_path(ck.outcome, neg, fx.offered_imports)),
+        tx.text(_FIX + _verdict_path(ck.outcome, neg, fx.offered_imports)),
         detail=detail,
         where=where,
         sol=sol,
@@ -772,70 +777,74 @@ def fix_message(sc: Scaffold, fx: FixInput) -> Message:
     unwritten = outline and not kr and outline_not_written(fx.role, ck)
     if kr:
         fs = list(dict.fromkeys(_UNSAFE_REC.findall(kr)))
-        verdict = render(_FIX + "verdict-kernel", detail=kr) + "".join(render(_FIX + "unsafe-rec", f=f) for f in fs[:3])
+        verdict = tx.render(_FIX + "verdict-kernel", detail=kr) + "".join(
+            tx.render(_FIX + "unsafe-rec", f=f) for f in fs[:3]
+        )
     elif unwritten and fx.repair:
-        verdict = render(_FIX + "repair-unchanged", sol=sol)
+        verdict = tx.render(_FIX + "repair-unchanged", sol=sol)
     elif unwritten:
-        verdict = render(_FIX + "outline-not-written", sol=sol, where=where.replace("sorry: ", ""), slug=slug)
+        verdict = tx.render(_FIX + "outline-not-written", sol=sol, where=where.replace("sorry: ", ""), slug=slug)
     elif outline and ck.outcome == "refused":
-        verdict = _replace(verdict, "must not contain `sorry`, ", "must not contain ") + render(
+        verdict = _replace(verdict, "must not contain `sorry`, ", "must not contain ") + tx.render(
             _FIX + "outline-sorry-ok"
         )
     errs = list(fx.errors) if ck.outcome in ("compile_error", "timeout") else []
-    yours = render(_FIX + "head-disproof") if neg else ""
+    yours = tx.render(_FIX + "head-disproof") if neg else ""
     out = [
-        render(_FIX + "head", sol=sol, yours=yours, n=fx.round, total=fx.rounds, outcome=ck.outcome, verdict=verdict)
+        tx.render(_FIX + "head", sol=sol, yours=yours, n=fx.round, total=fx.rounds, outcome=ck.outcome, verdict=verdict)
     ]
     if errs:
-        out += ["", render(_FIX + "errors", k=len(errs)), "", "```", *errs, "```"]
-    dl = _defs_line(fx.preamble) if ck.outcome == "compile_error" else None
+        out += ["", tx.render(_FIX + "errors", k=len(errs)), "", "```", *errs, "```"]
+    dl = _defs_line(tx, fx.preamble) if ck.outcome == "compile_error" else None
     if dl:
         out += ["", dl]
     if ck.progress is not None:
-        out += ["", *progress_lines(sol, fx.round, ck.progress)]
+        out += ["", *progress_lines(tx, sol, fx.round, ck.progress)]
     if ck.holes is not None:
-        out += ["", *holes_block(ck.holes, sc.check.hole_lines, sc.check.build_timeout_s)]
+        out += ["", *holes_block(tx, ck.holes, sc.check.hole_lines, sc.check.build_timeout_s)]
     if neg:
-        out += ["", render(_FIX + "neg-note", outcome=ck.solution_outcome or "no file", sol=sol, slug=slug)]
+        out += ["", tx.render(_FIX + "neg-note", outcome=ck.solution_outcome or "no file", sol=sol, slug=slug)]
     elif ck.disproof is not None:
         nd = (ck.disproof.detail or ck.disproof.outcome).removeprefix(f"{disproof_path(slug)}: ")
-        out += ["", render(_FIX + "disproof-note", slug=slug, outcome=ck.disproof.outcome, detail=nd, sol=sol)]
+        out += ["", tx.render(_FIX + "disproof-note", slug=slug, outcome=ck.disproof.outcome, detail=nd, sol=sol)]
     notes: list[str] = []
     if ck.outcome == "compile_error" and ck.salvage_refused:
-        notes.append(render(_FIX + "salvage", detail=ck.salvage_refused))
+        notes.append(tx.render(_FIX + "salvage", detail=ck.salvage_refused))
     if ck.outcome != "inline_proof" and ck.shape and ck.shape != ck.salvage_refused:
-        notes.append(render(_FIX + "shape", text=ck.shape))
+        notes.append(tx.render(_FIX + "shape", text=ck.shape))
     if (notes or ck.outcome == "inline_proof") and ck.plan_missing:
-        notes.append(render(_FIX + "plan-missing"))
+        notes.append(tx.render(_FIX + "plan-missing"))
     if notes:
         out += ["", *notes]
     tail = ""
     match ck.outcome:
         case "degenerate_outline":
-            todo = render(_FIX + "todo-outline-degenerate", sol=sol)
+            todo = tx.render(_FIX + "todo-outline-degenerate", sol=sol)
         case "inline_proof":
-            todo = render(_FIX + "todo-outline-inline", sol=sol)
+            todo = tx.render(_FIX + "todo-outline-inline", sol=sol)
         case "refused" if ck.holes is not None:
-            todo, tail = render(_FIX + "todo-holes", sol=sol), render(_FIX + "todo-holes-tail")
+            todo, tail = tx.render(_FIX + "todo-holes", sol=sol), tx.render(_FIX + "todo-holes-tail")
         case "refused" | "compile_error" | "no_solution" | "not_theorem" | "axioms" | "type_mismatch" | "timeout":
-            todo = render(_FIX + "todo-fix", sol=sol, which="that" if neg else "the solution")
-            tail = render(_FIX + "todo-fix-tail")
+            todo = tx.render(_FIX + "todo-fix", sol=sol, which="that" if neg else "the solution")
+            tail = tx.render(_FIX + "todo-fix-tail")
         case _:
             assert_never(ck.outcome)
     if outline:
-        todo = render(_FIX + "todo-unwritten", sol=sol) if unwritten else todo + " " + render(_FIX + "outline-todo")
+        todo = (
+            tx.render(_FIX + "todo-unwritten", sol=sol) if unwritten else todo + " " + tx.render(_FIX + "outline-todo")
+        )
     else:
         todo += tail
     out += [
         "",
-        render(
+        tx.render(
             _FIX + "run-check",
             todo=todo,
             target=" " + sol if neg else "",
             ask="`#check`" if outline else "`#check`, `exact?`",
         ),
         "",
-        render(_FIX + "budget", steps=fx.steps, minutes=fx.minutes),
+        tx.render(_FIX + "budget", steps=fx.steps, minutes=fx.minutes),
     ]
     return _message(sc, "fix", "\n".join(out) + "\n")
 
@@ -845,12 +854,12 @@ def fix_message(sc: Scaffold, fx: FixInput) -> Message:
 
 def first_edit(sc: Scaffold, slug: str) -> Message:
     """Round 1 of a hole or in-place task, at the first-edit step with the solution file unchanged."""
-    return _message(sc, "first-edit", render(sc.messages["first-edit"], sol=solution_path(slug)))
+    return _message(sc, "first-edit", sc.texts.render("first-edit", sol=solution_path(slug)))
 
 
 def resume(sc: Scaffold, interruption: Interruption) -> Message:
     """The session resumed after an interruption that was not the model's: a machine stop or a model-gateway error."""
-    body = render(sc.messages["resume"])
+    body = sc.texts.render("resume")
     if body.count(MACHINE_STOP) != 1:
         raise ValueError(
             f"the resume text must contain {MACHINE_STOP!r} once: the harness swaps it after a gateway error"
@@ -866,7 +875,7 @@ def resume(sc: Scaffold, interruption: Interruption) -> Message:
 
 def loop(sc: Scaffold, signature: str, count: int) -> Message:
     """The same command run `count` times with the same empty or failing result."""
-    return _message(sc, "loop", render(sc.messages["loop"], signature=signature, count=count))
+    return _message(sc, "loop", sc.texts.render("loop", signature=signature, count=count))
 
 
 def progress_nudge(sc: Scaffold, slug: str, steps: int, holes: int) -> Message:
@@ -875,43 +884,43 @@ def progress_nudge(sc: Scaffold, slug: str, steps: int, holes: int) -> Message:
     return _message(
         sc,
         "progress-nudge",
-        render(sc.messages["progress-nudge"], sol=sol, n=steps, k=holes, are="is" if holes == 1 else "are"),
+        sc.texts.render("progress-nudge", sol=sol, n=steps, k=holes, are="is" if holes == 1 else "are"),
     )
 
 
 def outline_first_edit(sc: Scaffold, slug: str) -> Message:
     """An outline task's round 1, at the first-edit step with the outline not written."""
-    return _message(sc, "outline-first-edit", render(sc.messages["outline-first-edit"], sol=solution_path(slug)))
+    return _message(sc, "outline-first-edit", sc.texts.render("outline-first-edit", sol=solution_path(slug)))
 
 
 def plan_nudge(sc: Scaffold, slug: str) -> Message:
     """An outline task's round 1, at the plan step with no PLAN.md."""
-    return _message(sc, "plan-nudge", render(sc.messages["plan-nudge"], sol=solution_path(slug)))
+    return _message(sc, "plan-nudge", sc.texts.render("plan-nudge", sol=solution_path(slug)))
 
 
 def drop_switch(sc: Scaffold, slug: str) -> Message:
     """Round 1, at the first context drop (the session was compacted)."""
-    return _message(sc, "drop-switch", render(sc.messages["drop-switch"], sol=solution_path(slug)))
+    return _message(sc, "drop-switch", sc.texts.render("drop-switch", sol=solution_path(slug)))
 
 
 def reread(sc: Scaffold, signature: str, count: int) -> Message:
     """The same file read `count` times since the last edit, unchanged."""
-    return _message(sc, "reread-nudge", render(sc.messages["reread-nudge"], signature=signature, count=count))
+    return _message(sc, "reread-nudge", sc.texts.render("reread-nudge", signature=signature, count=count))
 
 
 def write_again(sc: Scaffold, slug: str, steps: int) -> Message:
     """An outline task with no outline in its file after `steps` steps (the write nudge again)."""
-    return _message(sc, "write-again", render(sc.messages["write-again"], sol=solution_path(slug), n=steps))
+    return _message(sc, "write-again", sc.texts.render("write-again", sol=solution_path(slug), n=steps))
 
 
 def churn(sc: Scaffold, slug: str, turns: int) -> Message:
     """An outline task whose last `turns` turns each ran to the thinking limit and only read."""
-    return _message(sc, "churn-nudge", render(sc.messages["churn-nudge"], sol=solution_path(slug), k=turns))
+    return _message(sc, "churn-nudge", sc.texts.render("churn-nudge", sol=solution_path(slug), k=turns))
 
 
 def go_on(sc: Scaffold, slug: str) -> Message:
     """An outline task that stopped with its outline changed after its last check."""
-    return _message(sc, "go-on", render(sc.messages["go-on"], sol=solution_path(slug)))
+    return _message(sc, "go-on", sc.texts.render("go-on", sol=solution_path(slug)))
 
 
 # ----------------------------------------------------------------------------- the inputs as JSON

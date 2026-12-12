@@ -9,7 +9,7 @@ import json
 from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any
 
 import pytest
 
@@ -17,31 +17,46 @@ from prove2me_agent.runtime import cli, config, lean_text, prompts, scaffold, sp
 
 # ----------------------------------------------------------------------------- templates
 
-
-def test_templates_name_every_message_kind_once() -> None:
-    assert set(templates.TEMPLATES) == set(get_args(templates.MessageKind))
-    assert len(set(templates.TEMPLATES.values())) == len(templates.TEMPLATES)
+PROMPTS = Path(templates.__file__).parent / "data" / "prompts"
 
 
-def test_a_missing_template_file_raises() -> None:
-    with pytest.raises(templates.TemplateError, match="no template file"):
-        templates.text("p2m/prompt/v21/no-such-part")
+def prompt_files() -> set[str]:
+    """Every text file under data/prompts/ (the folder's README is about them, not one of them)."""
+    return {str(f.relative_to(PROMPTS)) for f in PROMPTS.rglob("*.md")} - {"README.md"}
 
 
-def test_a_template_without_its_final_newline_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_a_name_the_scaffold_does_not_pin_raises() -> None:
+    tx = scaffold.load("v22").texts
+    with pytest.raises(templates.TemplateError, match="pins no text prompt/no-such-part"):
+        tx.text("prompt/no-such-part")
+    d = copy.deepcopy(scaffold.declaration("v22"))
+    del d["texts"]["go-on"]
+    with pytest.raises(templates.TemplateError, match="scaffold v22 pins no text go-on"):
+        prompts.go_on(scaffold.from_dict(d), "Example_lemma")
+
+
+def pin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: bytes) -> dict[str, dict[str, str]]:
+    """A one-text scaffold whose file is `raw`, read from tmp_path instead of the package."""
     (tmp_path / "data" / "prompts").mkdir(parents=True)
-    (tmp_path / "data" / "prompts" / "bare.md").write_text("no newline", encoding="utf-8")
+    (tmp_path / "data" / "prompts" / "bare.md").write_bytes(raw)
 
     def files(_pkg: str) -> Path:
         return tmp_path
 
     monkeypatch.setattr(resources, "files", files)
-    templates.text.cache_clear()
-    try:
-        with pytest.raises(templates.TemplateError, match="must end with one newline"):
-            templates.text("bare")
-    finally:
-        templates.text.cache_clear()
+    return {"bare": {"file": "bare.md", "sha256": templates.sha256(raw)}}
+
+
+def test_a_template_without_its_final_newline_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    with pytest.raises(templates.TemplateError, match="must end with one newline"):
+        templates.load("test", pin(tmp_path, monkeypatch, b"no newline"))
+
+
+def test_a_template_with_a_field_that_is_not_a_plain_name_raises(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    with pytest.raises(templates.TemplateError, match="plain name"):
+        templates.load("test", pin(tmp_path, monkeypatch, b"a {x!r}\n"))
 
 
 def test_fill_names_exactly_the_fields() -> None:
@@ -56,26 +71,32 @@ def test_fill_names_exactly_the_fields() -> None:
         templates.fields("a {x.y}")
 
 
-def test_every_template_file_parses_and_ends_with_a_newline() -> None:
-    root = Path(templates.__file__).parent / "data" / "prompts"
-    files = sorted(root.rglob("*.md"))
+def test_no_template_file_starts_with_a_licence_comment() -> None:
+    files = prompt_files()
     assert len(files) > 100
     for f in files:
-        path = str(f.relative_to(root).with_suffix(""))
-        templates.fields(templates.text(path))
-        assert not f.read_text(encoding="utf-8").startswith("<!--"), f"{path}: a template holds exact model input"
+        assert not (PROMPTS / f).read_text(encoding="utf-8").startswith("<!--"), f"{f}: a template is exact input"
 
 
 # ----------------------------------------------------------------------------- the scaffold
 
 
-def test_v22_loads_and_names_this_package_templates() -> None:
+def test_v22_loads_with_every_text_it_pins() -> None:
     sc = scaffold.load("v22")
     assert sc.scaffold == "v22"
-    assert sc.messages == templates.TEMPLATES
+    assert set(sc.messages) == set(templates.MESSAGE_KINDS)
+    assert set(sc.texts.by_name) == set(scaffold.declaration("v22")["texts"])
+    assert sc.texts.text("first-edit").startswith("Work in `{sol}` now")
     assert sc.session.first_edit_step == 8
     assert sc.outline.max_holes == 12
     assert scaffold.SCAFFOLDS == ("v22",)
+
+
+def test_every_prompt_file_is_pinned_by_a_shipped_scaffold() -> None:
+    """No orphans: a text no live scaffold sends is deleted (git and the research repo keep the history)."""
+    pinned = {t["file"] for name in scaffold.SCAFFOLDS for t in scaffold.declaration(name)["texts"].values()}
+    assert prompt_files() - pinned == set()
+    assert pinned - prompt_files() == set()
 
 
 def declaration() -> dict[str, Any]:
@@ -96,10 +117,52 @@ def test_a_declaration_with_an_unknown_key_is_refused() -> None:
         scaffold.from_dict(d)
 
 
-def test_a_declaration_naming_another_text_version_is_refused() -> None:
+def test_a_text_whose_sha256_differs_from_its_pin_is_refused() -> None:
+    """An edited live text: the file no longer matches the scaffold that ships it."""
     d = declaration()
-    d["messages"]["resume"] = "p2m/resume/v2"
-    with pytest.raises(scaffold.ScaffoldError, match="resume"):
+    d["texts"]["resume"]["sha256"] = templates.sha256(b"another text\n")
+    with pytest.raises(scaffold.ScaffoldError, match=r"resume\.md has sha256 [0-9a-f]{64}, the scaffold pins"):
+        scaffold.from_dict(d)
+
+
+def test_an_edited_text_file_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = templates.read
+
+    def edited(file: str) -> bytes:
+        return real(file) + b" " if file == "fix/budget.md" else real(file)
+
+    monkeypatch.setattr(templates, "read", edited)
+    with pytest.raises(scaffold.ScaffoldError, match=r"fix/budget\.md has sha256"):
+        scaffold.load("v22")
+
+
+def test_a_pin_to_a_missing_file_is_refused() -> None:
+    d = declaration()
+    d["texts"]["go-on"]["file"] = "go-on.v99.md"
+    with pytest.raises(scaffold.ScaffoldError, match=r"no template file data/prompts/go-on\.v99\.md"):
+        scaffold.from_dict(d)
+
+
+@pytest.mark.parametrize("file", ["first-edit.md", "go-on.final.md", "prompt/go-on.md"])
+def test_a_text_pinned_to_another_names_file_is_refused(file: str) -> None:
+    d = declaration()
+    d["texts"]["go-on"]["file"] = file
+    with pytest.raises(scaffold.ScaffoldError, match="go-on"):
+        scaffold.from_dict(d)
+
+
+@pytest.mark.parametrize("file", ["../scaffolds/v22.json", "p2m/go-on/v21.md", "Go-On.md"])
+def test_a_file_outside_the_naming_rule_is_refused_by_the_schema(file: str) -> None:
+    d = declaration()
+    d["texts"]["go-on"]["file"] = file
+    with pytest.raises(scaffold.ScaffoldError, match="texts/go-on/file"):
+        scaffold.from_dict(d)
+
+
+def test_a_declaration_without_a_texts_pin_is_refused() -> None:
+    d = declaration()
+    del d["texts"]["loop"]["sha256"]
+    with pytest.raises(scaffold.ScaffoldError, match="sha256"):
         scaffold.from_dict(d)
 
 
