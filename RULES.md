@@ -130,8 +130,10 @@ session, the check and the leaf's decisions are named here by the module that wi
 | a task spec must validate against `data/task-spec.schema.json` (version 2, scaffold v22) or the task is refused before any work | a runner that guesses a missing field runs a different experiment than the one posted |
 | the spec's `pins` (harness, claim kind, scaffold, spec version, statement index) must match the runner, or the task is given back | a task run with another harness or index is not comparable, and another runner may have the right one |
 | one scaffold, v22; the declaration is validated against `data/scaffold.schema.json` at load | a default or an inherited setting is how a run silently used another version's texts |
-| every message kind names one template id (`messages`), and the declaration must name exactly the ids this package renders | another version of a text is a new id with its own files, never a stand-in for a missing one |
-| a template is a file under `data/prompts/`; a missing file, a missing field or an extra field raises | a message with a hole in it, or with another task's text, must stop the run, not reach the model |
+| every text a scaffold's messages are rendered from is pinned in its declaration by file and sha256 (`texts`); loading fails when a pinned file is missing, is not named `<name>.md` or `<name>.vN.md`, or has another sha256, and rendering fails for a name the scaffold does not pin | a text edited under a scaffold that shipped with it would run another experiment under the same name |
+| a template is a file under `data/prompts/`; a missing field or an extra field raises | a message with a hole in it, or with another task's text, must stop the run, not reach the model |
+| a later scaffold that changes a text adds a sibling file (`outline-first-edit.v23.md`) and its own declaration pointing at it, with a new id for that message in `messages`; the old file stays as long as a shipped scaffold pins it | a shipped scaffold keeps sending the words it was measured with, and a run's record still says which text was read |
+| `data/prompts/` holds only files a shipped scaffold pins: when a scaffold retires, the files no remaining scaffold pins are deleted (a test fails on an unpinned file) | the folder is what the live scaffolds send, not an archive; history is in git and in the research runtime's records |
 | the outline gate's least number of steps is the spec's `outline_min_holes` | the plan decides how far a leaf is split; the runtime keeps no second value that could disagree |
 
 ## Every model session (`session.py`, to come)
@@ -201,7 +203,7 @@ session, the check and the leaf's decisions are named here by the module that wi
 
 | rule | reason |
 |---|---|
-| every message is rendered from its template with exactly its fields, and carries its template id | the record of a session says which text the model read |
+| every message is rendered from its templates with exactly their fields, and carries the id its scaffold gives that kind (`messages`, the research runtime's id for the same text) | the record of a session says which text the model read, comparably across the two runtimes |
 | every message kind of every role has a committed snapshot (`tests/snapshots/__snapshots__/test_runtime_prompts/`) | a change to a text shows in review as the words the model will read |
-| the prompts are byte-identical to the research runtime's v22 texts for the recorded tasks in the test corpus (`tests/regression/test_runtime_v22.py`) | the move must not change the experiment; an intended change is a new template id |
+| the prompts are byte-identical to the research runtime's v22 texts for the recorded tasks in the test corpus (`tests/regression/test_runtime_v22.py`) | the move must not change the experiment; an intended change is a new text in a new scaffold |
 | the prompts say that a recursive helper must be `noncomputable def`, and that `omega` and `decide` need no import | our kernel replay refuses a compiled `_unsafe_rec` and imports outside its roots; a refusal at the check costs a round |

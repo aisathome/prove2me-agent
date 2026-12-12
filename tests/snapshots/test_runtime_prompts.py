@@ -24,7 +24,6 @@ from __future__ import annotations
 import difflib
 import functools
 from collections.abc import Callable, Iterator
-from pathlib import Path
 
 import pytest
 from runtime_cases import BASES, FIXES, PROMPTS, Json
@@ -109,18 +108,16 @@ def all_messages() -> Iterator[Callable[[], object]]:
 
 
 def test_every_template_file_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A template file no snapshot renders is either dead text or a branch a reviewer never sees."""
+    """A text the scaffold pins that no snapshot renders is either dead text or a branch a reviewer never sees. (A
+    file no scaffold pins at all fails tests/unit: test_every_prompt_file_is_pinned_by_a_shipped_scaffold.)"""
     used: set[str] = set()
-    real = templates.text
+    real = templates.Texts.text
 
-    def spy(path: str) -> str:
-        used.add(path)
-        return real(path)
+    def spy(self: templates.Texts, name: str) -> str:
+        used.add(name)
+        return real(self, name)
 
-    monkeypatch.setattr(templates, "text", spy)
-    monkeypatch.setattr(prompts, "text", spy)
+    monkeypatch.setattr(templates.Texts, "text", spy)
     for render in all_messages():
         render()
-    root = Path(templates.__file__).parent / "data" / "prompts"
-    files = {str(p.relative_to(root).with_suffix("")) for p in root.rglob("*.md")}
-    assert files - used == set()
+    assert set(sc().texts.by_name) - used == set()

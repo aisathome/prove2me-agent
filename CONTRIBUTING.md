@@ -94,10 +94,12 @@ those files, so the pull request shows the words a model will read. syrupy fails
 must get one) and on one no test uses.
 
 The runtime's messages follow the same rule in `tests/snapshots/test_runtime_prompts.py`, rendered from invented
-inputs (`tests/snapshots/runtime_cases.py`), and each one carries its template id (`runtime/templates.py`). A changed
-text is a new id with its own files under `runtime/data/prompts/`; the scaffold declaration names the ids it uses, and
-loading it fails when they are not the ones the package renders. Those cases use every template file; a new branch
-gets a new case there.
+inputs (`tests/snapshots/runtime_cases.py`), and each one carries the id its scaffold gives that message kind. The
+texts are files under `runtime/data/prompts/` with plain names, and the scaffold declaration pins every one it sends
+by file and sha256: loading it fails when a file is missing or changed. A changed text is a sibling file
+(`<name>.v23.md`) in a new scaffold, never an edit of a shipped one, and a file no shipped scaffold pins is deleted
+([runtime/data/prompts/README.md](src/prove2me_agent/runtime/data/prompts/README.md)). Those cases use every text the
+scaffold pins; a new branch gets a new case there.
 
 After a deliberate change: `uv run pytest tests/snapshots --snapshot-update`, read the diff, commit it. A
 reviewer reads the snapshot diff like code.
