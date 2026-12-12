@@ -22,7 +22,7 @@ jobs:
       # The replay recordings are a release asset of this repository (tests/fixtures.lock): downloaded once per
       # version with the job's token, which can read this repository's releases, and cached.
       - name: Cache the replay recordings
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tests/fixtures/cache
           key: recordings-${{ hashFiles('tests/fixtures.lock') }}
