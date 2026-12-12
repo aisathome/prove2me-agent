@@ -1,8 +1,0 @@
-{
- "version": "v2",
- "repo": "aisathome/prove2me-agent",
- "tag": "fixtures-v2",
- "asset": "fixtures-v2.tar.gz",
- "sha256": "9f47aea66dc5b8b9227050757ca4ea514ba4a76bbe66359b0b926377b5e244ec",
- "size": 1351103
-}

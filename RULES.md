@@ -203,4 +203,5 @@ session, the check and the leaf's decisions are named here by the module that wi
 |---|---|
 | every message is rendered from its template with exactly its fields, and carries its template id | the record of a session says which text the model read |
 | every message kind of every role has a committed snapshot (`tests/snapshots/__snapshots__/test_runtime_prompts/`) | a change to a text shows in review as the words the model will read |
+| the prompts are byte-identical to the research runtime's v22 texts for the recorded tasks in the test corpus (`tests/regression/test_runtime_v22.py`) | the move must not change the experiment; an intended change is a new template id |
 | the prompts say that a recursive helper must be `noncomputable def`, and that `omega` and `decide` need no import | our kernel replay refuses a compiled `_unsafe_rec` and imports outside its roots; a refusal at the check costs a round |

@@ -47,21 +47,22 @@ jobs:
             echo "::error::errors in .basedpyright/baseline.json were fixed: run 'uv run basedpyright' and commit the file"
             exit 1
           }
-      # The replay recordings are a release asset of this repository (tests/fixtures.lock): downloaded once per
-      # version with the job's token, which can read this repository's releases, and cached.
-      - name: Cache the replay recordings
+      # The test corpus is a release asset of this repository (tests/corpus.lock): downloaded once per version and
+      # cached.
+      - name: Cache the test corpus
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: tests/fixtures/cache
-          key: recordings-${{ hashFiles('tests/fixtures.lock') }}
+          path: tests/regression/cache
+          key: corpus-${{ hashFiles('tests/corpus.lock') }}
       - name: Tests, with branch coverage
         env:
           # The tests never reach prove2me or a model API; an empty key makes any accidental call fail fast.
           P2M_API_KEY: ""
           ANTHROPIC_API_KEY: ""
-          # only to download the recordings; a missing recording fails the job instead of skipping
+          # only to download the corpus if the public download fails; a missing corpus fails the job instead of
+          # skipping the regression tests
           GH_TOKEN: ${{ github.token }}
-          P2M_RECORDINGS_REQUIRED: "1"
+          P2M_CORPUS_REQUIRED: "1"
         # syrupy fails on a missing prompt snapshot and on one no test uses; coverage fails under fail_under.
         run: |
           uv run --locked coverage run -m pytest

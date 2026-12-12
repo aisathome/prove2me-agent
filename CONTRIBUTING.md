@@ -20,7 +20,7 @@ uv run zizmor --offline .github                   # only when you touch .github/
 ```
 
 The tests never reach prove2me or a model: readers are faked at their transport, and CI runs with empty keys so an
-accidental live call fails. `tests/regression/` needs the replay recordings (`tests/fixtures/README.md`).
+accidental live call fails. `tests/regression/` needs the test corpus ("Test data" below).
 
 Optional hooks that run the same commands before a commit: `uvx pre-commit install` (or `prek install`).
 
@@ -133,6 +133,33 @@ prompt adds its case there.
 ruff with the rule groups in `pyproject.toml`. A `# noqa` names the rule and says why. Code that nothing calls is
 deleted, not commented out (`ERA` and the unused-code checks enforce it); git keeps it.
 
+## Test data
+
+Test data has three homes:
+
+- **The package** (`src/prove2me_agent/`): code and the data it ships (prompts, schemas, scaffold declarations).
+- **`tests/`, in git**: small inputs made by hand. If nobody will read it in a review, it does not go in git.
+- **The test corpus**, outside git: the real recorded data, as one versioned release asset (`corpus-vN`), pinned by
+  version and sha256 in `tests/corpus.lock`. `tools/corpus.py` builds it from private recordings, pseudonymised and
+  trimmed to what the tests read ([tests/regression/README.md](tests/regression/README.md)).
+
+The tests have four layers:
+
+| folder | what | inputs |
+|---|---|---|
+| `tests/unit/` | the rules, parsers and loaders; fast | synthetic |
+| `tests/snapshots/` | everything sent to a model, rendered with syrupy (rule 5); each file readable in a pull request (aim for 30-80 lines) | synthetic |
+| `tests/regression/` | replays the corpus | the corpus |
+| `evals/` | real model calls, on a schedule; never a required check | live |
+
+- For a regression, git holds only a summary and digests per case set (`tests/expected/`). On a mismatch the test
+  prints which cases differ, and how, from the corpus.
+- Real data enters only when a new corpus version is published on purpose (`tools/corpus.py publish vN`, then a
+  reviewed change to the lock and the summaries). Behaviour the corpus does not cover gets a new synthetic case, not
+  more real data.
+- Without the network the regression tests skip and say why. CI sets `P2M_CORPUS_REQUIRED=1`, so there they never
+  skip.
+
 ## Pull requests
 
 - One topic per pull request, with a test for the change. Fill in the template (Why / What changed / How it was
@@ -157,7 +184,7 @@ deleted, not commented out (`ERA` and the unused-code checks enforce it); git ke
    reader now sees differently. A rubric change changes `rubric_id`, so selections made with the old text can be
    told apart.
 3. The type-check baseline did not grow and the coverage threshold did not drop since the last tag.
-4. If the replay recordings changed, the new `fixtures-vN` release exists and `tests/fixtures.lock` points to it.
+4. If the test corpus changed, the new `corpus-vN` release exists and `tests/corpus.lock` points to it.
 5. Set `version` in `pyproject.toml`, run `uv lock`, merge that through a pull request.
 6. Tag the merge commit on `main` as `vX.Y.Z` (release tags cannot be moved or deleted) and create the GitHub release
    with the notes.
