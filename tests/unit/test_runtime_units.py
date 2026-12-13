@@ -185,7 +185,8 @@ FULL_ENV = {
     "P2M_S3_BUCKET": "bucket",
     "P2M_S3_REGION": "region-1",
     "P2M_SUBMIT_KEY_SSM": "/param/key",
-    "P2M_PROJECT_MD": "/etc/project.md",
+    "P2M_SUBMIT_STATUS_SSM": "/param/status",
+    "P2M_SUBMIT_AGREEMENT_SSM": "/param/agreement",
     "P2M_WORK": "/work",
     "P2M_IMAGE": "image:1",
     "P2M_ELAN_HOME": "/elan",
@@ -199,7 +200,9 @@ def test_every_part_reads_from_the_environment() -> None:
     assert g.gateway == "https://gateway.example"
     assert g.queue_key_file == Path("/keys/queue")
     assert config.store(FULL_ENV).bucket == "bucket"
-    assert config.submit(FULL_ENV).api_base == config.DEFAULT_API_BASE
+    sc = config.submit(FULL_ENV)
+    assert sc.api_base == config.DEFAULT_API_BASE
+    assert (sc.status_ssm, sc.agreement_ssm) == ("/param/status", "/param/agreement")
     assert config.host(FULL_ENV).elan_home == Path("/elan")
     assert config.lanes(FULL_ENV).lane_table == Path("/lanes.json")
 
@@ -211,6 +214,9 @@ def test_a_missing_variable_is_named_and_nothing_falls_back() -> None:
         config.store({"P2M_S3_REGION": "r", "P2M_S3_BUCKET": "  "})
     with pytest.raises(config.ConfigError, match="P2M_WORK"):
         config.host({})
+    # the submit switch has no default: without it the submit worker does not start (and nothing is posted)
+    with pytest.raises(config.ConfigError, match="P2M_SUBMIT_STATUS_SSM, P2M_SUBMIT_AGREEMENT_SSM"):
+        config.submit({k: v for k, v in FULL_ENV.items() if "STATUS" not in k and "AGREEMENT" not in k})
     # the host part never needs the lanes (the submit worker has none)
     no_lanes = {k: v for k, v in FULL_ENV.items() if k not in ("P2M_STATEMENT_INDEX", "P2M_LANE_TABLE")}
     assert config.host(no_lanes).work == config.host(FULL_ENV).work

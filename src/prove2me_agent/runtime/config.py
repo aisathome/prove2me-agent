@@ -20,7 +20,8 @@ P2M_S3_REGION          its region
 Submitting to prove2me (the submit task only):
 P2M_API_BASE           prove2me's API base URL (default: the public prove2.me API)
 P2M_SUBMIT_KEY_SSM     the SSM parameter that holds the prove2me API key
-P2M_PROJECT_MD         the project file whose agreement the submit lock checks
+P2M_SUBMIT_STATUS_SSM  the SSM parameter of the submit switch: `active` lets the submit task post (submit.ssm_switch)
+P2M_SUBMIT_AGREEMENT_SSM  the SSM parameter that records the maintainers' agreement (empty: nothing is posted)
 
 The host (written by the runner's bootstrap):
 P2M_WORK               the work folder (workspaces, checks, the task's files)
@@ -74,7 +75,8 @@ class StoreConfig:
 class SubmitConfig:
     api_base: str
     submit_key_ssm: str
-    project_md: Path
+    status_ssm: str
+    agreement_ssm: str
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -101,7 +103,12 @@ VARIABLES: dict[Part, dict[str, str]] = {
         "model": "P2M_MODEL",
     },
     "store": {"bucket": "P2M_S3_BUCKET", "region": "P2M_S3_REGION"},
-    "submit": {"api_base": "P2M_API_BASE", "submit_key_ssm": "P2M_SUBMIT_KEY_SSM", "project_md": "P2M_PROJECT_MD"},
+    "submit": {
+        "api_base": "P2M_API_BASE",
+        "submit_key_ssm": "P2M_SUBMIT_KEY_SSM",
+        "status_ssm": "P2M_SUBMIT_STATUS_SSM",
+        "agreement_ssm": "P2M_SUBMIT_AGREEMENT_SSM",
+    },
     "host": {
         "work": "P2M_WORK",
         "image": "P2M_IMAGE",
@@ -152,7 +159,12 @@ def store(env: Mapping[str, str]) -> StoreConfig:
 
 def submit(env: Mapping[str, str]) -> SubmitConfig:
     v = _values("submit", env)
-    return SubmitConfig(api_base=v["api_base"], submit_key_ssm=v["submit_key_ssm"], project_md=Path(v["project_md"]))
+    return SubmitConfig(
+        api_base=v["api_base"],
+        submit_key_ssm=v["submit_key_ssm"],
+        status_ssm=v["status_ssm"],
+        agreement_ssm=v["agreement_ssm"],
+    )
 
 
 def host(env: Mapping[str, str]) -> HostConfig:

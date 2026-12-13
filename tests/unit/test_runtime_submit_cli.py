@@ -18,6 +18,7 @@ if os.environ.get("P2M_HARNESS_REQUIRED") != "1":
     pytest.importorskip("aisathome_harness")
 
 import research_v22 as T
+from aisathome_harness.project import SubmitRefused, Task, Workspace
 
 from prove2me_agent.runtime import cli
 from prove2me_agent.runtime import submit as SB
@@ -94,6 +95,140 @@ def test_ssm_key_signs_and_reads() -> None:
     assert "secret" not in str(e.value)
 
 
+class FakeSsm:
+    """SSM GetParameter over a dict: a value, an HTTP status (with ParameterNotFound for 400) or an exception."""
+
+    def __init__(self, params: dict[str, Any]) -> None:
+        self.params = params
+        self.read: list[str] = []
+
+    def __call__(self, req: Any) -> bytes:
+        name = json.loads(req.data)["Name"]
+        self.read.append(name)
+        v = self.params.get(name, 400)
+        if isinstance(v, BaseException):
+            raise v
+        if isinstance(v, int):
+            body = json.dumps({"__type": "ParameterNotFound"} if v == 400 else {"message": "no"}).encode()
+            raise urllib.error.HTTPError(req.full_url, v, "error", None, io.BytesIO(body))  # type: ignore[arg-type]
+        return json.dumps({"Parameter": {"Value": v}}).encode()
+
+
+STATUS, AGREEMENT = "/runner/submit/status", "/runner/submit/agreement"
+
+
+def switch_of(params: dict[str, Any]) -> tuple[SB.Switch, FakeSsm]:
+    ssm = FakeSsm(params)
+    return SB.ssm_switch(STATUS, AGREEMENT, "xx-north-1", Creds(), ssm), ssm  # pyright: ignore[reportArgumentType]
+
+
+class Posting(SB.SubmitProject):
+    """The submit lock over a switch; `_submit` records that it ran (it would POST)."""
+
+    def __init__(self, switch: SB.Switch) -> None:
+        super().__init__(switch)
+        self.posted = 0
+
+    def _submit(self, task: Task, ws: Workspace) -> dict[str, Any]:
+        self.posted += 1
+        return {"result": "accepted"}
+
+
+WS = Workspace(tree=Path("/x"), home=Path("/x"), raw=Path("/x"), state=Path("/x"))
+
+
+def test_the_submit_switch_active_posts() -> None:
+    sw, ssm = switch_of({STATUS: "active", AGREEMENT: " the maintainers agreed, on file \n"})
+    st = sw()
+    assert st.may_submit and st.agreement == "the maintainers agreed, on file"
+    assert ssm.read == [STATUS, AGREEMENT]
+    p = Posting(sw)
+    assert p.submit(Task("t1"), WS) == {"result": "accepted"} and p.posted == 1
+
+
+@pytest.mark.parametrize(
+    ("params", "why"),
+    [
+        ({STATUS: "paused", AGREEMENT: "on file"}, "status is paused"),
+        ({STATUS: "ended"}, "status is ended"),
+        ({AGREEMENT: "on file"}, f"{STATUS} is not set"),
+        ({STATUS: "active"}, f"{AGREEMENT} is not set"),
+        ({STATUS: 403, AGREEMENT: "on file"}, f"{STATUS} could not be read: SSM GetParameter {STATUS}: HTTP 403"),
+        ({STATUS: OSError("no route"), AGREEMENT: "on file"}, "could not be read: SSM GetParameter .*OSError"),
+        ({STATUS: "active", AGREEMENT: 500}, f"{AGREEMENT} could not be read"),
+        ({STATUS: "active", AGREEMENT: ""}, f"no maintainers' agreement is recorded in {AGREEMENT}"),
+        ({STATUS: "active", AGREEMENT: "  "}, "no maintainers' agreement"),
+        ({STATUS: "active", AGREEMENT: "none (withdrawn)"}, "no maintainers' agreement"),
+        ({STATUS: "Active!", AGREEMENT: "on file"}, "is 'Active!', not one of active, paused"),
+        ({STATUS: "", AGREEMENT: "on file"}, "is '', not one of"),
+    ],
+    ids=[
+        "paused",
+        "ended",
+        "status-missing",
+        "agreement-missing",
+        "status-denied",
+        "ssm-unreachable",
+        "agreement-error",
+        "agreement-empty",
+        "agreement-blank",
+        "agreement-none",
+        "status-unknown",
+        "status-empty",
+    ],
+)
+def test_the_submit_switch_fails_closed(params: dict[str, Any], why: str) -> None:
+    sw, _ssm = switch_of(params)
+    p = Posting(sw)
+    with pytest.raises(SubmitRefused, match=why):
+        p.submit(Task("t1"), WS)
+    assert p.posted == 0
+
+
+def test_the_submit_switch_credentials_failure_refuses() -> None:
+    class NoCreds:
+        def get(self) -> tuple[str, str, str | None]:
+            raise RuntimeError("no instance role")
+
+    sw = SB.ssm_switch(STATUS, AGREEMENT, "xx-north-1", NoCreds(), FakeSsm({}))  # pyright: ignore[reportArgumentType]
+    with pytest.raises(SubmitRefused, match="could not be read: no instance role"):
+        Posting(sw).submit(Task("t1"), WS)
+
+
+def test_the_submit_switch_is_read_at_each_submission() -> None:
+    """Pausing takes effect at the next submission: nothing is cached between calls."""
+    params: dict[str, Any] = {STATUS: "active", AGREEMENT: "on file"}
+    sw, ssm = switch_of(params)
+    p = Posting(sw)
+    p.submit(Task("t1"), WS)
+    params[STATUS] = "paused"
+    with pytest.raises(SubmitRefused, match="status is paused"):
+        p.submit(Task("t2"), WS)
+    params[STATUS] = "active"
+    p.submit(Task("t3"), WS)
+    assert p.posted == 2 and ssm.read == [STATUS, AGREEMENT, STATUS, STATUS, AGREEMENT]
+
+
+def test_ssm_get_names_a_missing_parameter() -> None:
+    with pytest.raises(SB.SsmMissing, match="ParameterNotFound"):
+        SB.ssm_get("/nope", "xx-north-1", Creds(), FakeSsm({}))  # pyright: ignore[reportArgumentType]
+    with pytest.raises(RuntimeError, match=r"HTTP 400$"):  # another 400 is no missing parameter
+        SB.ssm_get(
+            "/bad",
+            "xx-north-1",
+            Creds(),  # pyright: ignore[reportArgumentType]
+            lambda r: (_ for _ in ()).throw(urllib.error.HTTPError(r.full_url, 400, "e", None, io.BytesIO(b"x"))),  # type: ignore[arg-type]
+        )
+    sent: list[Any] = []
+
+    def opener(r: Any) -> bytes:
+        sent.append(r)
+        return b'{"Parameter": {"Value": "v"}}'
+
+    assert SB.ssm_get("/s", "xx-north-1", Creds(), opener, decrypt=False) == "v"  # pyright: ignore[reportArgumentType]
+    assert json.loads(sent[0].data) == {"Name": "/s", "WithDecryption": False}
+
+
 def test_cli_release(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["release", "claims", "--claim-kinds", "p2m-v17"]) == 0
     assert json.loads(capsys.readouterr().out) == {"kinds": ["p2m-v17"]}
@@ -145,7 +280,8 @@ def test_the_submit_child_builds_its_stages_without_the_lanes(tmp_path: Path, mo
         "P2M_BASE_URL": "https://endpoint.invalid/v1",
         "P2M_MODEL": "m",
         "P2M_SUBMIT_KEY_SSM": "/k",
-        "P2M_PROJECT_MD": str(tmp_path / "PROJECT.md"),
+        "P2M_SUBMIT_STATUS_SSM": "/s/status",
+        "P2M_SUBMIT_AGREEMENT_SSM": "/s/agreement",
         "P2M_S3_BUCKET": "b",
         "P2M_S3_REGION": "r",
     }.items():

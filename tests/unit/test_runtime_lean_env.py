@@ -127,6 +127,24 @@ def test_env_files_and_key() -> None:
     assert LE.env_key() == pkgsets.key(manifest.read_text()) == release.env_key(manifest) == ENV_KEY
 
 
+def test_the_release_records_the_packages_own_env_key(tmp_path: Path) -> None:
+    """The runner package's env_key is the key of the environment its code uses (data/lean-env/), the same one
+    research's env/ gave (its built archive is reused): no lake manifest from outside is needed."""
+    tree = tmp_path / "tree"
+    for rel in ("src/prove2me_agent/runtime/worker.py", release.ENV_MANIFEST):
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+    (tree / "src/prove2me_agent/runtime/worker.py").write_text("x\n")
+    shutil.copyfile(LE.ENV_SRC / "lake-manifest.json", tree / release.ENV_MANIFEST)
+    # the file the packager reads is the one the runtime uses
+    assert (LE.ENV_SRC / "lake-manifest.json").as_posix().endswith(release.ENV_MANIFEST.removeprefix("src/"))
+    got = release.package(tree, tmp_path / "out", "b" * 40, checkout=lambda _t: None)
+    assert got["env_key"] == LE.env_key() == ENV_KEY
+    # the published research environment's manifest (the files above) agrees, so it is accepted in its place too
+    research_env = LE.ENV_SRC / "lake-manifest.json"
+    again = release.package(tree, tmp_path / "o2", "b" * 40, research_env, checkout=lambda _t: None)
+    assert again["env_key"] == ENV_KEY
+
+
 def test_env_dir_and_ready(tmp_path: Path) -> None:
     d = LE.env_dir(tmp_path)
     assert d == tmp_path / "env" / ENV_KEY

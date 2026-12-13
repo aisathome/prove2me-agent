@@ -656,8 +656,8 @@ def child(env: Mapping[str, str], stages: Stages | None = None, log: Log = say) 
     return Child(env, host.work, st, stages or NoStages(), log=log, queue=G.Queue.from_env(env))
 
 
-def submit_runner(c: Child, project_md: Path, api_base: str, key: Callable[[], str]) -> Callable[[Json], Json]:
-    """The submit task's run with this child's store, queue and stages."""
+def submit_runner(c: Child, switch: SU.Switch, api_base: str, key: Callable[[], str]) -> Callable[[Json], Json]:
+    """The submit task's run with this child's store, queue and stages, behind the submit switch `switch`."""
     if c.queue is None:
         raise ValueError("a submit child needs the queue")
     queue = c.queue
@@ -667,7 +667,7 @@ def submit_runner(c: Child, project_md: Path, api_base: str, key: Callable[[], s
             spec,
             work=c.work,
             st=c.store,
-            project=SU.SubmitProject(project_md),
+            project=SU.SubmitProject(switch),
             client_factory=SU.client_factory(api_base, key, log=c.log),
             gw=R.Results.from_env(c.env),
             queue=queue,

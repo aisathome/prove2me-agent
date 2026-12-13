@@ -173,7 +173,7 @@ p2m-runtime env                           # which variables are set (never their
 p2m-runtime worker [--submit] [--once]    # the queue worker (runner)
 p2m-runtime reconcile [--since DAY]       # the submit tasks' results against the gateway's
 p2m-runtime release claims --claim-kinds p2m-v17   # or p2m-v18, the canary kind
-p2m-runtime release package --tree T --out O --commit C --lake-manifest F
+p2m-runtime release package --tree T --out O --commit C   # the env key from the tree's own data/lean-env/
 ```
 
 `run-task`, `cleanup-task` and `checkpoint-task` are the worker's child (the harness's child protocol). The worker
@@ -190,9 +190,16 @@ is read where it is needed and fails with every missing variable named.
 |---|---|
 | gateway | `P2M_GATEWAY`, `P2M_QUEUE_PROJECT`, `P2M_QUEUE_KEY` (key file), `P2M_MODEL_KEY` (key file), `P2M_BASE_URL`, `P2M_MODEL` |
 | store | `P2M_S3_BUCKET`, `P2M_S3_REGION` |
-| submit | `P2M_API_BASE` (default `https://prove2.me/api/v1`), `P2M_SUBMIT_KEY_SSM`, `P2M_PROJECT_MD` |
+| submit | `P2M_API_BASE` (default `https://prove2.me/api/v1`), `P2M_SUBMIT_KEY_SSM`, `P2M_SUBMIT_STATUS_SSM`, `P2M_SUBMIT_AGREEMENT_SSM` |
 | host | `P2M_WORK`, `P2M_IMAGE`, `P2M_ELAN_HOME` |
 | lanes | `P2M_STATEMENT_INDEX`, `P2M_LANE_TABLE` (a model worker and its children only; the submit worker starts without them) |
+
+The submit switch: before each POST the submit task reads two SSM parameters (in `P2M_S3_REGION`, with the instance
+role's credentials): `P2M_SUBMIT_STATUS_SSM` (`active`, `paused`, `local-only` or `ended`) and
+`P2M_SUBMIT_AGREEMENT_SSM` (where and when the project's maintainers agreed to agent submissions). It posts only when
+the status is `active` and the agreement is not empty; a missing parameter, an SSM error, any other status or an empty
+agreement ends the task `refused`. Setting the status to `paused` stops submissions at the next one, without a release
+or a restart.
 
 The worker's and the Lean host's tuning have defaults and are checked when they are read (a malformed value is named,
 never ignored):

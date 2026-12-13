@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from aisathome_harness import checkpoint as K
+from aisathome_harness.project import ProjectStatus, read_status
 
 EXPECTED = Path(__file__).parent / "expected" / "research-v22"
 DATE = "2030-01-02"
@@ -252,6 +253,12 @@ def setup_submit(sc: Json, root: Path) -> tuple[Path, Path]:
     if sc.get("intent"):
         (d / "submit-intent.json").write_text("{}")
     return raw, d
+
+
+def file_switch(pmd: Path) -> Callable[[], ProjectStatus]:
+    """The submit switch as research's runtime had it: the PROJECT.md block, read at each submission (the runner's is
+    submit.ssm_switch; the recorded cases give the project file's text)."""
+    return lambda: read_status(pmd)
 
 
 def setup_run(sc: Json, root: Path, task: str) -> tuple[Path, Path, K.DirStore, Path]:
