@@ -1,0 +1,13 @@
+{
+ "scaffold": "v22",
+ "counts": {
+  "cases": 114,
+  "roles": {"asm": 14, "hole": 51, "rest": 9, "skeleton": 40},
+  "writes": 220,
+  "created": {"asm": 14, "hole": 51, "rest": 9, "skeleton": 6},
+  "lean_runs": 42,
+  "prechecks": 27
+ },
+ "same_as_research": 114,
+ "digest": "377c9f8da717a5587a5793eddc6bf759380c5cf3ce380212e61738b1e33dde45"
+}

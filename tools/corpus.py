@@ -36,6 +36,7 @@ TESTS = ROOT / "tests"
 sys.path.insert(0, str(TESTS))
 
 import recordings as R  # noqa: E402
+import runtime_after_corpus as RAC  # noqa: E402
 import runtime_check_corpus as RCC  # noqa: E402
 import runtime_corpus as RC  # noqa: E402
 import runtime_replay as RT  # noqa: E402
@@ -66,6 +67,8 @@ RUNTIME_SOURCE = ("recorded.json", "synthetic.json")
 RUNTIME_TRACES = {"sessions.json": RT.SESSIONS, "rounds.json": RT.ROUNDS}
 # and the check's: the recorded rounds with their Lean tape, ledger, index answers and research's verdicts
 CHECK_SOURCE = "check.json"
+# and the holes': what followed each recorded task, with its ledger, gateway, pre-check answer and assembly Lean tape
+AFTER_SOURCE = "after.json"
 
 
 # ----------------------------------------------------------------------------- files
@@ -339,7 +342,7 @@ def originals(src: Path) -> tuple[set[str], dict[str, str | None]]:
                 names.update(people(strings(o)))
                 if f == "yields.json":
                     names.update(o["counts"])
-    for f in (*RUNTIME_SOURCE, *RUNTIME_TRACES, CHECK_SOURCE):
+    for f in (*RUNTIME_SOURCE, *RUNTIME_TRACES, CHECK_SOURCE, AFTER_SOURCE):
         if (src / "runtime" / f).exists():
             o = read(src / "runtime" / f)
             walk(o)  # an account id or name field in a runtime trace is scrubbed and checked like the trials'
@@ -508,7 +511,9 @@ DENY = {
     "a private path": re.compile(r"~/(?!NOTES\.md|knowledge\b)[\w.-]+|/tmp/"),
     "a cloud storage address": re.compile(r"\b(?:s3|gs)://|arn:aws:|amazonaws\.com|cloudflarestorage\.com"),
     "an account id": re.compile(r"(?<![\w.-])\d{12}(?![\w.-])"),
-    "a research task id": re.compile(r"\b(?:t\d+|bench)-[\w-]*?p2m-[0-9a-f]{6}|\bp2m-[0-9a-f]{6}-(?:s\d|submit)"),
+    "a research task id": re.compile(
+        r"\b(?:t\d+|bench)-[\w-]*?p2m-[0-9a-f]{6}|\bp2m-(?!0000\d\d-|000000\d\d-)[0-9a-f]{6}-(?:s\d|submit)"
+    ),
     "a hashed case id": re.compile(r"^c[0-9a-f]{10}$"),
     "a prove2me submission link": re.compile(r"prove2\.me/submissions/(?!0{8}-0{4}-0{4}-0{4}-)"),
     "a GitHub account": re.compile(r"github\.com/(?!aisathome/|leanprover-community/|c\d{3}x*/)[\w-]+"),
@@ -721,6 +726,60 @@ def check_doc(src: Path) -> dict[str, Any]:
     return relink({"scaffold": raw["scaffold"], "cases": cases})
 
 
+# a leaf id (`p2m-1a2b3c`, or eight digits)
+LEAF_ID = re.compile(r"\bp2m-([0-9a-f]{6}(?:[0-9a-f]{2})?)\b")
+
+
+def after_doc(src: Path) -> dict[str, Any] | None:
+    """The holes part from the private export in `src`/runtime/after.json, or None without one: each case named
+    `<role>-NN` in its order; each leaf id replaced by a counter of the same length (`p2m-000001`) and each trial's
+    name by `trial-NN`, in every text and key. Task ids keep their shape (`trial-01-p2m-000001-s1-h02`): the holes
+    derive a task's children's ids from its own, so they are renamed by their parts, not replaced whole."""
+    path = src / "runtime" / AFTER_SOURCE
+    if not path.exists():
+        return None
+    raw = read(path)
+    trials = sorted({str(c["spec"]["trial"]) for c in raw["cases"]}, key=len, reverse=True)
+    trial_rx = re.compile(r"(?<![\w.-])(" + "|".join(map(re.escape, trials)) + r")(?![\w.])")
+    trial_code = {t: f"trial-{k:02d}" for k, t in enumerate(sorted(trials), 1)}
+    leaves: dict[str, str] = {}
+
+    def leaf(m: re.Match) -> str:
+        h = m.group(1)
+        if h not in leaves:
+            leaves[h] = str(len(leaves) + 1).zfill(len(h))
+        return "p2m-" + leaves[h]
+
+    def text(t: str) -> str:
+        return trial_rx.sub(lambda m: trial_code[m.group(1)], LEAF_ID.sub(leaf, t))
+
+    def walk(o: Any) -> Any:
+        if isinstance(o, dict):
+            return {text(k): walk(v) for k, v in o.items()}
+        if isinstance(o, list):
+            return [walk(v) for v in o]
+        return text(o) if isinstance(o, str) else o
+
+    n: dict[str, int] = {}
+    cases = []
+    for c in raw["cases"]:
+        n[c["role"]] = n.get(c["role"], 0) + 1
+        cases.append({"case": f"{c['role']}-{n[c['role']]:02d}", **walk({k: v for k, v in c.items() if k != "task"})})
+    return relink({"scaffold": raw["scaffold"], "cases": cases})
+
+
+def write_after_expected(doc: dict[str, Any], folder: Path) -> dict[str, Any]:
+    """The holes part's summary from the package's replay of it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        res = RAC.results(doc, Path(tmp))
+    summary = RAC.summary(doc, res)
+    if summary["same_as_research"] != summary["counts"]["cases"]:
+        raise SystemExit("the holes part does not replay to what the runs left:\n" + RAC.explain(res))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / RAC.SUMMARY).write_text(R.dump(summary))
+    return summary
+
+
 def write_check_expected(doc: dict[str, Any], folder: Path) -> dict[str, Any]:
     """The check part's summary from the package's replay of it."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -790,6 +849,8 @@ def update_expected(args) -> None:
         write_replay_expected({p: read(corpus / p) for p in RUNTIME_TRACES.values()}, R.EXPECTED)
     if (corpus / RCC.FILE).exists():
         write_check_expected(json.loads((corpus / RCC.FILE).read_text(encoding="utf-8")), R.EXPECTED)
+    if (corpus / RAC.FILE).exists():
+        write_after_expected(json.loads((corpus / RAC.FILE).read_text(encoding="utf-8")), R.EXPECTED)
     print(
         f"rewrote the summaries in {R.EXPECTED}/ from the corpus in {corpus}; "
         f"the selection's full decisions are in {to}/"
@@ -842,6 +903,13 @@ def build(src: Path, out: Path, expected: Path) -> dict:
     cdoc = scrub(check_doc(src), code, ids)
     write(out / RCC.FILE, cdoc)
     checked = write_check_expected(cdoc, expected)
+    adoc = after_doc(src)
+    after = None
+    if adoc is not None:  # from corpus-v5 on
+        print("replaying what followed each recorded task ...")
+        adoc = scrub(adoc, code, ids)
+        write(out / RAC.FILE, adoc)
+        after = write_after_expected(adoc, expected)
     sizes["runtime"] = size(out / "runtime")
     hits = check([out, expected], src)
     if hits:
@@ -861,6 +929,10 @@ def build(src: Path, out: Path, expected: Path) -> dict:
         f"check: {checked['same_as_research']} of {checked['counts']['cases']} recorded cases judged as research v22 "
         "did"
     )
+    if after is not None:
+        print(
+            f"holes: {after['same_as_research']} of {after['counts']['cases']} recorded tasks decided as research v22"
+        )
     run_tests(out, expected, [], REGRESSION_TESTS)
     return sizes
 
