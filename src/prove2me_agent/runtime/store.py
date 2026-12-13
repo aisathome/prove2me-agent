@@ -15,6 +15,9 @@ run/state is rebuilt). Its manifest adds the trial, the evidence date, the round
 harness's fields. The machinery is the harness's (`aisathome_harness.checkpoint`, `aisathome_harness.aws`: SigV4 S3,
 the instance role's credentials); this module gives the layout and the keys.
 
+The hole ledger's write-once objects (`holes/ledger.py`) are written with `put_new`, which both stores here add to
+the harness's: S3's conditional put (`If-None-Match: *`), a folder's exclusive create.
+
 The store's address is configuration: P2M_S3_BUCKET and P2M_S3_REGION (config part "store"), P2M_S3_ENDPOINT, or
 P2M_S3_DIR, a directory that stands in for the bucket (dry runs). The local layout is under P2M_WORK: `raw/` (the
 evidence folders and the fetched selections), `trees/`, `runs/`, `queue/` (this host's notes).
@@ -28,6 +31,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,9 +39,10 @@ from typing import TYPE_CHECKING, Any
 
 from aisathome_harness import aws as HA
 from aisathome_harness import checkpoint as K
-from aisathome_harness.checkpoint import DirStore, StoreError
+from aisathome_harness.checkpoint import StoreError
 
 from prove2me_agent.runtime import config
+from prove2me_agent.runtime.holes.ledger import TMP_SUFFIX, create_once
 
 if TYPE_CHECKING:
     from aisathome_harness.checkpoint import Store as Store  # re-exported for the type checker only
@@ -51,13 +56,51 @@ def _print(msg: str) -> None:
     print(msg, flush=True)
 
 
-def open_store(env: Mapping[str, str]) -> Store:
+_HTTP = re.compile(r": HTTP (\d{3})\b")  # the harness's StoreError names the status S3 refused with
+CONFLICT_TRIES = 4  # S3 answers 409 while another conditional put of the key is in flight: ask again
+CONFLICT_WAIT_S = 0.5
+
+
+class S3Store(HA.S3Store):
+    """The harness's S3 store, with an atomic write-once."""
+
+    def put_new(self, key: str, data: bytes) -> bool:
+        """PUT with `If-None-Match: *`: S3 writes the object only if there is none (412 when there is: False). A PUT
+        that reached S3 but whose answer was lost is retried by the harness and then meets its own object: False too,
+        and the caller reads back its own record."""
+        for i in range(CONFLICT_TRIES):
+            try:
+                self._request("PUT", key, body=data, headers={"If-None-Match": "*"})
+                return True
+            except StoreError as e:
+                mt = _HTTP.search(str(e))
+                code = mt.group(1) if mt else None
+                if code == "412":
+                    return False
+                if code != "409" or i == CONFLICT_TRIES - 1:
+                    raise
+                time.sleep(CONFLICT_WAIT_S * (i + 1))
+        raise AssertionError("unreachable")  # pragma: no cover
+
+
+class DirStore(K.DirStore):
+    """The harness's folder store, with an atomic write-once (an exclusive create)."""
+
+    def put_new(self, key: str, data: bytes) -> bool:
+        self.calls.append(("put_new", key))
+        p = self.root / key
+        if key.startswith("/") or ".." in key.split("/") or p.name.endswith(TMP_SUFFIX):
+            raise StoreError(f"bad key {key!r}")
+        return create_once(p, data)
+
+
+def open_store(env: Mapping[str, str]) -> S3Store | DirStore:
     """The configured store: P2M_S3_DIR (a directory), else the bucket (config part "store")."""
     d = config.tuning(env, "P2M_S3_DIR")
     if d:
         return DirStore(Path(d))
     st = config.store(env)
-    return HA.S3Store(st.bucket, st.region, config.tuning(env, "P2M_S3_ENDPOINT") or None)
+    return S3Store(st.bucket, st.region, config.tuning(env, "P2M_S3_ENDPOINT") or None)
 
 
 def where(st: Store) -> str:
