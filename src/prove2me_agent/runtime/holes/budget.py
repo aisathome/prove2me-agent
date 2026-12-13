@@ -6,8 +6,9 @@ reserve that keeps a leaf's tasks, run in parallel, inside that cap (RULES.md, "
   `lemma_budget.outlines` accepted outlines and `lemma_budget.hours` GPU-hours.
 - The **case cap** (the spec's `case_cap`: `gpu_h`, `outlines` beyond `from_gen`): no new model task past it.
 - The **reserve** (`reserve_caps`): the leaf's live siblings (queued and leased, read from the gateway once per
-  decision: `reserve_view`) hold their whole caps; each new task's caps are cut to what the case cap leaves
-  (`allot`), and a task the reserve cannot give `reserve_caps.min_task_min` minutes waits for a later decision.
+  decision, leased, queued, leased again: `reserve_view`) hold their whole caps; each new task's caps are cut to what
+  the case cap leaves (`allot`), and a task the reserve cannot give `reserve_caps.min_task_min` minutes waits for a
+  later decision.
 
 The gateway's live tasks reach the decisions only through the spec (`reserve`, `inflight`), read once per task end;
 a child's spec never carries them (`holes/tasks.child_spec`).
@@ -261,8 +262,10 @@ def full_cap_min(spec: Spec) -> float:
 
 def clamp(spec: Spec, cap_min: float, floor_min: float) -> Json:
     """The spec with its caps cut to `cap_min` model minutes in all: the fix rounds kept when round 1 still gets
-    `floor_min`, else none and round 1 the whole cap. `reserve_min` records the cap."""
+    `floor_min`, else none and round 1 the whole cap. `reserve_min` records the cap. A cut keeps the plan's caps in
+    `leaf_caps`, so the task's children start from those, not from its cut ones."""
     c = dict(ST.obj(spec.get("caps")))
+    out: Json = {}
     if cap_min < full_cap_min({**spec, "reserve_min": None}):
         fixes = fix_total(spec) * float(c.get("fix_minutes") or 0)
         room = cap_min - precheck_min(spec)  # an outline's pre-check stays reserved
@@ -270,7 +273,8 @@ def clamp(spec: Spec, cap_min: float, floor_min: float) -> Json:
             c["minutes"] = math.floor(room - fixes)
         else:
             c.update(minutes=max(1, math.floor(room)), fix_rounds=0)
-    return {**spec, "caps": c, "reserve_min": math.floor(cap_min)}
+        out["leaf_caps"] = spec.get("leaf_caps") or spec["caps"]
+    return {**spec, **out, "caps": c, "reserve_min": math.floor(cap_min)}
 
 
 def fit_rounds(
@@ -292,15 +296,17 @@ def fit_rounds(
 
 def live_siblings(client: Queue | None, spec: Spec, log: Log, ended: Iterable[str] = ()) -> list[Json] | None:
     """The leaf's queued and leased model tasks other than this one: {"id", "state", "cap_min", "live_min"} (the cap
-    from each task's spec; the leaf's own whole cap when it cannot be read). A sibling whose end the ledger has
-    already (`ended`) is not live. None when the gateway cannot be read: the reserve is unknown."""
+    from each task's spec; the leaf's own whole cap when it cannot be read). The lists are read leased, queued, leased
+    again, so a sibling that moves between them while they are read (claimed, or its lease given back) is in one of
+    them. A sibling whose end the ledger has already (`ended`) is not live. None when the gateway cannot be read: the
+    reserve is unknown."""
     pre = leaf_prefix(spec)
     if client is None or pre is None:
         return None
     done = set(ended)
     rows: list[Json] = []
     try:
-        for state in ("queued", "leased"):
+        for state in ("leased", "queued", "leased"):
             code, body = client.list(state=state)
             if code != 200:
                 return None

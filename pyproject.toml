@@ -39,7 +39,7 @@ packages = ["src/prove2me_agent"]
 testpaths = ["tests"]
 # the helpers (fakes, recordings) are imported by name from every folder under tests/
 pythonpath = ["tests"]
-addopts = "-q"
+addopts = "-q -rs"  # every skip says why in the summary (a skipped replay is no pass)
 
 [tool.ruff]
 line-length = 120

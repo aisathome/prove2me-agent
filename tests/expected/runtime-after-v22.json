@@ -5,6 +5,8 @@
   "roles": {"asm": 14, "hole": 51, "rest": 9, "skeleton": 40},
   "writes": 220,
   "created": {"asm": 14, "hole": 51, "rest": 9, "skeleton": 6},
+  "created_all": 88,
+  "cancelled": 0,
   "lean_runs": 42,
   "prechecks": 27
  },

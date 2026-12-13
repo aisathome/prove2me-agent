@@ -168,12 +168,14 @@ of the recorded runs (114: 40, 51, 9 and 14): per case the task's spec, its leaf
 (the ledger as it was before), the leaf's live tasks on the gateway, the model capacity its decision met, the step
 pre-check's answer, the run's files the end reads, and for an assembly a tape of its Lean runs and its workspaces.
 `expected` is what the run left: the ledger objects the task wrote and the tasks of the leaf its decision created
-(ids, roles and caps), from the run's evidence and ledger alone.
+(ids, roles and caps), from the run's evidence and ledger alone. The evidence shows neither a task created and
+never run nor a cancel, so `research` holds what research's own replay of the case created (every id) and cancelled;
+the package's must match it too.
 
 `tests/regression/test_runtime_after.py` ends each task again with the package's holes (`holes.after`), a fake
 gateway and the clock frozen. `tests/expected/runtime-after-v22.json` holds the counts and a sha256 of the results.
 A proved assembly's submit task is the worker's, not the holes', and is left out. With a locked corpus before v5 the
-tests skip and say so.
+replay tests skip with a reason that starts `NOT REPLAYED` (pytest prints it in its summary): such a run is no pass.
 
 The part is built from a private export (`after.json` in `--from`/runtime/) the same way as the check's, except that
 task ids keep their shape: the holes derive a child's id from its parent's, so a leaf id becomes a counter of the same

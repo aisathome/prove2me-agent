@@ -430,7 +430,8 @@ def test_the_in_place_task_proved_the_leaf(led: Ledger, tmp_path: Path) -> None:
     q = Queue([{"id": f"{SKEL1}-h01", "state": "queued"}, {"id": f"{TRIAL}-{LEAF}-s2", "state": "queued"}])
     w = world(led, q)
     v5 = PA.after_run(rest_spec(m), {"slug": "ex"}, raw, {"final": {"outcome": "proved"}, "rounds": []}, w)
-    assert v5["result"] == "proved" and v5["next"] == "done" and v5["cancelled"] == [f"{SKEL1}-h01"]
+    assert v5["result"] == "proved" and v5["next"] == "done"
+    assert v5["cancelled"] == [f"{SKEL1}-h01", f"{TRIAL}-{LEAF}-s2"]  # the next outline, queued, too
     res = led.result(TRIAL, LEAF) or {}
     assert res["outcome"] == "proved" and res["role"] == "rest"
     text = (raw / "explanation.md").read_text()
@@ -474,7 +475,11 @@ def world(led: Ledger, q: Queue | None = None, check: Checks | None = None, cap:
         release="abc",
         safe_text=lambda x, n: str(x)[:n],
         log=lambda s: None,
+        sleep=SLEPT.append,
     )
+
+
+SLEPT: list[float] = []  # the waits between a create's tries (never slept here)
 
 
 def prove_all(led: Ledger, m: Json) -> None:
@@ -627,6 +632,8 @@ def test_the_reserve_trims_a_task_to_fit_and_the_round_plan_follows() -> None:
     assert full == 60 + (2 + scaffold.load("v22").fix_while_falling_extra) * 20
     c = B.clamp(sp, 120.0, 15.0)
     assert c["reserve_min"] == 120 and c["caps"]["minutes"] == 40
+    assert c["leaf_caps"] == sp["caps"]  # its children start from the plan's caps, not the cut ones
+    assert B.clamp(c, 100.0, 15.0)["leaf_caps"] == sp["caps"] and "leaf_caps" not in B.clamp(sp, 1000.0, 15.0)
     tight = B.clamp(sp, 30.0, 15.0)
     assert tight["caps"]["fix_rounds"] == 0 and tight["caps"]["minutes"] == 30
     assert B.fit_rounds(4, 2, 60, 20, None) == (4, 2, True)
@@ -811,6 +818,8 @@ def test_the_explanation_keeps_the_mathematics_only() -> None:
     assert "Use `Nat.le_of_lt` here." in text and "budget" not in text and "Risks" not in text
     assert "Lemmas, each proved in Lean: `s1`, `s2`." in text and "Uses `A.b` by x." in text
     assert X.plan_text(None) == "" and X.lemma_names(None) == []
+    commented = "import Theorems.Thm_A /- the bound -/\n-- import Theorems.Thm_B\n"
+    assert [i["name"] for i in X.imports_of(commented, fp)] == ["A.b"]  # as the submit step reads the imports
     assert X.footer("t9", "v22", [{"name": "N"}]).endswith("Uses `N`.")
 
 
@@ -1051,3 +1060,108 @@ def test_almost_done_needs_few_gaps_and_no_false_step(led: Ledger) -> None:
     assert D.send_back(sp, m, 9, None) is None and D.send_back({**sp, "repair_gens": 2}, m, 0, None) is None
     back = D.send_back(sp, m, 0, "why")
     assert back is not None and back["restate"] == {"index": 0, "said": "why"}
+
+
+# ----------------------------------------------------------------------------- the review's cases
+
+
+def test_a_create_the_gateway_cannot_take_now_is_tried_again(led: Ledger, tmp_path: Path) -> None:
+    class Busy(Queue):
+        def __init__(self, fails: dict[str, list[int | None]]) -> None:
+            super().__init__()
+            self.fails, self.tries = fails, list[str]()
+
+        def create(self, task: Json) -> tuple[int, Any]:
+            self.tries.append(task["id"])
+            left = self.fails.get(task["id"]) or []
+            if left:
+                code = left.pop(0)
+                if code is None:
+                    raise OSError("down")
+                return code, "busy"
+            return super().create(task)
+
+    SLEPT.clear()
+    q = Busy({"a": [None, 503], "b": [400], "c": [429] * 9})
+    made = PA.create_tasks(world(led, q), [{"id": "a"}, {"id": "b"}, {"id": "c"}])
+    assert made == ["a"] and q.tries.count("a") == 3 and q.tries.count("b") == 1  # a refusal is final
+    assert q.tries.count("c") == len(PA.CREATE_WAITS_S) + 1 and [10.0, 30.0, *PA.CREATE_WAITS_S] == SLEPT
+    # the decision's task never landed: the task's record names it
+    manifest(led, n=2)
+    q2 = Busy({f"{SKEL1}-h01": [None] * 9})
+    raw = model_raw(tmp_path, "h2", solution__lean="theorem solution := rfl", check__json='{"outcome": "proved"}')
+    v5 = PA.after_run(hole_spec(1), {"slug": "ex"}, raw, {"final": {"outcome": "proved"}, "rounds": []}, world(led, q2))
+    assert v5["created"] == [] and v5["create_failed"] == [f"{SKEL1}-h01"]
+    assert PA.created_fields(world(led, None), [{"id": "x"}]) == {"created": []}
+
+
+def test_the_reserve_reads_the_lists_so_no_sibling_falls_between_them(led: Ledger) -> None:
+    class Moving(Queue):
+        """The sibling is leased at the first read and gives its lease back right after it."""
+
+        def __init__(self) -> None:
+            super().__init__([{"id": f"{SKEL1}-h01", "state": "leased", "role": "hole", "spec": hole_spec(0)}])
+
+        def list(self, state: str = "", kind: str = "", exported: str = "") -> tuple[int, Any]:
+            got = super().list(state)
+            self.rows[0]["state"] = "queued"
+            return got
+
+    manifest(led)
+    sp = spec(case_cap={"gpu_h": 1.0})
+    live = B.live_siblings(Moving(), sp, lambda s: None)
+    assert live is not None and [r["id"] for r in live] == [f"{SKEL1}-h01"]
+
+
+def test_a_resumed_outline_follows_the_manifest_the_ledger_holds(led: Ledger) -> None:
+    first = RC.commit_outline(led, {**manifest(led, commit=False), "precheck": {"order": [0]}}, spec())
+    again = RC.commit_outline(led, {**manifest(led, commit=False), "precheck": {"order": [1]}}, spec())
+    assert again == first and again["precheck"]["order"] == [0]
+    assert (led.manifests(TRIAL, LEAF)[0]["precheck"] or {})["order"] == [0]
+
+
+def test_a_leaf_result_cancels_a_newer_outline_and_an_outline_after_it_starts_nothing(
+    led: Ledger, tmp_path: Path
+) -> None:
+    rows = [row(1, 0), {"index": 1, "kind": "inplace", "status": "open"}]
+    m = manifest(led, holes=rows)
+    s2 = f"{TRIAL}-{LEAF}-s2"
+    raw = model_raw(tmp_path, "r", solution__lean="theorem solution : True := trivial", check__json="{}")
+    q = Queue([{"id": s2, "state": "leased"}, {"id": f"{TRIAL}-{LEAF}-s3", "state": "queued"}])
+    v5 = PA.after_run(rest_spec(m), {"slug": "ex"}, raw, {"final": {"outcome": "proved"}, "rounds": []}, world(led, q))
+    assert v5["result"] == "proved" and v5["cancelled"] == [s2]  # the newest manifest is gen 1: up to outline 2
+    # the repair outline ends anyway (its cancel came late): it starts nothing
+    m2 = manifest(led, gen=2, commit=False)
+    sp2 = spec(task=s2, v5={"gen": 2})
+    st: Json = {"final": {"outcome": "outline"}, "rounds": []}
+    q2 = Queue()
+    v5 = PA.after_run(sp2, {"slug": "ex"}, outline_raw(tmp_path, m2), st, world(led, q2))
+    assert v5["next"] == "done" and v5["end"] == "proved" and q2.created == [] and v5["created"] == []
+
+
+def test_the_in_place_free_retry_once_and_never_after_the_end(
+    led: Ledger, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = [row(1, 0), {"index": 1, "kind": "inplace", "status": "open"}]
+    m = manifest(led, holes=rows)
+    raw = model_raw(tmp_path, "r", solution__lean="x")
+    st: Json = {"final": {"outcome": "check_error"}, "rounds": []}
+
+    def asks_the_retry(sp: Json, led_: Ledger, order: int, rec: TK.TaskRecord) -> tuple[Json, list[Json]]:
+        return {"next": "rest"}, TK.rest_retry(rest_spec(m), led_, order, rec)
+
+    # the decision asked for the same retry: it is made (and funded) once
+    monkeypatch.setattr(D, "advance", asks_the_retry)
+    q = Queue()
+    v5 = PA.after_run(rest_spec(m), {"slug": "ex"}, raw, st, world(led, q))
+    assert v5["next"] == "rest" and ids(q.created) == [f"{SKEL1}-rest-a2"]
+
+    # the decision ended the leaf: no retry, and the outline's open tasks go
+    def ends_the_leaf(sp: Json, led_: Ledger, order: int, rec: TK.TaskRecord) -> tuple[Json, list[Json]]:
+        return {"next": "done", "gen": 1}, []
+
+    monkeypatch.setattr(D, "advance", ends_the_leaf)
+    q2 = Queue([{"id": f"{SKEL1}-h01", "state": "queued"}])
+    raw2 = model_raw(tmp_path, "r2", solution__lean="x")
+    v5 = PA.after_run(rest_spec(m), {"slug": "ex"}, raw2, st, world(led, q2))
+    assert v5["next"] == "done" and q2.created == [] and v5["cancelled"] == [f"{SKEL1}-h01"]
