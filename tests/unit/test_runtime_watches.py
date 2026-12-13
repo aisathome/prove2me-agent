@@ -638,6 +638,8 @@ def test_plan_per_role() -> None:
     assert o.outline.seed_code == "theorem x := sorry"
     assert o.first_edit.kind == "outline-first-edit" and o.targets == (SOL, NEG)
     assert o.meta == {"scaffold": "v22", "playbook": session.PLAYBOOK} and o.preempt_wait_cap_s == 120 * 60
+    # the platform's own site is unreachable under its real name (research v22 listed only the older one)
+    assert {"prove2.me", "www.prove2.me", "prove2me.com", "www.prove2me.com"} <= set(o.recipe.sinkhole)
     h = session.plan(sc(), role="hole", slug=SLUG, claim_exit=True, seed_text=None, thinking_budget=-1)
     assert h.hole is not None and h.false_exit is not None and h.model_options["thinking_budget_tokens"] == -1
     assert h.first_edit.kind == "first-edit" and h.resume.kind == "resume"
@@ -1028,6 +1030,12 @@ def test_mark_no_progress_and_unscore_check_error() -> None:
         "stopped_after_round": 2,
     }
     assert not rounds.mark_no_progress(st, p) and not rounds.mark_no_progress({}, p)
+    # a check error stays one, so the unscoring below finds it (a checker failure is not the model's no-progress)
+    st = {
+        "final": {"scored": True, "outcome": "check_error", "rounds": 2},
+        "rounds": [{}, {"progress": {"no_progress": True}}],
+    }
+    assert not rounds.mark_no_progress(st, p) and st["final"]["outcome"] == "check_error"
     host = RoundHost()
     st = {"final": {"scored": True, "outcome": "check_error"}}
     assert rounds.unscore_check_error(st, "hole", None, host) == "check_error" and not st["final"]["scored"]

@@ -480,8 +480,9 @@ def feedback(
 
 def mark_no_progress(st: Json, rp: RoundPlan) -> bool:
     """A task whose last round was a fix round that changed nothing, with fix rounds of the plan's left, ended because
-    of it: its final outcome becomes `no-progress`, the check's own kept as `check_outcome`. True when it changed `st`
-    (the caller saves it). Idempotent."""
+    of it: its final outcome becomes `no-progress`, the check's own kept as `check_outcome`. A `check_error` stays
+    one, for `unscore_check_error` (research v22 relabelled it, scoring a checker failure against the model). True
+    when it changed `st` (the caller saves it). Idempotent."""
     fin = obj(st.get("final"))
     rounds: list[object] = list(st.get("rounds") or [{}])
     last = obj(rounds[-1])
@@ -489,7 +490,7 @@ def mark_no_progress(st: Json, rp: RoundPlan) -> bool:
     if (
         fin
         and fin.get("scored")
-        and fin.get("outcome") not in ("proved", "disproved", "no-progress")
+        and fin.get("outcome") not in ("proved", "disproved", "no-progress", "check_error")
         and obj(last.get("progress")).get("no_progress")
         and int(fin.get("rounds") or 0) < 1 + fix
     ):

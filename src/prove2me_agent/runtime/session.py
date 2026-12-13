@@ -36,7 +36,8 @@ COLLECT = ("NOTES.md",)  # copied out of the sandbox HOME after a session (the m
 KNOWLEDGE_BIN = "knowledge/bin"  # p2m-check and its helpers, under the sandbox HOME, on the model's PATH
 # opencode's shell tool cuts a command after 120 s unless told otherwise; the prompt asks for `timeout: 900000` too
 SHELL_TIMEOUT_ENV = {"OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS": "900000"}
-# hosts the sandbox resolves to nothing: code hosting and prove2me's own site (the model must not look answers up)
+# hosts the sandbox resolves to nothing: code hosting and prove2me's own site (the model must not look answers up).
+# The platform is prove2.me; research v22's list named only prove2me.com, kept here (RULES.md, "Every model session").
 SINKHOLE = (
     "github.com",
     "api.github.com",
@@ -45,6 +46,8 @@ SINKHOLE = (
     "objects.githubusercontent.com",
     "gist.github.com",
     "gitlab.com",
+    "prove2.me",
+    "www.prove2.me",
     "prove2me.com",
     "www.prove2me.com",
 )
