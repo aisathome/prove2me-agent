@@ -1,0 +1,21 @@
+{
+ "snapshot": "2000-01-02-t31mh",
+ "asof": "2000-01-02",
+ "mode": "synthetic",
+ "leaves": [
+  {
+   "theorem_id": "c8843894-06e3-760f-235b-6d9f5b9eeaf1",
+   "theorem_name": "DemoN276.lemma_1",
+   "slug": "DemoN276_lemma_1",
+   "title": "A synthetic statement N276",
+   "preamble": "import Definitions.Def_DemoN276_Defs\n\nopen DemoN276\n\n",
+   "formal_statement": "theorem DemoN276.lemma_1 (n : Nat) : n < DemoN276.f n := by\n  sorry\n",
+   "natural_language_statement": "For every natural number n, n is less than n + 1.",
+   "closure": [
+    "DemoN276_Defs"
+   ],
+   "id": "N276",
+   "group": "open"
+  }
+ ]
+}

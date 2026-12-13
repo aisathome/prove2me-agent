@@ -1,0 +1,1342 @@
+[
+ {
+  "id": "t35-p2m-35ed0b-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N316 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N316",
+   "selection": "2000-01-05-t35mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN316.lemma_1",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-35ed0b-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-35ed0b",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-883e32ba02d08a6378810ece5ed9c5b80299998e14f42b98bb9654f6b956b2b2"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-35ed0b",
+   "alias": "N316",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-05-t35mh",
+   "outline": "1",
+   "bundle": "883e32ba02d0"
+  }
+ },
+ {
+  "id": "t35-p2m-2ae16f-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N317 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N317",
+   "selection": "2000-01-05-t35mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN317.lemma_2",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-2ae16f-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-2ae16f",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-883e32ba02d08a6378810ece5ed9c5b80299998e14f42b98bb9654f6b956b2b2"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-2ae16f",
+   "alias": "N317",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-05-t35mh",
+   "outline": "1",
+   "bundle": "883e32ba02d0"
+  }
+ },
+ {
+  "id": "t35-p2m-d7f275-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N318 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N318",
+   "selection": "2000-01-05-t35mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN318.lemma_3",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-d7f275-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-d7f275",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-883e32ba02d08a6378810ece5ed9c5b80299998e14f42b98bb9654f6b956b2b2"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-d7f275",
+   "alias": "N318",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-05-t35mh",
+   "outline": "1",
+   "bundle": "883e32ba02d0"
+  }
+ },
+ {
+  "id": "t35-p2m-36bf43-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N319 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N319",
+   "selection": "2000-01-05-t35mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN319.lemma_4",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-36bf43-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-36bf43",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-883e32ba02d08a6378810ece5ed9c5b80299998e14f42b98bb9654f6b956b2b2"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-36bf43",
+   "alias": "N319",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-05-t35mh",
+   "outline": "1",
+   "bundle": "883e32ba02d0"
+  }
+ },
+ {
+  "id": "t35-p2m-044bac-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N320 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N320",
+   "selection": "2000-01-05-t35mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN320.lemma_5",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-044bac-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-044bac",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-883e32ba02d08a6378810ece5ed9c5b80299998e14f42b98bb9654f6b956b2b2"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-044bac",
+   "alias": "N320",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-05-t35mh",
+   "outline": "1",
+   "bundle": "883e32ba02d0"
+  }
+ },
+ {
+  "id": "t35-p2m-13c129-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N321 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N321",
+   "selection": "2000-01-05-t35mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN321.lemma_6",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-13c129-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-13c129",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-883e32ba02d08a6378810ece5ed9c5b80299998e14f42b98bb9654f6b956b2b2"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-13c129",
+   "alias": "N321",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-05-t35mh",
+   "outline": "1",
+   "bundle": "883e32ba02d0"
+  }
+ },
+ {
+  "id": "t35-p2m-c502c5-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N322 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N322",
+   "selection": "2000-01-05-t35mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN322.lemma_7",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-c502c5-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-c502c5",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-883e32ba02d08a6378810ece5ed9c5b80299998e14f42b98bb9654f6b956b2b2"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-c502c5",
+   "alias": "N322",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-05-t35mh",
+   "outline": "1",
+   "bundle": "883e32ba02d0"
+  }
+ },
+ {
+  "id": "t35-p2m-80a89c-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N323 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N323",
+   "selection": "2000-01-05-t35mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN323.lemma_8",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-80a89c-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-80a89c",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-883e32ba02d08a6378810ece5ed9c5b80299998e14f42b98bb9654f6b956b2b2"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-80a89c",
+   "alias": "N323",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-05-t35mh",
+   "outline": "1",
+   "bundle": "883e32ba02d0"
+  }
+ },
+ {
+  "id": "t35-p2m-0fbba1-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N324 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N324",
+   "selection": "2000-01-05-t35mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN324.lemma_9",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-0fbba1-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-0fbba1",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-883e32ba02d08a6378810ece5ed9c5b80299998e14f42b98bb9654f6b956b2b2"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-0fbba1",
+   "alias": "N324",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-05-t35mh",
+   "outline": "1",
+   "bundle": "883e32ba02d0"
+  }
+ },
+ {
+  "id": "t35-p2m-63a815-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N325 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N325",
+   "selection": "2000-01-05-t35mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN325.lemma_10",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-63a815-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-63a815",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-883e32ba02d08a6378810ece5ed9c5b80299998e14f42b98bb9654f6b956b2b2"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-63a815",
+   "alias": "N325",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-05-t35mh",
+   "outline": "1",
+   "bundle": "883e32ba02d0"
+  }
+ },
+ {
+  "id": "t35-p2m-270a85-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N299 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N299",
+   "selection": "2000-01-04-t33mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN299.lemma_1",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-270a85-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-270a85",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-598508f84349202e3c58283e9d730047eb797cdc4aa77670c515138f6fe2a520"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-270a85",
+   "alias": "N299",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-04-t33mh",
+   "outline": "1",
+   "bundle": "598508f84349"
+  }
+ },
+ {
+  "id": "t35-p2m-634221-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N301 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N301",
+   "selection": "2000-01-04-t33mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN301.lemma_2",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-634221-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-634221",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-598508f84349202e3c58283e9d730047eb797cdc4aa77670c515138f6fe2a520"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-634221",
+   "alias": "N301",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-04-t33mh",
+   "outline": "1",
+   "bundle": "598508f84349"
+  }
+ },
+ {
+  "id": "t35-p2m-16a213-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N304 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N304",
+   "selection": "2000-01-04-t33mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN304.lemma_3",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-16a213-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-16a213",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-598508f84349202e3c58283e9d730047eb797cdc4aa77670c515138f6fe2a520"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-16a213",
+   "alias": "N304",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-04-t33mh",
+   "outline": "1",
+   "bundle": "598508f84349"
+  }
+ },
+ {
+  "id": "t35-p2m-c88438-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N276 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N276",
+   "selection": "2000-01-02-t31mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN276.lemma_1",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-c88438-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-c88438",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-1437b40d686cf52fbd57864693370120de079124a7e7dcc05f549688798eca2a"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-c88438",
+   "alias": "N276",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-02-t31mh",
+   "outline": "1",
+   "bundle": "1437b40d686c"
+  }
+ },
+ {
+  "id": "t35-p2m-77350e-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N281 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N281",
+   "selection": "2000-01-03-t32mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN281.lemma_1",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-77350e-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-77350e",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-41e26b0d33a3dc73c0e1a1b866f3a231f4266cdd7d99d868700a55677396d2fc"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-77350e",
+   "alias": "N281",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-03-t32mh",
+   "outline": "1",
+   "bundle": "41e26b0d33a3"
+  }
+ },
+ {
+  "id": "t35-p2m-811041-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N282 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N282",
+   "selection": "2000-01-03-t32mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN282.lemma_2",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-811041-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-811041",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-41e26b0d33a3dc73c0e1a1b866f3a231f4266cdd7d99d868700a55677396d2fc"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-811041",
+   "alias": "N282",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-03-t32mh",
+   "outline": "1",
+   "bundle": "41e26b0d33a3"
+  }
+ },
+ {
+  "id": "t35-p2m-a7a75c-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N283 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N283",
+   "selection": "2000-01-03-t32mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN283.lemma_3",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-a7a75c-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-a7a75c",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-41e26b0d33a3dc73c0e1a1b866f3a231f4266cdd7d99d868700a55677396d2fc"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-a7a75c",
+   "alias": "N283",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-03-t32mh",
+   "outline": "1",
+   "bundle": "41e26b0d33a3"
+  }
+ },
+ {
+  "id": "t35-p2m-5fca01-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N285 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N285",
+   "selection": "2000-01-03-t32mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN285.lemma_4",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-5fca01-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-5fca01",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-41e26b0d33a3dc73c0e1a1b866f3a231f4266cdd7d99d868700a55677396d2fc"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-5fca01",
+   "alias": "N285",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-03-t32mh",
+   "outline": "1",
+   "bundle": "41e26b0d33a3"
+  }
+ },
+ {
+  "id": "t35-p2m-a15d3c-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N287 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N287",
+   "selection": "2000-01-03-t32mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN287.lemma_5",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-a15d3c-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-a15d3c",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-41e26b0d33a3dc73c0e1a1b866f3a231f4266cdd7d99d868700a55677396d2fc"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-a15d3c",
+   "alias": "N287",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-03-t32mh",
+   "outline": "1",
+   "bundle": "41e26b0d33a3"
+  }
+ },
+ {
+  "id": "t35-p2m-b9be90-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 N288 (open-hard, hard lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "N288",
+   "selection": "2000-01-03-t32mh",
+   "group": "open-hard",
+   "leaf_group": "open",
+   "theorem": "DemoN288.lemma_6",
+   "scaffold": "v23",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-b9be90-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 2.5,
+    "from_gen": 1
+   },
+   "index": true,
+   "leaf_id": "p2m-b9be90",
+   "pins": {
+    "scaffold": "v23",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-41e26b0d33a3dc73c0e1a1b866f3a231f4266cdd7d99d868700a55677396d2fc"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-b9be90",
+   "alias": "N288",
+   "group": "open-hard",
+   "scaffold": "v23",
+   "lane": "hard",
+   "rubric_class": "moderate-hard",
+   "selection": "2000-01-03-t32mh",
+   "outline": "1",
+   "bundle": "41e26b0d33a3"
+  }
+ }
+]

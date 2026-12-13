@@ -1,0 +1,424 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The poster (`p2m-runtime post`, runtime/post/): a plan made into the research poster's tasks, byte for byte.
+
+`tests/fixtures/post/root/` is a synthetic trial in the research layout (plans/, trials/, raw/, leaves.jsonl): a
+calibration leaf on v22 under a block cap, and 20 moderate-hard leaves on v23 from four selections, as a real trial's
+two plans are made. Its leaves, statements and settings are invented. `expected/` holds what the research runtime's
+poster (`p2m_queue.py add --dry-run`, its tasks and the lines it printed) made from these files; the package must make
+the same bytes."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from aisathome_harness.queue import Reply
+
+from prove2me_agent.runtime import cli, scaffold
+from prove2me_agent.runtime.post import approval as A
+from prove2me_agent.runtime.post import bundle as B
+from prove2me_agent.runtime.post import campaign as C
+from prove2me_agent.runtime.post import command as PC
+from prove2me_agent.runtime.post import plan as P
+from prove2me_agent.runtime.post.registry import Registry, RegistryError
+from prove2me_agent.runtime.store import BundleError, DirStore
+
+Json = dict[str, Any]
+FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "post"
+PLANS = ("t35", "t35-mh")
+
+
+class FakeQueue:
+    """The queue: 201 for a new id, 200 for one it has (the gateway's idempotent create)."""
+
+    def __init__(self) -> None:
+        self.tasks: dict[str, Json] = {}
+        self.calls = 0
+
+    def create(self, task: Json) -> Reply:
+        self.calls += 1
+        if task["id"] in self.tasks:
+            return Reply(200, {"task": self.tasks[task["id"]]})
+        self.tasks[task["id"]] = task
+        return Reply(201, {"task": task})
+
+
+class FakeCampaigns:
+    """The campaign endpoints: a campaign store and the priority records."""
+
+    def __init__(self) -> None:
+        self.campaigns: dict[str, Json] = {}
+        self.priority: dict[str, Json] = {}
+        self.calls: list[tuple[str, str]] = []
+
+    def call(self, method: str, path: str, body: Json | None = None, auth: bool = True) -> tuple[int, Json]:
+        self.calls.append((method, path))
+        parts = path.split("/")
+        cid = parts[2]
+        if len(parts) == 4:  # /campaigns/<id>/priority
+            if method == "GET":
+                return 200, {"priority": self.priority.get(cid, {"campaign": cid, "source": "none"})}
+            self.priority[cid] = {**(body or {}), "source": "p2m"}
+            return 200, {"priority": self.priority[cid]}
+        if method == "GET":
+            return (200, {"campaign": self.campaigns[cid]}) if cid in self.campaigns else (404, {"error": "none"})
+        code = 200 if cid in self.campaigns else 201
+        self.campaigns[cid] = dict(body or {})
+        return code, {"campaign": self.campaigns[cid]}
+
+
+def copy_root(tmp_path: Path) -> Path:
+    root = tmp_path / "trial"
+    shutil.copytree(FIXTURE / "root", root)
+    return root
+
+
+def opts(plan: Path, **kw: Any) -> PC.Options:
+    base: Json = {
+        "trial_file": None,
+        "root": None,
+        "dry_run": True,
+        "allow_pii": False,
+        "no_bundle": False,
+        "show_spec": False,
+        "json_out": None,
+    }
+    return PC.Options(plan=plan, **{**base, **kw})
+
+
+def services(q: FakeQueue, st: DirStore, gw: FakeCampaigns) -> PC.Services:
+    return PC.Services(queue=lambda: q, store=lambda: st, campaigns=lambda: gw)
+
+
+def no_services() -> PC.Services:
+    def fail() -> Any:
+        raise AssertionError("a dry run or a refused post reaches no service")
+
+    return PC.Services(queue=fail, store=fail, campaigns=fail)
+
+
+def edit(path: Path, change: Callable[[Json], object]) -> None:
+    doc: Json = json.loads(path.read_text())
+    change(doc)
+    path.write_text(json.dumps(doc, indent=1) + "\n")
+
+
+# ----------------------------------------------------------------------------- the research poster's bytes
+
+
+@pytest.mark.parametrize("name", PLANS)
+def test_a_dry_run_makes_the_research_posters_tasks_and_lines(tmp_path: Path, name: str) -> None:
+    lines: list[str] = []
+    out = tmp_path / "tasks.json"
+    rc = PC.run(opts(FIXTURE / "root" / "plans" / f"{name}.json", json_out=out), no_services(), lines.append)
+    assert rc == 0
+    assert out.read_bytes() == (FIXTURE / "expected" / f"{name}.tasks.json").read_bytes()
+    assert "".join(x + "\n" for x in lines) == (FIXTURE / "expected" / f"{name}.stdout.txt").read_text()
+
+
+def test_the_calibration_leaf_is_cut_to_its_block_cap() -> None:
+    root = FIXTURE / "root"
+    t = P.tasks(P.load(root / "plans" / "t35.json"), root).tasks[0]
+    # 1.5 GPU-h = 90 min: the 10-minute step pre-check and the 20-minute fix round leave round 1 60 minutes
+    assert t["spec"]["caps"]["minutes"] == 60
+    assert t["spec"]["reserve_min"] == 90
+    assert (t["id"], t["kind"], t["order"]) == ("t35-p2m-a6ee9d-s1", "p2m-v17", 35001)
+
+
+def test_clamp_drops_the_fix_round_when_round_one_would_fall_under_the_floor() -> None:
+    sc = scaffold.load("v22")
+    spec: Json = {"caps": {"steps": 110, "minutes": 110, "fix_rounds": 1, "fix_steps": 20, "fix_minutes": 20}}
+    out = P.clamp(spec, 30, 15, sc)  # 30 - 10 (pre-check) - 20 (fix) < 15
+    assert out["caps"]["minutes"] == 20
+    assert out["caps"]["fix_rounds"] == 0
+    assert out["reserve_min"] == 30
+    assert P.clamp(spec, 500, 15, sc)["caps"] == spec["caps"]
+
+
+# ----------------------------------------------------------------------------- a real post
+
+
+def test_a_post_publishes_the_bundles_creates_the_tasks_and_puts_the_campaign(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    q, st, gw = FakeQueue(), DirStore(tmp_path / "store"), FakeCampaigns()
+    lines: list[str] = []
+    for name in PLANS:
+        assert PC.run(opts(root / "plans" / f"{name}.json", dry_run=False), services(q, st, gw), lines.append) == 0
+    assert len(q.tasks) == 21
+    assert sum(x.startswith("added ") for x in lines) == 21
+    assert sum(x.endswith("(uploaded)") for x in lines) == 5
+    bundles = {t["spec"]["bundle"] for t in q.tasks.values()}
+    for bid in bundles:
+        tar = st.get(f"env/trial/{bid}/bundle.tar")
+        assert "sha256-" + hashlib.sha256(tar).hexdigest() == bid
+        manifest = json.loads(st.get(f"env/trial/{bid}/manifest.json"))
+        assert (manifest["id"], manifest["trial"], manifest["format"]) == (bid, "t35", 1)
+    camp = gw.campaigns["t35"]
+    assert camp["title"] == "Trial 35"
+    assert camp["status"] == "running"
+    assert camp["labels"]["scaffold"] == "v22 (moderate-hard leaf: v23)"
+    assert len(camp["items"]) == 21
+    assert camp["text"].split("\n\n") == [
+        "Trial 35 runs the calibration leaf on scaffold v22.",
+        "Trial 35's 20 moderate-hard leaves on scaffold v23.",
+    ]
+    assert gw.priority["t35"]["class"] == "trial"
+
+    again: list[str] = []
+    for name in PLANS:
+        assert PC.run(opts(root / "plans" / f"{name}.json", dry_run=False), services(q, st, gw), again.append) == 0
+    assert len(q.tasks) == 21
+    assert sum(x.startswith("exists ") for x in again) == 21
+    assert sum(x.endswith("(already there)") for x in again) == 5
+    assert len(gw.campaigns["t35"]["items"]) == 21
+
+
+def test_a_refused_create_stops_the_post(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    class Refusing(FakeQueue):
+        def create(self, task: Json) -> Reply:
+            return Reply(400, {"error": {"message": "labels: bad"}})
+
+    root = copy_root(tmp_path)
+    gw = FakeCampaigns()
+    rc = PC.run(
+        opts(root / "plans" / "t35.json", dry_run=False, no_bundle=True),
+        services(Refusing(), DirStore(tmp_path / "s"), gw),
+        lambda _: None,
+    )
+    assert rc == 1
+    assert "HTTP 400 labels: bad" in capsys.readouterr().err
+    assert gw.calls == []
+
+
+def test_a_tar_in_the_store_that_is_not_its_id_is_refused(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    st = DirStore(tmp_path / "store")
+    b = B.build("2000-01-01", root, trial="t35", tooling_commit=None, now="2000-01-06T00:00:00Z")
+    assert B.upload(st, b) is True
+    assert B.upload(st, b) is False
+    st.put(f"env/trial/{b.id}/bundle.tar", b"changed")
+    with pytest.raises(BundleError, match="does not match its id"):
+        B.upload(st, b)
+
+
+def test_a_bundle_never_takes_a_symlink(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    (root / "raw" / "2000-01-01" / "mirror" / "link.lean").symlink_to(root / "leaves.jsonl")
+    with pytest.raises(BundleError, match="is a symlink"):
+        B.files("2000-01-01", root)
+
+
+# ----------------------------------------------------------------------------- refusals
+
+
+def test_an_unapproved_trial_is_refused_and_a_dry_run_says_so(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    edit(root / "trials" / "t35.json", lambda d: d.update(approved=None))
+    plan = root / "plans" / "t35.json"
+    with pytest.raises(SystemExit, match=r"t35\.json has no approval line"):
+        PC.run(opts(plan, dry_run=False), no_services(), lambda _: None)
+    lines: list[str] = []
+    assert PC.run(opts(plan), no_services(), lines.append) == 0
+    assert lines[0].startswith("note: t35.json has no approval line") and lines[0].endswith("a real post refuses")
+
+
+def test_a_plan_not_made_from_the_settings_is_refused(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    edit(root / "plans" / "t35-mh.json", lambda d: d.update(steps=100, case_cap={"gpu_h": 3.0}))
+    why = A.unapproved(P.load(root / "plans" / "t35-mh.json"), root / "trials" / "t35.json")
+    assert why is not None
+    assert "steps: plan 100, settings 110" in why
+    assert "scaffold v23 cap 3.0: neither the lane's" in why
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        ({"trial": "bench-v24"}, "posts trials t<N>"),
+        ({"trial": "t20"}, "posts trials t<N>"),
+        ({"trial": "bench-t35-v23"}, "a paired run's bench"),
+        ({"paired_with": "t35"}, "a paired run's bench"),
+        ({"trial": "t36"}, "no trial settings file t36.json"),
+    ],
+)
+def test_only_an_approved_trial_is_posted(tmp_path: Path, change: Json, says: str) -> None:
+    root = copy_root(tmp_path)
+    edit(root / "plans" / "t35.json", lambda d: d.update(change))
+    with pytest.raises(SystemExit, match=says):
+        PC.run(opts(root / "plans" / "t35.json", dry_run=False), no_services(), lambda _: None)
+
+
+def test_a_settings_file_of_another_trial_or_shape_is_refused(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    edit(root / "trials" / "t35.json", lambda d: d.update(trial=34))
+    with pytest.raises(A.ApprovalError, match="trial 34, the plan's is 35"):
+        A.load(root / "trials" / "t35.json", 35)
+    edit(root / "trials" / "t35.json", lambda d: d.update(trial=35, plan={}))
+    with pytest.raises(A.ApprovalError, match="'submit' is a required property"):
+        A.load(root / "trials" / "t35.json", 35)
+    (root / "trials" / "t35.json").write_text("{")
+    with pytest.raises(A.ApprovalError, match="not JSON"):
+        A.load(root / "trials" / "t35.json", 35)
+
+
+def test_a_split_arm_must_be_marked(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    split = {"candidate": "v23", "share": 0.5, "seed": "t35"}
+    edit(root / "trials" / "t35.json", lambda d: d["lanes"]["default"].update(split=split))
+    plan = P.load(root / "plans" / "t35.json")
+    plan["blocks"].append({"group": "open", "lane": "default", "selection": "2000-01-01", "leaves": []})
+    why = A.unapproved(plan, root / "trials" / "t35.json")
+    assert why is not None and "the split's control plan" in why
+    plan["blocks"][-1]["arm"] = "control"
+    assert A.unapproved(plan, root / "trials" / "t35.json") is None
+    cand = {**plan, "scaffold": "v23", "pins": A.candidate_pins("v23"), "campaign_part": "candidate arm"}
+    cand["blocks"] = [{**plan["blocks"][-1], "arm": "candidate"}]
+    assert A.unapproved(cand, root / "trials" / "t35.json") is None
+    assert A.candidate_pins("v21") is None
+
+
+def test_a_task_that_breaks_the_spec_contract_is_never_posted(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    edit(root / "plans" / "t35.json", lambda d: d.update(thinking_budget=-1))  # the gateway's; the runtime takes >= 0
+    with pytest.raises(
+        SystemExit, match=r"(?s)breaks the spec contract\nt35-p2m-a6ee9d-s1: .*thinking_budget: -1 is less"
+    ):
+        PC.run(opts(root / "plans" / "t35.json", dry_run=False), no_services(), lambda _: None)
+
+
+def test_a_leaf_the_gateway_would_take_for_personal_data_is_left_out(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+
+    def mail(d: Json) -> None:
+        d["leaves"][0]["natural_language_statement"] += " Write to someone@example.com."
+
+    edit(root / "raw" / "2000-01-01" / "selection.json", mail)
+    plan = P.load(root / "plans" / "t35.json")
+    out = P.tasks(plan, root)
+    assert out.tasks == []
+    assert out.left == ["C01: the gateway would refuse it as personal data (1 hits, e.g. email in prompt)"]
+    assert P.tasks(plan, root, allow_pii=True).tasks[0]["spec"]["allow_pii"] is True
+
+
+@pytest.mark.parametrize(
+    ("top", "block", "says"),
+    [
+        ({"scaffold": "v21"}, {}, "this runtime runs v22, v23"),
+        ({"bogus": 1}, {}, "'bogus' does not match"),
+        ({}, {"order": 999}, "order 999: 0-998 within a trial's band"),
+        ({}, {"group": "open"}, "the calibration lane is the calibration group"),
+        ({}, {"classes": {"p2m-ffffff": "easy"}}, "classes must map the block's leaves"),
+        ({}, {"rubric": "xyz"}, "the rubric's 12-hex id"),
+        ({}, {"skeletons": 0}, "skeletons"),
+        ({"pins": {"statement_index": "0123456789ab"}}, {}, "but scaffold v22 runs on 627eb1723e31"),
+        ({"pins": {"scaffold": "v23"}}, {}, "but the plan runs 'v22'"),
+        ({"pins": {}}, {}, "the index is on, so pin its export"),
+        ({"ledger_isolate": True}, {}, "ledger_isolate is for benches"),
+        ({}, {"leaves": ["C99"]}, r"unknown leaf id\(s\) \['C99'\]"),
+        ({}, {"leaves": ["p2m-ffffff"]}, "p2m-ffffff: not in selection 2000-01-01"),
+        ({}, {"leaves": ["C01", "C01"]}, "leaf C01 twice"),
+        ({}, {"thinking_budget": 40000}, r"thinking_budget must be -1 or 0\.\.32768"),
+    ],
+)
+def test_a_plan_the_poster_refuses(tmp_path: Path, top: Json, block: Json, says: str) -> None:
+    root = copy_root(tmp_path)
+    plan = root / "plans" / "t35.json"
+
+    def change(d: Json) -> None:
+        d.update(top)
+        d["blocks"][0].update(block)
+
+    edit(plan, change)
+    with pytest.raises(SystemExit, match=says):
+        PC.run(opts(plan, trial_file=root / "missing.json"), no_services(), lambda _: None)
+
+
+def test_a_plan_outside_plans_needs_the_root(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    plan = tmp_path / "t35.json"
+    shutil.copy(root / "plans" / "t35.json", plan)
+    with pytest.raises(SystemExit, match="--root"):
+        PC.run(opts(plan), no_services(), lambda _: None)
+    lines: list[str] = []
+    rc = PC.run(opts(plan, root=root, trial_file=root / "trials" / "t35.json"), no_services(), lines.append)
+    assert rc == 0
+    assert lines[-1].startswith("would add t35-p2m-a6ee9d-s1")
+
+
+# ----------------------------------------------------------------------------- the parts
+
+
+def test_the_registry_refuses_a_theorem_with_two_ids(tmp_path: Path) -> None:
+    f = tmp_path / "leaves.jsonl"
+    tid = "12345678-1234-1234-1234-123456789abc"
+    f.write_text(
+        json.dumps({"id": "p2m-123456", "theorem_id": tid})
+        + "\n"
+        + json.dumps({"id": "p2m-999999", "theorem_id": tid})
+        + "\n"
+    )
+    with pytest.raises(RegistryError, match="has two ids"):
+        Registry(f)
+    f.write_text(json.dumps({"id": "p2m-123456", "theorem_id": "not-a-uuid"}) + "\n")
+    with pytest.raises(RegistryError, match="is not a UUID"):
+        Registry(f)
+    with pytest.raises(RegistryError, match=r"is not in leaves\.jsonl"):
+        Registry(tmp_path / "leaves.jsonl.none").leaf_ref({"id": "X", "theorem_id": tid}, "s")
+
+
+def test_order_notes_flag_a_hard_block_after_the_default_lane() -> None:
+    plan: Json = {"blocks": [{"lane": "default", "leaves": ["a"]}, {"lane": "hard", "leaves": ["b"], "order": 3}]}
+    assert P.order_notes(plan) == [
+        "hard block b (order 3) comes after the default lane (order 0): put the long leaves first"
+    ]
+    assert P.order_notes({"blocks": [{"lane": "hard", "leaves": ["b"]}]}) == []
+
+
+def test_a_campaign_part_with_a_colon_is_put_as_the_trials_own(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    plan = P.load(root / "plans" / "t35-mh.json")
+    tasks = P.tasks(plan, root).tasks
+    gw, logs = FakeCampaigns(), list[str]()
+    assert C.after_post(
+        {**plan, "campaign_part": "a: b"}, tasks, gw, Registry(root / "leaves.jsonl"), root, logs.append
+    )
+    assert gw.campaigns["t35"]["labels"]["scaffold"] == "v23"
+    assert gw.campaigns["t35"]["labels"]["budget"] == (
+        "one round of 110 steps / 110 min for the outline and for each hole, then one fix round of 20 / 20; "
+        "up to 2 tries per task"
+    )
+    assert not C.after_post({**plan, "trial": "t2"}, tasks, gw, Registry(root / "leaves.jsonl"), root, logs.append)
+    assert any("not a trial" in x for x in logs)
+
+
+def test_a_failing_campaign_never_fails_the_post(tmp_path: Path) -> None:
+    class Down(FakeCampaigns):
+        def call(self, method: str, path: str, body: Json | None = None, auth: bool = True) -> tuple[int, Json]:
+            raise OSError("unreachable")
+
+    root = copy_root(tmp_path)
+    plan = P.load(root / "plans" / "t35.json")
+    logs: list[str] = []
+    ok = C.after_post(plan, P.tasks(plan, root).tasks, Down(), Registry(root / "leaves.jsonl"), root, logs.append)
+    assert not ok
+    assert logs == ["after post: OSError: unreachable (the trial goes on)"]
+
+
+def test_an_operators_priority_record_is_kept() -> None:
+    gw = FakeCampaigns()
+    gw.priority["t35"] = {"class": "bench", "priority": 5, "source": "operator"}
+    logs: list[str] = []
+    assert C.set_class(gw, "t35", "trial", "why", logs.append) == "kept"
+    assert gw.priority["t35"]["class"] == "bench"
+
+
+def test_the_command_line_posts_a_dry_run(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["post", str(FIXTURE / "root" / "plans" / "t35.json"), "--dry-run", "--show-spec"]) == 0
+    out = capsys.readouterr().out
+    assert "would add t35-p2m-a6ee9d-s1" in out
+    assert json.loads(out[out.index("\n{") :])["id"] == "t35-p2m-a6ee9d-s1"

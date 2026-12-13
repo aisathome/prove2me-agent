@@ -1,0 +1,3 @@
+would bundle 2000-01-01: sha256-7b795697aeca99497f8762a65e3ffc655050a152872c749e117077b3f90ef944 (built)
+note: no statement index on this machine: the leaves are gated by the workers at their first task
+would add t35-p2m-a6ee9d-s1 order 35001  calibration  2000-01-01  v22  r1 110/60  fix 1x20/20  index  holes: fix 1x, attempts default, skeletons default  submit auto  bundle 7b795697aeca

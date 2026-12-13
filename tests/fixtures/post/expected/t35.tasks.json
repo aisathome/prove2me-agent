@@ -1,0 +1,68 @@
+[
+ {
+  "id": "t35-p2m-a6ee9d-s1",
+  "kind": "p2m-v17",
+  "title": "prove2me t35 C01 (calibration, calibration lane)",
+  "spec": {
+   "v": 2,
+   "trial": "t35",
+   "leaf": "C01",
+   "selection": "2000-01-01",
+   "group": "calibration",
+   "leaf_group": "calibration",
+   "theorem": "DemoC01.lemma_1",
+   "scaffold": "v22",
+   "thinking_budget": null,
+   "allow_pii": false,
+   "caps": {
+    "steps": 110,
+    "minutes": 60,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "lane": "calibration",
+   "order": 35001,
+   "v5": {
+    "role": "skeleton",
+    "gen": 1,
+    "task": "t35-p2m-a6ee9d-s1"
+   },
+   "outline_min_holes": 1,
+   "case_cap": {
+    "gpu_h": 1.5,
+    "from_gen": 1
+   },
+   "reserve_min": 90,
+   "index": true,
+   "leaf_id": "p2m-a6ee9d",
+   "pins": {
+    "scaffold": "v22",
+    "kind": "p2m-v17",
+    "spec": 2,
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "max_tries": 2,
+   "selection_label": true,
+   "band": 35000,
+   "submit": "auto",
+   "bundle": "sha256-7b795697aeca99497f8762a65e3ffc655050a152872c749e117077b3f90ef944"
+  },
+  "created_by": "owner",
+  "order": 35001,
+  "max_tries": 2,
+  "role": "outline",
+  "labels": {
+   "trial": "t35",
+   "leaf": "p2m-a6ee9d",
+   "alias": "C01",
+   "group": "calibration",
+   "scaffold": "v22",
+   "lane": "calibration",
+   "selection": "2000-01-01",
+   "outline": "1",
+   "bundle": "7b795697aeca"
+  }
+ }
+]

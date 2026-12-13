@@ -129,6 +129,11 @@ the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md
 - the **submit task**: our checks, the POST to prove2me, the verdict, the result on the gateway, a retry of a
   transient verdict; and the hourly reconcile of the gateway's results against the submit tasks' records;
 - the **release**: `RELEASE.json` (the claim rule, the eligibility) and the runner package;
+- the **poster** (`post/`, `p2m-runtime post`): a trial's plan (`data/plan.schema.json`) made into each leaf's first
+  task, only under the trial's approved settings file, from the scaffold's declaration (its `post` block), every spec
+  checked against the contract before anything is sent, the selections published as trial bundles; the tasks and the
+  bundles are byte for byte the research poster's (`tests/unit/test_runtime_post.py`). The plan, the settings file,
+  the selections and the leaf registry are read from the folder given (`--root`), never from this repository;
 - the **check** (`check/`, the outline's part of `holes/`): the file scan, the compile and kernel replay, the verdict,
   holes and disproof, and for an outline the extraction, pre-pass, `plausible`, ledger reuse, the gate, salvage and
   the dry assembly. Lean is behind one interface (`check.lean.Lean`); the tests answer it from rules
@@ -166,6 +171,8 @@ scaffold pins are deleted (a test fails on such a file); history is in git and i
 ```sh
 p2m-runtime scaffold show                 # the declaration, as loaded and checked
 p2m-runtime spec check spec.json          # check a task spec against the contract
+p2m-runtime post ROOT/plans/t35.json --dry-run   # a plan's tasks, built and checked, nothing posted
+p2m-runtime post ROOT/plans/t35.json      # post them (configuration parts gateway and store)
 p2m-runtime render prompt leaf.json       # a task's first prompt (the input format: prompts.leaf_from_json)
 p2m-runtime render fix fix.json           # a fix-round message
 p2m-runtime render nudge resume-gateway   # a nudge, with sample values
@@ -301,6 +308,13 @@ src/prove2me_agent/runtime/
   submit.py     the submit task: checks, the POST, the verdict, its retry; the submit key from SSM
   results.py    results on the gateway; the reconcile
   release.py    RELEASE.json, the claim rule, the runner package, provenance
+  post/
+    plan.py     a plan's tasks (data/plan.schema.json): caps, pins, the band, the reserve's first cut
+    approval.py the trial's settings file: the approval line, the plan made from it
+    registry.py the leaf registry (leaves.jsonl), read only
+    bundle.py   a selection's trial bundle, built and published
+    campaign.py the trial's campaign on the gateway
+    command.py  the steps of `p2m-runtime post`, in order
   cli.py        p2m-runtime
 
 src/prove2me_agent/common/

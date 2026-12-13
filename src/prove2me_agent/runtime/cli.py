@@ -7,6 +7,7 @@ p2m-runtime reconcile [--since DATE]      the submit tasks' results against the 
 p2m-runtime release write DIR --commit C  DIR/RELEASE.json (also: release claims, release show, release package)
 p2m-runtime scaffold show                 the scaffold declaration, as loaded and checked
 p2m-runtime spec check FILE...            check task specs against the contract (exit 1 on any error)
+p2m-runtime post PLAN [--dry-run]         a trial's plan as tasks on the queue (post/: approval, specs, bundles)
 p2m-runtime render prompt LEAF.json       a task's first prompt (--steps, --minutes: its round-1 caps)
 p2m-runtime render fix FIX.json           a fix-round message
 p2m-runtime render nudge KIND [--slug S]  a nudge or the resume text, with sample values (render: --scaffold v22|v23)
@@ -103,6 +104,22 @@ def cmd_spec(a: argparse.Namespace) -> int:
             continue
         print(f"{f}: ok ({s.role}, {s.trial}, {s.leaf_id})")
     return 1 if bad else 0
+
+
+def cmd_post(a: argparse.Namespace) -> int:
+    from prove2me_agent.runtime.post import command as PC
+
+    o = PC.Options(
+        plan=a.plan,
+        trial_file=a.trial_file,
+        root=a.root,
+        dry_run=a.dry_run,
+        allow_pii=a.allow_pii,
+        no_bundle=a.no_bundle,
+        show_spec=a.show_spec,
+        json_out=a.json,
+    )
+    return PC.run(o, PC.Services.from_env(os.environ))
 
 
 def cmd_render(a: argparse.Namespace) -> int:
@@ -253,6 +270,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=("check",))
     p.add_argument("files", nargs="+", type=Path)
     p.set_defaults(fn=cmd_spec)
+    p = sub.add_parser("post", help="post a trial's plan as tasks (each leaf's first outline task)")
+    p.add_argument("plan", type=Path, help="the plan (data/plan.schema.json)")
+    p.add_argument("--trial-file", type=Path, help="the trial's settings file (default: ROOT/trials/t<N>.json)")
+    p.add_argument("--root", type=Path, help="the folder of raw/ and leaves.jsonl (default: the plan's plans/ parent)")
+    p.add_argument("--dry-run", action="store_true", help="build and check everything, post nothing")
+    p.add_argument("--allow-pii", action="store_true", help="post leaves the gateway would take for personal data")
+    p.add_argument(
+        "--no-bundle", action="store_true", help="no bundles: the runners need the selections in their release"
+    )
+    p.add_argument("--show-spec", action="store_true", help="dry run: print the first task in full")
+    p.add_argument("--json", type=Path, help="write the tasks, as they would be sent, to this file")
+    p.set_defaults(fn=cmd_post)
     p = sub.add_parser("render", help="render a message")
     p.add_argument("what", choices=("prompt", "fix", "nudge"))
     p.add_argument("arg", help="the input file (prompt, fix) or the nudge kind")

@@ -1,0 +1,147 @@
+{
+ "snapshot": "2000-01-05-t35mh",
+ "asof": "2000-01-05",
+ "mode": "synthetic",
+ "leaves": [
+  {
+   "theorem_id": "35ed0b19-4518-1ade-45da-c75e67ce7619",
+   "theorem_name": "DemoN316.lemma_1",
+   "slug": "DemoN316_lemma_1",
+   "title": "A synthetic statement N316",
+   "preamble": "import Definitions.Def_DemoN316_Defs\n\nopen DemoN316\n\n",
+   "formal_statement": "theorem DemoN316.lemma_1 (n : Nat) : n < DemoN316.f n := by\n  sorry\n",
+   "natural_language_statement": "For every natural number n, n is less than n + 1.",
+   "closure": [
+    "DemoN316_Defs"
+   ],
+   "id": "N316",
+   "group": "open"
+  },
+  {
+   "theorem_id": "2ae16f90-15bc-2651-4642-9a07b84a34a6",
+   "theorem_name": "DemoN317.lemma_2",
+   "slug": "DemoN317_lemma_2",
+   "title": "A synthetic statement N317",
+   "preamble": "import Definitions.Def_DemoN317_Defs\n\nopen DemoN317\n\n",
+   "formal_statement": "theorem DemoN317.lemma_2 (n : Nat) : n < DemoN317.f n := by\n  sorry\n",
+   "natural_language_statement": "For every natural number n, n is less than n + 2.",
+   "closure": [
+    "DemoN317_Defs"
+   ],
+   "id": "N317",
+   "group": "open"
+  },
+  {
+   "theorem_id": "d7f27509-8398-010b-b6f5-07d70cb15b77",
+   "theorem_name": "DemoN318.lemma_3",
+   "slug": "DemoN318_lemma_3",
+   "title": "A synthetic statement N318",
+   "preamble": "import Definitions.Def_DemoN318_Defs\n\nopen DemoN318\n\n",
+   "formal_statement": "theorem DemoN318.lemma_3 (n : Nat) : n < DemoN318.f n := by\n  sorry\n",
+   "natural_language_statement": "For every natural number n, n is less than n + 3.",
+   "closure": [
+    "DemoN318_Defs"
+   ],
+   "id": "N318",
+   "group": "open"
+  },
+  {
+   "theorem_id": "36bf43c6-785a-2b03-aaa4-f5395ba9e4bf",
+   "theorem_name": "DemoN319.lemma_4",
+   "slug": "DemoN319_lemma_4",
+   "title": "A synthetic statement N319",
+   "preamble": "import Definitions.Def_DemoN319_Defs\n\nopen DemoN319\n\n",
+   "formal_statement": "theorem DemoN319.lemma_4 (n : Nat) : n < DemoN319.f n := by\n  sorry\n",
+   "natural_language_statement": "For every natural number n, n is less than n + 4.",
+   "closure": [
+    "DemoN319_Defs"
+   ],
+   "id": "N319",
+   "group": "open"
+  },
+  {
+   "theorem_id": "044baca6-8111-8cc5-f55c-88b29e3a29a3",
+   "theorem_name": "DemoN320.lemma_5",
+   "slug": "DemoN320_lemma_5",
+   "title": "A synthetic statement N320",
+   "preamble": "import Definitions.Def_DemoN320_Defs\n\nopen DemoN320\n\n",
+   "formal_statement": "theorem DemoN320.lemma_5 (n : Nat) : n < DemoN320.f n := by\n  sorry\n",
+   "natural_language_statement": "For every natural number n, n is less than n + 5.",
+   "closure": [
+    "DemoN320_Defs"
+   ],
+   "id": "N320",
+   "group": "open"
+  },
+  {
+   "theorem_id": "13c12996-5b3e-91cb-23c3-d636f14d9595",
+   "theorem_name": "DemoN321.lemma_6",
+   "slug": "DemoN321_lemma_6",
+   "title": "A synthetic statement N321",
+   "preamble": "import Definitions.Def_DemoN321_Defs\n\nopen DemoN321\n\n",
+   "formal_statement": "theorem DemoN321.lemma_6 (n : Nat) : n < DemoN321.f n := by\n  sorry\n",
+   "natural_language_statement": "For every natural number n, n is less than n + 6.",
+   "closure": [
+    "DemoN321_Defs"
+   ],
+   "id": "N321",
+   "group": "open"
+  },
+  {
+   "theorem_id": "c502c51b-01b6-9f0b-d7a9-082a7a28e012",
+   "theorem_name": "DemoN322.lemma_7",
+   "slug": "DemoN322_lemma_7",
+   "title": "A synthetic statement N322",
+   "preamble": "import Definitions.Def_DemoN322_Defs\n\nopen DemoN322\n\n",
+   "formal_statement": "theorem DemoN322.lemma_7 (n : Nat) : n < DemoN322.f n := by\n  sorry\n",
+   "natural_language_statement": "For every natural number n, n is less than n + 7.",
+   "closure": [
+    "DemoN322_Defs"
+   ],
+   "id": "N322",
+   "group": "open"
+  },
+  {
+   "theorem_id": "80a89c9e-d389-b8e7-4bba-d55c2f2923c0",
+   "theorem_name": "DemoN323.lemma_8",
+   "slug": "DemoN323_lemma_8",
+   "title": "A synthetic statement N323",
+   "preamble": "import Definitions.Def_DemoN323_Defs\n\nopen DemoN323\n\n",
+   "formal_statement": "theorem DemoN323.lemma_8 (n : Nat) : n < DemoN323.f n := by\n  sorry\n",
+   "natural_language_statement": "For every natural number n, n is less than n + 8.",
+   "closure": [
+    "DemoN323_Defs"
+   ],
+   "id": "N323",
+   "group": "open"
+  },
+  {
+   "theorem_id": "0fbba11a-e8b2-fda6-2724-50d2ed5adb24",
+   "theorem_name": "DemoN324.lemma_9",
+   "slug": "DemoN324_lemma_9",
+   "title": "A synthetic statement N324",
+   "preamble": "import Definitions.Def_DemoN324_Defs\n\nopen DemoN324\n\n",
+   "formal_statement": "theorem DemoN324.lemma_9 (n : Nat) : n < DemoN324.f n := by\n  sorry\n",
+   "natural_language_statement": "For every natural number n, n is less than n + 9.",
+   "closure": [
+    "DemoN324_Defs"
+   ],
+   "id": "N324",
+   "group": "open"
+  },
+  {
+   "theorem_id": "63a8159e-9a60-c21c-4c5d-7155b87e48c7",
+   "theorem_name": "DemoN325.lemma_10",
+   "slug": "DemoN325_lemma_10",
+   "title": "A synthetic statement N325",
+   "preamble": "import Definitions.Def_DemoN325_Defs\n\nopen DemoN325\n\n",
+   "formal_statement": "theorem DemoN325.lemma_10 (n : Nat) : n < DemoN325.f n := by\n  sorry\n",
+   "natural_language_statement": "For every natural number n, n is less than n + 10.",
+   "closure": [
+    "DemoN325_Defs"
+   ],
+   "id": "N325",
+   "group": "open"
+  }
+ ]
+}

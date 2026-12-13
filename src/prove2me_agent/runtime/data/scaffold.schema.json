@@ -40,7 +40,8 @@
     "extension",
     "second_try",
     "rule_log",
-    "depth_gate"
+    "depth_gate",
+    "post"
   ],
   "properties": {
     "scaffold": {
@@ -783,6 +784,71 @@
           }
         }
       ]
+    },
+    "post": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "statement_index",
+        "index",
+        "round1",
+        "fix"
+      ],
+      "description": "what a poster reads to make a leaf's first (outline) task: `p2m-runtime post`",
+      "properties": {
+        "statement_index": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{12,40}$",
+          "description": "the statement index export the scaffold runs on; a plan's pin must name it"
+        },
+        "index": {
+          "type": "boolean",
+          "description": "whether a leaf is looked up in the statement index when the plan does not turn it on"
+        },
+        "round1": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "steps",
+            "minutes"
+          ],
+          "description": "round 1's steps and model minutes when the plan gives none",
+          "properties": {
+            "steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minutes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "fix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rounds",
+            "steps",
+            "minutes"
+          ],
+          "description": "the fix rounds, and each one's steps and model minutes, when the plan gives none",
+          "properties": {
+            "rounds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minutes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: Apache-2.0
+"""`p2m-runtime post`: the steps in order (see the package's docstring), and what each prints.
+
+Nothing reaches the gateway or the store before every check has passed: the approval, the plan, every task's spec. A
+dry run makes the same tasks and bundles and posts nothing (it needs no configuration); `--json FILE` writes the tasks
+as they would be sent. The lines it prints are the research poster's (`would add ...`, `added ...`, `exists ...`).
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
+
+from prove2me_agent.runtime import config, gateway, spec
+from prove2me_agent.runtime.post import approval as A
+from prove2me_agent.runtime.post import bundle as B
+from prove2me_agent.runtime.post import campaign as C
+from prove2me_agent.runtime.post import plan as P
+from prove2me_agent.runtime.post.registry import Registry, RegistryError
+from prove2me_agent.runtime.store import BundleError, StoreError
+
+if TYPE_CHECKING:
+    from aisathome_harness.checkpoint import Store
+    from aisathome_harness.queue import Reply
+
+Json = dict[str, Any]
+Out = Callable[[str], None]
+
+
+T = TypeVar("T")
+
+
+class Queue(Protocol):
+    """What the poster calls on the queue (`gateway.Queue` is one)."""
+
+    def create(self, task: Json) -> Reply: ...
+
+
+@dataclass(frozen=True, kw_only=True)
+class Options:
+    plan: Path
+    trial_file: Path | None
+    root: Path | None
+    dry_run: bool
+    allow_pii: bool
+    no_bundle: bool
+    show_spec: bool
+    json_out: Path | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class Services:
+    """Where a real post goes, each made only when it is needed (a dry run makes none)."""
+
+    queue: Callable[[], Queue]
+    store: Callable[[], Store]
+    campaigns: Callable[[], C.Gateway]
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str]) -> Services:
+        from prove2me_agent.runtime import results, store
+
+        return cls(
+            queue=lambda: gateway.Queue.from_env(env),
+            store=lambda: store.open_store(env),
+            campaigns=lambda: results.Results.from_env(env),
+        )
+
+
+def _print(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def root_of(o: Options) -> Path:
+    """The folder of the trial's inputs: --root, else the plan's folder's parent when the plan is in plans/."""
+    if o.root is not None:
+        return o.root
+    p = o.plan.resolve().parent
+    if p.name != "plans":
+        raise P.PlanError("--root: the folder that holds raw/ and leaves.jsonl (the plan is not in a plans/ folder)")
+    return p.parent
+
+
+def settings_file(o: Options, root: Path, plan: Json) -> Path:
+    if o.trial_file is not None:
+        return o.trial_file
+    n = A.trial_number(str(plan.get("trial") or ""))
+    return root / "trials" / (f"t{n}.json" if n is not None else "none.json")
+
+
+def run(o: Options, services: Services, out: Out = _print) -> int:
+    """Post (or with `dry_run`, show) the plan's tasks; SystemExit for a refusal (nothing posted)."""
+    try:
+        return _run(o, services, out)
+    except (P.PlanError, RegistryError, BundleError) as e:
+        raise SystemExit(f"post (nothing posted): {e}") from None
+
+
+def _run(o: Options, services: Services, out: Out) -> int:
+    plan = P.load(o.plan)
+    root = root_of(o)
+    why = A.unapproved(plan, settings_file(o, root, plan))
+    if why:
+        if not o.dry_run:
+            raise SystemExit(f"post (nothing posted): {why}")
+        out(f"note: {why}; a real post refuses")
+    built = P.tasks(plan, root, allow_pii=o.allow_pii)
+    tasks = built.tasks
+    bundles: dict[str, B.Built] = {}
+    if not o.no_bundle:
+        # the trial's data travel as bundles (by content hash), not in the runner's release
+        commit = B.tooling_commit(root)
+        for snap in dict.fromkeys(str(t["spec"]["selection"]) for t in tasks):
+            bundles[snap] = B.build(snap, root, trial=str(plan["trial"]), tooling_commit=commit)
+        for t in tasks:
+            b = bundles[str(t["spec"]["selection"])]
+            t["spec"]["bundle"] = b.id
+            t["labels"]["bundle"] = gateway.bundle_label(b.id)
+    bad: list[str] = []
+    for t in tasks:  # the runtime's own contract: a task a runner would refuse is never posted
+        try:
+            spec.check(t["spec"])
+        except spec.SpecError as e:
+            bad.append(f"{t['id']}: {e}")
+    if bad:
+        raise SystemExit("post (nothing posted): a task breaks the spec contract\n" + "\n".join(bad))
+    if bundles:
+        st = None if o.dry_run else _open(services.store, "the bundle store")
+        for snap, b in bundles.items():
+            if st is None:
+                out(f"would bundle {snap}: {b.id} (built)")
+                continue
+            try:
+                new = B.upload(st, b)
+            except (StoreError, OSError) as e:
+                raise SystemExit(f"post (no task posted): bundle {snap}: {e}") from None
+            out(f"bundle {snap}: {b.id} ({'uploaded' if new else 'already there'})")
+    for x in P.order_notes(plan):
+        out(f"note: {x}")
+    if any(t["spec"].get("index") for t in tasks):
+        out(f"note: {P.INDEX_NOTE}")
+    for x in built.left:
+        out(f"left out: {x}")
+    if o.json_out is not None:
+        o.json_out.write_text(json.dumps(tasks, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    q = None if o.dry_run or not tasks else _open(services.queue, "the queue")
+    for t in tasks:
+        line = P.line(t)
+        if q is None:
+            out("would add " + line)
+            continue
+        r = q.create(t)
+        if r.status not in (200, 201):
+            print(f"{t['id']}: HTTP {r.status} {gateway.error_text(r.body)}", file=sys.stderr)
+            return 1
+        out(("added " if r.status == 201 else "exists ") + line)
+    if tasks and o.dry_run and o.show_spec:
+        out(json.dumps(tasks[0], ensure_ascii=False, indent=1))
+    if tasks and not o.dry_run:
+        C.after_post(plan, tasks, _open(services.campaigns, "the campaigns"), Registry(root / "leaves.jsonl"), root)
+    return 0
+
+
+def _open(make: Callable[[], T], what: str) -> T:
+    try:
+        return make()
+    except config.ConfigError as e:
+        raise SystemExit(f"post: {what}: {e}") from None

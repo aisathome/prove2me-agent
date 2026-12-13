@@ -1,0 +1,21 @@
+{
+ "snapshot": "2000-01-01",
+ "asof": "2000-01-01",
+ "mode": "synthetic",
+ "leaves": [
+  {
+   "theorem_id": "a6ee9d8c-6172-fa32-bcab-ba647edcc8e5",
+   "theorem_name": "DemoC01.lemma_1",
+   "slug": "DemoC01_lemma_1",
+   "title": "A synthetic statement C01",
+   "preamble": "import Definitions.Def_DemoC01_Defs\n\nopen DemoC01\n\n",
+   "formal_statement": "theorem DemoC01.lemma_1 (n : Nat) : n < DemoC01.f n := by\n  sorry\n",
+   "natural_language_statement": "For every natural number n, n is less than n + 1.",
+   "closure": [
+    "DemoC01_Defs"
+   ],
+   "id": "C01",
+   "group": "calibration"
+  }
+ ]
+}

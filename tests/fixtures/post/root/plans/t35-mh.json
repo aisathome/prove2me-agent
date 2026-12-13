@@ -1,0 +1,268 @@
+{
+ "trial": "t35",
+ "scaffold": "v23",
+ "submit": "auto",
+ "index": true,
+ "outline_min_holes": 1,
+ "max_tries": 2,
+ "steps": 110,
+ "minutes": 110,
+ "fix_rounds": 1,
+ "fix_steps": 20,
+ "fix_minutes": 20,
+ "case_cap": {
+  "gpu_h": 2.5
+ },
+ "campaign_part": "moderate-hard leaf",
+ "pins": {
+  "scaffold": "v23",
+  "harness_min": "0.4.1",
+  "statement_index": "627eb1723e31"
+ },
+ "text": "Trial 35's 20 moderate-hard leaves on scaffold v23.",
+ "_notes": [
+  "A synthetic plan for the tests."
+ ],
+ "blocks": [
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-05-t35mh",
+   "leaves": [
+    "p2m-35ed0b"
+   ],
+   "classes": {
+    "p2m-35ed0b": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-05-t35mh",
+   "leaves": [
+    "p2m-2ae16f"
+   ],
+   "classes": {
+    "p2m-2ae16f": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-05-t35mh",
+   "leaves": [
+    "p2m-d7f275"
+   ],
+   "classes": {
+    "p2m-d7f275": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-05-t35mh",
+   "leaves": [
+    "p2m-36bf43"
+   ],
+   "classes": {
+    "p2m-36bf43": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-05-t35mh",
+   "leaves": [
+    "p2m-044bac"
+   ],
+   "classes": {
+    "p2m-044bac": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-05-t35mh",
+   "leaves": [
+    "p2m-13c129"
+   ],
+   "classes": {
+    "p2m-13c129": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-05-t35mh",
+   "leaves": [
+    "p2m-c502c5"
+   ],
+   "classes": {
+    "p2m-c502c5": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-05-t35mh",
+   "leaves": [
+    "p2m-80a89c"
+   ],
+   "classes": {
+    "p2m-80a89c": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-05-t35mh",
+   "leaves": [
+    "p2m-0fbba1"
+   ],
+   "classes": {
+    "p2m-0fbba1": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-05-t35mh",
+   "leaves": [
+    "p2m-63a815"
+   ],
+   "classes": {
+    "p2m-63a815": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-04-t33mh",
+   "leaves": [
+    "p2m-270a85"
+   ],
+   "classes": {
+    "p2m-270a85": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-04-t33mh",
+   "leaves": [
+    "p2m-634221"
+   ],
+   "classes": {
+    "p2m-634221": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-04-t33mh",
+   "leaves": [
+    "p2m-16a213"
+   ],
+   "classes": {
+    "p2m-16a213": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-02-t31mh",
+   "leaves": [
+    "p2m-c88438"
+   ],
+   "classes": {
+    "p2m-c88438": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-03-t32mh",
+   "leaves": [
+    "p2m-77350e"
+   ],
+   "classes": {
+    "p2m-77350e": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-03-t32mh",
+   "leaves": [
+    "p2m-811041"
+   ],
+   "classes": {
+    "p2m-811041": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-03-t32mh",
+   "leaves": [
+    "p2m-a7a75c"
+   ],
+   "classes": {
+    "p2m-a7a75c": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-03-t32mh",
+   "leaves": [
+    "p2m-5fca01"
+   ],
+   "classes": {
+    "p2m-5fca01": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-03-t32mh",
+   "leaves": [
+    "p2m-a15d3c"
+   ],
+   "classes": {
+    "p2m-a15d3c": "moderate-hard"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-03-t32mh",
+   "leaves": [
+    "p2m-b9be90"
+   ],
+   "classes": {
+    "p2m-b9be90": "moderate-hard"
+   },
+   "order": 0
+  }
+ ]
+}
