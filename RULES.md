@@ -120,9 +120,9 @@ lemma becomes a *hole* task, the gaps that cannot be cut out go to one *in-place
 the proved parts together. Round 1 is a task's main model session; a *fix round* is a short session after it, started
 from our check's verdict.
 
-The texts, the contract, the session, its watches and the rounds are in this package now (`templates.py`,
-`prompts.py`, `scaffold.py`, `spec.py`, `session.py`, `watches.py`, `rounds.py`); the check and the leaf's decisions
-are named here by the module that will hold them.
+The texts, the contract, the session, its watches, the rounds and the check are in this package now (`templates.py`,
+`prompts.py`, `scaffold.py`, `spec.py`, `session.py`, `watches.py`, `rounds.py`, `check/`, the outline's part of
+`holes/`); the leaf's decisions are named here by the module that will hold them.
 
 ## The contract (`spec.py`, `scaffold.py`, `templates.py`)
 
@@ -136,6 +136,29 @@ are named here by the module that will hold them.
 | a later scaffold that changes a text adds a sibling file (`outline-first-edit.v23.md`) and its own declaration pointing at it, with a new id for that message in `messages`; the old file stays as long as a shipped scaffold pins it | a shipped scaffold keeps sending the words it was measured with, and a run's record still says which text was read |
 | `data/prompts/` holds only files a shipped scaffold pins: when a scaffold retires, the files no remaining scaffold pins are deleted (a test fails on an unpinned file) | the folder is what the live scaffolds send, not an archive; history is in git and in the research runtime's records |
 | the outline gate's least number of steps is the spec's `outline_min_holes` | the plan decides how far a leaf is split; the runtime keeps no second value that could disagree |
+
+## The check (`check/lean.py`, `check/scan.py`, `check/verdict.py`)
+
+| rule | reason |
+|---|---|
+| a round's file is scanned before Lean runs: `sorry`, `admit`, `native_decide`, an `axiom`, `implemented_by`/`extern`, `unsafe`, `debug.skipKernelTC`, meta-level commands and elaborator extensions, and an import of a platform theorem (other than one of the task's proved Formalpedia imports) or of another solution are refused; so are the allow-list's low-level declarations and options (`check/scan.py`) | a file that changes what Lean checks, or proves nothing, must not reach a verdict of proved; a forbidden word is cheaper to refuse than to compile |
+| the solution compiles in a fresh workspace with the leaf's definitions, under `check.build_timeout_s` (1,200 s) and the task's CPU limit when it has one | a fresh workspace keeps one round's files out of the next; a run over its limits is a verdict, not a hang |
+| a file that compiles is replayed in the kernel against the target statement, by the leaf's mark, with only `propext`, `Classical.choice` and `Quot.sound` (and the axioms of a given platform theorem) allowed | the compiled statement must be the leaf's, and an axiom the kernel would accept is not a proof |
+| a refused file gets Lean's first five errors, and a file refused only for `sorry` the goal at each hole | the fix message needs what failed and where; a goal tells the model what each gap must show |
+| a hole or in-place round's negation file (`_neg`) is checked the same way; one that passes disproves the step | a false step must be shown false by our check, not by the model's word |
+| a declaration Lean completed with `sorry` although its text shows none (`declaration uses 'sorry'`, or an `apply?` left in) is refused with the declaration named | a gap behind a suggestion tactic is still a gap |
+| a round whose own file did not end the task is proved by a scratch file of the tree that passes the full check as the solution | the model often finishes the proof in a scratch file; a proof checked the same way counts |
+
+## The outline's check (`check/outline.py`, `holes/extract.py`, `holes/assemble.py`)
+
+| rule | reason |
+|---|---|
+| the outline's steps are cut out as hole statements, each compiled alone with its context (definitions, `open`, `variable`, universes) | a step that does not compile alone cannot be a task |
+| every step first gets the pre-pass, CPU-limited: a fixed tactic list (`rfl` to `aesop` and `exact?`, with `nlinarith`, `grind` and `try?`, and unfolding the leaf's definitions); a step it does not close gets `plausible` | a step closed by a tactic needs no model, and a step shown false must not become a task |
+| a step the ledger proved for the same statement and environment is reused; a step it holds false refuses the outline | proved work carries over, and a false step comes back only by mistake |
+| fewer open steps than the spec's `outline_min_holes`, or a step that restates the theorem, refuses the outline (the gate) | an outline of one step is the theorem again |
+| an outline whose every step closed in the pre-pass is assembled and checked at once | the leaf may be proved without a hole task |
+| the dry assembly (each step's `sorry` kept) must compile with the outline's `solution` unchanged | the steps must fit together before their tasks run |
 
 ## Every model session (`session.py`, `watches.py`)
 
@@ -154,7 +177,7 @@ are named here by the module that will hold them.
 | a resumed session gets the resume text, which says whether a machine stop or a model-gateway error interrupted it | the model must know its work is still in the files and why it stopped |
 | the sandbox resolves code hosts and prove2me's own site (`prove2.me`, `www.prove2.me`, and the older `prove2me.com` names) to nothing (`session.SINKHOLE`); research v22 listed only `prove2me.com`, the one intended difference in what a session is set up with | the model must not look up a submitted proof; the sandbox's only way out is the forwarder to the model gateway, so this is defence in depth |
 
-## The outline task (`watches.py`, `session.py`; `check/outline.py`, to come)
+## The outline task (`watches.py`, `session.py`, `check/outline.py`)
 
 | rule | reason |
 |---|---|

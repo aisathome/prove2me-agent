@@ -127,10 +127,16 @@ in [RULES.md](RULES.md#runtime-rules). This package holds so far:
   bundles (`env/trial/sha256-<hex>/bundle.tar`) in an S3 bucket, or a folder for dry runs;
 - the **submit task**: our checks, the POST to prove2me, the verdict, the result on the gateway, a retry of a
   transient verdict; and the hourly reconcile of the gateway's results against the submit tasks' records;
-- the **release**: `RELEASE.json` (the claim rule, the eligibility) and the runner package.
+- the **release**: `RELEASE.json` (the claim rule, the eligibility) and the runner package;
+- the **check** (`check/`, the outline's part of `holes/`): the file scan, the compile and kernel replay, the verdict,
+  holes and disproof, and for an outline the extraction, pre-pass, `plausible`, ledger reuse, the gate, salvage and
+  the dry assembly. Lean is behind one interface (`check.lean.Lean`); the tests answer it from rules
+  (`tests/lean_fake.py`) or from the recorded runs, and the recorded rounds are judged as research v22 judged them
+  (`tests/regression/test_runtime_check.py`, from corpus-v4).
 
-The Lean check, the session's rounds and the holes are not in the package yet: a model task's child gives the task
-back to the queue (`task.Stages`, `task.NoStages`), and a submit task's check before its POST too.
+The Lean check is not wired into a task yet, and the session's rounds and the holes are not in the package yet: a
+model task's child gives the task back to the queue (`task.Stages`, `task.NoStages`), and a submit task's check before
+its POST too.
 
 Behaviour matches the research runtime's v22 for claims, uploads, submit decisions and releases: its answers to a set
 of synthetic cases are in `tests/expected/research-v22/`, and `tests/unit/test_runtime_research_v22.py` holds the
@@ -209,8 +215,8 @@ requests the reader backends send, as files under `tests/snapshots/__snapshots__
 `tests/snapshots/test_runtime_prompts.py` holds every message the runtime sends, rendered from invented inputs.
 
 `tests/regression/` replays the test corpus: two recorded selections (trials 31 and 32), which must reach the
-decisions summed up in `tests/expected/`, and the research runtime's v22 messages, which the runtime must render byte
-for byte. The corpus is not in git: the tests download it once from a release of this repository and skip without
+decisions summed up in `tests/expected/`, the research runtime's v22 messages, which the runtime must render byte
+for byte, and its check's recorded rounds, which the runtime must judge the same way. The corpus is not in git: the tests download it once from a release of this repository and skip without
 the network. `tests/regression/README.md` says what it holds and how a new version is made; CONTRIBUTING.md has the
 test data policy.
 
@@ -249,7 +255,20 @@ src/prove2me_agent/runtime/
   session.py    a task's model session: the harness's settings, the round-1 watch, the segment's watches
   watches.py    the watches: first edit, progress, context drop, plan and outline, false claim, re-read
   rounds.py     a round's record and verdict, the fix message or the stop, the task's final adjustments
-  lean_text.py  Lean text helpers: comment and literal masking, namespaces, the target's name
+  lean_text.py  Lean text helpers: the lexer, comment and literal masking, namespaces, the target's name, the skeleton
+  records.py    JSON record helpers
+  safefs.py     reading a model's files without following links out of the tree
+  index.py      the statement index's interface and its import helpers
+  check/
+    lean.py     the Lean interface (workspace, build, kernel replay), the kernel's verdict, Lean's errors
+    scan.py     the file scan: forbidden words, options, imports
+    verdict.py  one round's check: compile, replay, holes, disproof, scratch rescue
+    outline.py  the outline's check: shape, size, salvage, the gate; a round by role
+  holes/
+    text.py     hole statements: scopes, context, signatures
+    ledger.py   the hole ledger (format unchanged)
+    extract.py  extraction, pre-pass, plausible, reuse, the gate
+    assemble.py the dry assembly
   worker.py     the queue worker: lanes, claim checks, the slot gate, the child per task
   task.py       one task in the child: the route by role, checkpoints, the result, the stages interface
   store.py      checkpoints, evidence and trial bundles in the store

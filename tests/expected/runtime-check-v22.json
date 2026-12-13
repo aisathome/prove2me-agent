@@ -1,0 +1,19 @@
+{
+ "scaffold": "v22",
+ "counts": {
+  "cases": 100,
+  "roles": {"hole": 51, "rest": 9, "skeleton": 40},
+  "rounds": 117,
+  "lean_runs": 1028,
+  "outcomes": {
+   "compile_error": 12,
+   "disproved": 4,
+   "outline": 37,
+   "proved": 38,
+   "refused": 22,
+   "rest_done": 4
+  }
+ },
+ "same_as_research": 100,
+ "digest": "1b88f6df051e1669c1d70e888c103193ca16f0744398a18c8fed5e1283fac49a"
+}

@@ -1,0 +1,1019 @@
+# SPDX-License-Identifier: Apache-2.0
+"""An outline's steps, extracted in its round: the holes as lemmas of their own, falsified, closed by cheap tactics
+where they can be, and the outline gate's decision on what is left.
+
+`outline(...)` runs, for an outline that compiles with its `sorry`s:
+
+1. **Extraction.** A stand-in copy of the outline is compiled; each hole Lean reached once in a theorem gets its
+   statement (`holes.text`). Each statement becomes a hole leaf (`hole_leaf`: the outline's imports, scope lines,
+   its definitions before the hole as a module of their own) and is compiled alone. A statement already proved in the
+   ledger is reused; one proved in another context is checked here (`reuse`).
+2. **Plausible** (`falsify`): Lean's `plausible` tests the statement on random values; a counterexample marks the
+   step false and records it in the ledger. Statements it cannot sample (a `Type`/`Sort` binder, the reals) are
+   skipped.
+3. **The pre-pass** (`prepass`): one compile with the statement once per cheap tactic (rfl ... exact?, with the
+   arithmetic, unfolding and Formalpedia variants), each under its own heartbeat limit and the whole under a CPU-time
+   limit; then our full check of the first that closed it, whose proof goes into the ledger.
+4. **The dry assembly**: the outline with each lemma applied in its hole's place must compile with `sorry` only; a
+   lemma whose application does not elaborate is proved in place instead.
+5. **The gate** (`gate`): the outline is refused when a step restates the theorem or one of its `∧` parts, or when
+   fewer than `min_holes` steps are left that the pre-pass did not close; an outline whose every step the pre-pass
+   closed is checked as a whole proof instead (`closed_outline`); and a step shown or claimed false before refuses it
+   (`known_false`).
+
+The manifest (`outline.json`) records all of it. These are the research runtime's rules and records for scaffold
+v22, unchanged; RULES.md (part "Runtime", "The outline") says why each is there.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from prove2me_agent.runtime import index as PI
+from prove2me_agent.runtime import records as R
+from prove2me_agent.runtime.holes import assemble as A
+from prove2me_agent.runtime.holes import text as H
+from prove2me_agent.runtime.holes.ledger import Ledger
+from prove2me_agent.runtime.index import Tactic, tactic_name
+
+Json = dict[str, Any]
+BLOCK = "P2MHole"
+DRY_TRIES = 3  # dry-assembly compiles before the remaining failures go in place
+
+# The pre-pass's tactics, cheapest first; `exact?` last, and its "Try this" term is what is checked and kept.
+PREPASS: tuple[Tactic, ...] = (
+    "rfl",
+    "trivial",
+    "decide",
+    "omega",
+    "norm_num",
+    "simp",
+    "simp_all",
+    "linarith",
+    "positivity",
+    "aesop",
+    "exact?",
+)
+PREPASS_HEARTBEATS = {"exact?": 100000, "aesop": 100000, "plausible": 400000}  # Lean's maxHeartbeats (x1000)
+PREPASS_HEARTBEATS_DEFAULT = 40000
+# grind, nlinarith and try?, each after (or before) its kin
+PREPASS_MORE_AFTER = {"linarith": "nlinarith", "aesop": "grind"}
+PREPASS_MORE_BEFORE = {"exact?": "try?"}
+PREPASS_HEARTBEATS_MORE = {"grind": 100000, "try?": 100000}
+# CPU seconds per Lean process: the tactics' compile, the check of a winner, plausible; the imports a fixed allowance
+PREPASS_BUDGET_S = 90
+PREPASS_TRY_S = 60
+PREPASS_CHECK_MIN_S = 20
+PREPASS_IMPORT_CPU_S = 20
+PREPASS_WALL_FACTOR = 4  # the wall-clock backstop: this many times the CPU budget, plus the imports' load
+PREPASS_CPU_CHECKS = 3  # candidates checked at most
+# the tactics' modules, added when the hole's file does not import all of Mathlib
+PREPASS_IMPORTS = ("Mathlib.Tactic.NormNum", "Mathlib.Tactic.Linarith", "Mathlib.Tactic.Positivity", "Aesop")
+PLAUSIBLE_S = 30
+PLAUSIBLE_FOUND = "Found a counter-example!"
+# The holes' statements are printed with their binder and numeral types, and their keys are in a namespace of their own.
+D12_HEADER = "set_option pp.funBinderTypes true\nset_option pp.numericTypes true\n"
+KEY_NS_D12 = "\0pp:funBinderTypes,numericTypes"
+_NUM_ASC = re.compile(r"\((\d+) : [^()]+\)")
+_FUN_TYPED = re.compile(r"fun((?: [\w'₀-₉]+)*) \(([\w'₀-₉ ]+) : [^()]+\)")
+
+
+def now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def d12_copy(c: H.Copy) -> H.Copy:
+    """The stand-in copy with D12_HEADER after the stand-in's header, the holes' positions moved down by its lines."""
+    n = D12_HEADER.count("\n")
+    lines = c.text.splitlines(True)
+    at = c.after + c.inserted
+    text = "".join(lines[:at]) + D12_HEADER + "".join(lines[at:])
+    pos = [(ln + n if oln > c.after else ln, col) for (ln, col), (_, oln, _) in zip(c.copy_pos, c.holes, strict=False)]
+    return H.Copy(text, list(c.holes), pos, c.inserted + n, c.after)
+
+
+# ----------------------------------------------------------------------------- what extraction runs in Lean
+
+
+class Build(Protocol):
+    def __call__(self, lf: Json, text: str, out: Path) -> Json: ...
+
+
+class Verify(Protocol):
+    def __call__(self, lf: Json, text: str, out: Path) -> Json: ...
+
+
+class TryBuild(Protocol):
+    def __call__(self, lf: Json, text: str, out: Path, timeout: int, cpu_s: int | None) -> Json: ...
+
+
+@dataclass(frozen=True)
+class Ops:
+    """What extraction needs from Lean (`check.outline.checker_ops` makes them from a Checker). Each returns a JSON
+    object; `output` is Lake's output, `rel` the compiled file's path in it.
+
+    build(lf, text, out)     compile `text` as the leaf's solution file (no type check)
+    verify(lf, text, out)    our check without the scan: {"ok": fails only on sorryAx, "outcome", "output", "rel"}
+    check(lf, text, out, timeout, cpu_s)   our full check: check.json's object
+    skeleton(lf)             the leaf's skeleton text (`theorem solution <statement> := by sorry`), or None
+    try_build(lf, text, out, timeout, cpu_s)   the pre-pass's compile: build's object plus "timed_out"
+    """
+
+    build: Build
+    verify: Verify
+    check: A.Checks
+    skeleton: Callable[[Json], str | None]
+    try_build: TryBuild
+
+
+# ----------------------------------------------------------------------------- a hole as a leaf
+
+
+def hole_leaf(
+    lf: Json, text: str, cmd: int, h: H.Hole, cmds: list[H.Command], n: int, env: str, d12: bool = True
+) -> Json:
+    """The hole as a leaf of its own: the outline's imports, scope lines and universes; its definitions before the
+    hole as a module of their own (`extra_defs`); `theorem p2m_hole <sig>`."""
+    assert h.statement is not None
+    imports = H.imports_of(text)
+    scope = H.scope_lines(text, cmd, cmds)
+    ctx = H.context_text(text, cmd, cmds)
+    st = h.statement
+    declared = {u for line in scope if line.startswith("universe ") for u in line.split()[1:]}
+    levels = [u for u in st["levels"] if u not in declared]
+    scope = scope + ([f"universe {' '.join(levels)}"] if levels else [])
+    context = "\n".join(imports) + "\n" + "\n".join(scope) + "\n" + (ctx or "")
+    key = H.statement_key(st["sig"], context, env + KEY_NS_D12 if d12 else env)
+    extra: dict[str, str] = {}
+    closure = list(lf["closure"])
+    if ctx:
+        cslug = f"{lf['slug']}_ctx{hashlib.sha256(H.normalise(ctx).encode()).hexdigest()[:8]}"
+        extra[cslug] = ctx
+        closure.append(cslug)
+        imports = [*imports, f"Definitions.Def_{cslug}"]
+    nl = str(lf.get("natural_language_statement") or "").strip()
+    return {
+        "id": lf["id"],
+        "theorem_name": "p2m_hole",
+        "slug": f"{lf['slug']}_h{key[:10]}",
+        "closure": closure,
+        "extra_defs": extra,
+        "group": lf.get("group"),
+        "preamble": "".join(f"import {m}\n" for m in dict.fromkeys(imports)) + "\n" + "\n".join(scope),
+        "formal_statement": f"theorem p2m_hole {st['sig']} := by\n  sorry\n",
+        "natural_language_statement": (
+            f"One step of the proof of `{lf['theorem_name']}` (hole {h.index + 1} of {n}), cut out "
+            "of an outline as a lemma of its own. The theorem it serves: " + nl[:1500]
+        ),
+        "title": f"hole {h.index + 1} of {n} of {lf['theorem_name']}",
+        "hole": {
+            "key": key,
+            "sig_key": H.signature_key(st["sig"]),
+            "sig": st["sig"],
+            "levels": st["levels"],
+            "drop": scope,
+            "parent_leaf": lf.get("leaf") or lf["id"],
+            "index": h.index,
+            "of": n,
+            **({"key_v": "d12"} if d12 else {}),
+        },
+    }
+
+
+# ----------------------------------------------------------------------------- the pre-pass
+
+_SOLUTION = re.compile(r"\btheorem\s+(?:_root_\.)?solution\b")
+
+
+def with_more(tactics: tuple[Tactic, ...]) -> tuple[Tactic, ...]:
+    """The tactics with nlinarith, grind and try? inserted beside their kin."""
+    out: list[Tactic] = []
+    for t in tactics:
+        name = tactic_name(t)
+        if name in PREPASS_MORE_BEFORE:
+            out.append(PREPASS_MORE_BEFORE[name])
+        out.append(t)
+        if name in PREPASS_MORE_AFTER:
+            out.append(PREPASS_MORE_AFTER[name])
+    return tuple(dict.fromkeys(out))
+
+
+def try_suggestion(msg: str) -> str | None:
+    """`try?`'s first suggestion from its message ("Try this:\\n  [apply] t" or "Try these: ..."), or None."""
+    m = re.search(r"Try (?:this|these):\s*(.*)", msg, re.S)
+    if not m:
+        return None
+    items = re.split(r"(?m)^\s*\[apply\]\s*", m.group(1))
+    return next((x.strip() for x in items if x.strip()), "") or None
+
+
+def prepass_file(sk: str, tactics: tuple[Tactic, ...] = PREPASS) -> tuple[str, list[Json]] | None:
+    """The pre-pass's file from a hole's skeleton: the statement once per tactic as an `example` under its own
+    heartbeat limit, the tactics' modules added unless it imports Mathlib. Returns the text and per tactic
+    {"tactic", "lines": (first, last)}; None when the skeleton has no such shape."""
+    code = H.blank(sk)
+    offs = H.sorry_offsets(sk)
+    m = _SOLUTION.search(code)
+    if not offs or not m or offs[-1] < m.end():
+        return None
+    head, decl, tail = sk[: m.start()], sk[m.start() : offs[-1]], sk[offs[-1] + len("sorry") :]
+    # a doc comment right before `theorem solution` cannot stand before `set_option ... in example`: a plain comment
+    d = re.search(r"/--((?:(?!-/).)*)-/\s*$", head, re.S)
+    if d and not code[d.start() : d.start() + 3].strip():
+        head = head[: d.start()] + "/-" + head[d.start() + 3 :]
+    have = H.imports_of(sk)
+    if "Mathlib" not in have:
+        head = "".join(f"import {m}\n" for m in PREPASS_IMPORTS if m not in have) + head
+    text = head
+    rows: list[Json] = []
+    for t in tactics:
+        name, tac = t if isinstance(t, tuple) else (t, t)
+        # any tactic name (a Formalpedia candidate's too) has a limit: the default unless the table names it
+        more = PREPASS_HEARTBEATS_MORE.get(name, PREPASS_HEARTBEATS_DEFAULT)  # dispatch: ok (open tactic names)
+        hb = PREPASS_HEARTBEATS.get(name, more)  # dispatch: ok (open tactic names)
+        # `example`, not a named theorem: Lean keeps a declaration that failed, and `exact?` would offer it
+        block = f"set_option maxHeartbeats {hb} in\n" + _SOLUTION.sub("example", decl, count=1) + tac + "\n\n"
+        first = text.count("\n") + 1
+        text += block
+        rows.append({"tactic": name, "lines": (first, text.count("\n") - 1), **({"text": tac} if tac != name else {})})
+    return text + tail.lstrip("\n"), rows
+
+
+def prepass_closed(output: str, rel: str, rows: list[Json]) -> list[Json]:
+    """The tactics whose statement has no error in Lake's output, in order, each with the text that replaces the
+    skeleton's `sorry` (for `exact?` and `try?`, the suggestion; a success without one is not kept)."""
+    msgs = H.messages(output, rel)
+    out: list[Json] = []
+    for r in rows:
+        a, b = r["lines"]
+        mine = [x for x in msgs if a <= x.line <= b]
+        if any(x.sev == "error" for x in mine):
+            continue
+        body = r.get("text") or r["tactic"]
+        if r["tactic"] == "try?":
+            sug = next((s for x in mine if (s := try_suggestion(x.text))), None)
+            if not sug:
+                continue
+            body = sug.replace("\n", "\n  ")
+        elif str(r["tactic"]).endswith("?"):
+            found = next((x.text.split("Try this:", 1)[1].strip() for x in mine if "Try this:" in x.text), None)
+            sug = re.sub(r"^\[apply\]\s*", "", found or "").strip()  # newer Lean marks the suggestion
+            if not sug:
+                continue
+            body = sug.replace("\n", "\n  ")
+        out.append({"tactic": r["tactic"], "body": body})
+    return out
+
+
+def by_of(tactic: str) -> str:
+    """The ledger's provenance of a pre-pass proof: `prepass:<tactic>`, or `formalpedia:<name>` for a candidate."""
+    return tactic if tactic.startswith("formalpedia:") else f"prepass:{tactic}"
+
+
+def prepass(
+    hl: Json,
+    sk: str,
+    ops: Ops,
+    led: Ledger,
+    out: Path,
+    task: str,
+    clock: Callable[[], float],
+    base_s: float | None,
+    tactics: tuple[Tactic, ...] = PREPASS,
+) -> Json:
+    """The pre-pass on one extracted hole: {"by": tactic or None, "s", "base_s", "closed", "timed_out", "checked",
+    "cpu"}. A checked proof goes into the ledger with `"by": "prepass:<tactic>"`."""
+    t0 = clock()
+    base = float(base_s or 0)
+    res: Json = {"by": None, "s": 0.0, "base_s": base_s, "closed": [], "timed_out": False, "checked": []}
+    f = prepass_file(sk, tactics)
+    if f is None:
+        res["skipped"] = "no skeleton shape"
+        return res
+    text, rows = f
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "prepass.lean").write_text(text)
+    res["cpu"] = True
+    try_cpu = PREPASS_TRY_S + PREPASS_IMPORT_CPU_S
+    b = ops.try_build(hl, text, out, round(PREPASS_WALL_FACTOR * try_cpu + base), try_cpu)
+    res["timed_out"] = bool(b.get("timed_out"))
+    cands = [] if res["timed_out"] else prepass_closed(b.get("output") or "", b.get("rel") or "", rows)
+    res["closed"] = [c["tactic"] for c in cands]
+    offs = H.sorry_offsets(sk)
+    for c in cands:
+        proof = sk[: offs[-1]] + c["body"] + sk[offs[-1] + len("sorry") :]
+        cdir = out / f"check-{re.sub(r'[^A-Za-z0-9_-]', '', c['tactic'])}"
+        if len(res["checked"]) >= PREPASS_CPU_CHECKS:
+            break
+        check_cpu = PREPASS_BUDGET_S - PREPASS_TRY_S + PREPASS_CHECK_MIN_S + PREPASS_IMPORT_CPU_S
+        r = ops.check(hl, proof, cdir, round(PREPASS_WALL_FACTOR * check_cpu + 2 * base), check_cpu)
+        res["checked"].append({"tactic": c["tactic"], "outcome": r.get("outcome")})
+        if r.get("outcome") == "proved":
+            res["by"] = c["tactic"]
+            check = {k: r.get(k) for k in ("outcome", "axioms", "same_expr", "build_s", "env")}
+            led.put_proof(
+                hl["hole"]["key"],
+                {"text": proof, "task": task, "by": by_of(c["tactic"]), "at": now(), "check": check},
+            )
+            break
+    res["s"] = round(clock() - t0, 1)
+    (out / "prepass.json").write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n")
+    return res
+
+
+# ----------------------------------------------------------------------------- plausible
+
+# Plausible has no sampler for a universe-polymorphic `Type`/`Sort` binder or for the reals: it only says "Failed to
+# create a `testable` instance" there, so such a statement is not tried.
+_UNTESTABLE = re.compile(r"\b(?:Type|Sort)\b|ℝ|ℂ|\bReal\b|\bComplex\b|√|ENNReal|NNReal|ℝ≥0|\bEReal\b|\bMeasure\b")
+
+
+def untestable(sig: str) -> bool:
+    return bool(_UNTESTABLE.search(sig or ""))
+
+
+def falsify(hl: Json, sk: str, ops: Ops, out: Path, clock: Callable[[], float], base_s: float | None) -> Json:
+    """`plausible` on one extracted hole: {"false", "counterexample", "s", "timed_out", "said"}. Never false on a
+    timeout, an error of another kind or a missing instance."""
+    t0 = clock()
+    res: Json = {"false": False, "counterexample": None, "s": 0.0, "timed_out": False, "said": None}
+    f = prepass_file(sk, (("plausible", "plausible"),))
+    if f is None:
+        res["skipped"] = "no skeleton shape"
+        return res
+    text, rows = f
+    if "Mathlib" not in H.imports_of(text) and "Plausible" not in H.imports_of(text):
+        text = "import Plausible\n" + text
+        rows = [{**r, "lines": (r["lines"][0] + 1, r["lines"][1] + 1)} for r in rows]
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "plausible.lean").write_text(text)
+    pl_cpu = PLAUSIBLE_S + PREPASS_IMPORT_CPU_S
+    b = ops.try_build(hl, text, out, round(PREPASS_WALL_FACTOR * pl_cpu + float(base_s or 0)), pl_cpu)
+    res["timed_out"] = bool(b.get("timed_out"))
+    if not res["timed_out"]:
+        a, z = rows[0]["lines"]
+        mine = [x for x in H.messages(b.get("output") or "", b.get("rel") or "") if a <= x.line <= z]
+        res["said"] = mine[0].text[:300] if mine else None
+        hit = next((x for x in mine if x.sev == "error" and PLAUSIBLE_FOUND in x.text), None)
+        if hit:
+            res.update(false=True, counterexample=hit.text[:2000])
+    res["s"] = round(clock() - t0, 1)
+    (out / "plausible.json").write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n")
+    return res
+
+
+# ----------------------------------------------------------------------------- the pre-pass's variants
+
+# Arithmetic holes: a power with a variable exponent in a statement over ℕ/ℤ gets one variant more: the power
+# generalised to a variable, then `omega`/`nlinarith`.
+_POW = re.compile(r"(?<![\w'.])(\d+|[A-Za-z_][\w'.]*|\([^()]*\))\s*\^\s*([A-Za-z_][\w'.]*|\((?:[^()]|\([^()]*\))*\))")
+_REAL = re.compile(r"ℝ|ℂ|\bReal\b|\bComplex\b|√")
+
+
+def denum(code: str) -> str:
+    """Numeral ascriptions taken off (`(2 : ℕ)` -> `2`)."""
+    return _NUM_ASC.sub(r"\1", code)
+
+
+def arith_powers(sig: str) -> list[tuple[str, str]]:
+    """(base, exponent) of the powers with a variable exponent in the statement, in order."""
+    code = denum(H.normalise(sig))
+    return [(m.group(1), m.group(2)) for m in _POW.finditer(code) if re.search(r"[A-Za-z_]", m.group(2))]
+
+
+def arith_hole(sig: str) -> bool:
+    """Div/mod/pow with a symbolic exponent over ℕ/ℤ."""
+    pw = arith_powers(sig)
+    code = denum(H.normalise(sig))
+    return bool(pw) and not _REAL.search(code) and ("/" in code or "%" in code or any(b.isdigit() for b, _ in pw))
+
+
+def prepass_tactics(sig: str) -> tuple[Tactic, ...]:
+    """PREPASS, and for an arithmetic hole one variant before `exact?`."""
+    if not arith_hole(sig):
+        return PREPASS
+    pw = arith_powers(sig)
+    bases = [b for b, _ in pw if b.isdigit()] or [b for b, _ in pw]
+    base = max(dict.fromkeys(bases), key=bases.count)
+    names = {n for b, e in pw if b == base for n in re.findall(r"[A-Za-z_][\w']*", e)}
+    if len(names) != 1:
+        return PREPASS
+    t = names.pop()
+    pos = "pow_pos (by norm_num) _" if base.isdigit() else "by positivity"
+    var = (
+        "generalize",
+        (
+            f"(try simp only [pow_mul'] at *); have p2m_hB : 0 < {base} ^ {t} := ({pos}); "
+            f"generalize {base} ^ {t} = B at *; first | omega | nlinarith [p2m_hB] | positivity"
+        ),
+    )
+    return (*PREPASS[:-1], var, PREPASS[-1])
+
+
+def unfold_tactics(sig: str) -> tuple[Tactic, ...]:
+    """For a step whose conclusion is an equation (or `↔`), tactics that only unfold the head constant of a side."""
+    groups, concl = H.split_signature(sig or "")
+    if not concl:
+        return ()
+    vs, _ = _binders(groups, [])
+    rel = _relation(_norm_expr(concl, [], True))
+    if not rel or rel[1] not in ("=", "↔"):
+        return ()
+    out: list[Tactic] = []
+    for side in (rel[0], rel[2]):
+        m = re.match(r"([A-Za-z_][\w'.]*)\s+\S", side)
+        if not m or m.group(1) in vs or m.group(1) in ("fun", "if", "let", "match", "show", "by", "do"):
+            continue
+        x = m.group(1)
+        out += [
+            (f"unfold {x}", f"(unfold {x}) <;> simp"),
+            (f"simp [{x}]", f"simp [{x}]"),
+            (f"unfold {x}; rfl", f"(unfold {x}) <;> rfl"),
+        ]
+    return tuple(dict.fromkeys(out))
+
+
+def with_unfold(tactics: tuple[Tactic, ...], sig: str) -> tuple[Tactic, ...]:
+    """The tactics with unfold_tactics before `exact?` (or at the end)."""
+    extra = [t for t in unfold_tactics(sig) if t not in tactics]
+    if not extra:
+        return tuple(tactics)
+    ts = list(tactics)
+    at = next((k for k, t in enumerate(ts) if tactic_name(t) == "exact?"), len(ts))
+    return tuple(ts[:at] + extra + ts[at:])
+
+
+# ----------------------------------------------------------------------------- the gate
+
+_RELS = (" = ", " ↔ ", " ≤ ", " < ", " ≥ ", " > ", " ≠ ")
+_PROP = re.compile(r"[=≠<>≤≥↔∈∉∣⊆⊂¬∧∨]|^\s*(∀|∃)")
+GATE_TEXT = (
+    "Each step must be smaller than the theorem: a step may not restate the theorem or one of its `∧` parts "
+    "with the same variables and hypotheses (one side rewritten or a definition unfolded is the same claim), "
+    "and the outline needs at least {k} steps that simple tactics (rfl, simp, omega, linarith, exact?, ...) do "
+    "not close. Split the proof into real steps, along the method the statement itself gives."
+)
+Relation = tuple[str, str, str]
+
+
+def _depth_split(s: str, sep: str) -> list[str]:
+    """`s` split at the top-level occurrences of `sep` (outside brackets)."""
+    out: list[str] = []
+    depth, start, i = 0, 0, 0
+    while i < len(s):
+        c = s[i]
+        if c in "([{⦃⟨":
+            depth += 1
+        elif c in ")]}⦄⟩":
+            depth -= 1
+        elif depth == 0 and s.startswith(sep, i):
+            out.append(s[start:i])
+            start = i + len(sep)
+            i = start
+            continue
+        i += 1
+    return [x.strip() for x in [*out, s[start:]]]
+
+
+def _outer_parens(s: str) -> str:
+    while s.startswith("(") and s.endswith(")"):
+        depth = 0
+        for i, c in enumerate(s):
+            depth += c in "([{⦃⟨"
+            depth -= c in ")]}⦄⟩"
+            if depth == 0 and i < len(s) - 1:
+                return s
+        s = s[1:-1].strip()
+    return s
+
+
+def _norm_expr(s: str, ns: list[str], d12: bool = False) -> str:
+    """An expression for comparison: layout, coercion arrows, numeral ascriptions, the leaf's namespace prefixes and
+    outer parentheses gone; `d12`: `fun (x : T) =>` binder types too."""
+    s = H.normalise(s).replace("↑", "")
+    if d12:
+        while m := _FUN_TYPED.search(s):
+            s = s[: m.start()] + "fun" + m.group(1) + " " + m.group(2).strip() + s[m.end() :]
+    s = re.sub(r"\((\d+) : [^()]+\)", r"\1", s)
+    for n in sorted({x for full in ns for x in [full, *full.split(".")]}, key=len, reverse=True):
+        s = re.sub(rf"(?<![\w'.]){re.escape(n)}\.", "", s)
+    s = re.sub(r"\(\s+", "(", re.sub(r"\s+\)", ")", s))
+    return _outer_parens(s.strip())
+
+
+def _binders(groups: list[str], ns: list[str]) -> tuple[dict[str, str], set[str]]:
+    """(variables {name: type}, hypothesis types) of binder groups; instance binders aside."""
+    vs: dict[str, str] = {}
+    hs: set[str] = set()
+    for g in groups:
+        if g[0] == "[":
+            continue
+        inner = g[1:-1]
+        parts = _depth_split(inner, " : ") if " : " in inner else [inner]
+        if len(parts) < 2:
+            continue
+        names, ty = parts[0].split(), _norm_expr(" : ".join(parts[1:]), ns)
+        if _PROP.search(ty):
+            hs.add(ty)
+        else:
+            vs.update(dict.fromkeys(names, ty))
+    return vs, hs
+
+
+def _relation(c: str) -> Relation | None:
+    if c.startswith(("∀", "∃", "fun ", "λ", "let ")):
+        return None
+    for op in _RELS:
+        parts = _depth_split(c, op)
+        if len(parts) == 2:
+            return _outer_parens(parts[0]), op.strip(), _outer_parens(parts[1])
+    return None
+
+
+def leaf_claim(formal_statement: str) -> tuple[dict[str, str], set[str], str, list[str]] | None:
+    """The leaf's (variables, hypotheses, conclusion, namespaces) from its formal statement, or None."""
+    code = H.blank(formal_statement or "")
+    ns = re.findall(r"(?m)^\s*namespace\s+(\S+)", code)
+    m = re.search(r"\btheorem\s+[^\s(:{\[⦃]+", code)
+    if not m:
+        return None
+    rest = code[m.end() :]
+    k = rest.rfind(":=")
+    groups, concl = H.split_signature(rest[:k] if k > 0 else rest)
+    if not concl:
+        return None
+    vs, hs = _binders(groups, ns)
+    return vs, hs, _norm_expr(concl, ns), ns
+
+
+def _vars_in(s: str, names: dict[str, str]) -> set[str]:
+    return {t for t in re.findall(r"(?<![\w'.])[\w']+", s) if t in names}
+
+
+def _near(rh: Relation | None, rc: Relation | None, others: set[str], lv: dict[str, str]) -> bool:
+    """The hole's `=`/`↔` shares one side (an application) with the theorem's part, its other side is a side of no
+    other hole, and it mentions every variable of the theorem the part's other side mentions."""
+    if not (rh and rc and rh[1] == rc[1] in ("=", "↔")):
+        return False
+    for a, b in ((rh[0], rh[2]), (rh[2], rh[0])):
+        if (
+            a in (rc[0], rc[2])
+            and " " in a
+            and b not in others
+            and _vars_in(rc[2] if a == rc[0] else rc[0], lv) <= _vars_in(b, lv)
+        ):
+            return True
+    return False
+
+
+def _closed_by_prepass(rows: list[Json], index: int) -> bool:
+    none: Json = {}
+    r = next((x for x in rows if x.get("index") == index), none)
+    return any(str(r.get(k) or "").startswith("prepass:") for k in ("reused", "by"))
+
+
+def gate_text(k: int) -> str:
+    return GATE_TEXT.format(k=k).replace("at least 1 steps", "at least one step")
+
+
+def gate(formal_statement: str, rows: list[Json], min_holes: int) -> Json | None:
+    """Why an outline is refused, or None: {"rule": "main_claim" | "too_few", "holes", "text"}. A step restates the
+    claim when it binds no variable and assumes no hypothesis the theorem does not have, and its conclusion is the
+    theorem's conclusion or a top-level `∧` part (either way round for `=`/`↔`), one direction (`≤`/`≥`) of such an
+    equation, or a "near" match the pre-pass did not close. Then: fewer than `min_holes` steps the pre-pass did not
+    close (now, or earlier: a proof in the ledger made by it)."""
+    claim = leaf_claim(formal_statement)
+    if claim:
+        lv, lh, lc, ns = claim
+        parts = [lc] + (_depth_split(lc, " ∧ ") if len(_depth_split(lc, " ∧ ")) > 1 else [])
+        parts = [_outer_parens(x) for x in parts]
+        concl: dict[int, tuple[list[str], str] | None] = {}
+        for r in rows:
+            if r.get("sig"):
+                groups, c = H.split_signature(r["sig"])
+                concl[r["index"]] = (groups, _norm_expr(c, ns, True)) if c else None
+        sides = {i: {x for x in (_relation(v[1]) or ("", "", ""))[::2] if x} for i, v in concl.items() if v}
+        bad: list[int] = []
+        said: list[str] = []
+        for i, v in concl.items():
+            if not v:
+                continue
+            hv, hh = _binders(v[0], ns)
+            if any(lv.get(n) != t for n, t in hv.items()) or not hh <= lh:
+                continue
+            others: set[str] = set[str]().union(*(sd for j, sd in sides.items() if j != i))
+            rh = _relation(v[1])
+            for c in parts:
+                rc = _relation(c)
+                same = v[1] == c or bool(
+                    rh and rc and rh[1] == rc[1] in ("=", "↔") and (rh[2], rh[0]) == (rc[0], rc[2])
+                )
+                near = _near(rh, rc, others, lv)
+                if near and not same and _closed_by_prepass(rows, i):
+                    near = False  # closed by unfolding (or another pre-pass tactic): a definitional step
+                half = bool(
+                    rh
+                    and rc
+                    and rc[1] == "="
+                    and rh[1] in ("≤", "≥")
+                    and {rh[0], rh[2]} == {rc[0], rc[2]}
+                    and rh[0] != rh[2]
+                )
+                if same or near or half:
+                    bad.append(i)
+                    line = next((r["line"] for r in rows if r["index"] == i), "?")
+                    how = "is" if same else "is one direction of" if half and not near else "restates"
+                    said.append(f"hole {i + 1} (line {line}): `{v[1][:300]}` {how} the theorem's claim `{c[:300]}`")
+                    break
+        if bad:
+            return {
+                "rule": "main_claim",
+                "holes": bad,
+                "text": "The outline was refused: " + "; ".join(said) + ". " + gate_text(min_holes),
+            }
+    real = [
+        r["index"]
+        for r in rows
+        if not (str(r.get("reused") or "").startswith("prepass:") or str(r.get("by") or "").startswith("prepass:"))
+    ]
+    if len(real) < min_holes:
+        closed = len(rows) - len(real)
+        return {
+            "rule": "too_few",
+            "holes": real,
+            "text": (
+                f"The outline was refused: it has {len(rows)} `sorry` step{'s' if len(rows) != 1 else ''}"
+                + (f", and simple tactics closed {closed} of them" if closed else "")
+                + f"; {len(real)} real step{'s are' if len(real) != 1 else ' is'} left. "
+                + gate_text(min_holes)
+            ),
+        }
+    return None
+
+
+def known_false(led: Ledger, rows: list[Json], task: str) -> Json | None:
+    """Why an outline is refused when one of its lemma steps is a statement shown false before (an accepted disproof
+    or plausible's counterexample) or claimed false by a hole task's exit, or None. This outline's own plausible run
+    does not count."""
+    bad: list[int] = []
+    said: list[str] = []
+    for r in rows:
+        if r.get("kind") != "lemma" or not r.get("key"):
+            continue
+        att = sorted(
+            (a for a in led.attempts(r["key"]) if a.get("task") != f"{task}-plausible" and not a.get("free_retry")),
+            key=lambda a: str(a.get("at") or ""),
+        )
+        f = next((a for a in att if a.get("failure") == "false"), None)
+        c = next((a for a in att if a.get("claimed_false")), None)
+        if not (f or c):
+            continue
+        bad.append(r["index"])
+        if f:
+            ev = f.get("counterexample") or ("its negation was proved" if f.get("disproof_text") else "")
+            how = "shown false by plausible" if f.get("by") == "plausible" else "disproved by its task"
+        else:
+            assert c is not None
+            cf: Json = R.obj(c, "claimed_false")
+            ev = cf.get("counterexample") or ""
+            how = "claimed false by its task (not verified): " + str(cf.get("claim") or "")[:300]
+        said.append(
+            f"step {r['index'] + 1} (line {r.get('line', '?')}) is exactly a statement an earlier task {how}"
+            + (f"; counterexample: {str(ev).strip()[:300]}" if ev else "")
+        )
+    if not bad:
+        return None
+    return {
+        "rule": "known_false",
+        "holes": bad,
+        "text": "The outline was refused: "
+        + "; ".join(said)
+        + ". Change those steps (add the hypothesis they lack, restrict them to the case the proof uses, or take "
+        "another route); a step with exactly the same statement is refused again.",
+    }
+
+
+def all_closed(m: Json) -> bool:
+    """The gate refused the outline only as `too_few` with no real step left, every hole an extracted lemma the
+    pre-pass closed, none in place."""
+    g: Json = R.obj(m, "rejected")
+    return (
+        g.get("rule") == "too_few" and not g.get("holes") and m["n"] > 0 and not m["inplace"] and m["lemmas"] == m["n"]
+    )
+
+
+def closed_outline(lf: Json, m: Json, led: Ledger, ops: Ops, out: Path) -> tuple[Json | None, Json]:
+    """An outline whose every hole the pre-pass closed is, with those proofs, a whole proof: the assembly and our
+    full check now (nothing recorded in the ledger). Returns (the refusal, the record): no refusal when the check
+    proves the leaf, else the gate's refusal as before with why (`assembly`)."""
+    g: Json = m["rejected"]
+    try:
+        text, _, r = A.assembly_check(lf, m, led, ops.check, out)
+    except ValueError as e:
+        text, r = None, {"outcome": "not_ready", "detail": str(e)}
+    rec: Json = {
+        "check_outcome": r.get("outcome"),
+        "detail": (r.get("detail") or "")[:500] or None,
+        "axioms": r.get("axioms"),
+        "same_expr": r.get("same_expr"),
+        "at": now(),
+        "text_sha256": hashlib.sha256(text.encode()).hexdigest() if text is not None else None,
+    }
+    if r.get("outcome") == "proved":
+        return None, {**rec, "waived": g["rule"]}
+    return {**g, "assembly": rec}, rec
+
+
+# ----------------------------------------------------------------------------- reuse
+
+
+def _ctx_imports(hl: Json) -> list[str]:
+    return [f"Definitions.Def_{k}" for k in (R.obj(hl, "extra_defs"))]
+
+
+def _decl_names(text: str) -> set[str]:
+    return {c.name.split(".")[-1] for c in H.commands(text) if c.name}
+
+
+def reuse_texts(text: str, other: Json, hl: Json) -> list[tuple[str, str]]:
+    """The other hole's proof file as candidates for this hole: `moved` (its context imports replaced by this
+    hole's), then `pasted` (with the other context's declarations this context lacks pasted after the imports)."""
+    body = A.without_context_imports(text, other) if other else text
+    mine = _ctx_imports(hl)
+    ims = list(H.IMPORT.finditer(H.blank(body)))
+    at = ims[-1].end() + 1 if ims else 0
+    have = set(H.imports_of(body))
+    add = "".join(f"import {m}\n" for m in mine if m not in have)
+    moved = body[:at] + add + body[at:]
+    out = [(moved, "moved")]
+    have_names: set[str] = set()
+    for t in (R.obj(hl, "extra_defs")).values():
+        have_names |= _decl_names(str(t))
+    have_names |= _decl_names(body)
+    paste: list[str] = []
+    for ctx in (R.obj(other, "extra_defs")).values():
+        for c in H.commands(str(ctx)):
+            if c.kind in ("theorem", "def", "other") and c.name and c.name.split(".")[-1] not in have_names:
+                paste.append(str(ctx)[c.start : c.end].rstrip() + "\n")
+                have_names.add(c.name.split(".")[-1])
+    if paste:
+        mi = list(H.IMPORT.finditer(H.blank(moved)))
+        at2 = mi[-1].end() + 1 if mi else 0
+        out.append((moved[:at2] + "\n" + "\n".join(paste) + "\n" + moved[at2:], "pasted"))
+    return out
+
+
+def reuse(hl: Json, led: Ledger, ops: Ops, out: Path, task: str) -> bool:
+    """A proof of the same statement made in another context, moved into this one and checked here: on success it is
+    this key's proof."""
+    hk = hl["hole"]
+    for other in led.same_statement(hk["sig_key"]):
+        if other == hk["key"]:
+            continue
+        p = led.proof(other)
+        if not p:
+            continue
+        for k, (text, how) in enumerate(reuse_texts(p["text"], R.obj((led.statement(other) or {}), "leaf"), hl)):
+            r = ops.check(hl, text, out if k == 0 else out.with_name(out.name + f"-{how}"))
+            if r.get("outcome") == "proved":
+                check = {x: r.get(x) for x in ("outcome", "axioms", "build_s", "env")}
+                led.put_proof(
+                    hk["key"],
+                    {
+                        **p,
+                        "text": text,
+                        "reused_from": other,
+                        "task": task,
+                        "at": now(),
+                        "reuse_how": how,
+                        "check": check,
+                    },
+                )
+                return True
+    return False
+
+
+# ----------------------------------------------------------------------------- the outline
+
+
+def unfaithful(row: Json) -> None:
+    """A step extracted as a lemma whose application then did not elaborate in the outline was extracted
+    unfaithfully: whatever closed it closed another statement. The step stays open for the in-place task, the closure
+    kept apart as `unfaithful`."""
+    if row.get("status") not in ("proved", "false"):
+        return
+    row["unfaithful"] = {"status": row["status"], **{k: row.pop(k) for k in ("reused", "by") if k in row}}
+    row["status"] = "open"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Outline:
+    """One outline's extraction: its leaf (`leaf.json`), Lean, the ledger, the index, where its files go."""
+
+    lf: Json
+    ops: Ops
+    led: Ledger
+    index: PI.Index
+    out: Path  # raw/<task>/outline
+    trial: str
+    gen: int
+    task: str
+    min_holes: int
+    clock: Callable[[], float]
+
+
+def outline(o: Outline, text: str) -> Json:
+    """The holes of an outline that compiles with them, extracted, falsified, pre-passed and assembled dry, and the
+    gate's decision (`rejected`). Returns the manifest, also written to out/outline.json (never to the ledger here:
+    the task's end commits an accepted one)."""
+    lf, ops, led, out = o.lf, o.ops, o.led, o.out
+    out.mkdir(parents=True, exist_ok=True)
+    copy = d12_copy(H.standin_copy(text))
+    (out / "extract_copy.lean").write_text(copy.text)
+    b = ops.build(lf, copy.text, out)
+    found = H.extracted(b["output"], b["rel"], copy)
+    cmds = H.commands(text)
+    n = len(found)
+    rows: list[Json] = []
+    for h in found:
+        row: Json = {
+            "index": h.index,
+            "line": h.line,
+            "offset": h.offset,
+            "position": h.position,
+            "why": h.why,
+            "goal": h.goal,
+            "kind": "inplace",
+            "status": "open",
+        }
+        rows.append(row)
+        if not h.extracted:
+            continue
+        i = H.enclosing(cmds, h.offset)
+        if i is None or cmds[i].kind not in ("theorem", "example"):
+            row["why"] = "in a definition, not a theorem"
+            continue
+        hl = hole_leaf(lf, text, i, h, cmds, n, led.env)
+        hk = hl["hole"]
+        row.update(key=hk["key"], sig=hk["sig"], levels=hk["levels"], block=f"{BLOCK}{h.index + 1:02d}_{hk['key'][:8]}")
+        if pf := led.proof(hk["key"]):
+            row.update(
+                kind="lemma", status="proved", leaf=hl, reused="ledger", **({"by": pf["by"]} if pf.get("by") else {})
+            )
+            continue
+        hl = o.index.enrich_hole(hl, lf, own_paper=True, plain_only=True)
+        row["formalpedia"] = PI.hole_stats(hl.get("fp"))
+        sk = ops.skeleton(hl)
+        v: Json = ops.verify(hl, sk, out / f"hole{h.index + 1:02d}") if sk else {"ok": False, "outcome": "no skeleton"}
+        if not v["ok"] and (R.obj(hl, "fp")).get("imports"):
+            hl = PI.without_fp(hl, f"the statement with its imports did not compile ({v['outcome']})")
+            row["formalpedia"] = PI.hole_stats(hl["fp"])
+            sk = ops.skeleton(hl)
+            v = (
+                ops.verify(hl, sk, out / f"hole{h.index + 1:02d}-noimports")
+                if sk
+                else {"ok": False, "outcome": "no skeleton"}
+            )
+        if not v["ok"] or sk is None:
+            row["why"] = f"the statement does not compile alone ({v['outcome']})"
+            continue
+        row.update(kind="lemma", leaf=hl)
+        led.put_statement(
+            hk["key"],
+            {
+                "key": hk["key"],
+                "sig_key": hk["sig_key"],
+                "sig": hk["sig"],
+                "env": led.env,
+                "leaf": hl,
+                "first_seen": {"trial": o.trial, "task": o.task, "gen": o.gen},
+                "at": now(),
+                "key_v": "d12",
+            },
+        )
+        if reuse(hl, led, ops, out / f"hole{h.index + 1:02d}-reuse", o.task):
+            pf = led.proof(hk["key"]) or {}
+            row.update(status="proved", reused="same statement elsewhere", **({"by": pf["by"]} if pf.get("by") else {}))
+            continue
+        gated = bool((R.obj(hl, "fp")).get("exact"))  # proved elsewhere: no falsification
+        if untestable(hk["sig"]):
+            row["plausible"] = {
+                "false": False,
+                "counterexample": None,
+                "s": 0.0,
+                "timed_out": False,
+                "said": None,
+                "skipped": "untestable",
+            }
+        elif not gated:
+            fz = falsify(hl, sk, ops, out / f"hole{h.index + 1:02d}-plausible", o.clock, v.get("build_s"))
+            row["plausible"] = fz
+            if fz["false"]:
+                row["status"] = "false"
+                led.add_attempt(
+                    hk["key"],
+                    f"{o.task}-plausible",
+                    {
+                        "task": f"{o.task}-plausible",
+                        "trial": o.trial,
+                        "gen": o.gen,
+                        "outcome": "disproved",
+                        "failure": "false",
+                        "by": "plausible",
+                        "counterexample": fz["counterexample"],
+                        "model": None,
+                        "at": now(),
+                    },
+                )
+                continue
+        tacs = with_unfold(PI.with_candidates(with_more(prepass_tactics(hk["sig"])), hl.get("fp")), hk["sig"])
+        pp = prepass(hl, sk, ops, led, out / f"hole{h.index + 1:02d}-prepass", o.task, o.clock, v.get("build_s"), tacs)
+        row["prepass"] = pp
+        if pp["by"]:
+            row.update(status="proved", reused=by_of(pp["by"]))
+    lemmas = [r for r in rows if r["kind"] == "lemma"]
+    base = text
+    for k in range(DRY_TRIES):
+        if not lemmas:
+            break
+        holes: list[H.DryHole] = [
+            {
+                "offset": r["offset"],
+                "block": r["block"],
+                "sig": r["sig"],
+                "levels": R.arr(r, "levels"),
+                "position": r["position"],
+            }
+            for r in lemmas
+        ]
+        dry = H.dry_assembly(text, holes)
+        v = ops.verify(lf, dry, out / f"dry{k + 1}")
+        if v["ok"]:
+            base = dry
+            break
+        bad = H.failed_blocks(v.get("output") or "", v.get("rel") or "", dry, [r["block"] for r in lemmas])
+        if not bad:
+            bad = {r["block"] for r in lemmas}
+        for r in lemmas:
+            if r["block"] in bad:
+                r.update(kind="inplace", why=f"its application does not elaborate in the outline ({v['outcome']})")
+                unfaithful(r)
+        lemmas = [r for r in lemmas if r["kind"] == "lemma"]
+    else:
+        for r in lemmas:
+            r.update(kind="inplace", why="the dry assembly did not verify")
+            unfaithful(r)
+        lemmas = []
+    pps: list[Json] = [r["prepass"] for r in rows if r.get("prepass") and not r.get("unfaithful")]
+    by_count = {t: sum(1 for p in pps if p["by"] == t) for t in dict.fromkeys(p["by"] for p in pps if p["by"])}
+    m: Json = {
+        "v": 1,
+        "trial": o.trial,
+        "leaf": lf.get("leaf") or lf["id"],
+        "task": o.task,
+        "gen": o.gen,
+        "env": led.env,
+        "slug": lf["slug"],
+        "outline_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "outline": text,
+        "base": base,
+        "holes": rows,
+        "n": n,
+        "lemmas": len(lemmas),
+        "inplace": sum(r["kind"] == "inplace" for r in rows),
+        "at": now(),
+        "prepass": {
+            "tried": len(pps),
+            "closed": sum(1 for p in pps if p["by"]),
+            "s": round(sum(p["s"] for p in pps), 1),
+            "by": by_count,
+        },
+        "spec": {},
+    }
+    if any(r.get("unfaithful") for r in rows):  # kept apart, not "closed"
+        m["prepass"]["unfaithful"] = sum(1 for r in rows if r.get("unfaithful"))
+    m["formalpedia"] = PI.manifest_stats(rows)
+    if (R.obj(lf, "fp")).get("imports"):  # the outline's own imports (an assembly needs their stubs)
+        m["fp"] = {k: v for k, v in lf["fp"].items() if k != "prompt"}
+    fzs: list[Json] = [r["plausible"] for r in rows if r.get("plausible")]
+    if fzs:
+        m["plausible"] = {
+            "tried": len(fzs),
+            "false": sum(1 for f in fzs if f["false"]),
+            "s": round(sum(f["s"] for f in fzs), 1),
+        }
+    if o.min_holes:
+        m["rejected"] = gate(str(lf.get("formal_statement") or ""), rows, o.min_holes)
+        if all_closed(m):  # the outline and the pre-pass's proofs are a proof
+            m["rejected"], m["all_closed"] = closed_outline(lf, m, led, ops, out / "assembly")
+    if not m.get("rejected"):  # a statement shown or claimed false before
+        m["rejected"] = known_false(led, rows, o.task)
+    (out / "outline.json").write_text(json.dumps(m, ensure_ascii=False, indent=1) + "\n")
+    return m
