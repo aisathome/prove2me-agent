@@ -101,6 +101,7 @@
     "prompt/split-step":                {"file": "prompt/split-step.md", "sha256": "3ec39c1565ac6b5f08d6ef73e4dda88af73be7c4a0f10ba68477b4eb91123adf"},
     "prompt/continue":                  {"file": "prompt/continue.md", "sha256": "30d29fc7e5a62f57cb2c9028a72f8458bece07e564611fa379c326269c33562b"},
     "prompt/continue-notes":            {"file": "prompt/continue-notes.md", "sha256": "795af47b17a9db16e42037732876212e2f8a64b7cde89caa69b79e1d4c89d86e"},
+    "prompt/start-continue":            {"file": "prompt/start-continue.md", "sha256": "5fff2966f22f270d1cbbb4c75781f9a220360ae3c4b21f5f5632936a62e246d4"},
     "prompt/restate-step":              {"file": "prompt/restate-step.md", "sha256": "52a0d88e503c54a448dcc26b7a717dbcf9f011199843dff48bd80c2edf4ad91f"},
     "prompt/riskiest":                  {"file": "prompt/riskiest.md", "sha256": "3eee9f802dd000180a9d5a4ae4c62425f36e285c75ebd901250512b02e95784e"},
     "prompt/start-repair":              {"file": "prompt/start-repair.md", "sha256": "fcaaa4c2e3fe310fa1041edc767b3a5985fb4344daefa73c34e68f41d713daae"},

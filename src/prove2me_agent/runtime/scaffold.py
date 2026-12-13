@@ -162,7 +162,8 @@ class ActiveCeiling:
 @dataclass(frozen=True, kw_only=True)
 class Extension:
     """Past the plan's case cap, up to `total_gpu_h` in all, for the newest outline's open steps when exactly one step
-    is left open, at least `proved_frac` of its steps are proved, or its riskiest step is (v23)."""
+    is left open, at least `proved_frac` of its steps are proved, or its riskiest step is (v23). Proved: by a hole or
+    in-place task, never by the outline's pre-pass."""
 
     total_gpu_h: float
     proved_frac: float

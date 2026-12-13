@@ -154,14 +154,25 @@ def lemma_budget(spec: Spec, led: Ledger, leaf: str, reskeleton: bool) -> Json |
     return None
 
 
+def task_proved(spec: Spec, led: Ledger, key: str) -> bool:
+    """v23: a step proved by one of this trial's hole tasks (a `proved` attempt of this trial in the ledger), not by
+    an outline's pre-pass, by a proof reused at extraction or by an earlier trial: what the extension counts as
+    progress."""
+    return bool(led.proof(key)) and any(
+        a.get("outcome") == "proved" and a.get("trial") == spec["trial"] for a in led.attempts(key)
+    )
+
+
 def extension(spec: Spec, led: Ledger, leaf: str) -> Json | None:
     """v23 (`extension`): the minutes past the plan's case cap (up to `total_gpu_h` in all) the newest outline's open
     steps may use, and why: {"min", "why", "gen", "left", "proved", "steps"}. It holds when no step is false, at least
     one is proved, and exactly one step is left (the in-place task counts as one: `last_step`), at least
-    `proved_frac` of the steps are proved (`proved_frac`), or the riskiest step is (`riskiest_proved`). The lemmas the
+    `proved_frac` of the steps are proved (`proved_frac`), or the riskiest step is (`riskiest_proved`). Only a step a
+    hole or in-place task proved counts as proved (`task_proved`); a step closed otherwise (the outline's pre-pass, a
+    reused proof) is neither proved nor left, so the extension is never granted at an outline's end. The lemmas the
     second try's arm A cut one step into (an outline with `split`: its lemmas not in the outline it repairs) count as
-    that one step, proved when all of them are, so the extension that funded the cut funds its lemmas too. Stateless:
-    each decision reads it from the ledger again. None: no such extension."""
+    that one step, proved when all of them are and a task proved one, so the extension that funded the cut funds its
+    lemmas too. Stateless: each decision reads it from the ledger again. None: no such extension."""
     cfg = ST.scaffold_of(spec).extension
     cap = ST.obj(spec.get("case_cap"))
     if cfg is None or not cap.get("gpu_h") or spec.get("probe") or cfg.total_gpu_h <= float(cap["gpu_h"]):
@@ -175,27 +186,20 @@ def extension(spec: Spec, led: Ledger, leaf: str) -> Json | None:
     lem = [(r, x) for r, x in zip(ST.rows_of(m), st, strict=False) if r.get("kind") == "lemma"]
     if any(x.get("status") == "false" for _, x in lem):
         return None
+    by_task = {int(r["index"]) for r, x in lem if x.get("status") == "proved" and task_proved(spec, led, str(r["key"]))}
+    closed = {int(r["index"]) for r, x in lem if x.get("status") == "proved"} - by_task  # pre-pass, reused
     inplace = bool(m.get("inplace"))
     pieces = split_pieces(m, ms)
-    whole = [(r, x) for r, x in lem if int(r["index"]) not in pieces]
-    cut_proved = all(x.get("status") == "proved" for r, x in lem if int(r["index"]) in pieces)
-    proved = (
-        sum(1 for _, x in whole if x.get("status") == "proved")
-        + int(bool(pieces) and cut_proved)
-        + int(inplace and rest == "proved")
-    )
-    steps = len(whole) + int(bool(pieces)) + int(inplace)
+    whole = [int(r["index"]) for r, _ in lem if int(r["index"]) not in pieces and int(r["index"]) not in closed]
+    cut = bool(pieces) and not pieces <= closed  # a cut the pre-pass closed whole is no step left
+    cut_proved = cut and pieces <= by_task | closed
+    proved = sum(1 for i in whole if i in by_task) + int(cut_proved) + int(inplace and rest == "proved")
+    steps = len(whole) + int(cut) + int(inplace)
     left = steps - proved
     if not proved or not left:
         return None
     rk = ST.riskiest(m)
-    rk_proved = bool(
-        rk
-        and (
-            (rk[0] == "rest" and rest == "proved")
-            or (rk[0] == "hole" and any(int(r["index"]) == rk[1] and x.get("status") == "proved" for r, x in lem))
-        )
-    )
+    rk_proved = bool(rk and ((rk[0] == "rest" and rest == "proved") or (rk[0] == "hole" and rk[1] in by_task)))
     why = (
         "last_step"
         if left == 1

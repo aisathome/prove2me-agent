@@ -1,0 +1,1 @@
+`{sol}` is already there: the last file of an earlier task on this step, not the bare statement. Continue from it and from what is said under "An earlier task on this step did not finish" below: keep the parts it proved, and do not start over from a fresh skeleton. Do not change the statement of `solution`.

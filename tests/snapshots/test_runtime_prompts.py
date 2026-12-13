@@ -195,6 +195,11 @@ V23_CASES: dict[str, tuple[Json, Json]] = {
         rc.leaf(rc.hole_task()),
     ),
     "ab-arm-b-no-notes": (rc.leaf(rc.hole_task(continued={"notes": None})), rc.leaf(rc.hole_task())),
+    # arm B skips prepare's skeleton check, so its leaf is unseeded: the opening still says to continue the file
+    "ab-arm-b-unseeded": (
+        rc.leaf(rc.hole_task(continued={"notes": "One case left."}), seeded=False),
+        rc.leaf(rc.hole_task(), seeded=False),
+    ),
 }
 
 
@@ -220,4 +225,5 @@ def test_v23_renders_v22s_prompts_with_its_own_message_id() -> None:
         "prompt/split-step",
         "prompt/continue",
         "prompt/continue-notes",
+        "prompt/start-continue",
     }

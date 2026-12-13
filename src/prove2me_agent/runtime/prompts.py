@@ -542,6 +542,8 @@ def first_prompt(sc: Scaffold, leaf: Leaf, steps: int, minutes: int) -> Message:
             how = tx.render(_PROMPT + "work-how", sol=sol)
             progress = tx.render(_PROMPT + "work-progress", sol=sol)
             extra = _hole_extra(sc, t, sol, neg, steps)
+            if t.continued is not None:  # v23 arm B: the file is the first try's, to continue, not a fresh skeleton
+                start = tx.render(_PROMPT + "start-continue", sol=sol)
             in_file = True
         case RestTask():
             how = tx.render(_PROMPT + "work-how", sol=sol)

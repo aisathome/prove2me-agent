@@ -1,0 +1,21 @@
+# prompt (p2m/prompt/v23), v23, as a diff from the same leaf without it
+
+--- v22
++++ ab-arm-b-unseeded
+@@ -39,3 +39,3 @@
+ 
+-Within your first 5 steps, write `Solutions/Sol_Toy_halves_add_h1c0ffee.lean` as a skeleton: the imports, then `theorem solution` with the exact statement and `sorry` as its proof.
++`Solutions/Sol_Toy_halves_add_h1c0ffee.lean` is already there: the last file of an earlier task on this step, not the bare statement. Continue from it and from what is said under "An earlier task on this step did not finish" below: keep the parts it proved, and do not start over from a fresh skeleton. Do not change the statement of `solution`.
+ 
+@@ -134,2 +134,11 @@
+ 
++## An earlier task on this step did not finish
++
++`Solutions/Sol_Toy_halves_add_h1c0ffee.lean` is its last file, not the bare statement: continue from it, and run `p2m-check` first. Keep what works, and
++split what is left into helper lemmas. Its notes (`NOTES.md`):
++
++```
++One case left.
++```
++
+ ## A recursive helper definition

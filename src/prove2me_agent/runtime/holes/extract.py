@@ -34,7 +34,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from prove2me_agent.runtime import index as PI
 from prove2me_agent.runtime import records as R
@@ -1073,6 +1073,22 @@ def source_switch(
     return True
 
 
+HYP_CARRY_JSON = "hyp_carry.json"  # the hypothesis carry's record, in the outline's folder (raw/outline)
+
+
+def hyp_accepted(out: Path, n: object) -> bool:
+    """The hypothesis carry accepted round n's outline text instead of sending it back (out/hyp_carry.json's
+    `accepted`): resubmitted unchanged, or in the last round. False without a record or a round number."""
+    if not isinstance(n, int):
+        return False
+    try:
+        rec: object = json.loads((out / HYP_CARRY_JSON).read_text())
+    except (OSError, ValueError):
+        return False
+    acc = R.arr(cast(Json, rec), "accepted") if isinstance(rec, dict) else []
+    return any(isinstance(x, dict) and cast(Json, x).get("round") == n for x in acc)
+
+
 def hyp_round(o: Outline, text: str, rows: list[Json]) -> Json | None:
     """The hypothesis carry with the task's own record of the texts it sent back (out/hyp_carry.json: their sha256s,
     the round each went back in and what it dropped, for the task end's rule lines). It sends a text back for a fix
@@ -1081,7 +1097,7 @@ def hyp_round(o: Outline, text: str, rows: list[Json]) -> Json | None:
     at its end (no fix round is left), are accepted instead, each noted in the record (`accepted`), so the carry
     never ends a task by itself."""
     assert o.hyp_carry is not None
-    f = o.out / "hyp_carry.json"
+    f = o.out / HYP_CARRY_JSON
     try:
         rec: Json = json.loads(f.read_text()) if f.exists() else {}
     except (OSError, ValueError):
