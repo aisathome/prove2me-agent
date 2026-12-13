@@ -422,3 +422,73 @@ def test_the_command_line_posts_a_dry_run(capsys: pytest.CaptureFixture[str]) ->
     out = capsys.readouterr().out
     assert "would add t35-p2m-a6ee9d-s1" in out
     assert json.loads(out[out.index("\n{") :])["id"] == "t35-p2m-a6ee9d-s1"
+
+
+# ----------------------------------------------------------------------------- what the approval covers
+
+
+def test_a_block_or_lane_entry_may_not_change_an_approved_setting(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    settings = root / "trials" / "t35.json"
+    plan = P.load(root / "plans" / "t35-mh.json")
+    assert A.unapproved(plan, settings) is None
+    plan["blocks"][0]["minutes"] = 300
+    plan["blocks"][1]["outline_min_holes"] = 0
+    plan["lanes"] = {"hard": {"fix_rounds": 3}}
+    why = A.unapproved(plan, settings)
+    assert why is not None
+    assert "block 0: minutes 300, settings 110" in why
+    assert "block 1: outline_min_holes 0, settings 1" in why
+    assert "lanes.hard.fix_rounds: 3, settings 1" in why
+
+
+def test_a_blocks_own_case_cap_may_only_be_tighter(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    settings = root / "trials" / "t35.json"
+    plan = P.load(root / "plans" / "t35.json")  # the calibration block's 1.5 under the lane's 2.0
+    assert plan["blocks"][0]["case_cap"] == {"gpu_h": 1.5}
+    assert A.unapproved(plan, settings) is None
+    for looser in ({"gpu_h": 4.0}, {"outlines": 3}, None):
+        plan["blocks"][0]["case_cap"] = looser
+        why = A.unapproved(plan, settings)
+        assert why is not None and "looser than the approved 2.0 GPU-h" in why
+
+
+def test_the_selections_own_settings_file_approves_the_plans_it_writes(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    d: Json = json.loads((Path(__file__).resolve().parents[2] / "examples" / "settings.json").read_text())
+    d.update(trial=35, approved="approved: a synthetic trial for the tests")
+    for lane, sc in (("default", "v22"), ("moderate_hard", "v23")):
+        d["lanes"][lane]["scaffold"] = sc
+        d["lanes"][lane]["pins"] = {"scaffold": sc, "harness_min": "0.4.1", "statement_index": "627eb1723e31"}
+    f = root / "trials" / "selection-t35.json"
+    f.write_text(json.dumps(d))
+    plan = P.load(root / "plans" / "t35.json")
+    del plan["per_source"]  # the selection takes one leaf per source
+    assert A.unapproved(plan, f) is None
+    assert A.unapproved(P.load(root / "plans" / "t35-mh.json"), f) is None
+    d["approved"] = None
+    f.write_text(json.dumps(d))
+    assert A.unapproved(plan, f) == "selection-t35.json has no approval line (`approved`): the trial is not approved"
+    d["lanes"]["default"]["bogus"] = 1
+    f.write_text(json.dumps(d))
+    with pytest.raises(A.ApprovalError, match="bogus"):
+        A.load(f, 35)
+
+
+def test_a_selection_whose_bundle_would_carry_a_leaf_left_out_is_not_published(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+
+    def mail(d: Json) -> None:
+        d["leaves"][0]["natural_language_statement"] += " Write to someone@example.com."
+
+    edit(root / "raw" / "2000-01-05-t35mh" / "selection.json", mail)
+    plan = root / "plans" / "t35-mh.json"
+    with pytest.raises(SystemExit, match=r"would carry a leaf left out as personal data: N316 \(selection 2000-01-05"):
+        PC.run(opts(plan), no_services(), lambda _: None)
+    lines: list[str] = []
+    assert PC.run(opts(plan, no_bundle=True), no_services(), lines.append) == 0
+    assert sum(x.startswith("would add ") for x in lines) == 19
+    lines.clear()
+    assert PC.run(opts(plan, allow_pii=True), no_services(), lines.append) == 0
+    assert sum(x.startswith("would add ") for x in lines) == 20

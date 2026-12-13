@@ -112,7 +112,16 @@ def _run(o: Options, services: Services, out: Out) -> int:
     tasks = built.tasks
     bundles: dict[str, B.Built] = {}
     if not o.no_bundle:
-        # the trial's data travel as bundles (by content hash), not in the runner's release
+        # the trial's data travel as bundles (by content hash), not in the runner's release; a bundle holds its whole
+        # selection, so one with a leaf left out as personal data is not published
+        used = {str(t["spec"]["selection"]) for t in tasks}
+        held = [f"{leaf} (selection {snap})" for snap, leaf in built.pii if snap in used]
+        if held:
+            raise SystemExit(
+                "post (nothing posted): the bundle of a selection would carry a leaf left out as personal data: "
+                + ", ".join(held)
+                + "; take it out of the selection, or post with --allow-pii"
+            )
         commit = B.tooling_commit(root)
         for snap in dict.fromkeys(str(t["spec"]["selection"]) for t in tasks):
             bundles[snap] = B.build(snap, root, trial=str(plan["trial"]), tooling_commit=commit)

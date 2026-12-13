@@ -2,10 +2,11 @@
 """Whether a plan may be posted: the research runtime's rule, applied to the trial's settings file.
 
 A trial t<N> (N >= 21) is posted only under its settings file (the research runtime's trials/tN.json, schema
-p2m-trial/1): the file must be there, carry an approval line (`approved`, null until the trial is approved), and the
-plan must be made from it: the plan's settings as the file's `plan`, its scaffold, case cap and pins those of the
-default lane (or of a split's arm) or of the moderate-hard leaves. The poster refuses every other plan: a trial before
-21, a bench, a paired run's bench (post those with the research runtime).
+p2m-trial/1, or the selection's own, p2m-selection/1): the file must be there, carry an approval line (`approved`,
+null until the trial is approved), and the plan must be made from it: the plan's settings as the file's `plan`, its
+scaffold, case cap and pins those of the default lane (or of a split's arm) or of the moderate-hard leaves. A block or
+a lane entry may not change an approved setting, and a block's own case cap may only be tighter. The poster refuses
+every other plan: a trial before 21, a bench, a paired run's bench (post those with the research runtime).
 """
 
 from __future__ import annotations
@@ -29,10 +30,30 @@ class ApprovalError(ValueError):
     """A settings file that does not read or does not validate."""
 
 
+SELECTION = "p2m-selection/1"  # the selection's settings file (selection/data/settings.schema.json)
+
+
 @functools.cache
-def _validator() -> Draft202012Validator:
-    path = resources.files("prove2me_agent.runtime").joinpath("data", "trial-settings.schema.json")
+def _validator(package: str, name: str) -> Draft202012Validator:
+    path = resources.files(package).joinpath("data", name)
     return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _from_selection(d: Json) -> Json:
+    """A p2m-selection/1 file in the p2m-trial/1 shape this module checks: one leaf per source, the lanes' scaffold,
+    cap and pins."""
+    lanes = cast(Json, d["lanes"])
+
+    def lane(x: Json) -> Json:
+        return {"scaffold": x["scaffold"], "case_cap_gpu_h": x["case_cap_gpu_h"], "pins": dict(x.get("pins") or {})}
+
+    return {
+        "trial": d["trial"],
+        "approved": d.get("approved"),
+        "plan": d["plan"],
+        "selection": {"per_source": 1},
+        "lanes": {"default": lane(lanes["default"]), "moderate_hard": lane(lanes["moderate_hard"])},
+    }
 
 
 def trial_number(trial_id: str) -> int | None:
@@ -48,11 +69,17 @@ def load(path: Path, n: int) -> Json:
         d: object = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as e:
         raise ApprovalError(f"{path.name}: not JSON ({e})") from None
-    found: list[Any] = list(_validator().iter_errors(cast(Any, d)))  # pyright: ignore[reportUnknownMemberType]
+    selection = isinstance(d, dict) and cast(Json, d).get("schema") == SELECTION
+    v = (
+        _validator("prove2me_agent.selection", "settings.schema.json")
+        if selection
+        else _validator("prove2me_agent.runtime", "trial-settings.schema.json")
+    )
+    found: list[Any] = list(v.iter_errors(cast(Any, d)))  # pyright: ignore[reportUnknownMemberType]
     if found:
         errs = sorted(f"{'/'.join(str(p) for p in e.absolute_path) or '(file)'}: {e.message}" for e in found)
         raise ApprovalError(f"{path.name}: " + "; ".join(errs))
-    doc = cast(Json, d)
+    doc = _from_selection(cast(Json, d)) if selection else cast(Json, d)
     if doc["trial"] != n:
         raise ApprovalError(f"{path.name}: trial {doc['trial']}, the plan's is {n}")
     return doc
@@ -102,12 +129,34 @@ def plan_mismatch(plan: Json, d: Json) -> list[str]:
                 + ("" if as_lane else ' with `campaign_part` "candidate arm"')
                 + "; a plan made before the split is refused"
             )
+    out += _overrides(plan, settings, cap)
     if not (as_lane or as_mh or as_cand):
         out.append(
             f"scaffold {plan.get('scaffold')} cap {cap}: neither the lane's ({lane['scaffold']}, "
             f"{lane['case_cap_gpu_h']}, its pins) nor the moderate-hard leaves' ({mh['scaffold']}, "
             f"{mh['case_cap_gpu_h']})"
         )
+    return out
+
+
+def _overrides(plan: Json, settings: Json, cap: object) -> list[str]:
+    """Where a block or a plan's lane entry changes what was approved: a setting (the poster takes a block's, then
+    its lane entry's, then the plan's) other than the file's, or a block's case cap looser than the plan's."""
+    out: list[str] = []
+    lanes = cast(Json, plan.get("lanes") or {})
+    for name, entry in lanes.items():
+        for k, v in cast(Json, entry).items():
+            if k in settings and v != settings[k]:
+                out.append(f"lanes.{name}.{k}: {v!r}, settings {settings[k]!r}")
+    for i, b in enumerate(cast(list[Json], plan.get("blocks") or [])):
+        for k, v in b.items():
+            if k in settings and v != settings[k]:
+                out.append(f"block {i}: {k} {v!r}, settings {settings[k]!r}")
+        if "case_cap" in b:
+            own = b["case_cap"]
+            gpu_h = cast(Json, own).get("gpu_h") if isinstance(own, dict) else None
+            if isinstance(cap, (int, float)) and not (isinstance(gpu_h, (int, float)) and gpu_h <= cap):
+                out.append(f"block {i}: case_cap {own!r}, looser than the approved {cap} GPU-h")
     return out
 
 

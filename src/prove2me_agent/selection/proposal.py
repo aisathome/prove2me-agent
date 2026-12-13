@@ -124,7 +124,7 @@ def selection_record(s: Settings, result: dict, existing: dict[str, str], asof: 
 
 def _plan_head(s: Settings, lane: dict) -> dict:
     return {
-        "trial": s.trial,
+        "trial": f"t{s.trial}",
         "scaffold": lane["scaffold"],
         **{k: s.raw["plan"][k] for k in PLAN_KEYS},
         "pins": dict(lane.get("pins") or {}),
@@ -133,7 +133,8 @@ def _plan_head(s: Settings, lane: dict) -> dict:
 
 def plans(s: Settings, sel: dict) -> dict[str, dict]:
     """{file name: plan}: the default lane after the calibration leaf (harder class first, non-orphans before
-    orphans), and the moderate-hard leaves."""
+    orphans), and the moderate-hard leaves, in the poster's plan format (runtime/data/plan.schema.json): the lane's
+    case cap on the plan, the calibration leaf's on its block."""
     folder = f"{s.date}-t{s.trial}"
     xs = sorted(sel["leaves"], key=lambda x: (-CLASS_RANK[x["reading"]["class"]], x["orphan"]))
     lanes = s.raw["lanes"]
@@ -141,10 +142,7 @@ def plans(s: Settings, sel: dict) -> dict[str, dict]:
     out = {
         f"t{s.trial}.json": {
             **_plan_head(s, lanes["default"]),
-            "case_cap": {
-                "default": lanes["default"]["case_cap_gpu_h"],
-                "calibration": lanes["calibration"]["case_cap_gpu_h"],
-            },
+            "case_cap": {"gpu_h": lanes["default"]["case_cap_gpu_h"]},
             "text": f"Trial {s.trial} runs scaffold {lanes['default']['scaffold']} on {len(xs)} easy or moderate open "
             "leaves (the default lane) and the calibration leaf.",
             "blocks": [
@@ -154,6 +152,7 @@ def plans(s: Settings, sel: dict) -> dict[str, dict]:
                     "selection": cal["selection"],
                     "leaves": [cal["leaf_id"]],
                     "order": 0,
+                    "case_cap": {"gpu_h": lanes["calibration"]["case_cap_gpu_h"]},
                 },
                 {
                     "group": "open",
@@ -174,7 +173,8 @@ def plans(s: Settings, sel: dict) -> dict[str, dict]:
     if mh:
         out[f"t{s.trial}-mh.json"] = {
             **_plan_head(s, lanes["moderate_hard"]),
-            "case_cap": {"hard": lanes["moderate_hard"]["case_cap_gpu_h"]},
+            "case_cap": {"gpu_h": lanes["moderate_hard"]["case_cap_gpu_h"]},
+            "campaign_part": lanes["moderate_hard"]["campaign_part"],
             "text": f"Trial {s.trial}'s moderate-hard leaves ({len(mh)}) on scaffold "
             f"{lanes['moderate_hard']['scaffold']}.",
             "blocks": [
@@ -187,7 +187,6 @@ def plans(s: Settings, sel: dict) -> dict[str, dict]:
                     "orphans": {
                         x["leaf_id"]: (x["orphan_parents"] or [{}])[0].get("main_theorem_id") for x in mh if x["orphan"]
                     },
-                    "campaign_part": lanes["moderate_hard"]["campaign_part"],
                     "rubric": sel["rubric"],
                     "order": 0,
                 },
