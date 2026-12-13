@@ -8,8 +8,9 @@
 
 `build`, `publish` and `check` read the private recordings (`--from`, default work/recordings/: the selection's
 trials as the research code exported them, one folder each, and `runtime/`, research v22's rendered messages and,
-from v4, the session and rounds traces of the research replay with this package's runtime). They
-are the only steps that see the creators' real names, and nothing they write into the repository holds one.
+from v4, the check's recorded rounds and the session and rounds traces of the research replay with this package's
+runtime). They are the only steps that see the creators' real names, and nothing they write into the repository
+holds one.
 """
 
 from __future__ import annotations
@@ -335,9 +336,12 @@ def originals(src: Path) -> tuple[set[str], dict[str, str | None]]:
                 names.update(people(strings(o)))
                 if f == "yields.json":
                     names.update(o["counts"])
-    for f in RUNTIME_SOURCE:
+    for f in (*RUNTIME_SOURCE, *RUNTIME_TRACES):
         if (src / "runtime" / f).exists():
-            names.update(people(strings(read(src / "runtime" / f))))
+            o = read(src / "runtime" / f)
+            names.update(people(strings(o)))
+            # a platform theorem's author (`fp.imports[].author`, `@name`), the platform's bots excepted
+            names.update(a.removeprefix("@") for a in authors(o) if not BOT.fullmatch(a))
     names.discard("?")
     names.discard("")
     return names, ids
@@ -350,6 +354,21 @@ PEOPLE = (
     re.compile(r"Copyright \(c\) \d{4} ([^\n.]+)\."),
     re.compile(r"github\.com/([\w-]+)/"),
 )
+
+
+# a platform bot's account, which stays as it is (in an `author` field)
+BOT = re.compile(r"@?community-bot-\d+")
+# what an `author` field may hold in the corpus: a creator's code or a platform bot
+AUTHOR_OK = re.compile(r"@(?:c\d{3}x*|community-bot-\d+)")
+
+
+def authors(o: Any) -> list[str]:
+    """Every string value of an `author` field in a JSON value (a platform theorem's author, `@name`)."""
+    if isinstance(o, dict):
+        return [x for k, v in o.items() for x in ([v] if k == "author" and isinstance(v, str) else authors(v))]
+    if isinstance(o, list):
+        return [x for v in o for x in authors(v)]
+    return []
 
 
 # organisations those places name, which stay as they are
@@ -517,10 +536,13 @@ def check_denylist(folders: list[Path], src: Path) -> list[str]:
     for folder in folders:
         for p in sorted(x for x in folder.rglob("*") if x.is_file() and not x.name.startswith(".")):
             where = str(p.relative_to(folder.parent))
-            texts = strings(read(p) if ".json" in p.name else p.read_text())
+            obj = read(p) if ".json" in p.name else p.read_text()
+            texts = strings(obj)
             for what, rx in DENY.items():
                 if any(rx.search(t) for t in texts):
                     hits.append(f"{where}: {what}")
+            if any(not AUTHOR_OK.fullmatch(a) for a in authors(obj)):
+                hits.append(f"{where}: an author field that is neither a creator's code nor a platform bot")
             low = [t.lower() for t in texts]
             hits += [f"{where}: private word {n} of denylist.txt" for n, w in words if any(w in t for t in low)]
     return hits
@@ -792,9 +814,10 @@ def publish(args) -> None:
     tar, expected, digest, nbytes = build_cmd(args)
     tag = f"corpus-{args.version}"
     notes = (
-        f"Test corpus {args.version}: the recorded inputs of two selections and the research runtime's v22 messages, "
-        "pseudonymised (creators are creator-NNN codes) and trimmed to what the regression tests read. Used by "
-        "tests/recordings.py through tests/corpus.lock; see tests/regression/README.md."
+        f"Test corpus {args.version}: the recorded inputs of two selections, the research runtime's v22 messages, "
+        "its check's recorded rounds and its session and rounds traces, pseudonymised (creators are creator-NNN "
+        "codes) and trimmed to what the regression tests read. Used by tests/recordings.py through "
+        "tests/corpus.lock; see tests/regression/README.md."
     )
     cmd = [
         "gh",
