@@ -397,7 +397,9 @@ def test_settings_schema():
     assert s.mh_leaves == 8 and s.rule == "accepted_or_pending"
     assert s.budget() == min(2300, 4050)
     d = settings_dict()
-    d["lanes"]["moderate_hard"]["leaves"] = 9
+    d["lanes"]["moderate_hard"]["leaves"] = 20
+    assert Settings.from_dict(d).mh_leaves == 20
+    d["lanes"]["moderate_hard"]["leaves"] = 21
     with pytest.raises(SettingsError, match="leaves"):
         Settings.from_dict(d)
     d = settings_dict()

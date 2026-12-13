@@ -54,7 +54,7 @@
           "$ref": "#/$defs/lane",
           "required": ["leaves", "campaign_part"],
           "properties": {
-            "leaves": {"type": "integer", "minimum": 0, "maximum": 8},
+            "leaves": {"type": "integer", "minimum": 0, "maximum": 20},
             "campaign_part": {"type": "string"}
           },
           "unevaluatedProperties": false
