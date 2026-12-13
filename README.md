@@ -138,9 +138,12 @@ in [RULES.md](RULES.md#runtime-rules). This package holds so far:
   start over), the assembly and its glue repair, the lemma budget, the case cap and the reserve, and the tasks
   each decision creates. The gateway, the gateway's task record and Lean are injected (`holes/after.py`, `World`).
 
-The Lean check and the holes are not wired into a task yet, and the session's rounds are not in the package yet: a
-model task's child gives the task back to the queue (`task.Stages`, `task.NoStages`), and a submit task's check before
-its POST too.
+- the **stages** (`stages.py`): one task joined end to end (`task.Stages`): the leaf (`leaf.py`), the statement
+  index (`statement_index.py`), the Lean environment and its jail (`lean_env.py`, `data/lean-env/`), prepare and the
+  harness's session and rounds in the sandbox (`prepare.py`, `runner.py`, the knowledge mount in `data/sandbox/`), our
+  check as each round's verdict, the holes after the run, and the records (`leafrow.py`).
+  `tests/unit/test_runtime_stages.py` runs one leaf from its outline through its holes and assembly to its submit
+  task, with a scripted model, the Lean fake and the gateway fake.
 
 Behaviour matches the research runtime's v22 for claims, uploads, submit decisions and releases: its answers to a set
 of synthetic cases are in `tests/expected/research-v22/`, and `tests/unit/test_runtime_research_v22.py` holds the

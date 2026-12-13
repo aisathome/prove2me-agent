@@ -190,7 +190,9 @@ def test_a_symlinked_solution_is_never_read(env: Env, tmp_path: Path) -> None:
 
 def test_a_leaf_the_check_cannot_judge_raises() -> None:
     with pytest.raises(V.CheckError, match="no check for role"):
-        V.Leaf.from_json({**LEAF, "v5_role": "asm"})
+        V.Leaf.from_json({**LEAF, "v5_role": "probe"})
+    # an assembly's leaf (the assembly task's own) gets the plain check of the whole proof
+    assert V.Leaf.from_json({**LEAF, "v5_role": "asm"}).role is None
     lf = leaf(formal_statement="def f : ℕ := 1\n")
     with pytest.raises(V.CheckError, match="t1-ex-s1"):
         V.target_module(lf, "Sol", None)

@@ -91,6 +91,8 @@ class Leaf:
     @staticmethod
     def from_json(d: Json) -> Leaf:
         role = d.get("v5_role")
+        if role == "asm":  # an assembly's leaf: the plain check of the whole proof, as for a leaf outside the holes
+            role = None
         if role not in (None, "skeleton", "hole", "rest"):
             raise CheckError(f"leaf {d.get('id')}: no check for role {role!r}")
         return Leaf(
