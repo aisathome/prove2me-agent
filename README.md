@@ -119,7 +119,23 @@ in [RULES.md](RULES.md#runtime-rules). This package holds so far:
 - every **message** a model reads (first prompts, fix rounds, nudges, the resume text), as templates under
   `data/prompts/`, rendered by `prompts.py`. Each has a snapshot (`tests/snapshots/test_runtime_prompts.py`), and
   they are byte-identical to the research runtime's v22 texts for every recorded task in the test corpus
-  (`tests/regression/test_runtime_v22.py`).
+  (`tests/regression/test_runtime_v22.py`);
+- the **worker** on a runner: it claims tasks from the AIs@home gateway (the kinds its lane table claims, `p2m-submit`
+  for the submit worker), skips what this release cannot run (pins, selection, trial bundle), runs each task in a
+  child (`run-task`, under the lane's image and index), checkpoints it and gives it back on a stop;
+- the **store**: checkpoints (`ckpt/<trial>/<task>/latest|previous`), evidence (`evidence/<task>/`) and trial
+  bundles (`env/trial/sha256-<hex>/bundle.tar`) in an S3 bucket, or a folder for dry runs;
+- the **submit task**: our checks, the POST to prove2me, the verdict, the result on the gateway, a retry of a
+  transient verdict; and the hourly reconcile of the gateway's results against the submit tasks' records;
+- the **release**: `RELEASE.json` (the claim rule, the eligibility) and the runner package.
+
+The Lean check, the session's rounds and the holes are not in the package yet: a model task's child gives the task
+back to the queue (`task.Stages`, `task.NoStages`), and a submit task's check before its POST too.
+
+Behaviour matches the research runtime's v22 for claims, uploads, submit decisions and releases: its answers to a set
+of synthetic cases are in `tests/expected/research-v22/`, and `tests/unit/test_runtime_research_v22.py` holds the
+package to them (with the few intended differences named there). `tests/unit/test_runtime_gateway_contract.py` holds
+every request to the gateway's request structs and public answers.
 
 ### Prompt texts
 
@@ -140,9 +156,14 @@ p2m-runtime render prompt leaf.json       # a task's first prompt (the input for
 p2m-runtime render fix fix.json           # a fix-round message
 p2m-runtime render nudge resume-gateway   # a nudge, with sample values
 p2m-runtime env                           # which variables are set (never their values)
+p2m-runtime worker [--submit] [--once]    # the queue worker (runner)
+p2m-runtime reconcile [--since DAY]       # the submit tasks' results against the gateway's
+p2m-runtime release claims --claim-kinds p2m-v17
+p2m-runtime release package --tree T --out O --commit C --lake-manifest F
 ```
 
-`worker`, `run-task`, `cleanup-task`, `checkpoint-task` and `release` are not in the package yet and exit 2.
+`run-task`, `cleanup-task` and `checkpoint-task` are the worker's child (the harness's child protocol). The worker
+needs the AIs@home harness (`aisathome_harness`, 0.4.1 or later) on the Python path; nothing else.
 
 ### Configuration
 
@@ -155,6 +176,24 @@ is read where it is needed and fails with every missing variable named.
 | store | `P2M_S3_BUCKET`, `P2M_S3_REGION` |
 | submit | `P2M_API_BASE` (default `https://prove2.me/api/v1`), `P2M_SUBMIT_KEY_SSM`, `P2M_PROJECT_MD` |
 | host | `P2M_WORK`, `P2M_IMAGE`, `P2M_ELAN_HOME`, `P2M_STATEMENT_INDEX`, `P2M_LANE_TABLE` |
+
+The worker's tuning has defaults and is checked when the worker starts (a malformed value is named, never ignored):
+
+| variable | default | |
+|---|---|---|
+| `P2M_WORKER`, `P2M_WORKER_INSTANCE` | `<host>-1`, `1` | the worker's name; instance `submit` is the submit worker |
+| `P2M_MIN_FREE_GB` | 8 | no claim below this much free disk under `P2M_WORK` |
+| `P2M_HOLD_S` | the gateway's | how long a given-back task waits for this worker |
+| `P2M_BUSY_FILE` | none | holds the task id while a child runs |
+| `P2M_WORKERS_PER_SLOT` | no limit | model tasks per model slot online (the slot gate) |
+| `P2M_SLOT_IDLE_S`, `P2M_SLOT_STARTUP_S`, `P2M_SLOT_MAX_PER_SLOT` | off, 300, 2 | the slot gate's idle release |
+| `P2M_SESSION_GB`, `P2M_CACHE_RESERVE_GB` | 0 (off), 6 | the memory gate |
+| `P2M_RECONCILE_EVERY_S` | 3600 | the idle submit worker's reconcile; 0: never |
+| `P2M_SPOT_WATCH`, `P2M_SPOT_EVERY_S` | on with a bucket, 5 | spot interruption notices |
+| `P2M_QUEUE_POLL_S` | 60 | an idle worker's wait before it asks again |
+| `P2M_BUILD_SLOTS` | unset | the host's Lean build slots (1-8) |
+| `P2M_WARM_EVERY_S` | 300 | the first model worker's Mathlib warm-up; 0: off |
+| `P2M_S3_ENDPOINT`, `P2M_S3_DIR` | the region's, none | an S3 endpoint; a folder that stands in for the bucket |
 
 ## Development
 
@@ -179,7 +218,7 @@ test data policy.
 
 ```
 src/prove2me_agent/selection/
-  api.py        prove2me client: paced, capped, request-counted; the endpoint paths
+  api.py        the endpoint paths (the client is common/prove2me.py)
   config.py     configuration from the environment
   settings.py   a trial's settings (data/settings.schema.json)
   screens.py    static screens and the pre-rank
@@ -208,7 +247,17 @@ src/prove2me_agent/runtime/
   templates.py  message kinds, the pinned text loader, strict fill
   prompts.py    every message: first prompts, fix rounds, nudges, resume (data/prompts/)
   lean_text.py  Lean text helpers: comment and literal masking, namespaces, the target's name
+  worker.py     the queue worker: lanes, claim checks, the slot gate, the child per task
+  task.py       one task in the child: the route by role, checkpoints, the result, the stages interface
+  store.py      checkpoints, evidence and trial bundles in the store
+  gateway.py    the task queue: the records the runtime creates, the slot log
+  submit.py     the submit task: checks, the POST, the verdict, its retry; the submit key from SSM
+  results.py    results on the gateway; the reconcile
+  release.py    RELEASE.json, the claim rule, the runner package, provenance
   cli.py        p2m-runtime
+
+src/prove2me_agent/common/
+  prove2me.py   the prove2me client the selection and the submit task share (two retry policies)
 ```
 
 ## License

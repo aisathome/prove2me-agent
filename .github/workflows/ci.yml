@@ -33,6 +33,12 @@ jobs:
       # uv.lock must match pyproject.toml: --locked fails instead of quietly resolving again.
       - name: Install
         run: uv sync --locked --group dev
+      # The runtime's tests need the AIs@home harness (stdlib only, not on PyPI): the release the runners use, pinned
+      # by commit. `uv run` leaves it in place (an inexact sync).
+      - name: Install the harness
+        run: >-
+          uv pip install --no-deps
+          "aisathome-harness @ git+https://github.com/aisathome/aisathome@daf18b04281f006d0a4d2d755c804d7648bbfb36#subdirectory=harness"
       - name: Lint
         run: uv run --locked ruff check . && uv run --locked ruff format --check .
       - name: Workflow lint
@@ -63,6 +69,8 @@ jobs:
           # skipping the regression tests
           GH_TOKEN: ${{ github.token }}
           P2M_CORPUS_REQUIRED: "1"
+          # a missing harness fails the runtime's tests instead of skipping them
+          P2M_HARNESS_REQUIRED: "1"
         # syrupy fails on a missing prompt snapshot and on one no test uses; coverage fails under fail_under.
         run: |
           uv run --locked coverage run -m pytest

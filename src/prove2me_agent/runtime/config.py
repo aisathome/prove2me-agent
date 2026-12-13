@@ -177,3 +177,127 @@ def field_names(part: Part) -> tuple[str, ...]:
 def status(env: Mapping[str, str]) -> dict[Part, dict[str, bool]]:
     """Which variables each part has (set or defaulted), without their values: what `p2m-runtime env` prints."""
     return {p: {var: bool(env.get(var, "").strip() or var in DEFAULTS) for var in VARIABLES[p].values()} for p in PARTS}
+
+
+# ----------------------------------------------------------------------------- the worker's tuning
+# Optional settings of the queue worker (worker.py), each with its default in TUNING (the one place; the README lists
+# them). Unlike the parts above they are not addresses: a runner without them runs with the defaults. An empty value
+# in TUNING means "unset": the setting is off.
+
+TUNING: dict[str, str] = {
+    "P2M_WORKER": "",  # the worker's name; unset: <host>-<P2M_WORKER_INSTANCE>
+    "P2M_WORKER_INSTANCE": "1",  # the unit's instance; `submit` is the submit worker
+    "P2M_MIN_FREE_GB": "8",  # no new claim below this much free disk under P2M_WORK
+    "P2M_HOLD_S": "",  # how long the gateway holds a given-back task for this worker; unset: the gateway's
+    "P2M_BUSY_FILE": "",  # a file holding the task id while a child runs (the scale-in reads it)
+    "P2M_WORKERS_PER_SLOT": "",  # model tasks per model slot online; unset: no slot gate limit
+    "P2M_SLOT_IDLE_S": "",  # idle release: seconds after its last model request that a task still holds a slot
+    "P2M_SLOT_STARTUP_S": "300",  # idle release: how long a task without a model request holds its slot at its start
+    "P2M_SLOT_MAX_PER_SLOT": "2",  # idle release: the ceiling of leased model tasks per slot
+    "P2M_SESSION_GB": "0",  # the memory gate: free memory one more session needs; 0: off
+    "P2M_CACHE_RESERVE_GB": "6",  # the memory gate: page cache kept for the Lean toolchain
+    "P2M_RECONCILE_EVERY_S": "3600",  # the idle submit worker's result reconcile; 0: never
+    "P2M_SPOT_WATCH": "",  # 1/0: watch for spot notices; unset: on with an S3 store
+    "P2M_SPOT_EVERY_S": "5",  # how often the spot notice is polled
+    "P2M_QUEUE_POLL_S": "60",  # how long an idle worker waits before it asks again
+    "P2M_BUILD_SLOTS": "",  # the host's Lean build slots (1-8); slot files above it are removed at start
+    "P2M_WARM_EVERY_S": "300",  # the first model worker's periodic Mathlib warm-up; 0: off
+    "P2M_S3_ENDPOINT": "",  # the S3 endpoint; unset: the region's
+    "P2M_S3_DIR": "",  # a directory that stands in for the bucket (dry runs); wins over P2M_S3_BUCKET
+}
+
+
+@dataclass(frozen=True, kw_only=True)
+class WorkerConfig:
+    name: str
+    submit: bool
+    min_free_gb: float
+    hold_s: int | None
+    busy_file: Path | None
+    per_slot: int | None
+    slot_idle_s: float | None
+    slot_startup_s: float
+    slot_max_per_slot: int
+    session_gb: float
+    cache_reserve_gb: float
+    reconcile_every_s: float
+    spot_watch: bool | None  # None: on with an S3 store
+    spot_every_s: float
+    poll_s: float
+    build_slots: int | None
+    warm_every_s: float
+    s3_endpoint: str | None
+    s3_dir: Path | None
+
+
+def tuning(env: Mapping[str, str], var: str) -> str:
+    """The value of a tuning variable, or its default (TUNING)."""
+    return env.get(var, "").strip() or TUNING[var]
+
+
+def worker(env: Mapping[str, str], hostname: str) -> WorkerConfig:
+    """The worker's tuning, checked: ConfigError naming every malformed value."""
+    bad: list[str] = []
+
+    def num(var: str, lo: float, whole: bool = False, hi: float | None = None) -> float | None:
+        raw = tuning(env, var)
+        if not raw:
+            return None
+        try:
+            x = int(raw) if whole else float(raw)
+        except ValueError:
+            bad.append(f"{var} is not a {'whole ' if whole else ''}number")
+            return None
+        if not x >= lo or (hi is not None and x > hi):
+            bad.append(f"{var} must be {lo:g}{f' to {hi:g}' if hi is not None else ' or more'}")
+            return None
+        return x
+
+    def must(x: float | None) -> float:
+        return 0.0 if x is None else x
+
+    instance = tuning(env, "P2M_WORKER_INSTANCE")
+    spot = tuning(env, "P2M_SPOT_WATCH")
+    if spot not in ("", "0", "1"):
+        bad.append("P2M_SPOT_WATCH must be 0 or 1")
+    per_slot, hold, slots = (
+        num("P2M_WORKERS_PER_SLOT", 1, True),
+        num("P2M_HOLD_S", 0, True),
+        num("P2M_BUILD_SLOTS", 1, True, 8),
+    )
+    min_free_gb = must(num("P2M_MIN_FREE_GB", 0))
+    slot_idle_s = num("P2M_SLOT_IDLE_S", 0)
+    slot_startup_s = must(num("P2M_SLOT_STARTUP_S", 0))
+    slot_max = int(must(num("P2M_SLOT_MAX_PER_SLOT", 1, True)))
+    session_gb = must(num("P2M_SESSION_GB", 0))
+    cache_reserve_gb = must(num("P2M_CACHE_RESERVE_GB", 0))
+    reconcile_every_s = must(num("P2M_RECONCILE_EVERY_S", 0))
+    spot_every_s = must(num("P2M_SPOT_EVERY_S", 0.1))
+    poll_s = must(num("P2M_QUEUE_POLL_S", 0))
+    warm_every_s = must(num("P2M_WARM_EVERY_S", 0))
+    if bad:
+        raise ConfigError("worker configuration: " + "; ".join(bad))
+    busy, s3_dir, endpoint = tuning(env, "P2M_BUSY_FILE"), tuning(env, "P2M_S3_DIR"), tuning(env, "P2M_S3_ENDPOINT")
+    if endpoint and not endpoint.startswith(("https://", "http://")):
+        raise ConfigError("worker configuration: P2M_S3_ENDPOINT is not a URL")
+    return WorkerConfig(
+        name=tuning(env, "P2M_WORKER") or f"{hostname.split('.')[0]}-{instance}",
+        submit=instance == "submit",
+        min_free_gb=min_free_gb,
+        hold_s=None if hold is None else int(hold),
+        busy_file=Path(busy) if busy else None,
+        per_slot=None if per_slot is None else int(per_slot),
+        slot_idle_s=slot_idle_s,
+        slot_startup_s=slot_startup_s,
+        slot_max_per_slot=slot_max,
+        session_gb=session_gb,
+        cache_reserve_gb=cache_reserve_gb,
+        reconcile_every_s=reconcile_every_s,
+        spot_watch=None if not spot else spot == "1",
+        spot_every_s=spot_every_s,
+        poll_s=poll_s,
+        build_slots=None if slots is None else int(slots),
+        warm_every_s=warm_every_s,
+        s3_endpoint=endpoint.rstrip("/") or None,
+        s3_dir=Path(s3_dir) if s3_dir else None,
+    )

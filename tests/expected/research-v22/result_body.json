@@ -1,0 +1,890 @@
+{
+ "cases": [
+  {
+   "extra": null,
+   "name": "accepted",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {}
+  },
+  {
+   "extra": null,
+   "name": "rejected-msg",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "error_message": "bad",
+     "status": "REJECTED",
+     "updated_at": "2030-01-02T08:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {}
+  },
+  {
+   "extra": null,
+   "name": "pending",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "status": "PENDING"
+    },
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {}
+  },
+  {
+   "extra": null,
+   "name": "no-verdict",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {}
+  },
+  {
+   "extra": null,
+   "name": "not-submitted",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {}
+  },
+  {
+   "extra": null,
+   "name": "id-from-verdict",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "id": "sub-9",
+     "status": "ERROR"
+    }
+   },
+   "where": {}
+  },
+  {
+   "extra": {
+    "formalpedia-leaf.json": "{\"imports\": [{\"name\": \"Foo.baz\", \"theorem_id\": \"uuid-9\", \"author\": \"@alice\"}]}",
+    "formalpedia.json": "{\"gate\": {\"exact\": [\"Foo.baz\"]}}",
+    "solution.lean": "import Theorems.Thm_Foo_baz\ntheorem bar : x := baz n\n"
+   },
+   "name": "reuse-same",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "imports": [
+     {
+      "name": "Foo.baz",
+      "ok": true,
+      "status": "Proved"
+     }
+    ],
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {}
+  },
+  {
+   "extra": {
+    "formalpedia-leaf.json": "{\"imports\": [{\"name\": \"Foo.qux\", \"theorem_id\": \"uuid-7\", \"author\": \"bob\"}]}",
+    "formalpedia.json": "{\"gate\": {}}",
+    "solution.lean": "theorem bar : x := by exact (qux a b).1\n"
+   },
+   "name": "reuse-part",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "imports": [
+     {
+      "name": "Foo.qux",
+      "ok": true,
+      "status": "Proved"
+     }
+    ],
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {}
+  },
+  {
+   "extra": {
+    "formalpedia-leaf.json": "{\"imports\": [{\"name\": \"Foo.baz\", \"theorem_id\": \"uuid-9\", \"author\": \"@alice\"}]}",
+    "formalpedia.json": "{\"gate\": {\"exact\": [\"Foo.baz\"]}}"
+   },
+   "name": "reuse-broken",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "imports": [
+     {
+      "name": "Foo.baz",
+      "ok": true,
+      "status": "Proved"
+     },
+     {
+      "name": "Foo.q",
+      "ok": true,
+      "status": "Proved"
+     }
+    ],
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {}
+  },
+  {
+   "extra": {
+    "formalpedia.json": "{bad"
+   },
+   "name": "reuse-unreadable",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "imports": [
+     {
+      "name": "Foo.baz",
+      "ok": true,
+      "status": "Proved"
+     }
+    ],
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {}
+  },
+  {
+   "extra": {
+    "formalpedia.json": "{\"gate\": {}}",
+    "solution.lean": "theorem bar : x := by\n  simp [z]\n"
+   },
+   "name": "own-proof-import",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "imports": [
+     {
+      "name": "Foo.z",
+      "ok": true,
+      "status": "Proved"
+     }
+    ],
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {}
+  },
+  {
+   "extra": null,
+   "name": "probe-dir",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {
+    "dname": "t9p-N07",
+    "parent": "2030-01-02"
+   }
+  },
+  {
+   "extra": null,
+   "name": "old-dir",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {
+    "dname": "t3-N07-x",
+    "parent": "2030-01-02"
+   }
+  },
+  {
+   "extra": null,
+   "name": "task-dir",
+   "submit": {
+    "at": "2030-01-02T09:00:00.123456789Z",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-1"
+    }
+   },
+   "where": {
+    "dname": "t90-p2m-0a1b2c-s2-h3",
+    "parent": "2030-01-02"
+   }
+  }
+ ],
+ "leaf": {
+  "id": "N01",
+  "leaf": "N01",
+  "leaf_id": "p2m-0a1b2c",
+  "selection": "2030-01-01-t90",
+  "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+  "theorem_name": "Foo.bar",
+  "trial": "t90"
+ },
+ "out": [
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "accepted",
+   "task": null
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "accepted",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "rejected",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "REJECTED: bad",
+    "verdict_at": "2030-01-02T09:00:00Z"
+   },
+   "name": "rejected-msg",
+   "task": null
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "rejected",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "REJECTED: bad",
+    "verdict_at": "2030-01-02T09:00:00Z"
+   },
+   "name": "rejected-msg",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "pending",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "PENDING"
+   },
+   "name": "pending",
+   "task": null
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "pending",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "PENDING"
+   },
+   "name": "pending",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "pending",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "PENDING"
+   },
+   "name": "no-verdict",
+   "task": null
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "pending",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "PENDING"
+   },
+   "name": "no-verdict",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": null,
+   "name": "not-submitted",
+   "task": null
+  },
+  {
+   "body": null,
+   "name": "not-submitted",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-9",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "error",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ERROR"
+   },
+   "name": "id-from-verdict",
+   "task": null
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-9",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "error",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ERROR"
+   },
+   "name": "id-from-verdict",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "reuse",
+     "relation": "same",
+     "reuses": "Foo.baz",
+     "trial": "t90"
+    },
+    "reuse": {
+     "author": "alice",
+     "name": "Foo.baz",
+     "relation": "same",
+     "url": "https://prove2.me/theorems/uuid-9"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "reuse-same",
+   "task": null
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "reuse",
+     "relation": "same",
+     "reuses": "Foo.baz",
+     "trial": "t90"
+    },
+    "reuse": {
+     "author": "alice",
+     "name": "Foo.baz",
+     "relation": "same",
+     "url": "https://prove2.me/theorems/uuid-9"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "reuse-same",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "reuse",
+     "relation": "part",
+     "reuses": "Foo.qux",
+     "trial": "t90"
+    },
+    "reuse": {
+     "author": "bob",
+     "name": "Foo.qux",
+     "relation": "part",
+     "url": "https://prove2.me/theorems/uuid-7"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "reuse-part",
+   "task": null
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "reuse",
+     "relation": "part",
+     "reuses": "Foo.qux",
+     "trial": "t90"
+    },
+    "reuse": {
+     "author": "bob",
+     "name": "Foo.qux",
+     "relation": "part",
+     "url": "https://prove2.me/theorems/uuid-7"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "reuse-part",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "reuse-broken",
+   "task": null
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "reuse-broken",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "reuse-unreadable",
+   "task": null
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "reuse-unreadable",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "own-proof-import",
+   "task": null
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "own-proof-import",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": {
+    "campaign": "t9p",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N07",
+     "kind": "proof",
+     "trial": "t9p"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t9p-N07",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "probe-dir",
+   "task": null
+  },
+  {
+   "body": {
+    "campaign": "t9p",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N07",
+     "kind": "proof",
+     "trial": "t9p"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "probe-dir",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N07",
+     "kind": "proof",
+     "trial": "t3"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "old-dir",
+   "task": null
+  },
+  {
+   "body": {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N07",
+     "kind": "proof",
+     "trial": "t3"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "old-dir",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s2-h3",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "task-dir",
+   "task": null
+  },
+  {
+   "body": {
+    "campaign": "t90",
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "labels": {
+     "alias": "N01",
+     "kind": "proof",
+     "trial": "t90"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "task": "t90-p2m-0a1b2c-s1",
+    "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+    "verdict": "ACCEPTED",
+    "verdict_at": "2030-01-02T10:00:00Z"
+   },
+   "name": "task-dir",
+   "task": "t90-p2m-0a1b2c-s1"
+  }
+ ]
+}

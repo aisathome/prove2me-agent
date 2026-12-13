@@ -1,0 +1,279 @@
+[
+ {
+  "after": {
+   "b-sel/.bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb\n",
+   "b-sel/mirror/Definitions/Def_Foo.lean": "def foo := 1\n",
+   "b-sel/selection.json": "{\"snapshot\": \"b-sel\", \"leaves\": [{\"id\": \"N01\", \"closure\": [\"Foo\"]}]}"
+  },
+  "before": {},
+  "bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+  "logs": [
+   "bundle fa6d6bba3cb9: selection b-sel fetched and checked"
+  ],
+  "name": "fresh",
+  "snap": "b-sel",
+  "store": [
+   "good"
+  ],
+  "tar": "good",
+  "why": null
+ },
+ {
+  "after": {
+   "b-sel/.bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb\n",
+   "b-sel/mirror/Definitions/Def_Foo.lean": "def foo := 1\n",
+   "b-sel/selection.json": "{\"snapshot\": \"b-sel\", \"leaves\": [{\"id\": \"N01\", \"closure\": [\"Foo\"]}]}",
+   "b-sel/t1-task/run.json": "{}"
+  },
+  "before": {
+   "b-sel/t1-task/run.json": "{}"
+  },
+  "bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+  "logs": [
+   "bundle fa6d6bba3cb9: selection b-sel fetched and checked"
+  ],
+  "name": "fresh-date-folder",
+  "snap": "b-sel",
+  "store": [
+   "good"
+  ],
+  "tar": "good",
+  "why": null
+ },
+ {
+  "after": {
+   "b-sel/.bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+   "b-sel/selection.json": "x"
+  },
+  "before": {
+   "b-sel/.bundle": "@good",
+   "b-sel/selection.json": "x"
+  },
+  "bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+  "logs": [],
+  "name": "marked-same",
+  "snap": "b-sel",
+  "store": [],
+  "tar": "good",
+  "why": null
+ },
+ {
+  "after": {
+   "b-sel/.bundle": "sha256-0000000000000000000000000000000000000000000000000000000000000000",
+   "b-sel/selection.json": "x"
+  },
+  "before": {
+   "b-sel/.bundle": "sha256-0000000000000000000000000000000000000000000000000000000000000000",
+   "b-sel/selection.json": "x"
+  },
+  "bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+  "logs": [],
+  "name": "marked-other",
+  "snap": "b-sel",
+  "store": [],
+  "tar": "good",
+  "why": "selection b-sel is here from bundle sha256-0000000000000000000000000000000000000000000000000000000000000000, the task wants sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb"
+ },
+ {
+  "after": {
+   "b-sel/.bundle-checked-fa6d6bba3cb90a28": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb\n",
+   "b-sel/mirror/Definitions/Def_Foo.lean": "def foo := 1\n",
+   "b-sel/selection.json": "{\"snapshot\": \"b-sel\", \"leaves\": [{\"id\": \"N01\", \"closure\": [\"Foo\"]}]}"
+  },
+  "before": {
+   "b-sel/mirror/Definitions/Def_Foo.lean": "def foo := 1\n",
+   "b-sel/selection.json": "{\"snapshot\": \"b-sel\", \"leaves\": [{\"id\": \"N01\", \"closure\": [\"Foo\"]}]}"
+  },
+  "bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+  "logs": [],
+  "name": "copy-equal",
+  "snap": "b-sel",
+  "store": [
+   "good"
+  ],
+  "tar": "good",
+  "why": null
+ },
+ {
+  "after": {
+   "b-sel/selection.json": "{\"snapshot\": \"b-sel\", \"leaves\": [{\"id\": \"N01\", \"closure\": [\"Foo\"]}]}"
+  },
+  "before": {
+   "b-sel/selection.json": "{\"snapshot\": \"b-sel\", \"leaves\": [{\"id\": \"N01\", \"closure\": [\"Foo\"]}]}"
+  },
+  "bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+  "logs": [],
+  "name": "copy-differs",
+  "snap": "b-sel",
+  "store": [
+   "good"
+  ],
+  "tar": "good",
+  "why": "bundle sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb of selection b-sel: this release's raw/b-sel differs from the bundle"
+ },
+ {
+  "after": {
+   "b-sel/.bundle-checked-fa6d6bba3cb90a28": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+   "b-sel/selection.json": "x"
+  },
+  "before": {
+   "b-sel/.bundle-checked-@good16": "@good",
+   "b-sel/selection.json": "x"
+  },
+  "bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+  "logs": [],
+  "name": "copy-checked",
+  "snap": "b-sel",
+  "store": [],
+  "tar": "good",
+  "why": null
+ },
+ {
+  "after": {
+   "b-sel/selection.json": "x"
+  },
+  "before": {
+   "b-sel/selection.json": "x"
+  },
+  "bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+  "logs": [],
+  "name": "copy-no-store",
+  "snap": "b-sel",
+  "store": null,
+  "tar": "good",
+  "why": "bundle sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb of selection b-sel: no store configured on this host (P2M_S3_BUCKET)"
+ },
+ {
+  "after": {},
+  "before": {},
+  "bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+  "logs": [],
+  "name": "not-in-store",
+  "snap": "b-sel",
+  "store": [],
+  "tar": "good",
+  "why": "bundle sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb of selection b-sel: fetch failed (env/trial/sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb/bundle.tar: not found)"
+ },
+ {
+  "after": {},
+  "before": {},
+  "bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+  "logs": [],
+  "name": "no-store",
+  "snap": "b-sel",
+  "store": null,
+  "tar": "good",
+  "why": "bundle sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb of selection b-sel: no store configured on this host (P2M_S3_BUCKET)"
+ },
+ {
+  "after": {},
+  "before": {},
+  "bundle": "sha256-c2edd7411a4ac7e7a4acb5e2a062755be844b218cf4a6b0783d79a0509754d21",
+  "logs": [],
+  "name": "other-snapshot",
+  "snap": "b-sel",
+  "store": [
+   "other"
+  ],
+  "tar": "other",
+  "why": "bundle sha256-c2edd7411a4ac7e7a4acb5e2a062755be844b218cf4a6b0783d79a0509754d21 is selection other, the task names b-sel"
+ },
+ {
+  "after": {},
+  "before": {},
+  "bundle": "sha256-cd9aec784c44b0c81b76997598e1a84761b7a7bd6bbdb1c1f3693e5570ed0860",
+  "logs": [],
+  "name": "bad-path",
+  "snap": "b-sel",
+  "store": [
+   "badpath"
+  ],
+  "tar": "badpath",
+  "why": "bundle sha256-cd9aec784c44b0c81b76997598e1a84761b7a7bd6bbdb1c1f3693e5570ed0860 of selection b-sel: bad path in the bundle: '../evil'"
+ },
+ {
+  "after": {},
+  "before": {},
+  "bundle": "sha256-9c9d8f4045ce6bc87a82c46039d0129270d3a8948da5d29e02b5b87fb1ee422d",
+  "logs": [],
+  "name": "symlink",
+  "snap": "b-sel",
+  "store": [
+   "link"
+  ],
+  "tar": "link",
+  "why": "bundle sha256-9c9d8f4045ce6bc87a82c46039d0129270d3a8948da5d29e02b5b87fb1ee422d of selection b-sel: not a regular file in the bundle: 'l'"
+ },
+ {
+  "after": {},
+  "before": {},
+  "bundle": "sha256-4c90ce0faf6ecfb9662dc6829fbcf051e960e2e4b6e427803d06d2a336f561f4",
+  "logs": [],
+  "name": "no-selection",
+  "snap": "b-sel",
+  "store": [
+   "nosel"
+  ],
+  "tar": "nosel",
+  "why": "bundle sha256-4c90ce0faf6ecfb9662dc6829fbcf051e960e2e4b6e427803d06d2a336f561f4 of selection b-sel: the bundle has no selection.json"
+ },
+ {
+  "after": {},
+  "before": {},
+  "bundle": "sha256-f0fe42f16caf01586582f28f8764e0b17c2b4fd4dcfb7c0ae27f7b14f4bc0dc5",
+  "logs": [],
+  "name": "not-json",
+  "snap": "b-sel",
+  "store": [
+   "notjson"
+  ],
+  "tar": "notjson",
+  "why": "bundle sha256-f0fe42f16caf01586582f28f8764e0b17c2b4fd4dcfb7c0ae27f7b14f4bc0dc5 of selection b-sel: its selection.json is not JSON"
+ },
+ {
+  "after": {},
+  "before": {},
+  "bundle": "sha256-c2edd7411a4ac7e7a4acb5e2a062755be844b218cf4a6b0783d79a0509754d21",
+  "logs": [],
+  "name": "wrong-hash",
+  "snap": "b-sel",
+  "store": [
+   "good-as-other"
+  ],
+  "tar": "other",
+  "why": "bundle sha256-c2edd7411a4ac7e7a4acb5e2a062755be844b218cf4a6b0783d79a0509754d21 of selection b-sel: the fetched tar does not match its id"
+ },
+ {
+  "after": {},
+  "before": {},
+  "bundle": "sha256-xyz",
+  "logs": [],
+  "name": "bad-ref",
+  "snap": "b-sel",
+  "store": [],
+  "tar": null,
+  "why": "bundle 'sha256-xyz' of selection 'b-sel': not a bundle reference"
+ },
+ {
+  "after": {},
+  "before": {},
+  "bundle": "sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb",
+  "logs": [],
+  "name": "bad-snap",
+  "snap": "../x",
+  "store": [],
+  "tar": "good",
+  "why": "bundle 'sha256-fa6d6bba3cb90a284f1c15a5765c79af8aacb7cf3033be06d995257b7030fbfb' of selection '../x': not a bundle reference"
+ },
+ {
+  "after": {},
+  "before": {},
+  "bundle": "",
+  "logs": [],
+  "name": "no-bundle",
+  "snap": "b-sel",
+  "store": [],
+  "tar": null,
+  "why": null
+ }
+]

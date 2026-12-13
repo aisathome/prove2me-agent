@@ -77,6 +77,7 @@ extraPaths = ["tests"]
 strict = [
     "tools/check_dispatch.py",
     "src/prove2me_agent/runtime",
+    "src/prove2me_agent/common",
     "tests/snapshots/test_runtime_prompts.py",
     "tests/snapshots/runtime_cases.py",
     "tests/runtime_corpus.py",

@@ -1,0 +1,107 @@
+[
+ {
+  "misses": [],
+  "spec": {
+   "leaf": "N01",
+   "selection": "s-ok"
+  }
+ },
+ {
+  "misses": [],
+  "spec": {
+   "leaf": "N02",
+   "selection": "s-ok"
+  }
+ },
+ {
+  "misses": [
+   "selection s-ok: leaf N03's closure unreadable here"
+  ],
+  "spec": {
+   "leaf": "N03",
+   "selection": "s-ok"
+  }
+ },
+ {
+  "misses": [
+   "selection s-ok: 3 definition(s) of leaf N04 not in raw/s-ok/mirror (Def_../x.lean, ...)"
+  ],
+  "spec": {
+   "leaf": "N04",
+   "selection": "s-ok"
+  }
+ },
+ {
+  "misses": [
+   "selection s-ok: 1 definition(s) of leaf N05 not in raw/s-ok/mirror (Def_Gone.lean)"
+  ],
+  "spec": {
+   "leaf": "N05",
+   "selection": "s-ok"
+  }
+ },
+ {
+  "misses": [
+   "leaf N99 is not in this release's selection s-ok"
+  ],
+  "spec": {
+   "leaf": "N99",
+   "selection": "s-ok"
+  }
+ },
+ {
+  "misses": [
+   "selection s-gone is not in this release (no raw/s-gone/selection.json)"
+  ],
+  "spec": {
+   "leaf": "N01",
+   "selection": "s-gone"
+  }
+ },
+ {
+  "misses": [
+   "selection s-bad: raw/s-bad/selection.json unreadable here (JSONDecodeError)"
+  ],
+  "spec": {
+   "leaf": "N01",
+   "selection": "s-bad"
+  }
+ },
+ {
+  "misses": [
+   "selection s-nokey: raw/s-nokey/selection.json unreadable here (KeyError)"
+  ],
+  "spec": {
+   "leaf": "N01",
+   "selection": "s-nokey"
+  }
+ },
+ {
+  "misses": [],
+  "spec": {
+   "leaf": "N01",
+   "selection": "../x"
+  }
+ },
+ {
+  "misses": [],
+  "spec": {
+   "leaf": "N01",
+   "selection": null
+  }
+ },
+ {
+  "misses": [],
+  "spec": {
+   "leaf": null,
+   "selection": "s-ok"
+  }
+ },
+ {
+  "misses": [],
+  "spec": {
+   "leaf": "",
+   "selection": "s-ok"
+  }
+ }
+]

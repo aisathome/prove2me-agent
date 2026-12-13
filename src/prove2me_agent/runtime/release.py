@@ -1,0 +1,390 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Releases and provenance: RELEASE.json (what a runner of this package claims), the runner package, a run's record.
+
+RELEASE.json has the research runtime's schema (format 1), so the runner's bootstrap and its scale-in read it as they
+do: the commit and its date, the kinds the release claims (`p2m-v17`, scaffold v22's claim kind and opt-in, and
+`p2m-submit`), its scaffold, the task spec versions it reads, the minimum harness, the features (`lane_table`: a model
+worker reads the runner's lane table), and `eligibility`, the worker's own claim rules as data for whoever cannot
+import them. `claims` is what a model worker claims with a lane's P2M_CLAIM_KINDS (`claim_rule`).
+
+`package` makes the runner package of a commit's tree (as `git archive` gives it, never a checkout): the tree's `src/`
+and its licence and rule files, DEPLOYED (the commit), RELEASE-FILES (`sha256  path` per file) and RELEASE.json with
+`layout: package`, the Lean environment's key (`env_key`, the harness's pkgsets.key of the environment's
+lake-manifest.json) and the file list's hash.
+
+Every run record carries `provenance()`: the release (RELEASE.json beside the code, else the git checkout's commit),
+the harness (version and, from an archive, its commit), the engine build the node reported, and the worker settings
+that change results. It goes into the task's result (`score.provenance`) and the evidence (provenance.json). Its
+`research` key holds this package's release: the name is the record's, kept so that readers of older records read
+these too.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from prove2me_agent.runtime import scaffold as SC
+
+FORMAT = 1
+PACKAGE_FORMAT = 1
+LAYOUT = "package"
+SPEC_VERSIONS = (2,)
+FEATURES = ("lane_table",)
+SCAFFOLD: SC.ScaffoldName = "v22"
+SUBMIT_KIND = "p2m-submit"
+OPT_IN_KINDS = ("p2m-v17",)  # claimed only by a runner whose lane names them
+NO_MODEL_ROLES = ("assembly",)
+RUNNER_HARNESS_MIN = "0.4.0"  # what the worker itself needs (the harness's slot gate), whatever the scaffold pins
+BUNDLE_FORMAT = 1
+MANIFEST_KEYS = ("manifest", "commit", "ref", "date", "env_key", "harness_min", "kinds", "files", "eligibility")
+FILE_LIST = "RELEASE-FILES"
+WRITTEN = ("RELEASE.json", FILE_LIST, "DEPLOYED")
+SHIPS_TOP = ("LICENSE", "NOTICE", "README.md", "RULES.md", "pyproject.toml")
+VERSION_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?")
+COMMIT_RE = re.compile(r"[0-9a-f]{40}")
+CODE_ROOT = Path(__file__).resolve().parents[3]  # <code>/src/prove2me_agent/runtime/release.py -> <code>
+
+Json = dict[str, Any]
+
+
+def version(v: object) -> tuple[int, int, int]:
+    m = VERSION_RE.match(str(v or ""))
+    if not m:
+        raise ValueError(f"version {v!r}: N.N or N.N.N")
+    return int(m[1]), int(m[2]), int(m[3] or 0)
+
+
+def harness_min() -> str:
+    sc = SC.load(SCAFFOLD)
+    return ".".join(map(str, max(version(RUNNER_HARNESS_MIN), version(sc.harness_min))))
+
+
+def model_kinds() -> list[str]:
+    return [SC.load(SCAFFOLD).claim_kind]
+
+
+def kinds() -> list[str]:
+    return [*model_kinds(), SUBMIT_KIND]
+
+
+def claim_rule(have: Sequence[str], opt_in: Sequence[str], claim_kinds: str | Sequence[str] | None) -> list[str]:
+    """The kinds a model worker claims, of `have` (the release's model kinds) with `opt_in`, given a lane's
+    P2M_CLAIM_KINDS (comma-separated or a list; each token stripped): unset, every kind but the opt-in ones; set, those
+    of `have` it names. ValueError when it names none."""
+    raw = claim_kinds.split(",") if isinstance(claim_kinds, str) else list(claim_kinds or [])
+    want = [str(k).strip() for k in raw if str(k).strip()]
+    if not want:
+        return [k for k in have if k not in opt_in]
+    got = [k for k in have if k in want]
+    if not got:
+        raise ValueError(f"P2M_CLAIM_KINDS {want}: none of them is in this release ({', '.join(have)})")
+    return got
+
+
+def eligibility() -> Json:
+    """What a runner of this release takes, as data (RELEASE.json `eligibility`). No selection ships with the package
+    (`selections` is empty): a task's selection comes in its trial bundle."""
+    return {
+        "model_kinds": model_kinds(),
+        "opt_in_kinds": sorted(OPT_IN_KINDS),
+        "submit_kinds": [SUBMIT_KIND],
+        "scaffolds": [SCAFFOLD],
+        "spec_versions": list(SPEC_VERSIONS),
+        "no_model_roles": list(NO_MODEL_ROLES),
+        "selections": [],
+        "bundles": BUNDLE_FORMAT,
+    }
+
+
+def claims(e: Mapping[str, Any], claim: str | Sequence[str] | None = None) -> list[str]:
+    return claim_rule(e["model_kinds"], e["opt_in_kinds"], claim)
+
+
+def eligible(
+    e: Mapping[str, Any],
+    t: Mapping[str, Any],
+    claim: str | Sequence[str] | None = None,
+    model_workers: bool = True,
+    submit_worker: bool = True,
+) -> str | None:
+    """Why a runner of the release with eligibility `e` would not take task `t` (a gateway list entry), or None."""
+    kind = t.get("kind")
+    if kind in e["submit_kinds"]:
+        return None if submit_worker else "no submit worker"
+    if not model_workers:
+        return "no model worker"
+    try:
+        have = claims(e, claim)
+    except ValueError as err:
+        return f"the model workers do not start: {err}"
+    if kind not in have:
+        return f"kind {kind} is not claimed (claims {', '.join(have)})"
+    lab: Mapping[str, Any] = t.get("labels") or {}
+    sc, snap = lab.get("scaffold"), lab.get("selection")
+    if sc and sc not in e["scaffolds"]:
+        return f"scaffold {sc} is not in this release"
+    bundles = e.get("bundles")
+    if lab.get("bundle") and isinstance(bundles, int) and not isinstance(bundles, bool) and bundles > 0:
+        return None
+    if snap and isinstance(e.get("selections"), list) and snap not in e["selections"]:
+        return f"selection {snap} is not in this release"
+    return None
+
+
+def make(commit: str, ref: str | None = None, date: str | None = None, made_at: str | None = None) -> Json:
+    sc = SC.load(SCAFFOLD)
+    return {
+        "format": FORMAT,
+        "project": "prove2me",
+        "commit": commit,
+        "ref": ref,
+        "date": date,
+        "harness_min": harness_min(),
+        "kinds": kinds(),
+        "opt_in_kinds": sorted(OPT_IN_KINDS),
+        "spec_versions": list(SPEC_VERSIONS),
+        "features": list(FEATURES),
+        "scaffolds": {
+            SCAFFOLD: {"kind": sc.claim_kind, "frozen": True, "spec": SPEC_VERSIONS[-1], "harness_min": sc.harness_min}
+        },
+        "eligibility": eligibility(),
+        "made_at": made_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+
+# ----------------------------------------------------------------------------- the runner package
+
+
+def ships(rel: str) -> bool:
+    """Whether a path of the tree ships: src/ (not __pycache__, not compiled files) and the top-level licence, notice,
+    README, RULES and pyproject."""
+    parts = rel.split("/")
+    if len(parts) == 1:
+        return parts[0] in SHIPS_TOP
+    if parts[0] != "src":
+        return False
+    return "__pycache__" not in parts[:-1] and not parts[-1].endswith((".pyc", ".pyo"))
+
+
+def may_ship(rel: str) -> bool:
+    """`rel` ships or could hold something that ships, were it a folder: a symlink there is refused."""
+    return ships(rel) or ships(rel + "/x")
+
+
+def env_key(lake_manifest: Path) -> str:
+    """The Lean environment's key (the env/<key>/ archive a runner fetches): the harness's pkgsets.key."""
+    from aisathome_harness.lean import pkgsets
+
+    return pkgsets.key(Path(lake_manifest).read_text())
+
+
+def _sha256(f: Path) -> str:
+    h = hashlib.sha256()
+    with open(f, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def in_checkout(tree: Path, timeout: float = 10) -> str | None:
+    """Why `tree` may be a git checkout (a refusal), or None when git says it is not in a repository."""
+    env = {**os.environ, "LC_ALL": "C", "LANGUAGE": "C"}
+    for k in ("GIT_DIR", "GIT_WORK_TREE"):
+        env.pop(k, None)
+    try:
+        p = subprocess.run(
+            ["git", "-C", str(tree), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return f"git did not answer within {timeout:g} s whether {tree} is a checkout"
+    except OSError as e:
+        return f"cannot ask git whether {tree} is a checkout ({e.strerror or e})"
+    if p.returncode != 0 and "not a git repository" in p.stderr:
+        return None
+    if p.returncode == 0:
+        return f"{tree} is in a git checkout; give it the commit's tree (git archive)"
+    return f"git could not say whether {tree} is a checkout (exit {p.returncode}: {p.stderr.strip()[:200]})"
+
+
+def _unreadable(e: OSError) -> None:
+    raise ValueError(f"package: cannot read {e.filename}: {e.strerror}")
+
+
+def package(
+    tree: Path,
+    out: Path,
+    commit: str,
+    lake_manifest: Path,
+    ref: str | None = None,
+    date: str | None = None,
+    checkout: Callable[[Path], str | None] = in_checkout,
+) -> Json:
+    """The runner package of `tree` in `out` (see the top); RELEASE.json. ValueError on a tree it will not package."""
+    tree, out = Path(tree).resolve(), Path(out)
+    if not COMMIT_RE.fullmatch(commit):
+        raise ValueError("package: the commit is 40 hex")
+    why = checkout(tree)
+    if why:
+        raise ValueError(f"package: {why}")
+    if out.exists() and any(out.iterdir()):
+        raise ValueError(f"package: {out} is not empty")
+    files: list[str] = []
+    for d, dirs, names in os.walk(tree, onerror=_unreadable):
+        for n in sorted(dirs + names):
+            p = Path(d) / n
+            rel = p.relative_to(tree).as_posix()
+            if p.is_symlink() and may_ship(rel):
+                raise ValueError(f"package: {rel} is a symlink; a release ships plain files and folders")
+            if n in names and p.is_file() and ships(rel):
+                files.append(rel)
+    if not any(f.startswith("src/prove2me_agent/runtime/") for f in files):
+        raise ValueError(f"package: {tree} has no src/prove2me_agent/runtime")
+    key = env_key(lake_manifest)
+    out.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = []
+    for rel in sorted(files):
+        (out / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(tree / rel, out / rel)
+        lines.append(f"{_sha256(out / rel)}  {rel}\n")
+    (out / "DEPLOYED").write_text(commit + "\n")
+    lines.append(f"{_sha256(out / 'DEPLOYED')}  DEPLOYED\n")
+    listing = "".join(sorted(lines, key=lambda s: s.split("  ", 1)[1]))
+    (out / FILE_LIST).write_text(listing)
+    r = make(commit, ref, date)
+    r.update(
+        manifest=PACKAGE_FORMAT,
+        layout=LAYOUT,
+        env_key=key,
+        files={"list": FILE_LIST, "count": len(lines), "sha256": hashlib.sha256(listing.encode()).hexdigest()},
+    )
+    (out / "RELEASE.json").write_text(json.dumps(r, indent=1) + "\n")
+    return r
+
+
+# ----------------------------------------------------------------------------- provenance
+
+
+def _git(here: Path, *args: str) -> str | None:
+    try:
+        p = subprocess.run(["git", "-C", str(here), *args], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def release(here: Path = CODE_ROOT) -> Json:
+    """This code's release: RELEASE.json beside it, else DEPLOYED, else the git checkout's commit (+dirty)."""
+    f = Path(here) / "RELEASE.json"
+    if f.exists():
+        try:
+            r = json.loads(f.read_text())
+            return {
+                "commit": r.get("commit"),
+                "date": r.get("date"),
+                "source": "RELEASE.json",
+                "harness_min": r.get("harness_min"),
+            }
+        except ValueError:
+            return {"commit": None, "source": "RELEASE.json unreadable"}
+    d = Path(here) / "DEPLOYED"
+    if d.exists():
+        return {"commit": d.read_text().strip() or None, "source": "DEPLOYED"}
+    c = _git(here, "rev-parse", "HEAD")
+    if c:
+        dirty = _git(here, "status", "--porcelain", "--", ".")
+        return {
+            "commit": c + ("+dirty" if dirty else ""),
+            "date": _git(here, "show", "-s", "--format=%cI", "HEAD"),
+            "source": "git",
+        }
+    return {"commit": None, "source": "unknown"}
+
+
+def harness() -> Json:
+    """The harness in use: its version and, from an archive (COMMIT beside harness/), its commit."""
+    import aisathome_harness as H
+
+    root = Path(H.__file__).resolve().parent.parent
+    commit = None
+    for c in (root / "COMMIT", root.parent / "COMMIT"):
+        if c.exists():
+            commit = c.read_text().strip() or None
+            break
+    return {"version": H.__version__, "commit": commit}
+
+
+def harness_version() -> str:
+    try:
+        return str(harness()["version"])
+    except ImportError:
+        return "0.0.0"
+
+
+def engine_build(
+    base_url: str,
+    key_file: Path | None,
+    model: str,
+    timeout: float = 120,
+    opener: Callable[[urllib.request.Request, float], bytes] | None = None,
+) -> Json:
+    """One tiny request (max_tokens 1): the node's engine build as its answer names it, and the model; {} when there is
+    no answer. The key goes in a header only, never on a redirect, and is never printed."""
+    body = {"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "ping"}]}
+    req = urllib.request.Request(
+        base_url.rstrip("/") + "/chat/completions",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        if key_file:
+            req.add_unredirected_header("Authorization", "Bearer " + Path(key_file).read_text().strip())
+        raw = opener(req, timeout) if opener is not None else _open(req, timeout)
+        d: Json = json.loads(raw)
+    except (urllib.error.URLError, OSError, ValueError):
+        return {}
+    fp = d.get("system_fingerprint")
+    return {"system_fingerprint": str(fp)[:80] if fp else None, "model": str(d.get("model") or "")[:80] or None}
+
+
+def _open(req: urllib.request.Request, timeout: float) -> bytes:  # pragma: no cover - the network
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def provenance(env: Mapping[str, str], engine: Json | None = None, rel: Json | None = None) -> Json:
+    """The run record's provenance (see the top)."""
+    try:
+        h = harness()
+    except ImportError:
+        h = {"version": None, "commit": None}
+    idle = env.get("P2M_SLOT_IDLE_S")
+    index = env.get("P2M_STATEMENT_INDEX")
+    return {
+        "research": rel or release(),
+        "harness": h,
+        "engine": engine or {},
+        "worker": {
+            "workers_per_slot": env.get("P2M_WORKERS_PER_SLOT") or None,
+            "hold_s": env.get("P2M_HOLD_S") or None,
+            "slot_idle_s": idle or None,
+            "slot_max_per_slot": (env.get("P2M_SLOT_MAX_PER_SLOT") or None) if idle else None,
+            "statement_index": index and Path(index).parent.name,
+        },
+    }

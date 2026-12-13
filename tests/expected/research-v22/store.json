@@ -1,0 +1,89 @@
+{
+ "date": "2030-01-02",
+ "evidence_index_keys": [
+  "date",
+  "files",
+  "synced",
+  "task"
+ ],
+ "evidence_sent": 4,
+ "files": {
+  "raw/2030-01-02/t90-p2m-0a1b2c-s1/events.jsonl": "{\"e\": 1}\n",
+  "raw/2030-01-02/t90-p2m-0a1b2c-s1/rounds.json": "{\"rounds\": [{\"n\": 1}, {\"n\": 2}]}",
+  "raw/2030-01-02/t90-p2m-0a1b2c-s1/run.json": "{\"steps\": 42}",
+  "raw/2030-01-02/t90-p2m-0a1b2c-s1/sub/notes.md": "notes\n",
+  "runs/p2m-t90-p2m-0a1b2c-s1/home/.config/opencode/x.json": "{}\n",
+  "runs/p2m-t90-p2m-0a1b2c-s1/state/git/base": "snapshot\n",
+  "runs/p2m-t90-p2m-0a1b2c-s1/state/overlay/junk": "rebuilt\n",
+  "trees/t90-p2m-0a1b2c-s1/ws/.git/HEAD": "ref: refs/heads/main\n",
+  "trees/t90-p2m-0a1b2c-s1/ws/.lake/packages/mathlib/README": "linked, never packed\n",
+  "trees/t90-p2m-0a1b2c-s1/ws/Proof.lean": "theorem x : True := trivial\n"
+ },
+ "keys": [
+  "ckpt/t90/t90-p2m-0a1b2c-s1/latest.json",
+  "ckpt/t90/t90-p2m-0a1b2c-s1/latest.tar.zst",
+  "ckpt/t90/t90-p2m-0a1b2c-s1/previous.json",
+  "ckpt/t90/t90-p2m-0a1b2c-s1/previous.tar.zst",
+  "evidence/t90-p2m-0a1b2c-s1/_index.json",
+  "evidence/t90-p2m-0a1b2c-s1/events.jsonl",
+  "evidence/t90-p2m-0a1b2c-s1/rounds.json",
+  "evidence/t90-p2m-0a1b2c-s1/run.json",
+  "evidence/t90-p2m-0a1b2c-s1/sub/notes.md"
+ ],
+ "manifest_keys": [
+  "created",
+  "date",
+  "rounds",
+  "seq",
+  "sha256",
+  "size",
+  "steps",
+  "task",
+  "trial",
+  "v",
+  "why",
+  "work",
+  "worker"
+ ],
+ "manifests": [
+  {
+   "date": "2030-01-02",
+   "rounds": 2,
+   "seq": 1,
+   "steps": 42,
+   "task": "t90-p2m-0a1b2c-s1",
+   "trial": "t90",
+   "v": 1,
+   "why": "round",
+   "work": "<work>",
+   "worker": "w-1"
+  },
+  {
+   "date": "2030-01-02",
+   "rounds": 3,
+   "seq": 2,
+   "steps": 42,
+   "task": "t90-p2m-0a1b2c-s1",
+   "trial": "t90",
+   "v": 1,
+   "why": "final",
+   "work": "<work>",
+   "worker": "w-1"
+  }
+ ],
+ "remote_latest": {
+  "date": "2030-01-02",
+  "rounds": 3,
+  "seq": 2,
+  "steps": 42,
+  "task": "t90-p2m-0a1b2c-s1",
+  "trial": "t90",
+  "v": 1,
+  "why": "final",
+  "work": "<work>",
+  "worker": "w-1"
+ },
+ "remote_missing": null,
+ "task": "t90-p2m-0a1b2c-s1",
+ "trial": "t90"
+}

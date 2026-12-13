@@ -1,0 +1,517 @@
+{
+ "closed_by": [
+  {
+   "out": "t90-p2m-0a1b2c-s1-h1",
+   "s": "t90-p2m-0a1b2c-s1-h1"
+  },
+  {
+   "out": "reuse:Foo_bar_baz",
+   "s": "reuse:Foo bar baz"
+  },
+  {
+   "out": "spaced_out",
+   "s": " spaced out "
+  },
+  {
+   "out": "reuse:-lead",
+   "s": "-lead"
+  },
+  {
+   "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "s": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+ ],
+ "legacy": [
+  {
+   "forms": [
+    {
+     "id": "x",
+     "kind": "p2m-v17",
+     "labels": {
+      "selection": "s",
+      "trial": "t90"
+     },
+     "spec": {
+      "a": 1,
+      "selection_label": true
+     }
+    },
+    {
+     "id": "x",
+     "kind": "p2m-v17",
+     "labels": {
+      "trial": "t90"
+     },
+     "spec": {
+      "a": 1,
+      "selection_label": true
+     }
+    },
+    {
+     "id": "x",
+     "kind": "p2m-v17",
+     "labels": {
+      "trial": "t90"
+     },
+     "spec": {
+      "a": 1
+     }
+    }
+   ],
+   "task": {
+    "id": "x",
+    "kind": "p2m-v17",
+    "labels": {
+     "bundle": "ab",
+     "selection": "s",
+     "trial": "t90"
+    },
+    "spec": {
+     "a": 1,
+     "bundle": "sha256-x",
+     "selection_label": true
+    }
+   }
+  },
+  {
+   "forms": [
+    {
+     "id": "x",
+     "kind": "p2m-v17",
+     "labels": {
+      "trial": "t90"
+     },
+     "spec": {
+      "a": 1
+     }
+    }
+   ],
+   "task": {
+    "id": "x",
+    "kind": "p2m-v17",
+    "labels": {
+     "selection": "s",
+     "trial": "t90"
+    },
+    "spec": {
+     "a": 1
+    }
+   }
+  },
+  {
+   "forms": [],
+   "task": {
+    "id": "x",
+    "kind": "p2m-v17",
+    "labels": {
+     "trial": "t90"
+    },
+    "spec": {
+     "a": 1
+    }
+   }
+  }
+ ],
+ "typed": [
+  {
+   "kw": {
+    "gen": 2
+   },
+   "record": {
+    "created_by": "prove2me-v22",
+    "id": "t90-x",
+    "kind": "p2m-v17",
+    "labels": {
+     "alias": "N01",
+     "bundle": "abababababab",
+     "group": "open",
+     "lane": "default",
+     "leaf": "p2m-0a1b2c",
+     "outline": "2",
+     "rubric": "0123456789ab",
+     "rubric_class": "moderate",
+     "scaffold": "v22",
+     "selection": "2030-01-01-t90",
+     "trial": "t90"
+    },
+    "max_tries": 2,
+    "order": 7,
+    "role": "outline",
+    "spec": {
+     "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+     "date": "2030-01-02",
+     "group": "open",
+     "lane": "default",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "rubric": "0123456789ab",
+     "rubric_class": "moderate",
+     "scaffold": "v22",
+     "selection": "2030-01-01-t90",
+     "selection_label": true,
+     "submit": "auto",
+     "task": "t90-p2m-0a1b2c-s1",
+     "theorem": "Foo.bar",
+     "trial": "t90",
+     "v": 2,
+     "v5": {
+      "role": "hole"
+     }
+    },
+    "title": "A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title "
+   },
+   "role": "skeleton",
+   "spec": {
+    "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+    "date": "2030-01-02",
+    "group": "open",
+    "lane": "default",
+    "leaf": "N01",
+    "leaf_id": "p2m-0a1b2c",
+    "rubric": "0123456789ab",
+    "rubric_class": "moderate",
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "selection_label": true,
+    "submit": "auto",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t90",
+    "v": 2,
+    "v5": {
+     "role": "hole"
+    }
+   }
+  },
+  {
+   "kw": {
+    "gen": 2,
+    "hole_index": 0,
+    "hole_key": "ABCDEF0123456789",
+    "needs": [
+     "a",
+     "a",
+     "",
+     "b"
+    ],
+    "parent": "p"
+   },
+   "record": {
+    "created_by": "prove2me-v22",
+    "hole_id": "h-abcdef012345",
+    "id": "t90-x",
+    "kind": "p2m-v17",
+    "labels": {
+     "alias": "N01",
+     "bundle": "abababababab",
+     "group": "open",
+     "hole": "1",
+     "lane": "default",
+     "leaf": "p2m-0a1b2c",
+     "outline": "2",
+     "rubric": "0123456789ab",
+     "rubric_class": "moderate",
+     "scaffold": "v22",
+     "selection": "2030-01-01-t90",
+     "trial": "t90"
+    },
+    "max_tries": 2,
+    "needs": [
+     "a",
+     "b"
+    ],
+    "order": 7,
+    "parent": "p",
+    "role": "hole",
+    "spec": {
+     "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+     "date": "2030-01-02",
+     "group": "open",
+     "lane": "default",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "rubric": "0123456789ab",
+     "rubric_class": "moderate",
+     "scaffold": "v22",
+     "selection": "2030-01-01-t90",
+     "selection_label": true,
+     "submit": "auto",
+     "task": "t90-p2m-0a1b2c-s1",
+     "theorem": "Foo.bar",
+     "trial": "t90",
+     "v": 2,
+     "v5": {
+      "role": "hole"
+     }
+    },
+    "title": "A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title "
+   },
+   "role": "hole",
+   "spec": {
+    "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+    "date": "2030-01-02",
+    "group": "open",
+    "lane": "default",
+    "leaf": "N01",
+    "leaf_id": "p2m-0a1b2c",
+    "rubric": "0123456789ab",
+    "rubric_class": "moderate",
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "selection_label": true,
+    "submit": "auto",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t90",
+    "v": 2,
+    "v5": {
+     "role": "hole"
+    }
+   }
+  },
+  {
+   "kw": {
+    "replaces": "x",
+    "retry_of": "r"
+   },
+   "record": {
+    "created_by": "prove2me-v22",
+    "id": "t90-x",
+    "kind": "p2m-v17",
+    "labels": {
+     "alias": "N01",
+     "bundle": "abababababab",
+     "group": "open",
+     "leaf": "p2m-0a1b2c",
+     "repair": "assembly",
+     "scaffold": "v22",
+     "trial": "t90"
+    },
+    "max_tries": 2,
+    "order": 7,
+    "replaces": "x",
+    "retry_of": "r",
+    "role": "rest",
+    "spec": {
+     "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+     "date": "2030-01-02",
+     "group": "open",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "scaffold": "v22",
+     "selection": "2030-01-01-t90",
+     "submit": "auto",
+     "task": "t90-p2m-0a1b2c-s1",
+     "theorem": "Foo.bar",
+     "trial": "t90",
+     "v": 2,
+     "v5": {
+      "asm_repair": true
+     }
+    },
+    "title": "A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title "
+   },
+   "role": "rest",
+   "spec": {
+    "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+    "date": "2030-01-02",
+    "group": "open",
+    "leaf": "N01",
+    "leaf_id": "p2m-0a1b2c",
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "submit": "auto",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t90",
+    "v": 2,
+    "v5": {
+     "asm_repair": true
+    }
+   }
+  },
+  {
+   "kw": {},
+   "record": {
+    "created_by": "prove2me-v22",
+    "id": "t90-x",
+    "kind": "p2m-v17",
+    "labels": {
+     "alias": "N01",
+     "bundle": "abababababab",
+     "group": "open",
+     "leaf": "p2m-0a1b2c",
+     "scaffold": "v22",
+     "trial": "t90"
+    },
+    "max_tries": 2,
+    "order": 7,
+    "role": "assembly",
+    "spec": {
+     "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+     "date": "2030-01-02",
+     "group": "open",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "scaffold": "v22",
+     "selection": "2030-01-01-t90",
+     "submit": "auto",
+     "task": "t90-p2m-0a1b2c-s1",
+     "theorem": "Foo.bar",
+     "trial": "t90",
+     "v": 2
+    },
+    "title": "A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title A title "
+   },
+   "role": "asm",
+   "spec": {
+    "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+    "date": "2030-01-02",
+    "group": "open",
+    "leaf": "N01",
+    "leaf_id": "p2m-0a1b2c",
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "submit": "auto",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t90",
+    "v": 2
+   }
+  },
+  {
+   "error": "ValueError",
+   "kw": {
+    "needs": [
+     "n0",
+     "n1",
+     "n2",
+     "n3",
+     "n4",
+     "n5",
+     "n6",
+     "n7",
+     "n8",
+     "n9",
+     "n10",
+     "n11",
+     "n12",
+     "n13",
+     "n14",
+     "n15",
+     "n16",
+     "n17",
+     "n18",
+     "n19",
+     "n20",
+     "n21",
+     "n22",
+     "n23",
+     "n24",
+     "n25",
+     "n26",
+     "n27",
+     "n28",
+     "n29",
+     "n30",
+     "n31",
+     "n32",
+     "n33",
+     "n34",
+     "n35",
+     "n36",
+     "n37",
+     "n38",
+     "n39",
+     "n40",
+     "n41",
+     "n42",
+     "n43",
+     "n44",
+     "n45",
+     "n46",
+     "n47",
+     "n48",
+     "n49",
+     "n50",
+     "n51",
+     "n52",
+     "n53",
+     "n54",
+     "n55",
+     "n56",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n62",
+     "n63",
+     "n64"
+    ]
+   },
+   "role": "rest",
+   "spec": {
+    "bundle": null,
+    "date": "2030-01-02",
+    "group": "open",
+    "leaf": "N01",
+    "leaf_id": "p2m-0a1b2c",
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "submit": "auto",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t90",
+    "v": 2
+   }
+  },
+  {
+   "error": "IdError",
+   "kw": {
+    "hole_key": "xyz"
+   },
+   "role": "hole",
+   "spec": {
+    "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+    "date": "2030-01-02",
+    "group": "open",
+    "leaf": "N01",
+    "leaf_id": "p2m-0a1b2c",
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "submit": "auto",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t90",
+    "v": 2
+   }
+  }
+ ],
+ "uses_model": [
+  {
+   "out": false,
+   "t": {
+    "kind": "p2m-submit"
+   }
+  },
+  {
+   "out": false,
+   "t": {
+    "kind": "p2m-v17",
+    "role": "assembly"
+   }
+  },
+  {
+   "out": true,
+   "t": {
+    "kind": "p2m-v17",
+    "role": "hole"
+   }
+  },
+  {
+   "out": true,
+   "t": {}
+  }
+ ]
+}

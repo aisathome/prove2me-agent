@@ -1,0 +1,2243 @@
+{
+ "cases": [
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "result-post.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "marker": {
+    "at": "<t>",
+    "campaign": "t90",
+    "http": 201,
+    "item": "p2m-0a1b2c",
+    "posted": true,
+    "result": "r-372e1ac1adc1a439",
+    "state": "accepted",
+    "tries": 1
+   },
+   "posted": [
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "accepted",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "ACCEPTED",
+      "verdict_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   ],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": true,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "accepted",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "ACCEPTED",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "accepted",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": null,
+     "requests": 4,
+     "result_posted": true,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": "ACCEPTED",
+     "verdict_text": "ACCEPTED"
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "accepted",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "verdicts": [
+     {
+      "status": "PENDING"
+     },
+     {
+      "status": "ACCEPTED",
+      "updated_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   },
+   "slept": [
+    15,
+    15
+   ],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/result-post.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit-intent.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "result-post.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "marker": {
+    "at": "<t>",
+    "campaign": "t90",
+    "http": 201,
+    "item": "p2m-0a1b2c",
+    "posted": true,
+    "result": "r-372e1ac1adc1a439",
+    "state": "accepted",
+    "tries": 1
+   },
+   "posted": [
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "accepted",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "ACCEPTED",
+      "verdict_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   ],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": true,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "accepted",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "ACCEPTED",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "accepted",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": null,
+     "requests": 4,
+     "result_posted": true,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": "ACCEPTED",
+     "verdict_text": "ACCEPTED"
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "accepted-from-store",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "proof_in_store": true,
+    "verdicts": [
+     {
+      "status": "PENDING"
+     },
+     {
+      "status": "ACCEPTED",
+      "updated_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   },
+   "slept": [
+    15,
+    15
+   ],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/result-post.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit-intent.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [
+    {
+     "created_by": "prove2me-auto-retry",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab-t1",
+     "kind": "p2m-submit",
+     "labels": {
+      "campaign": "t90",
+      "leaf": "p2m-0a1b2c"
+     },
+     "max_tries": 3,
+     "order": 0,
+     "parent": "t90-p2m-0a1b2c-s1",
+     "retry_of": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "role": "submit",
+     "spec": {
+      "auto_retry": 1,
+      "group": "open",
+      "leaf": "N01",
+      "leaf_id": "p2m-0a1b2c",
+      "not_before": 1900001800,
+      "proof": {
+       "date": "2030-01-01",
+       "dir": "assembly",
+       "explanation_sha256": "1a97a6195bac221b69622c7da2cca9793fde19ddb3adf5836a8c9eb4169f82af",
+       "solution_sha256": "9bf37b3d0d70df84f2f2bfbaf62bbf6af7ffe29d970c8dc7478118d51a84ceb2",
+       "task": "t90-p2m-0a1b2c-s1"
+      },
+      "retry_why": "Token scanner timed out",
+      "role": "submit",
+      "scaffold": "v22",
+      "selection": "2030-01-01-t90",
+      "theorem": "Foo.bar",
+      "trial": "t90",
+      "v": 2
+     },
+     "title": "prove2me submit t90 p2m-0a1b2c (N01)"
+    }
+   ],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "result-post.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "marker": {
+    "at": "<t>",
+    "campaign": "t90",
+    "http": 201,
+    "item": "p2m-0a1b2c",
+    "posted": true,
+    "result": "r-372e1ac1adc1a439",
+    "state": "rejected",
+    "tries": 1
+   },
+   "posted": [
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "rejected",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "REJECTED: Token scanner timed out after 10s"
+     }
+    ]
+   ],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "rejected",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "REJECTED: Token scanner timed out after 10s",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "rejected",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "REJECTED: Token scanner timed out after 10s",
+     "requests": 3,
+     "result_posted": true,
+     "retry": {
+      "state": "created",
+      "task": "t90-p2m-0a1b2c-submit-0123456789ab-t1",
+      "why": "Token scanner timed out"
+     },
+     "role": "submit",
+     "trial": "t90",
+     "verdict": "REJECTED",
+     "verdict_text": "REJECTED: Token scanner timed out after 10s"
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "transient-verdict-retry",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "verdicts": [
+     {
+      "error_message": "Token scanner timed out after 10s",
+      "status": "REJECTED"
+     }
+    ]
+   },
+   "slept": [
+    15
+   ],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/result-post.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit-intent.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "result-post.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "marker": {
+    "at": "<t>",
+    "campaign": "t90",
+    "http": 201,
+    "item": "p2m-0a1b2c",
+    "posted": true,
+    "result": "r-372e1ac1adc1a439",
+    "state": "rejected",
+    "tries": 1
+   },
+   "posted": [
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "rejected",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "REJECTED: Token scanner timed out after 10s"
+     }
+    ]
+   ],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "rejected",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "REJECTED: Token scanner timed out after 10s",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "rejected",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "REJECTED: Token scanner timed out after 10s",
+     "requests": 3,
+     "result_posted": true,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": "REJECTED",
+     "verdict_text": "REJECTED: Token scanner timed out after 10s"
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "transient-verdict-no-second-retry",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "spec": {
+     "auto_retry": 1
+    },
+    "verdicts": [
+     {
+      "error_message": "Token scanner timed out after 10s",
+      "status": "REJECTED"
+     }
+    ]
+   },
+   "slept": [
+    15
+   ],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/result-post.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit-intent.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [
+    {
+     "created_by": "prove2me-auto-retry",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab-t1",
+     "kind": "p2m-submit",
+     "labels": {
+      "campaign": "t90",
+      "leaf": "p2m-0a1b2c"
+     },
+     "max_tries": 3,
+     "order": 0,
+     "parent": "t90-p2m-0a1b2c-s1",
+     "retry_of": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "role": "submit",
+     "spec": {
+      "auto_retry": 1,
+      "group": "open",
+      "leaf": "N01",
+      "leaf_id": "p2m-0a1b2c",
+      "not_before": 1900001800,
+      "proof": {
+       "date": "2030-01-01",
+       "dir": "assembly",
+       "explanation_sha256": "1a97a6195bac221b69622c7da2cca9793fde19ddb3adf5836a8c9eb4169f82af",
+       "solution_sha256": "9bf37b3d0d70df84f2f2bfbaf62bbf6af7ffe29d970c8dc7478118d51a84ceb2",
+       "task": "t90-p2m-0a1b2c-s1"
+      },
+      "retry_why": "No space left on device",
+      "role": "submit",
+      "scaffold": "v22",
+      "selection": "2030-01-01-t90",
+      "theorem": "Foo.bar",
+      "trial": "t90",
+      "v": 2
+     },
+     "title": "prove2me submit t90 p2m-0a1b2c (N01)"
+    }
+   ],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "result-post.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "marker": {
+    "at": "<t>",
+    "campaign": "t90",
+    "http": 201,
+    "item": "p2m-0a1b2c",
+    "posted": true,
+    "result": "r-372e1ac1adc1a439",
+    "state": "error",
+    "tries": 1
+   },
+   "posted": [
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "error",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "ERROR: No space left on device"
+     }
+    ]
+   ],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "error",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "ERROR: No space left on device",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "error",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "ERROR: No space left on device",
+     "requests": 3,
+     "result_posted": true,
+     "retry": {
+      "state": "exists",
+      "task": "t90-p2m-0a1b2c-submit-0123456789ab-t1",
+      "why": "No space left on device"
+     },
+     "role": "submit",
+     "trial": "t90",
+     "verdict": "ERROR",
+     "verdict_text": "ERROR: No space left on device"
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "transient-retry-exists",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "queue": [
+     409
+    ],
+    "verdicts": [
+     {
+      "error_message": "No space left on device",
+      "status": "ERROR"
+     }
+    ]
+   },
+   "slept": [
+    15
+   ],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/result-post.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit-intent.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [
+    {
+     "created_by": "prove2me-auto-retry",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab-t1",
+     "kind": "p2m-submit",
+     "labels": {
+      "campaign": "t90",
+      "leaf": "p2m-0a1b2c"
+     },
+     "max_tries": 3,
+     "order": 0,
+     "parent": "t90-p2m-0a1b2c-s1",
+     "retry_of": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "role": "submit",
+     "spec": {
+      "auto_retry": 1,
+      "group": "open",
+      "leaf": "N01",
+      "leaf_id": "p2m-0a1b2c",
+      "not_before": 1900001800,
+      "proof": {
+       "date": "2030-01-01",
+       "dir": "assembly",
+       "explanation_sha256": "1a97a6195bac221b69622c7da2cca9793fde19ddb3adf5836a8c9eb4169f82af",
+       "solution_sha256": "9bf37b3d0d70df84f2f2bfbaf62bbf6af7ffe29d970c8dc7478118d51a84ceb2",
+       "task": "t90-p2m-0a1b2c-s1"
+      },
+      "retry_why": "No space left on device",
+      "role": "submit",
+      "scaffold": "v22",
+      "selection": "2030-01-01-t90",
+      "theorem": "Foo.bar",
+      "trial": "t90",
+      "v": 2
+     },
+     "title": "prove2me submit t90 p2m-0a1b2c (N01)"
+    },
+    {
+     "created_by": "prove2me-auto-retry",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab-t1",
+     "kind": "p2m-submit",
+     "labels": {
+      "campaign": "t90",
+      "leaf": "p2m-0a1b2c"
+     },
+     "max_tries": 3,
+     "order": 0,
+     "parent": "t90-p2m-0a1b2c-s1",
+     "retry_of": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "role": "submit",
+     "spec": {
+      "auto_retry": 1,
+      "group": "open",
+      "leaf": "N01",
+      "leaf_id": "p2m-0a1b2c",
+      "not_before": 1900001800,
+      "proof": {
+       "date": "2030-01-01",
+       "dir": "assembly",
+       "explanation_sha256": "1a97a6195bac221b69622c7da2cca9793fde19ddb3adf5836a8c9eb4169f82af",
+       "solution_sha256": "9bf37b3d0d70df84f2f2bfbaf62bbf6af7ffe29d970c8dc7478118d51a84ceb2",
+       "task": "t90-p2m-0a1b2c-s1"
+      },
+      "retry_why": "No space left on device",
+      "role": "submit",
+      "scaffold": "v22",
+      "selection": "2030-01-01-t90",
+      "theorem": "Foo.bar",
+      "trial": "t90",
+      "v": 2
+     },
+     "title": "prove2me submit t90 p2m-0a1b2c (N01)"
+    }
+   ],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "result-post.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "marker": {
+    "at": "<t>",
+    "campaign": "t90",
+    "http": 201,
+    "item": "p2m-0a1b2c",
+    "posted": true,
+    "result": "r-372e1ac1adc1a439",
+    "state": "error",
+    "tries": 1
+   },
+   "posted": [
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "error",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "ERROR: No space left on device"
+     }
+    ]
+   ],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "error",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "ERROR: No space left on device",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "error",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "ERROR: No space left on device",
+     "requests": 3,
+     "result_posted": true,
+     "retry": {
+      "state": "created",
+      "task": "t90-p2m-0a1b2c-submit-0123456789ab-t1",
+      "why": "No space left on device"
+     },
+     "role": "submit",
+     "trial": "t90",
+     "verdict": "ERROR",
+     "verdict_text": "ERROR: No space left on device"
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "transient-retry-5xx-then-ok",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "queue": [
+     503,
+     201
+    ],
+    "verdicts": [
+     {
+      "error_message": "No space left on device",
+      "status": "ERROR"
+     }
+    ]
+   },
+   "slept": [
+    15,
+    30
+   ],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/result-post.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit-intent.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [
+    {
+     "created_by": "prove2me-auto-retry",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab-t1",
+     "kind": "p2m-submit",
+     "labels": {
+      "campaign": "t90",
+      "leaf": "p2m-0a1b2c"
+     },
+     "max_tries": 3,
+     "order": 0,
+     "parent": "t90-p2m-0a1b2c-s1",
+     "retry_of": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "role": "submit",
+     "spec": {
+      "auto_retry": 1,
+      "group": "open",
+      "leaf": "N01",
+      "leaf_id": "p2m-0a1b2c",
+      "not_before": 1900001800,
+      "proof": {
+       "date": "2030-01-01",
+       "dir": "assembly",
+       "explanation_sha256": "1a97a6195bac221b69622c7da2cca9793fde19ddb3adf5836a8c9eb4169f82af",
+       "solution_sha256": "9bf37b3d0d70df84f2f2bfbaf62bbf6af7ffe29d970c8dc7478118d51a84ceb2",
+       "task": "t90-p2m-0a1b2c-s1"
+      },
+      "retry_why": "No space left on device",
+      "role": "submit",
+      "scaffold": "v22",
+      "selection": "2030-01-01-t90",
+      "theorem": "Foo.bar",
+      "trial": "t90",
+      "v": 2
+     },
+     "title": "prove2me submit t90 p2m-0a1b2c (N01)"
+    },
+    {
+     "created_by": "prove2me-auto-retry",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab-t1",
+     "kind": "p2m-submit",
+     "labels": {
+      "campaign": "t90",
+      "leaf": "p2m-0a1b2c"
+     },
+     "max_tries": 3,
+     "order": 0,
+     "parent": "t90-p2m-0a1b2c-s1",
+     "retry_of": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "role": "submit",
+     "spec": {
+      "auto_retry": 1,
+      "group": "open",
+      "leaf": "N01",
+      "leaf_id": "p2m-0a1b2c",
+      "not_before": 1900001800,
+      "proof": {
+       "date": "2030-01-01",
+       "dir": "assembly",
+       "explanation_sha256": "1a97a6195bac221b69622c7da2cca9793fde19ddb3adf5836a8c9eb4169f82af",
+       "solution_sha256": "9bf37b3d0d70df84f2f2bfbaf62bbf6af7ffe29d970c8dc7478118d51a84ceb2",
+       "task": "t90-p2m-0a1b2c-s1"
+      },
+      "retry_why": "No space left on device",
+      "role": "submit",
+      "scaffold": "v22",
+      "selection": "2030-01-01-t90",
+      "theorem": "Foo.bar",
+      "trial": "t90",
+      "v": 2
+     },
+     "title": "prove2me submit t90 p2m-0a1b2c (N01)"
+    },
+    {
+     "created_by": "prove2me-auto-retry",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab-t1",
+     "kind": "p2m-submit",
+     "labels": {
+      "campaign": "t90",
+      "leaf": "p2m-0a1b2c"
+     },
+     "max_tries": 3,
+     "order": 0,
+     "parent": "t90-p2m-0a1b2c-s1",
+     "retry_of": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "role": "submit",
+     "spec": {
+      "auto_retry": 1,
+      "group": "open",
+      "leaf": "N01",
+      "leaf_id": "p2m-0a1b2c",
+      "not_before": 1900001800,
+      "proof": {
+       "date": "2030-01-01",
+       "dir": "assembly",
+       "explanation_sha256": "1a97a6195bac221b69622c7da2cca9793fde19ddb3adf5836a8c9eb4169f82af",
+       "solution_sha256": "9bf37b3d0d70df84f2f2bfbaf62bbf6af7ffe29d970c8dc7478118d51a84ceb2",
+       "task": "t90-p2m-0a1b2c-s1"
+      },
+      "retry_why": "No space left on device",
+      "role": "submit",
+      "scaffold": "v22",
+      "selection": "2030-01-01-t90",
+      "theorem": "Foo.bar",
+      "trial": "t90",
+      "v": 2
+     },
+     "title": "prove2me submit t90 p2m-0a1b2c (N01)"
+    }
+   ],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "result-post.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "marker": {
+    "at": "<t>",
+    "campaign": "t90",
+    "http": 201,
+    "item": "p2m-0a1b2c",
+    "posted": true,
+    "result": "r-372e1ac1adc1a439",
+    "state": "error",
+    "tries": 1
+   },
+   "posted": [
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "error",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "ERROR: No space left on device"
+     }
+    ]
+   ],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "error",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "ERROR: No space left on device",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "error",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "ERROR: No space left on device",
+     "requests": 3,
+     "result_posted": true,
+     "retry": {
+      "error": "OSError",
+      "why": "No space left on device"
+     },
+     "role": "submit",
+     "trial": "t90",
+     "verdict": "ERROR",
+     "verdict_text": "ERROR: No space left on device"
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "transient-retry-net-thrice",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "queue": [
+     "net",
+     "net",
+     "net"
+    ],
+    "verdicts": [
+     {
+      "error_message": "No space left on device",
+      "status": "ERROR"
+     }
+    ]
+   },
+   "slept": [
+    15,
+    30,
+    30
+   ],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/result-post.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit-intent.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "result-post.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "marker": {
+    "at": "<t>",
+    "campaign": "t90",
+    "http": 201,
+    "item": "p2m-0a1b2c",
+    "posted": true,
+    "result": "r-372e1ac1adc1a439",
+    "state": "rejected",
+    "tries": 1
+   },
+   "posted": [
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "rejected",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "REJECTED: nope"
+     }
+    ]
+   ],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "rejected",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "REJECTED: nope",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "rejected",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "REJECTED: nope",
+     "requests": 3,
+     "result_posted": true,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": "REJECTED",
+     "verdict_text": "REJECTED: nope"
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "rejected",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "verdicts": [
+     {
+      "error_message": "nope",
+      "status": "REJECTED"
+     }
+    ]
+   },
+   "slept": [
+    15
+   ],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/result-post.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit-intent.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "marker": null,
+   "posted": [],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "closed_elsewhere",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "closed elsewhere: prove2me shows the theorem Proved before our post; nothing posted",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "closed_elsewhere",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "closed elsewhere: prove2me shows the theorem Proved before our post; nothing posted",
+     "requests": 1,
+     "result_posted": null,
+     "role": "submit",
+     "seen_status": "Proved",
+     "trial": "t90",
+     "verdict": null,
+     "verdict_text": null
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "closed-elsewhere",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Proved"
+    }
+   },
+   "slept": [],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [],
+   "marker": null,
+   "posted": [],
+   "rechecks": [],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "error",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "the proof is not in the evidence of t90-p2m-0a1b2c-s1 (assembly)",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "error",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "the proof is not in the evidence of t90-p2m-0a1b2c-s1 (assembly)",
+     "requests": null,
+     "result_posted": null,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": null,
+     "verdict_text": null
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "no-proof",
+    "no_proof": true
+   },
+   "slept": [],
+   "store_keys": []
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "marker": null,
+   "posted": [],
+   "rechecks": [],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "refused",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "the proof in the evidence is not the one the task names (sha256)",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "refused",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "the proof in the evidence is not the one the task names (sha256)",
+     "requests": null,
+     "result_posted": null,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": null,
+     "verdict_text": null
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "sha-mismatch",
+    "proof_sol": "theorem other : True := trivial\n"
+   },
+   "slept": [],
+   "store_keys": []
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "marker": null,
+   "posted": [],
+   "rechecks": [],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "refused",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "our full check did not prove this file (check.json: failed)",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "refused",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "our full check did not prove this file (check.json: failed)",
+     "requests": null,
+     "result_posted": null,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": null,
+     "verdict_text": null
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "check": {
+     "outcome": "failed"
+    },
+    "name": "check-not-proved"
+   },
+   "slept": [],
+   "store_keys": []
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "marker": null,
+   "posted": [],
+   "rechecks": [],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "refused",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "the proof's check is not the verified one (check.json verified: 'old', want 'kernel-replay-v1')",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "refused",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "the proof's check is not the verified one (check.json verified: 'old', want 'kernel-replay-v1')",
+     "requests": null,
+     "result_posted": null,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": null,
+     "verdict_text": null
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "check": {
+     "outcome": "proved",
+     "verified": "old"
+    },
+    "name": "check-not-verified"
+   },
+   "slept": [],
+   "store_keys": []
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "marker": null,
+   "posted": [],
+   "rechecks": [],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "refused",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "our full check did not prove this file (check.json: proved)",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "refused",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "our full check did not prove this file (check.json: proved)",
+     "requests": null,
+     "result_posted": null,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": null,
+     "verdict_text": null
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "check": {
+     "outcome": "proved",
+     "same_expr": false,
+     "verified": "kernel-replay-v1"
+    },
+    "name": "check-same-expr-false"
+   },
+   "slept": [],
+   "store_keys": []
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "marker": null,
+   "posted": [],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "refused",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "our check, run again before the post, did not prove this file (error: no Lean environment)",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "refused",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "our check, run again before the post, did not prove this file (error: no Lean environment)",
+     "requests": null,
+     "result_posted": null,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": null,
+     "verdict_text": null
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "recheck-refuses",
+    "recheck": {
+     "detail": "no Lean environment",
+     "outcome": "error"
+    }
+   },
+   "slept": [],
+   "store_keys": []
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "marker": null,
+   "posted": [],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "refused",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "the explanation in the evidence is not the one the task names (sha256)",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "refused",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "the explanation in the evidence is not the one the task names (sha256)",
+     "requests": null,
+     "result_posted": null,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": null,
+     "verdict_text": null
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "explanation-mismatch",
+    "proof_expl": "Another text."
+   },
+   "slept": [],
+   "store_keys": []
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "marker": null,
+   "posted": [],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": false,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "refused",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "project: not submitting t90-p2m-0a1b2c-submit-0123456789ab: status is paused",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "refused",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": "project: not submitting t90-p2m-0a1b2c-submit-0123456789ab: status is paused",
+     "requests": null,
+     "result_posted": null,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": null,
+     "verdict_text": null
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "project-paused",
+    "project": "status: paused\n"
+   },
+   "slept": [],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "result-post.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "marker": {
+    "at": "<t>",
+    "campaign": "t90",
+    "error": "HTTP 500 {}",
+    "http": 500,
+    "item": "p2m-0a1b2c",
+    "posted": false,
+    "state": "accepted",
+    "tries": 4
+   },
+   "posted": [
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "accepted",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "ACCEPTED",
+      "verdict_at": "2030-01-02T10:00:00Z"
+     }
+    ],
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "accepted",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "ACCEPTED",
+      "verdict_at": "2030-01-02T10:00:00Z"
+     }
+    ],
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "accepted",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "ACCEPTED",
+      "verdict_at": "2030-01-02T10:00:00Z"
+     }
+    ],
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "accepted",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "ACCEPTED",
+      "verdict_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   ],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": true,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "accepted",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "ACCEPTED",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "accepted",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": null,
+     "requests": 4,
+     "result_post_error": "HTTP 500 {}",
+     "result_posted": false,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": "ACCEPTED",
+     "verdict_text": "ACCEPTED"
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "gw": [
+     [
+      500,
+      {}
+     ],
+     [
+      500,
+      {}
+     ],
+     [
+      500,
+      {}
+     ],
+     [
+      500,
+      {}
+     ]
+    ],
+    "name": "result-post-fails",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "verdicts": [
+     {
+      "status": "PENDING"
+     },
+     {
+      "status": "ACCEPTED",
+      "updated_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   },
+   "slept": [
+    15,
+    15,
+    5,
+    30,
+    120
+   ],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/result-post.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit-intent.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "formalpedia-leaf.json",
+    "formalpedia.json",
+    "leaf.json",
+    "result-post.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "marker": {
+    "at": "<t>",
+    "campaign": "t90",
+    "error": "HTTP 400 reuse: bad",
+    "http": 400,
+    "item": "p2m-0a1b2c",
+    "posted": false,
+    "state": "accepted",
+    "tries": 1
+   },
+   "posted": [
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "accepted",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "ACCEPTED",
+      "verdict_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   ],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": true,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "accepted",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "ACCEPTED",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "accepted",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": null,
+     "requests": 4,
+     "result_post_error": "HTTP 400 reuse: bad",
+     "result_posted": false,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": "ACCEPTED",
+     "verdict_text": "ACCEPTED"
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "gw": [
+     [
+      400,
+      {
+       "error": "reuse: bad"
+      }
+     ]
+    ],
+    "name": "result-post-400-reuse",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "reuse": true,
+    "verdicts": [
+     {
+      "status": "PENDING"
+     },
+     {
+      "status": "ACCEPTED",
+      "updated_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   },
+   "slept": [
+    15,
+    15
+   ],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/formalpedia-leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/formalpedia.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/result-post.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit-intent.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "result-post.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "marker": {
+    "at": "<t>",
+    "campaign": "t90",
+    "http": 201,
+    "item": "p2m-0a1b2c",
+    "posted": true,
+    "result": "r-5f1b2ba673874fc1",
+    "state": "accepted",
+    "tries": 1
+   },
+   "posted": [
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-0",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "accepted",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "ACCEPTED",
+      "verdict_at": "2030-01-02T11:00:00Z"
+     }
+    ]
+   ],
+   "rechecks": [],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": true,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "accepted",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "ACCEPTED",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "accepted",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": null,
+     "requests": null,
+     "result_posted": true,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": "ACCEPTED",
+     "verdict_text": "ACCEPTED"
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "already-posted",
+    "prev": {
+     "at": "2030-01-02T09:00:00Z",
+     "submitted": true,
+     "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+     "theorem_name": "Foo.bar",
+     "verdict": {
+      "status": "ACCEPTED",
+      "updated_at": "2030-01-02T11:00:00Z"
+     },
+     "verify_post": {
+      "submission_id": "sub-0"
+     }
+    }
+   },
+   "slept": [],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/result-post.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": null,
+   "created": [],
+   "files": [
+    "check.json",
+    "explanation.md",
+    "leaf.json",
+    "result-post.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "marker": {
+    "at": "<t>",
+    "campaign": "t90",
+    "http": 201,
+    "item": "p2m-0a1b2c",
+    "posted": true,
+    "result": "r-372e1ac1adc1a439",
+    "state": "accepted",
+    "tries": 1
+   },
+   "posted": [
+    [
+     "POST",
+     "/results",
+     {
+      "campaign": "t90",
+      "external_id": "sub-1",
+      "item": "p2m-0a1b2c",
+      "labels": {
+       "alias": "N01",
+       "kind": "proof",
+       "trial": "t90"
+      },
+      "source": "prove2me",
+      "state": "accepted",
+      "submitted_at": "<t>",
+      "task": "t90-p2m-0a1b2c-s1",
+      "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+      "verdict": "ACCEPTED",
+      "verdict_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   ],
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "result": {
+    "awake_min": 0,
+    "cached_tokens": 0,
+    "checks_passed": true,
+    "completion_tokens": 0,
+    "model_min": 0,
+    "outcome": "accepted",
+    "prompt_tokens": 0,
+    "raw_ref": "raw/2030-01-02/t90-p2m-0a1b2c-submit-0123456789ab",
+    "score": {
+     "detail": "ACCEPTED",
+     "id": "t90-p2m-0a1b2c-submit-0123456789ab",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "outcome": "accepted",
+     "proof_task": "t90-p2m-0a1b2c-s1",
+     "reason": null,
+     "requests": 4,
+     "result_posted": true,
+     "role": "submit",
+     "trial": "t90",
+     "verdict": "ACCEPTED",
+     "verdict_text": "ACCEPTED"
+    },
+    "steps": 0
+   },
+   "scenario": {
+    "name": "not-before-wait",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "spec": {
+     "not_before": 1900000600
+    },
+    "verdicts": [
+     {
+      "status": "PENDING"
+     },
+     {
+      "status": "ACCEPTED",
+      "updated_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   },
+   "slept": [
+    600.0,
+    15,
+    15
+   ],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/result-post.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit-intent.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/submit.json"
+   ]
+  },
+  {
+   "crash": "Transient: GET /theorems: HTTP 503 after 6 tries",
+   "created": [],
+   "files": [
+    "check.json",
+    "crash.json",
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "marker": null,
+   "posted": [],
+   "raised": "Transient: GET /theorems: HTTP 503 after 6 tries",
+   "rechecks": [
+    [
+     "2030-01-01-t90",
+     "Foo.bar",
+     "t90-p2m-0a1b2c-submit-0123456789ab"
+    ]
+   ],
+   "scenario": {
+    "name": "transient-everywhere",
+    "theorem_transient": true
+   },
+   "slept": [
+    300,
+    900,
+    1800
+   ],
+   "store_keys": [
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/_index.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/check.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/crash.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/explanation.md",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/leaf.json",
+    "evidence/t90-p2m-0a1b2c-submit-0123456789ab/solution.lean"
+   ]
+  }
+ ],
+ "check": {
+  "outcome": "proved",
+  "verified": "kernel-replay-v1"
+ },
+ "clock": 1900000000.0,
+ "project_active": "status: active\nagreement: on file\n",
+ "spec": {
+  "date": "2030-01-02",
+  "group": "open",
+  "leaf": "N01",
+  "leaf_id": "p2m-0a1b2c",
+  "proof": {
+   "date": "2030-01-01",
+   "dir": "assembly",
+   "explanation_sha256": "1a97a6195bac221b69622c7da2cca9793fde19ddb3adf5836a8c9eb4169f82af",
+   "solution_sha256": "9bf37b3d0d70df84f2f2bfbaf62bbf6af7ffe29d970c8dc7478118d51a84ceb2",
+   "task": "t90-p2m-0a1b2c-s1"
+  },
+  "role": "submit",
+  "scaffold": "v22",
+  "selection": "2030-01-01-t90",
+  "task": "t90-p2m-0a1b2c-submit-0123456789ab",
+  "theorem": "Foo.bar",
+  "trial": "t90",
+  "v": 2,
+  "worker": "w-submit"
+ }
+}

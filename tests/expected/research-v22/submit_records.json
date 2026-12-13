@@ -1,0 +1,458 @@
+{
+ "credits": [
+  {
+   "expl": "uses Foo.bar by alice",
+   "imports": [
+    {
+     "author": "alice",
+     "name": "Foo.bar"
+    }
+   ],
+   "missing": []
+  },
+  {
+   "expl": "uses bar",
+   "imports": [
+    {
+     "author": "alice",
+     "name": "Foo.bar"
+    }
+   ],
+   "missing": [
+    "Foo.bar"
+   ]
+  },
+  {
+   "expl": "uses bar",
+   "imports": [
+    {
+     "name": "Foo.bar"
+    }
+   ],
+   "missing": []
+  },
+  {
+   "expl": "nothing",
+   "imports": [
+    {
+     "module": "Theorems.Thm_X"
+    }
+   ],
+   "missing": [
+    "Theorems.Thm_X"
+   ]
+  }
+ ],
+ "imports": [
+  {
+   "fp": {
+    "imports": [
+     {
+      "module": "Theorems.Thm_A",
+      "name": "A"
+     }
+    ]
+   },
+   "out": [
+    [
+     {
+      "module": "Theorems.Thm_A",
+      "name": "A"
+     }
+    ],
+    []
+   ],
+   "solution": "import Theorems.Thm_A\n-- sorry\ntheorem x : True := trivial",
+   "sorry": false
+  },
+  {
+   "fp": null,
+   "out": [
+    [],
+    [
+     "Theorems.Thm_C"
+    ]
+   ],
+   "solution": "/- import Theorems.Thm_B -/ import Theorems.Thm_C\ntheorem x : True := sorry",
+   "sorry": true
+  },
+  {
+   "fp": {
+    "imports": []
+   },
+   "out": [
+    [],
+    []
+   ],
+   "solution": "theorem x : True := by\n  exact trivial -- no sorry here\n",
+   "sorry": false
+  }
+ ],
+ "proof_files": {
+  "assembly/solution.lean": "theorem bar : True := by trivial\n",
+  "explanation.md": "By trivial.\n",
+  "solution.lean": "theorem bar : True := trivial\n"
+ },
+ "record_assembly": {
+  "created_by": "prove2me-auto",
+  "id": "t90-p2m-0a1b2c-submit-c8a1b92c776a",
+  "kind": "p2m-submit",
+  "labels": {
+   "campaign": "t90",
+   "leaf": "p2m-0a1b2c"
+  },
+  "max_tries": 3,
+  "order": 0,
+  "parent": "t90-p2m-0a1b2c-s1",
+  "role": "submit",
+  "spec": {
+   "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+   "group": "open",
+   "leaf": "N01",
+   "leaf_id": "p2m-0a1b2c",
+   "proof": {
+    "date": "2030-01-02",
+    "dir": "assembly",
+    "explanation_sha256": null,
+    "solution_sha256": "c8a1b92c776a1efbafcce0b1797b71aa042020aada7d692794b59d9509c766cb",
+    "task": "t90-p2m-0a1b2c-s1"
+   },
+   "role": "submit",
+   "scaffold": "v22",
+   "selection": "2030-01-01-t90",
+   "theorem": "Foo.bar",
+   "trial": "t90",
+   "v": 2
+  },
+  "title": "prove2me submit t90 p2m-0a1b2c (N01)"
+ },
+ "record_own": {
+  "created_by": "prove2me-auto",
+  "id": "t90-p2m-0a1b2c-submit-84f0106c5bc5",
+  "kind": "p2m-submit",
+  "labels": {
+   "campaign": "t90",
+   "leaf": "p2m-0a1b2c"
+  },
+  "max_tries": 3,
+  "order": 0,
+  "parent": "t90-p2m-0a1b2c-s1",
+  "role": "submit",
+  "spec": {
+   "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+   "group": "open",
+   "leaf": "N01",
+   "leaf_id": "p2m-0a1b2c",
+   "proof": {
+    "date": "2030-01-02",
+    "dir": "",
+    "explanation_sha256": "7d6c6ba10168fabe0d4f30d5cf6c340183305613c167712f50c27e0e3292911f",
+    "solution_sha256": "84f0106c5bc5b111293699cee46d2400cb64bb1e0efaab24ab676a15ae4d5e61",
+    "task": "t90-p2m-0a1b2c-s1"
+   },
+   "role": "submit",
+   "scaffold": "v22",
+   "selection": "2030-01-01-t90",
+   "theorem": "Foo.bar",
+   "trial": "t90",
+   "v": 2
+  },
+  "title": "prove2me submit t90 p2m-0a1b2c (N01)"
+ },
+ "result_of": [
+  {
+   "out": {
+    "result": "refused"
+   },
+   "result": "refused"
+  },
+  {
+   "out": {
+    "verdict": {
+     "status": "ACCEPTED"
+    }
+   },
+   "result": "accepted"
+  },
+  {
+   "out": {
+    "verdict": {
+     "status": "REJECTED"
+    }
+   },
+   "result": "rejected"
+  },
+  {
+   "out": {
+    "verdict": {
+     "status": "SKETCH_ACCEPTED"
+    }
+   },
+   "result": "rejected"
+  },
+  {
+   "out": {
+    "verdict": {
+     "status": "ERROR"
+    }
+   },
+   "result": "error"
+  },
+  {
+   "out": {
+    "submitted": true
+   },
+   "result": "pending"
+  },
+  {
+   "out": {
+    "submitted": true,
+    "verdict": {
+     "status": "PENDING"
+    }
+   },
+   "result": "pending"
+  },
+  {
+   "out": {},
+   "result": "refused"
+  }
+ ],
+ "retry": {
+  "created_by": "prove2me-auto-retry",
+  "id": "t90-p2m-0a1b2c-s1-t1",
+  "kind": "p2m-submit",
+  "labels": {
+   "campaign": "t90",
+   "leaf": "p2m-0a1b2c"
+  },
+  "max_tries": 3,
+  "order": 0,
+  "parent": "t90-p2m-0a1b2c-s1",
+  "retry_of": "t90-p2m-0a1b2c-s1",
+  "role": "submit",
+  "spec": {
+   "auto_retry": 1,
+   "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+   "group": "open",
+   "leaf": "N01",
+   "leaf_id": "p2m-0a1b2c",
+   "not_before": 1900001800,
+   "proof": {
+    "task": "t90-p2m-0a1b2c-s1"
+   },
+   "retry_why": "Token scanner timed out",
+   "role": "submit",
+   "scaffold": "v22",
+   "selection": "2030-01-01-t90",
+   "submit": "auto",
+   "theorem": "Foo.bar",
+   "trial": "t90",
+   "v": 2
+  },
+  "title": "prove2me submit t90 p2m-0a1b2c (N01)"
+ },
+ "retry_id": "t90-x-submit-abc-t1",
+ "skip": [
+  {
+   "spec": {
+    "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+    "date": "2030-01-02",
+    "group": "open",
+    "leaf": "N01",
+    "leaf_id": "p2m-0a1b2c",
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "submit": "auto",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t90",
+    "v": 2
+   },
+   "why": null
+  },
+  {
+   "spec": {
+    "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+    "date": "2030-01-02",
+    "group": "open",
+    "leaf": "N01",
+    "leaf_id": "p2m-0a1b2c",
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "submit": "off",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t90",
+    "v": 2
+   },
+   "why": "the plan's submit is not auto"
+  },
+  {
+   "spec": {
+    "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+    "date": "2030-01-02",
+    "group": "open",
+    "leaf": "N01",
+    "leaf_id": "p2m-0a1b2c",
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "submit": "auto",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t90",
+    "v": 1
+   },
+   "why": "not a v7+ task (spec v2 with a leaf id)"
+  },
+  {
+   "spec": {
+    "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+    "date": "2030-01-02",
+    "group": "open",
+    "leaf": "N01",
+    "leaf_id": null,
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "submit": "auto",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t90",
+    "v": 2
+   },
+   "why": "not a v7+ task (spec v2 with a leaf id)"
+  },
+  {
+   "spec": {
+    "bench": true,
+    "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+    "date": "2030-01-02",
+    "group": "open",
+    "leaf": "N01",
+    "leaf_id": "p2m-0a1b2c",
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "submit": "auto",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t90",
+    "v": 2
+   },
+   "why": "a bench task"
+  },
+  {
+   "spec": {
+    "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+    "date": "2030-01-02",
+    "group": "calibration",
+    "leaf": "N01",
+    "leaf_id": "p2m-0a1b2c",
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "submit": "auto",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t90",
+    "v": 2
+   },
+   "why": "a calibration leaf"
+  },
+  {
+   "spec": {
+    "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+    "date": "2030-01-02",
+    "group": "open",
+    "leaf": "N01",
+    "leaf_id": "p2m-0a1b2c",
+    "scaffold": "v22",
+    "selection": "2030-01-01-t90",
+    "submit": "auto",
+    "task": "t90-p2m-0a1b2c-s1",
+    "theorem": "Foo.bar",
+    "trial": "t9-codex",
+    "v": 2
+   },
+   "why": "the Codex control"
+  }
+ ],
+ "spec": {
+  "bundle": "sha256-abababababababababababababababababababababababababababababababab",
+  "date": "2030-01-02",
+  "group": "open",
+  "leaf": "N01",
+  "leaf_id": "p2m-0a1b2c",
+  "scaffold": "v22",
+  "selection": "2030-01-01-t90",
+  "submit": "auto",
+  "task": "t90-p2m-0a1b2c-s1",
+  "theorem": "Foo.bar",
+  "trial": "t90",
+  "v": 2
+ },
+ "transient": [
+  {
+   "text": null,
+   "v": null,
+   "why": null
+  },
+  {
+   "text": null,
+   "v": {},
+   "why": null
+  },
+  {
+   "text": "ACCEPTED",
+   "v": {
+    "status": "ACCEPTED"
+   },
+   "why": null
+  },
+  {
+   "text": "PENDING",
+   "v": {
+    "status": "PENDING"
+   },
+   "why": null
+  },
+  {
+   "text": "REJECTED: Token scanner timed out after 10s",
+   "v": {
+    "error_message": "Token scanner timed out after 10s",
+    "status": "REJECTED"
+   },
+   "why": "Token scanner timed out"
+  },
+  {
+   "text": "ERROR: [Errno 28] No space left on device",
+   "v": {
+    "error_message": "[Errno 28] No space left on device",
+    "status": "ERROR"
+   },
+   "why": "[Errno 28]"
+  },
+  {
+   "text": "REJECTED: Lean process timed out after 300s",
+   "v": {
+    "error_message": "Lean process timed out after 300s",
+    "status": "REJECTED"
+   },
+   "why": null
+  },
+  {
+   "text": "SKETCH_ACCEPTED: Import parser timed out",
+   "v": {
+    "error_message": "Import parser timed out",
+    "status": "SKETCH_ACCEPTED"
+   },
+   "why": null
+  },
+  {
+   "text": "REJECTED: type mismatch here",
+   "v": {
+    "error_message": "  type   mismatch \n here ",
+    "status": "REJECTED"
+   },
+   "why": null
+  }
+ ]
+}
