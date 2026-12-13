@@ -552,9 +552,19 @@ def check_denylist(folders: list[Path], src: Path) -> list[str]:
     return hits
 
 
+def check_fields(folders: list[Path]) -> list[str]:
+    """Where the check part holds a field outside runtime_check_corpus's lists."""
+    hits: list[str] = []
+    for folder in folders:
+        if (folder / RCC.FILE).exists():
+            extra = RCC.extra_fields(read(folder / RCC.FILE))
+            hits += [f"{RCC.FILE}: field {f} is not in the allowlist" for f in extra]
+    return hits
+
+
 def check(folders: list[Path], src: Path) -> list[str]:
-    """Both checks: the pseudonyms and the denylist."""
-    return check_names(folders, src) + check_denylist(folders, src)
+    """The checks: the pseudonyms, the denylist and the check part's fields."""
+    return check_names(folders, src) + check_denylist(folders, src) + check_fields(folders)
 
 
 # ----------------------------------------------------------------------------- the runtime's messages
@@ -667,7 +677,8 @@ TASK_ID = re.compile(r"\b(?:t\d+[a-z]*|bench-[\w.-]+?)-p2m-[0-9a-f]{6}(?:-(?:s\d
 def check_doc(src: Path) -> dict[str, Any]:
     """The check part from the private export in `src`/runtime/check.json: each case renamed `<role>-NN` in its order,
     every research task id in any text (the case's own, and other tasks' in its ledger entries) replaced by its case
-    name or `task-NNN`, and each trial's name by `trial-NN`, in the inputs and the expectations alike."""
+    name or `task-NNN`, and each trial's name by `trial-NN`, in the inputs and the expectations alike. A case keeps
+    only the fields in runtime_check_corpus's lists (`allowed_fields`)."""
     path = src / "runtime" / CHECK_SOURCE
     if not path.exists():
         raise SystemExit(f"{path}: missing (the check's export of the recorded rounds)")
@@ -704,7 +715,8 @@ def check_doc(src: Path) -> dict[str, Any]:
 
     cases = []
     for c in raw["cases"]:
-        case = {"case": names[c["task"]], **{k: v for k, v in c.items() if k != "task"}}
+        # only the fields the replay reads (an allowlist): anything else the export holds stays private
+        case = RCC.allowed_fields({"case": names[c["task"]], **{k: v for k, v in c.items() if k != "task"}})
         cases.append(walk(case))
     return relink({"scaffold": raw["scaffold"], "cases": cases})
 
@@ -834,7 +846,10 @@ def build(src: Path, out: Path, expected: Path) -> dict:
     hits = check([out, expected], src)
     if hits:
         raise SystemExit("corpus check failed:\n  " + "\n  ".join(sorted(set(hits))))
-    print("checks: no creator name, account id, e-mail address, private path or word, cloud id or task id")
+    print(
+        "checks: no creator name, account id, e-mail address, private path or word, cloud id or task id, "
+        "and no field outside the allowlist"
+    )
     print("replaying the corpus ...")
     if decisions(sel, starts()) != dec:
         raise SystemExit("the corpus does not replay to the recorded decisions")
@@ -925,7 +940,7 @@ def check_cmd(args) -> None:
         raise SystemExit(f"corpus check failed: {len(hits)} finding(s)")
     print(
         f"checks: {folder} and tests/expected hold no creator name, account id, e-mail address, private path or "
-        "word, cloud id or task id"
+        "word, cloud id or task id, and no field outside the allowlist"
     )
 
 

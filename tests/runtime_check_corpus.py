@@ -50,8 +50,47 @@ LAST_FILES = re.compile(
     r"outline-verify/.*\.(lean|json)|salvage/pass\d+/.*\.(lean|json)|scratch-rescue/.*\.(lean|json|sha))$"
 )
 SHOWN = 3
+# the only fields a case holds, at each level (tools/corpus.py keeps these from the private export and drops the
+# rest): what `replay` reads, the leaf as the check reads it, and the expectations
+CASE_FIELDS = ("case", "role", "leaf", "env", "min_holes", "skeleton", "rounds", "index", "expected")
+LEAF_FIELDS = (
+    *("id", "slug", "theorem_name", "preamble", "formal_statement", "closure", "extra_defs", "fp", "seed_text"),
+    *("v5_role", "v5_blocks", "v5_gen", "natural_language_statement", "group", "leaf", "trial", "ledger_prefix"),
+)
+ROUND_FIELDS = ("round", "files", "ledger", "lean")
+RUN_FIELDS = ("call", "cmd", "sha", "rc", "output", "s", "timed_out", "cpu_s", "allowed")
 
 Json = dict[str, Any]
+
+
+def only(d: Json, keys: tuple[str, ...]) -> Json:
+    return {k: v for k, v in d.items() if k in keys}
+
+
+def allowed_fields(case: Json) -> Json:
+    """The case with only the fields above, at every level that has a list."""
+    return {
+        **only(case, CASE_FIELDS),
+        "leaf": only(cast(Json, case["leaf"]), LEAF_FIELDS),
+        "rounds": [
+            {**only(r, ROUND_FIELDS), "lean": [only(x, RUN_FIELDS) for x in cast(list[Json], r["lean"])]}
+            for r in cast(list[Json], case["rounds"])
+        ],
+    }
+
+
+def extra_fields(doc: Json) -> list[str]:
+    """`case: path` of every field a case holds outside the lists above."""
+    out: list[str] = []
+    for c in cast(list[Json], doc["cases"]):
+        name = str(c.get("case"))
+        out += [f"{name}: {k}" for k in c if k not in CASE_FIELDS]
+        out += [f"{name}: leaf/{k}" for k in cast(Json, c.get("leaf") or {}) if k not in LEAF_FIELDS]
+        for r in cast(list[Json], c.get("rounds") or []):
+            out += [f"{name}: rounds/{k}" for k in r if k not in ROUND_FIELDS]
+            for x in cast(list[Json], r.get("lean") or []):
+                out += [f"{name}: rounds/lean/{k}" for k in x if k not in RUN_FIELDS]
+    return sorted(set(out))
 
 
 def norm(text: str) -> str:
@@ -117,7 +156,9 @@ class Tape:
     def __init__(self, calls: list[Json], clock: list[float]) -> None:
         self.calls, self.k, self.clock = calls, 0, clock
 
-    def _next(self, call: str, cmd: str, text: str) -> Json:
+    def _next(self, call: str, cmd: str, text: str, args: Json) -> Json:
+        """The next recorded run, which must be this one: the same command and file, and the same value of each of
+        `args` the run recorded (a build's `cpu_s`, the kernel's `allowed` axioms)."""
         if self.k >= len(self.calls):
             raise TapeMismatch(f"Lean run {self.k + 1} ({call} `{cmd}`) is past the end of the recorded runs")
         rec = self.calls[self.k]
@@ -126,6 +167,9 @@ class Tape:
             raise TapeMismatch(f"Lean run {self.k}: `{cmd}`, recorded `{rec['cmd']}`")
         if rec["sha"] is not None and rec["sha"] != sha(text):
             raise TapeMismatch(f"Lean run {self.k} (`{cmd}`) compiled another file than the run did")
+        for k, v in args.items():
+            if k in rec and rec[k] != v:
+                raise TapeMismatch(f"Lean run {self.k} (`{cmd}`): {k} {v!r}, recorded {rec[k]!r}")
         self.clock[0] += float(rec["s"])
         return rec
 
@@ -171,7 +215,7 @@ class Tape:
     def build(self, cmd: str, ws: Path, *, timeout: float, log: Path | None, cpu_s: int | None) -> L.Run:
         m = re.search(r"lake build (Solutions\.\S+)$", cmd)
         text = (ws / (m.group(1).replace(".", "/") + ".lean")).read_text() if m else ""
-        rec = self._next("build", cmd, text)
+        rec = self._next("build", cmd, text, {"cpu_s": cpu_s})
         self._log(log, L.cpu_limited(cmd, cpu_s), rec, rec["output"])
         if rec["timed_out"]:
             raise L.LeanTimeout(cmd, timeout, rec["output"])
@@ -195,7 +239,7 @@ class Tape:
         log: Path | None,
     ) -> L.Run:
         text = (ws / (module.replace(".", "/") + ".lean")).read_text()
-        rec = self._next("kernel", f"{module} {decl} {target} {target_module}", text)
+        rec = self._next("kernel", f"{module} {decl} {target} {target_module}", text, {"allowed": list(allowed)})
         out = str(rec["output"]).replace("P2M_MARK", mark)
         self._log(log, f"lean --run replay {target} {decl} {target_module} {mark}", rec, out)
         return L.Run(rec["rc"], out)

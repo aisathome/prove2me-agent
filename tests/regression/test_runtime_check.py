@@ -37,6 +37,28 @@ def test_the_cases_cover_each_role_and_the_check_outcomes(doc: RCC.Json) -> None
     assert {"proved", "outline", "refused", "compile_error", "rest_done", "disproved"} <= outcomes
 
 
+def test_the_cases_hold_only_the_allowed_fields(doc: RCC.Json) -> None:
+    assert RCC.extra_fields(doc) == []
+    assert [RCC.allowed_fields(c) for c in doc["cases"]] == doc["cases"]
+
+
+def test_a_field_outside_the_allowlist_is_dropped_and_named() -> None:
+    """The list alone (it runs without the corpus)."""
+    run = {"call": "build", "cmd": "lake build X", "cpu_s": None, "prompt": "x"}
+    leaf = {"id": "a", "session": "x"}
+    case = {"case": "hole-01", "note": "x", "leaf": leaf, "rounds": [{"round": 1, "lean": [run]}]}
+    assert RCC.extra_fields({"cases": [case]}) == [
+        "hole-01: leaf/session",
+        "hole-01: note",
+        "hole-01: rounds/lean/prompt",
+    ]
+    assert RCC.allowed_fields(case) == {
+        "case": "hole-01",
+        "leaf": {"id": "a"},
+        "rounds": [{"round": 1, "lean": [{"call": "build", "cmd": "lake build X", "cpu_s": None}]}],
+    }
+
+
 def test_the_summary_says_every_case_is_research_v22s() -> None:
     """The summary alone (it runs without the corpus)."""
     want = RCC.expected()
