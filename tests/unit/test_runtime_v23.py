@@ -406,6 +406,44 @@ def test_the_hypothesis_carry_sends_one_text_back_once(tmp_path: Path, led: Ledg
     assert json.loads((tmp_path / "hyp_carry.json").read_text())["texts"] == [first["text_sha256"]]
 
 
+def test_the_hypothesis_carry_never_ends_a_task_by_itself(tmp_path: Path, led: Ledger) -> None:
+    """A text sent back in round 1 and resubmitted unchanged in round 2 is accepted (the round engine would end the
+    task as making no progress), and so is any text in the task's last round; the record notes each."""
+    cfg = HypCarry(texts=1, shown=1)
+    rows: list[Json] = [{"index": 0, "kind": "lemma", "status": "open", "sig": "(P : Prog) (p : ℕ → ℝ) : 0 < P.U p"}]
+    o = outline_(led, Lean(""), tmp_path, None)
+    o = dataclasses.replace(o, hyp_carry=cfg, lf={**o.lf, "formal_statement": LEAF_STATEMENT})
+
+    def at(n: int | None, last: bool) -> E.Outline:
+        return dataclasses.replace(o, round_at=E.RoundAt(round=n, last=last))
+
+    first = E.hyp_round(at(1, False), "outline A", rows)
+    assert first is not None  # round 1 of 3: sent back
+    assert E.hyp_round(at(1, False), "outline A", rows) is not None  # the same round checked again: the same answer
+    assert E.hyp_round(at(2, False), "outline A", rows) is None  # resubmitted unchanged in round 2: accepted
+    rec = json.loads((tmp_path / "hyp_carry.json").read_text())
+    assert rec["texts"] == [first["text_sha256"]] and rec["sent"][0]["round"] == 1
+    assert rec["accepted"] == [
+        {**{k: first[k] for k in ("text_sha256", "holes", "missing")}, "round": 2, "last": False, "resubmitted": True}
+    ]
+    (tmp_path / "hyp_carry.json").unlink()
+    assert E.hyp_round(at(1, True), "outline B", rows) is None  # the only round: no fix round to send it back for
+    assert E.hyp_round(at(None, True), "outline C", rows) is None  # the task's end
+    rec = json.loads((tmp_path / "hyp_carry.json").read_text())
+    assert [(x["round"], x["last"], x["resubmitted"]) for x in rec["accepted"]] == [
+        (1, True, False),
+        (None, True, False),
+    ]
+    assert rec["texts"] == [] and "sent" not in rec
+    raw = tmp_path / "raw"
+    (raw / "outline").mkdir(parents=True)
+    (raw / "outline" / "hyp_carry.json").write_text(json.dumps(rec))
+    assert PA.hyp_lines(led, spec_(), raw) == 2
+    lines = rules(led, "hyp_carry")
+    assert [ln["outcome"]["accepted"] for ln in lines] == ["last_round", "last_round"]
+    assert all(ln["outcome"]["sent_back"] is False and ln["outcome"]["last_round"] for ln in lines)
+
+
 # ----------------------------------------------------------------------------- 2b. the pre-check's patch round
 
 
@@ -979,3 +1017,40 @@ def test_render_takes_a_scaffold(tmp_path: Path, capsys: pytest.CaptureFixture[s
 
     assert cli.main(["render", "nudge", "resume", "--scaffold", "v23"]) == 0
     assert capsys.readouterr().out
+
+
+def test_the_canary_kind_runs_either_scaffold(capsys: pytest.CaptureFixture[str]) -> None:
+    """`p2m-v18` is a model kind of v22 and v23 (opt-in): `release claims` accepts it, a task pinned to it meets its
+    pins, its lane is the lane that claims it, and the tasks it creates are queued under it too."""
+    from prove2me_agent.runtime import cli
+    from prove2me_agent.runtime import gateway as G
+    from prove2me_agent.runtime import release as REL
+    from prove2me_agent.runtime import worker as W
+
+    assert REL.model_kinds() == ["p2m-v17", "p2m-v18"] and REL.claims(REL.eligibility()) == []
+    assert cli.main(["release", "claims", "--claim-kinds", "p2m-v18"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"kinds": ["p2m-v18"]}
+    for sc in ("v22", "v23"):
+        pins = {"harness_min": "0.4.1", "kind": "p2m-v18", "scaffold": sc, "spec": 2}
+        sp: Json = {
+            "v": 2,
+            "scaffold": sc,
+            "pins": pins,
+            "trial": "t9",
+            "leaf": "N01",
+            "leaf_id": "p2m-abc123",
+            "group": "open",
+        }
+        assert W.pin_misses(sp, "0.4.2") == []
+        assert G.typed_fields(sp, "hole", gen=1)["kind"] == "p2m-v18"
+        bad = {**sp, "pins": {**pins, "kind": "p2m-v9"}}
+        assert W.pin_misses(bad, "0.4.2") == [
+            f"pins name scaffold {sc!r}, kind 'p2m-v9'; this release runs {sc!r} as 'p2m-v17' or 'p2m-v18'"
+        ]
+        with pytest.raises(ValueError, match="p2m-v9"):
+            G.typed_fields(bad, "hole")
+    lanes = [W.Lane("main", "img/p2m:1", None, "p2m-v17"), W.Lane("canary", "img/p2m:2", None, "p2m-v18")]
+    t = W.LaneTable.of(lanes, "/none")
+    assert t.kinds == ["p2m-v17", "p2m-v18"]
+    lane = t.lane_of(None, {"scaffold": "v23", "pins": {"kind": "p2m-v18"}})
+    assert lane is not None and lane.name == "canary"

@@ -123,8 +123,9 @@ class LaneTable:
         spec = spec or {}
         pins: Mapping[str, Any] = spec.get("pins") or {}
         cands: list[str | None] = [kind, pins.get("kind")]
-        if spec.get("scaffold") == release.SCAFFOLD:
-            cands.append(release.model_kinds()[0])
+        sc = release.scaffold_of(spec.get("scaffold"))
+        if sc is not None:
+            cands.append(release.scaffold_kind(sc))
         for k in cands:
             if k and k in self.by_kind:
                 return self.by_kind[k]
@@ -181,14 +182,16 @@ def pin_misses(spec: Mapping[str, Any], harness_version: str) -> list[str]:
     if spec.get("v") not in release.SPEC_VERSIONS:
         return [f"spec version {spec.get('v')!r} unknown to this release"]
     pins: Mapping[str, Any] = spec.get("pins") or {}
-    if spec.get("scaffold") != release.SCAFFOLD:
-        return [f"scaffold {spec.get('scaffold')!r} is not registered (this release runs {release.SCAFFOLD})"]
-    kind = release.model_kinds()[0]
+    sc = release.scaffold_of(spec.get("scaffold"))
+    if sc is None:
+        runs = ", ".join(release.SCAFFOLDS)
+        return [f"scaffold {spec.get('scaffold')!r} is not registered (this release runs {runs})"]
+    kinds = release.scaffold_kinds(sc)
     out: list[str] = []
-    if pins.get("scaffold") != spec.get("scaffold") or pins.get("kind") != kind:
+    if pins.get("scaffold") != spec.get("scaffold") or pins.get("kind") not in kinds:
         out.append(
             f"pins name scaffold {pins.get('scaffold')!r}, kind {pins.get('kind')!r}; this release runs "
-            f"{spec.get('scaffold')!r} as {kind!r}"
+            f"{spec.get('scaffold')!r} as {' or '.join(map(repr, kinds))}"
         )
     if pins.get("spec") != 2:
         out.append(f"spec version {pins.get('spec')!r} in the pins")
@@ -243,7 +246,7 @@ def runnable_label(t: Mapping[str, Any], root: Path) -> str | None:
     """From a task's public labels (the list has no spec): why this release cannot run it, or None."""
     lab: Mapping[str, Any] = t.get("labels") or {}
     sc, snap = lab.get("scaffold"), lab.get("selection")
-    if sc and sc != release.SCAFFOLD:
+    if sc and release.scaffold_of(sc) is None:
         return f"scaffold {sc} is not in this release"
     if snap and not has_selection(snap, root) and not lab.get("bundle"):
         return f"selection {snap} is not in this release"
@@ -625,9 +628,9 @@ def build(
     if wc.s3_dir is not None or env.get("P2M_S3_BUCKET", "").strip():
         st = S.open_store(env)
     lanes = None
-    if not submit:
+    if not submit:  # the submit worker has no lanes (and needs no lane part of the configuration)
         try:
-            lanes = read_lane_table(host.lane_table, host.work, log=log)
+            lanes = read_lane_table(config.lanes(env).lane_table, host.work, log=log)
         except ValueError as e:
             raise config.ConfigError(str(e)) from None
     gate: Callable[[], str | None] | None = None

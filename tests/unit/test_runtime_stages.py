@@ -12,7 +12,7 @@ import json
 import os
 import shutil
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -36,7 +36,11 @@ from prove2me_agent.runtime import stages as STG
 from prove2me_agent.runtime import store as S
 from prove2me_agent.runtime import task as TK
 from prove2me_agent.runtime.check import lean as L
+from prove2me_agent.runtime.holes import decide as D
 from prove2me_agent.runtime.holes import ledger as HL
+from prove2me_agent.runtime.holes import rules as RL
+from prove2me_agent.runtime.holes import state as ST
+from prove2me_agent.runtime.holes.decide import Arm
 from prove2me_agent.runtime.task import Endpoint
 
 Json = dict[str, Any]
@@ -254,10 +258,10 @@ class World:
         self.sandbox = FakeSandbox()
         self.asks: list[str] = []
         self.logs: list[str] = []
+        self.ceilings: list[tuple[str, int, int]] = []  # each session call: the task, its minutes, its awake ceiling
         self.stages = STG.RunnerStages(
             env=self.env,
             work=self.work,
-            sc=SC,
             lean_env=self.host,
             lean_of=lambda _mirror: self.lean,
             warm_mathlib=lambda _log: None,
@@ -274,8 +278,9 @@ class World:
         self.child = TK.Child(self.env, self.work, None, self.stages, log=self.logs.append, queue=self.queue)
         model = self.model
 
-        def loop_session(t: runner.TaskRun, plan: Any, sb: object) -> runner.TaskLoopSession:
-            s = LOOP_SESSION(t, plan, sb)
+        def loop_session(t: runner.TaskRun, plan: Any, sb: object, minutes: int) -> runner.TaskLoopSession:
+            s = LOOP_SESSION(t, plan, sb, minutes)
+            self.ceilings.append((str(t.spec["task"]), minutes, s.timing.awake_ceiling))
             s.context = lambda base_url, key_file, m: (131072, "test")  # the endpoint is not asked
             return s
 
@@ -291,9 +296,9 @@ class World:
     def task_sandbox(self, t: runner.TaskRun, plan: object) -> FakeSandbox:
         return self.sandbox
 
-    def ask_of(self, ep: Endpoint, task: str) -> Callable[[str], Json]:
+    def ask_of(self, ep: Endpoint, spec: Mapping[str, Any]) -> Callable[[str], Json]:
         def ask(prompt: str) -> Json:
-            self.asks.append(task)
+            self.asks.append(str(spec["task"]))
             return {"error": "the pre-check is not asked in this test"}
 
         return ask
@@ -364,6 +369,7 @@ def test_one_leaf_from_its_outline_to_its_submit_task(world: World) -> None:
     olean.write_bytes(b"")
     v = world.stages.recheck(leaf, sol, asm / "reverify")
     assert v["outcome"] == "proved", v
+    assert {c for _, _, c in world.ceilings} == {3}  # v22: the awake ceiling stays 3 x the time cap
 
 
 def test_cleanup_and_checkpoint_stop_the_sandbox(world: World) -> None:
@@ -386,6 +392,12 @@ def test_from_env_builds_the_runner(tmp_path: Path) -> None:
     assert isinstance(st.ledger_store, HL.DirStore)
     with pytest.raises(config.ConfigError):
         STG.RunnerStages.from_env({})
+    # a submit task's child: the recheck needs the host's Lean only, not the lanes' index
+    bare = {k: v for k, v in env.items() if k not in ("P2M_STATEMENT_INDEX", "P2M_LANE_TABLE")}
+    sub = STG.RunnerStages.from_env(bare, submit=True)
+    assert sub.index_path is None and sub.ctx() is None and sub.index_commit() is None
+    with pytest.raises(config.ConfigError, match="P2M_STATEMENT_INDEX"):
+        STG.RunnerStages.from_env(bare)
 
 
 def test_from_env_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -412,7 +424,7 @@ def test_from_env_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     ep = Endpoint("http://endpoint.invalid/v1", tmp_path / "key", "m")
     monkeypatch.setattr(runner, "gateway_probe", probe)
     assert st.probe_of(ep)()
-    assert callable(st.ask_of(ep, "t1"))
+    assert callable(st.ask_of(ep, {"task": "t1", "scaffold": "v23"}))
     sb = st.sandbox_of({"id": "t1"}, tmp_path / "tree", tmp_path / "home", tmp_path / "state")
     assert getattr(sb, "key", "") == "prove2me/t1"
 
@@ -476,3 +488,197 @@ def test_the_worker_warms_through_its_stages(monkeypatch: pytest.MonkeyPatch) ->
     warm()
     warm()
     assert len(built) == 1 and len(warmed) == 2
+
+
+# ----------------------------------------------------------------------------- scaffold v23 end to end
+
+V23_PINS: Json = {**PINS, "scaffold": "v23"}
+CAP_H = 0.68  # the plan's case cap: the outline and both first tries fit; the failed try ends past it
+H01_BAD = "BAD"  # the first try on step 1 leaves a file that does not compile (Lean fake: `unknown identifier`)
+H01_NOTES = "NOTES-H01: induction on n gets stuck at the successor case"
+OUTLINE_A = """import Mathlib
+
+theorem step1a (n : ℕ) : n ≤ n := by
+  sorry
+
+theorem step1b (n : ℕ) : n ≤ n.succ := by
+  sorry
+
+theorem step2 (m : ℕ) : m = m := by
+  sorry
+
+theorem solution (n : ℕ) : n + 0 = n := by
+  have h := step1b n
+  have h2 := step2 n
+  simpa using h
+"""
+SIGS_A = ["(n : ℕ) : n ≤ n", "(n : ℕ) : n ≤ n.succ", "(m : ℕ) : m = m"]
+
+
+def v23_spec(kind: str = "p2m-v17") -> Json:
+    sp = outline_spec()
+    sp.update(
+        scaffold="v23",
+        pins={**V23_PINS, "kind": kind},
+        caps={"steps": 60, "minutes": 20, "fix_rounds": 0, "fix_steps": 20, "fix_minutes": 20},
+        case_cap={"from_gen": 1, "gpu_h": CAP_H},
+    )
+    return sp
+
+
+class V23Model(Model):
+    """The model of the v23 run: the outline task writes the two-step outline, the first try on step 1 fails (a file
+    that does not compile, its notes in NOTES.md) and runs a minute past its cap, every other try proves its step;
+    arm A's repair cuts step 1 into two lemmas. Each task's starting file and prompt are kept for the test."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.spec: Json = {}
+        self.home: Path | None = None
+        self.started: dict[str, str] = {}  # task -> its solution file as the session found it
+        self.prompts: dict[str, str] = {}
+
+    def segment(self, cmd: list[str], raw: Path, left: float, /, **kw: Any) -> Json:
+        assert self.tree is not None and self.home is not None
+        sol = next((self.tree / "Solutions").glob("Sol_*.lean"))
+        v5 = cast(Json, self.spec["v5"])
+        task = str(self.spec["task"])
+        self.started.setdefault(task, sol.read_text())
+        if (raw / "prompt.md").exists():
+            self.prompts.setdefault(task, (raw / "prompt.md").read_text())
+        model_s = 60
+        if v5["role"] == "skeleton":  # dispatch: ok (a scripted model: every other task proves its step)
+            sol.write_text(OUTLINE_A if v5.get("repair") else OUTLINE)
+            (self.tree / "PLAN.md").write_text(PLAN)
+        elif v5["role"] == "hole" and v5["index"] == 0 and v5["gen"] == 1 and not v5.get("arm"):
+            sol.write_text(sol.read_text().replace("sorry", H01_BAD))
+            self.home.mkdir(parents=True, exist_ok=True)
+            (self.home / "NOTES.md").write_text(H01_NOTES + "\n")
+            model_s = int(cast(Json, self.spec["caps"])["minutes"]) * 60 + 60
+        else:
+            sol.write_text(sol.read_text().replace("sorry", "simp").replace(H01_BAD, "simp"))
+        if v5["role"] == "hole" and v5["gen"] == 1 and v5["index"] == 1:
+            model_s = int(cast(Json, self.spec["caps"])["minutes"]) * 60  # the second step uses its whole cap
+        self.runs.append(f"{task}:{sol.name}")
+        with (raw / "events.jsonl").open("a") as fh:
+            fh.write('{"type":"step_start","timestamp":1000,"sessionID":"ses_1"}\n')
+            write = {"tool": "write", "state": {"status": "completed", "input": {"filePath": str(sol)}}}
+            fh.write(json.dumps({"type": "tool_use", "timestamp": 1500, "sessionID": "ses_1", "part": write}) + "\n")
+            end = 1000 + model_s * 1000
+            fh.write(f'{{"type":"step_finish","timestamp":{end},"sessionID":"ses_1"}}\n')
+        return {"exit": 0, "timed_out": False, "suspend_interrupted": False, "active_s": model_s, "wall_s": model_s}
+
+
+class V23World(World):
+    def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.answer: Json | None = None  # the step pre-check's answer to the first outline (None: no answer)
+        super().__init__(tmp, monkeypatch)
+        self.model = V23Model()
+        self.results: list[Json] = []
+        monkeypatch.setattr(loop, "run_segment", self.model.segment)
+
+    def run(self, spec: Json) -> Json:
+        assert isinstance(self.model, V23Model)
+        self.model.spec = spec
+        self.model.home = self.stages.paths(spec).run / "home"
+        if ST.obj(spec["v5"]).get("repair"):
+            self.lean.sigs = list(SIGS_A)
+        return super().run(spec)
+
+    def ask_of(self, ep: Endpoint, spec: Mapping[str, Any]) -> Callable[[str], Json]:
+        def ask(prompt: str) -> Json:
+            self.asks.append(str(spec["task"]))
+            gen = int(cast(Json, spec["v5"]).get("gen") or 1)
+            return self.answer if self.answer is not None and gen == 1 else {"error": "no answer", "seconds": 0}
+
+        return ask
+
+    def drain(self) -> list[str]:
+        """The leaf's tasks, each run to its end: model tasks first, the newest first (so the outline's second step
+        proves before its first fails), then the assembly."""
+        done: list[str] = []
+        for _ in range(20):
+            q = self.gw.queued("p2m-v17") + self.gw.queued(R.CANARY_KIND)
+            model_tasks = [t for t in q if t.get("role") != "assembly"]
+            asm = [t for t in q if t.get("role") == "assembly"]
+            nxt = model_tasks[-1] if model_tasks else asm[0] if asm else None
+            if nxt is None:
+                break
+            assert spec.errors(nxt["spec"]) == [], nxt["id"]
+            r = self.run({**nxt["spec"], "task": nxt["id"], "date": "2030-01-02"})
+            done.append(f"{nxt['id'].removeprefix(f'{TRIAL}-{LEAF_ID}-')}:{r['outcome']}")
+            self.results.append(r)
+        return done
+
+
+@pytest.mark.parametrize("arm", ["A", "B"])
+def test_one_leaf_under_v23_with_each_second_try_arm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arm: str) -> None:
+    w = V23World(tmp_path, monkeypatch)
+    coins: list[str] = []
+
+    def coin(sp: Mapping[str, Any], key: str) -> Arm:
+        coins.append(key)
+        return "A" if arm == "A" else "B"
+
+    monkeypatch.setattr(D, "ab_coin", coin)
+    kind = R.CANARY_KIND if arm == "B" else "p2m-v17"  # arm B's leaf is queued under the canary kind
+    sp = v23_spec(kind)
+    assert spec.errors(sp) == []
+    res = w.run(sp)
+    assert res["outcome"] == "outline", res
+    done = w.drain()
+    second = ["s1-h01-a2:proved", "s1-asm:proved"] if arm == "B" else ["s2:outline", "s2-h02:proved", "s2-h01:proved"]
+    assert done == ["s1-h02:proved", "s1-h01:compile_error", *second, *(["s2-asm:proved"] if arm == "A" else [])]
+    assert len(set(coins)) == 1  # the step that failed its first try met the coin
+    m = w.model
+    assert isinstance(m, V23Model)
+    first = f"{TRIAL}-{LEAF_ID}-s1-h01"
+    if arm == "B":  # a fresh task from the first try's last file, told its notes
+        b = f"{first}-a2"
+        assert (
+            H01_BAD in m.started[b]
+            and m.started[b]
+            == (w.stages.paths({"task": first, "date": "2030-01-02"}).raw / "solution.lean").read_text()
+        )
+        assert "An earlier task on this step did not finish" in m.prompts[b] and H01_NOTES in m.prompts[b]
+        lf = json.loads((w.stages.paths({"task": b, "date": "2030-01-02"}).raw / "leaf.json").read_text())
+        assert lf["continued"] == {"notes": H01_NOTES} and lf["v23_continue"]["from"] == first
+    else:  # a short repair that cuts the step, told why (`split`) and the try's notes
+        rep = f"{TRIAL}-{LEAF_ID}-s2"
+        assert "cut it into smaller lemmas" in m.prompts[rep] and H01_NOTES in m.prompts[rep]
+        assert m.started[rep] == OUTLINE  # seeded with the outline it repairs
+    # every v23 session's awake ceiling is the hang guard (8 x its cap), not v22's 3
+    assert {c for _, _, c in w.ceilings} == {8}
+    # the rule log: the coin, the arm's result, the extension past the cap, and the leaf's stop line
+    lines = RL.lines(w.stages.ledger(sp), TRIAL, ST.ledger_leaf(sp))
+    rules = [ln["rule"] for ln in lines]
+    assert {"ab_arm", "ab_result", "extension", "leaf_stop"} <= set(rules), rules
+    ab = next(ln for ln in lines if ln["rule"] == "ab_arm")
+    assert ab["outcome"]["arm"] == arm and not ab["outcome"]["forced"] and ab["outcome"]["minutes"] == 15
+    res_line = next(ln for ln in lines if ln["rule"] == "ab_result")
+    assert res_line["outcome"]["arm"] == arm and res_line["inputs"]["arm"] == arm
+    ext = next(ln for ln in lines if ln["rule"] == "extension")
+    assert ext["inputs"]["why"] == "last_step" and ext["inputs"]["cap_h"] == CAP_H
+    stop = next(ln for ln in lines if ln["rule"] == "leaf_stop")
+    assert stop["outcome"] == {"why": "all_proved"} and stop["inputs"]["extension_used"]
+    assert [x["arm"] for x in stop["inputs"]["ab"]] == [arm]
+    assert len([t for t in w.gw.tasks.values() if t["kind"] == R.SUBMIT_KIND]) == 1
+    # every follow-up task of the leaf is claimed as its first task was (the canary kind stays the canary's)
+    assert {t["kind"] for t in w.gw.tasks.values() if t["kind"] != R.SUBMIT_KIND} == {kind}
+
+
+def test_a_pre_check_flag_reaches_the_patch_round_under_v23(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """precheck_patch end to end: the pre-check rates step 1 false, so the outline goes back as a patch round before
+    any step is sent out, its prompt naming the step's verdict and reason (why `precheck_false`, unchanged)."""
+    w = V23World(tmp_path, monkeypatch)
+    why = "it drops the hypothesis that n is positive"
+    w.answer = {"text": f"STEP 1: FALSE - {why}\nSTEP 2: FINE", "usage": {}, "seconds": 1.0}
+    res = w.run(v23_spec())
+    v5 = res["score"]["v5"]
+    assert res["outcome"] == "outline" and v5["next"] == "reskeleton" and v5["precheck_patch"] == [0], v5
+    assert w.drain()[0] == "s2:outline"  # no step task went out before the patch round
+    assert isinstance(w.model, V23Model)
+    p = w.model.prompts[f"{TRIAL}-{LEAF_ID}-s2"]
+    assert "Step 1 was flagged before any task tried it" in p and f"rated this step false: {why}" in p
+    patch = next(ln for ln in RL.lines(w.stages.ledger(v23_spec()), TRIAL, LEAF_ID) if ln["rule"] == "precheck_patch")
+    assert patch["outcome"]["patched"] and patch["outcome"]["holes"] == [0]

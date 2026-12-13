@@ -8,7 +8,9 @@ config part "gateway"; the key goes only into the Authorization header, never ac
   its spec's `selection_label`) by posting that form, so a task id posted again keeps the labels it was created with;
 - `complete` sends a result's `closed_by` beside it (the gateway's typed field): what made the task's work unnecessary;
 - `typed_fields` and `task_record` are a task as the runtime creates it (the next tasks of a leaf, a submit task):
-  its kind, role, relations and public labels. The scaffold's claim kind is `p2m-v17`; a submit task's `p2m-submit`.
+  its kind, role, relations and public labels. A model task's kind is its spec's pinned kind (`p2m-v17`, the
+  scaffolds' claim kind, or the canary kind `p2m-v18`), so every task of a leaf is claimed as its first task was; a
+  submit task's is `p2m-submit`.
 
 The package claims only its own kinds, so the research runtime's fallbacks for gateways from before kinds and typed
 fields (kind `other`, `spec.task_fields`) are not here.
@@ -27,9 +29,8 @@ from aisathome_harness import queue as HQ
 from aisathome_harness import slotgate as SG
 
 from prove2me_agent.runtime import config
-from prove2me_agent.runtime.release import NO_MODEL_ROLES, SUBMIT_KIND
+from prove2me_agent.runtime.release import NO_MODEL_ROLES, SUBMIT_KIND, model_kinds, scaffold_kind, scaffold_of
 
-MODEL_KIND = "p2m-v17"  # scaffold v22's claim kind (data/scaffolds/v22.json `claim_kind`)
 MAX_NEEDS = 64  # the gateway's maxTaskNeeds
 HOLE_KEY = re.compile(r"^[0-9a-f]{12,64}$")
 USER_AGENT = "prove2me-agent-queue"
@@ -168,8 +169,14 @@ def typed_fields(
     hole_key: str | None = None,
     hole_index: int | None = None,
 ) -> Json:
-    """A model task's kind and typed fields."""
-    out: Json = {"kind": MODEL_KIND, "role": role_name(role), "labels": labels(spec, gen, hole_index)}
+    """A model task's kind (its spec's pinned kind: a leaf's tasks keep the kind its first task was queued as) and
+    typed fields."""
+    pins: Mapping[str, Any] = spec.get("pins") or {}
+    sc = scaffold_of(spec.get("scaffold"))
+    kind = pins.get("kind") if pins else scaffold_kind(sc) if sc is not None else None  # a spec without pins: older
+    if kind not in model_kinds():
+        raise ValueError(f"the spec's kind {kind!r}; a model task is one of {', '.join(model_kinds())}")
+    out: Json = {"kind": kind, "role": role_name(role), "labels": labels(spec, gen, hole_index)}
     for k, v in (("parent", parent), ("retry_of", retry_of), ("replaces", replaces)):
         if v:
             out[k] = v

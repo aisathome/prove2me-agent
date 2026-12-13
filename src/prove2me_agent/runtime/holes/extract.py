@@ -961,8 +961,18 @@ def unfaithful(row: Json) -> None:
 
 
 @dataclass(frozen=True, kw_only=True)
+class RoundAt:
+    """Where an outline's extraction runs: in round `round` of its task (None: at the task's end, after its rounds),
+    and whether a fix round can follow (`last`: none can)."""
+
+    round: int | None
+    last: bool
+
+
+@dataclass(frozen=True, kw_only=True)
 class Outline:
-    """One outline's extraction: its leaf (`leaf.json`), Lean, the ledger, the index, where its files go."""
+    """One outline's extraction: its leaf (`leaf.json`), Lean, the ledger, the index, where its files go, and the
+    round it runs in (`round_at`; None outside a task's rounds)."""
 
     lf: Json
     ops: Ops
@@ -976,6 +986,7 @@ class Outline:
     clock: Callable[[], float]
     source: SourceExtract | None = None  # v23: a hole that does not round-trip is cut out by its source text
     hyp_carry: HypCarry | None = None  # v23: each lemma restates the leaf's hypotheses on its variables
+    round_at: RoundAt | None = None
 
 
 def verify_alone(o: Outline, hl: Json, lf: Json, row: Json, tag: str) -> tuple[Json, str | None, Json]:
@@ -1064,7 +1075,11 @@ def source_switch(
 
 def hyp_round(o: Outline, text: str, rows: list[Json]) -> Json | None:
     """The hypothesis carry with the task's own record of the texts it sent back (out/hyp_carry.json: their sha256s,
-    and what each one dropped, for the task end's rule lines)."""
+    the round each went back in and what it dropped, for the task end's rule lines). It sends a text back for a fix
+    round only: a text it sent back in an earlier round and the model resubmitted unchanged (the model kept its
+    statements; the round engine would end the task as making no progress), and any text in the task's last round or
+    at its end (no fix round is left), are accepted instead, each noted in the record (`accepted`), so the carry
+    never ends a task by itself."""
     assert o.hyp_carry is not None
     f = o.out / "hyp_carry.json"
     try:
@@ -1073,9 +1088,21 @@ def hyp_round(o: Outline, text: str, rows: list[Json]) -> Json | None:
         rec = {}
     seen = [str(x) for x in R.arr(rec, "texts")]
     rej = hyp_carry(o.hyp_carry, str(o.lf.get("formal_statement") or ""), text, rows, seen)
-    if rej and rej["text_sha256"] not in seen:
-        sent = [*R.arr(rec, "sent"), {k: rej[k] for k in ("text_sha256", "holes", "missing")}]
-        f.write_text(json.dumps({"texts": [*seen, rej["text_sha256"]], "sent": sent}) + "\n")
+    if rej is None:
+        return None
+    sha = str(rej["text_sha256"])
+    at = o.round_at
+    what = {k: rej[k] for k in ("text_sha256", "holes", "missing")}
+    sent_in = next((x.get("round") for x in R.arr(rec, "sent") if x.get("text_sha256") == sha), None)
+    resubmitted = at is not None and at.round is not None and isinstance(sent_in, int) and sent_in < at.round
+    if at is not None and (at.last or resubmitted):
+        accepted = [x for x in R.arr(rec, "accepted") if x.get("text_sha256") != sha]
+        accepted.append({**what, "round": at.round, "last": at.last, "resubmitted": sha in seen})
+        f.write_text(json.dumps({**rec, "texts": seen, "accepted": accepted}) + "\n")
+        return None
+    if sha not in seen:
+        sent = [*R.arr(rec, "sent"), {**what, "round": at.round if at is not None else None}]
+        f.write_text(json.dumps({**rec, "texts": [*seen, sha], "sent": sent}) + "\n")
     return rej
 
 

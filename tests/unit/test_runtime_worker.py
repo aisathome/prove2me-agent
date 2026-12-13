@@ -268,6 +268,12 @@ def test_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         W.build(env, submit=True, log=NOLOG)
     ws = W.build({**env, "P2M_SUBMIT_KEY_SSM": "/k", "P2M_PROJECT_MD": "/p.md"}, submit=True, log=NOLOG)
     assert ws.kinds == ["p2m-submit"] and ws.gate is None
+    # the submit worker starts without the model worker's lanes (no lane table, no statement index)
+    bare = {k: v for k, v in env.items() if k not in ("P2M_LANE_TABLE", "P2M_STATEMENT_INDEX")}
+    wb = W.build({**bare, "P2M_SUBMIT_KEY_SSM": "/k", "P2M_PROJECT_MD": "/p.md"}, submit=True, log=NOLOG)
+    assert wb.kinds == ["p2m-submit"] and wb.lanes is None
+    with pytest.raises(config.ConfigError, match="P2M_STATEMENT_INDEX, P2M_LANE_TABLE"):
+        W.build(bare, submit=False, log=NOLOG)
     # `worker --submit` on instance 1 is not the model worker <host>-1: its own name, state folder and held tasks
     assert ws.name.endswith("-submit") and ws.name != w.name and ws.state != w.state
     f.write_text("{}")

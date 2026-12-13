@@ -34,6 +34,7 @@ from prove2me_agent.runtime import index, scaffold
 from prove2me_agent.runtime.check import lean as L
 from prove2me_agent.runtime.check import outline as O
 from prove2me_agent.runtime.check import verdict as V
+from prove2me_agent.runtime.holes import extract as X
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
 
 FILE = "runtime/check-v22.json"  # in the corpus
@@ -304,6 +305,7 @@ def replay(case: Json, tmp: Path) -> Json:
             trial=str(lf.get("trial") or ""),
             task=leaf.id,
             gen=int(lf.get("v5_gen") or 1),
+            at=X.RoundAt(round=int(rnd["round"]), last=False),  # v22 reads neither (no hypothesis carry)
         )
         res = O.check_round(rd)
         if tape.k != len(tape.calls):

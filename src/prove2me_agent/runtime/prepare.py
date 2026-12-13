@@ -11,7 +11,8 @@
    stub does not build, leaves the leaf (its `fp` is changed in place, so the prompt and every check use the rest) and
    the tree before anything else compiles; the drop is recorded in `formalpedia-dropped.json` so a resumed task drops
    the same imports. An import whose stub could not be written at all is dropped too.
-4. **The seed**: the in-place task's assembled outline (`seed_text`), else the skeleton (`theorem solution` with the
+4. **The seed**: the in-place task's assembled outline (`seed_text`; v23's arm B: the last file of the try it
+   continues), else the skeleton (`theorem solution` with the
    statement, proved by `sorry`) in the first form our check verifies (`seed_skeleton`, recorded in `skeleton.json`).
    When every form that applies fails for the environment's reason, the leaf's own statement does not compile here and
    no model time can help: `EnvStop`, which the task turns into an unscored result (`env_stop_state`).
@@ -430,7 +431,7 @@ def prepare(t: Prep) -> None:
     )
     fp_done = fp_guard(lf, tree, raw, guard_build(t.host, tree, raw), fp_done, t.log)
     sol = tree / "Solutions" / f"Sol_{lf['slug']}.lean"
-    if lf.get("seed_text"):  # the in-place task: the dry-assembled outline
+    if lf.get("seed_text"):  # the in-place task: the dry-assembled outline; v23 arm B: the try it continues
         sol.write_text(str(lf["seed_text"]))
     else:
         sk = seed_skeleton(lf, raw, t.ops.verify, t.log)

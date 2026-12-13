@@ -84,23 +84,24 @@ RECORD: HT.TaskRecord = G.task_record  # the holes' task record is the gateway's
 
 @dataclass(frozen=True, kw_only=True)
 class RunnerStages:
-    """`task.Stages` on this runner (the module's docstring). `lean_of(mirror)` is the check's Lean for a task whose
-    definitions are in `mirror`; `sandbox_of(lf, tree, home, state)` the task's sandbox for cleanup;
-    `ask_of(endpoint, task)` the step pre-check's model call; `probe_of(endpoint)` the endpoint's probe."""
+    """`task.Stages` on this runner (the module's docstring). Each task runs the scaffold its spec names
+    (`scaffold`). `lean_of(mirror)` is the check's Lean for a task whose definitions are in `mirror`;
+    `sandbox_of(lf, tree, home, state)` the task's sandbox for cleanup; `ask_of(endpoint, spec)` the step pre-check's
+    model call for the task of `spec`; `probe_of(endpoint)` the endpoint's probe. `index_path` is None on a host
+    without the model worker's part of the configuration (the submit worker: its recheck reads no index)."""
 
     env: Mapping[str, str]
     work: Path
-    sc: Scaffold
     lean_env: LeanEnv
     lean_of: Callable[[Path], L.Lean]
     warm_mathlib: Callable[[Log], object]
     ledger_store: HL.Store
-    index_path: Path
+    index_path: Path | None
     image: str
     toolchain: LeanToolchain
     harness_host: HarnessHost
     sandbox_of: Callable[[Json, Path, Path, Path], TaskSandbox]
-    ask_of: Callable[[Endpoint, str], PC.Ask]
+    ask_of: Callable[[Endpoint, Mapping[str, Any]], PC.Ask]
     probe_of: Callable[[Endpoint], Callable[[], bool]]
     export_get: SI.Get | None = None  # the Formalpedia export's fetch (None: the public repository)
     log: Log = print
@@ -109,9 +110,11 @@ class RunnerStages:
     # ------------------------------------------------------------------------- built from the configuration
 
     @staticmethod
-    def from_env(env: Mapping[str, str], log: Log = print) -> RunnerStages:
-        """The stages of this runner's configuration (config.ConfigError when a part is missing or malformed)."""
+    def from_env(env: Mapping[str, str], log: Log = print, *, submit: bool = False) -> RunnerStages:
+        """The stages of this runner's configuration (config.ConfigError when a part is missing or malformed). A
+        submit task's child (`submit`) reads no lane part: its recheck needs the host's Lean only, not an index."""
         host = config.host(env)
+        index_path = None if submit else config.lanes(env).statement_index
         lh = lean_env.LeanHost.from_env(env)
         work = host.work
 
@@ -131,9 +134,9 @@ class RunnerStages:
             rec = container.Recipe(image=host.image, knowledge=runner.KNOWLEDGE)
             return container.Sandbox(rec, lh.host, runner.sandbox_key(lf), tree, home, state, "", None, "")
 
-        def ask_of(ep: Endpoint, task: str) -> PC.Ask:
-            cfg = scaffold_v22().step_precheck
-            return PC.ask_gateway(ep.base_url, ep.key_file, ep.model, cfg, G.task_headers(task))
+        def ask_of(ep: Endpoint, spec: Mapping[str, Any]) -> PC.Ask:
+            cfg = ST.scaffold_of(spec).step_precheck
+            return PC.ask_gateway(ep.base_url, ep.key_file, ep.model, cfg, G.task_headers(str(spec["task"])))
 
         def probe_of(ep: Endpoint) -> Callable[[], bool]:
             return lambda: runner.gateway_probe(ep.base_url, ep.key_file, ep.model)
@@ -141,12 +144,11 @@ class RunnerStages:
         return RunnerStages(
             env=env,
             work=work,
-            sc=scaffold_v22(),
             lean_env=lh,
             lean_of=lean_of,
             warm_mathlib=warm,
             ledger_store=st,
-            index_path=host.statement_index,
+            index_path=index_path,
             image=host.image,
             toolchain=lh.toolchain,
             harness_host=lh.host,
@@ -171,8 +173,14 @@ class RunnerStages:
     def ledger(self, spec: Mapping[str, Any]) -> HL.Ledger:
         return HL.Ledger(self.ledger_store, lean_env.env_key(), prefix=HL.prefix_of(spec))
 
+    def scaffold(self, spec: Mapping[str, Any]) -> Scaffold:
+        """The scaffold the task runs: the one its spec names (ScaffoldError for one this package does not know)."""
+        return ST.scaffold_of(spec)
+
     def ctx(self) -> SI.Ctx | None:
         """The statement index on this host (opened once), or None."""
+        if self.index_path is None:
+            return None
         key = str(self.index_path)
         if key not in self._ctx:
             self._ctx[key] = SI.context(self.work, self.index_path, self.export_get)
@@ -183,11 +191,12 @@ class RunnerStages:
         ctx = self.ctx() if spec.get("index") else None
         return SI.PublishedIndex(ctx) if ctx is not None else PI.NoIndex()
 
-    def checker(self, selection: str) -> V.Checker:
-        return lean_env.checker(self.lean_of(self.mirror(selection)), self.work, self.sc)
+    def checker(self, spec: Mapping[str, Any]) -> V.Checker:
+        """The check of the task's files: its selection's definitions, its scaffold's limits."""
+        return lean_env.checker(self.lean_of(self.mirror(str(spec["selection"]))), self.work, self.scaffold(spec))
 
     def ops(self, spec: Mapping[str, Any]) -> X.Ops:
-        return O.checker_ops(self.checker(str(spec["selection"])))
+        return O.checker_ops(self.checker(spec))
 
     def capacity(self, queue: G.Queue | None) -> Callable[[ST.Spec], Json | None]:
         """The model capacity an outline's first tasks would meet (holes.decide.spare_release), or None when it
@@ -216,13 +225,17 @@ class RunnerStages:
         return cap
 
     def world(self, spec: Mapping[str, Any], queue: G.Queue | None, log: Log) -> HA.World:
-        ck = self.checker(str(spec["selection"]))
+        ck = self.checker(spec)
         ops = O.checker_ops(ck)
         led = self.ledger(spec)
         index = self.index(spec)
 
         def extract(sp: ST.Spec, lf: Json, text: str, out: Path) -> Json:
+            """The outline's extraction at its task's end, when its rounds left no manifest of this text: the
+            scaffold's extraction features as in a round, and as after the last round (no round is left to fix a
+            text the hypothesis carry would send back)."""
             v5 = ST.obj(sp.get("v5"))
+            limits = ST.scaffold_of(sp).outline
             o = X.Outline(
                 lf=lf,
                 ops=ops,
@@ -234,6 +247,9 @@ class RunnerStages:
                 task=str(sp["task"]),
                 min_holes=int(sp["outline_min_holes"]),
                 clock=ck.clock,
+                source=limits.source_extract,
+                hyp_carry=limits.hyp_carry,
+                round_at=X.RoundAt(round=None, last=True),
             )
             return X.outline(o, text)
 
@@ -249,21 +265,23 @@ class RunnerStages:
             log=log,
         )
 
-    def round_check(self, spec: Json, lf: Json, tree: Path, raw: Path) -> Json:
-        """Our check of the model's tree as it is (a round's verdict), with the leaf as prepare left it."""
+    def round_check(self, spec: Json, lf: Json, tree: Path, raw: Path, at: X.RoundAt) -> Json:
+        """Our check of the model's tree as it is (a round's verdict), with the leaf as prepare left it; `at`: the
+        round's number and whether it is the task's last."""
         v5 = ST.obj(spec.get("v5"))
         rd = O.Round(
-            ck=self.checker(str(spec["selection"])),
+            ck=self.checker(spec),
             lf=V.Leaf.from_json(lf),
             tree=tree,
             raw=raw,
-            limits=self.sc.outline,
+            limits=self.scaffold(spec).outline,
             min_holes=int(spec["outline_min_holes"]),
             led=self.ledger(spec),
             index=self.index(spec),
             trial=str(spec["trial"]),
             task=str(lf["id"]),
             gen=int(v5.get("gen") or 1),
+            at=at,
         )
         return O.check_round(rd)
 
@@ -294,7 +312,7 @@ class RunnerStages:
 
     def pii_hits(self, spec: Json, lf: Json) -> int:
         raw = self.paths(spec).raw
-        text = prompts.first_prompt(self.sc, LF.prompt_leaf(lf, raw), PII_STEPS, PII_MINUTES).text
+        text = prompts.first_prompt(self.scaffold(spec), LF.prompt_leaf(lf, raw), PII_STEPS, PII_MINUTES).text
         return len(LF.pii_hits(lf, self.mirror(str(spec["selection"])), text))
 
     def closed_hole(self, spec: Json, client: G.Queue | None, log: Log) -> Json | None:
@@ -321,7 +339,7 @@ class RunnerStages:
         p = self.paths(spec)
         home, state = p.run / "home", p.run / "state"
         mirror = self.mirror(str(spec["selection"]))
-        sc = self.sc
+        sc = self.scaffold(spec)
 
         def prompt(steps: int, minutes: int) -> str:
             return prompts.first_prompt(sc, LF.prompt_leaf(lf, raw), steps, minutes).text
@@ -346,8 +364,8 @@ class RunnerStages:
                 )
             )
 
-        def check() -> Json:
-            return self.round_check(spec, lf, p.tree, raw)
+        def check(at: X.RoundAt) -> Json:
+            return self.round_check(spec, lf, p.tree, raw, at)
 
         def env_stop(detail: str) -> Json:
             return prepare.env_stop_state(raw, detail, log)
@@ -384,7 +402,7 @@ class RunnerStages:
     def after_run(
         self, spec: Json, lf: Json, raw: Path, state: Json, client: G.Queue | None, ep: Endpoint, log: Log
     ) -> Json | None:
-        ask = self.ask_of(ep, str(spec["task"]))
+        ask = self.ask_of(ep, spec)
         return HA.after_run(spec, lf, raw, state, self.world(spec, client, log), ask=ask)
 
     def leaf_row(self, spec: Json, lf: Json, raw: Path, state: Json) -> tuple[Json, str]:
@@ -424,7 +442,7 @@ class RunnerStages:
                 "outcome": "error",
                 "detail": "the leaf's definitions are not on this host: " + ", ".join(f"Def_{s}.lean" for s in missing),
             }
-        ck = lean_env.checker(self.lean_of(mirror), self.work, self.sc)
+        ck = lean_env.checker(self.lean_of(mirror), self.work, recheck_scaffold())
         ws = ck.ws(f"{solution.parent.name}-submit")
         if ws.parent.exists():
             shutil.rmtree(ws.parent, ignore_errors=True)
@@ -432,8 +450,9 @@ class RunnerStages:
         return V.check(ck, V.Leaf.from_json(lf), None, out, text=solution.read_text(), ws=ws)
 
 
-def scaffold_v22() -> Scaffold:
-    """The scaffold this package runs (release.SCAFFOLD)."""
+def recheck_scaffold() -> Scaffold:
+    """The check limits of the recheck before a submit (a proof folder names no scaffold): the release's scaffold that
+    allows the longest compile."""
     from prove2me_agent.runtime import scaffold
 
-    return scaffold.load(release.SCAFFOLD)
+    return max((scaffold.load(n) for n in release.SCAFFOLDS), key=lambda sc: sc.check.build_timeout_s)

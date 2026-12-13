@@ -131,12 +131,13 @@ def cmd_env(_a: argparse.Namespace) -> int:
     return 0
 
 
-def stages() -> task.Stages:
+def stages(submit: bool = False) -> task.Stages:
     """The stages the child runs (the leaf, the Lean check, the session, the holes): this runner's
-    (stages.RunnerStages, from the configuration)."""
+    (stages.RunnerStages, from the configuration). A submit task's child (`submit`) runs only the recheck, so it does
+    not read the model worker's lanes (P2M_STATEMENT_INDEX, P2M_LANE_TABLE)."""
     from prove2me_agent.runtime import stages as STG
 
-    return STG.RunnerStages.from_env(os.environ)
+    return STG.RunnerStages.from_env(os.environ, submit=submit)
 
 
 def warmer() -> Callable[[], object]:
@@ -170,7 +171,7 @@ def cmd_child(a: argparse.Namespace) -> int:
     from prove2me_agent.runtime import task
 
     env = os.environ
-    c = task.child(env, stages())
+    c = task.child(env, stages(submit=a.spec_role_submit))
     submit = None
     if a.spec_role_submit:
         sc = config.submit(env)

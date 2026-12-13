@@ -3,9 +3,10 @@
 
 - `selection_leaf`: the selected leaf (raw/<selection>/selection.json).
 - `task_leaf`: the leaf under the task's own name (its id is the task id, so the tree, the sandbox and the evidence
-  are the task's), with what its role adds: a hole task runs its hole's leaf (the spec's, else the ledger's), an
-  outline after the first gets the earlier outlines' steps and findings, an in-place task its seed and lines
-  (`holes.seed`). `full=False` is the id and paths only, without the ledger (cleanup, checkpoints).
+  are the task's), with what its role adds: a hole task runs its hole's leaf (the spec's, else the ledger's), and
+  v23's arm B starts from the try it continues (its file as the seed, its notes as `continued`); an outline after the
+  first gets the earlier outlines' steps and findings, an in-place task its seed and lines (`holes.seed`).
+  `full=False` is the id and paths only, without the ledger (cleanup, checkpoints).
 - `refuse_platform_imports`: a leaf that pins platform imports goes back to the queue (the check cannot stub them).
 - `leaf_imports`: the leaf's Formalpedia imports for this run: an assembly repair's imports added, then the imports
   prepare dropped (they do not build here) taken out again, also on a resume.
@@ -101,6 +102,10 @@ def task_leaf(spec: Spec, base: Json, led: L.Ledger | None, full: bool) -> Json:
                 lf.update(SD.outline_fields(spec, _ledger(led)))
         if role == "rest" and full:
             lf.update(SD.rest_fields(spec, _ledger(led)))
+        if role == "hole" and full:  # v23 arm B: the try it continues (its file, and its notes for the prompt)
+            hf = SD.hole_fields(spec, _ledger(led))
+            if hf:
+                lf.update(hf, continued={"notes": ST.obj(hf.get("v23_continue")).get("notes")})
     except SD.SeedMissing as e:
         raise GiveBack(str(e)) from None
     return lf
