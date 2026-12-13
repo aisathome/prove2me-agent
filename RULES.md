@@ -97,7 +97,7 @@ confirmed easy/moderate candidate; an incomplete parent check keeps a leaf out.
 - **Default lane**: candidates in order (leaves in hand first, then lookup order, orphans after non-orphans), the
   first usable leaf of each source (one paper or file), up to the lane size; then reserves the same way. One leaf per
   source keeps the lane from measuring one paper.
-- **Moderate-hard leaves** (at most 8): readings whose only hard signal is `long_chain`, unflagged, not trivial, no
+- **Moderate-hard leaves** (at most 20): readings whose only hard signal is `long_chain`, unflagged, not trivial, no
   false-statement risk, not reuse-likely, parent-checked. Check-read first, then not uncertain, small closure, few
   definitions, lookup order; non-orphans and sources outside the default lane first; one per source.
 - The run stops looking up when the usable sources reach the lane plus reserves, when the rows run out, or when fewer
