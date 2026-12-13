@@ -17,7 +17,7 @@ from typing import Any
 import jsonschema
 import pytest
 
-from prove2me_agent.runtime import prompts, scaffold, session, spec, watches
+from prove2me_agent.runtime import prompts, rounds, runner, scaffold, session, spec, watches
 from prove2me_agent.runtime.holes import after as PA
 from prove2me_agent.runtime.holes import budget as B
 from prove2me_agent.runtime.holes import decide as D
@@ -130,6 +130,18 @@ def ids(tasks: list[Json]) -> list[str]:
 
 def attempt(led: Ledger, key: str, task: str, **kw: Any) -> None:
     led.add_attempt(key, task, {"task": task, "trial": TRIAL, "leaf": "N01", "gen": 1, "model_min": 10.0, **kw})
+
+
+def prove(led: Ledger, i: int, gen: int = 1, trial: str = TRIAL) -> None:
+    """Step i proved by its hole task (the ledger's proof and the task's `proved` attempt)."""
+    key, task = row(gen, i)["key"], ST.hole_task_id(f"{trial}-{LEAF}-s{gen}", i)
+    led.put_proof(key, {"text": "p", "task": task})
+    led.add_attempt(key, task, {"task": task, "trial": trial, "leaf": "N01", "gen": gen, "outcome": "proved"})
+
+
+def prepass_prove(led: Ledger, i: int, gen: int = 1) -> None:
+    """Step i closed by the outline's pre-pass (a proof `by` a pre-pass tactic, no task's attempt)."""
+    led.put_proof(row(gen, i)["key"], {"text": "p", "task": f"{TRIAL}-{LEAF}-s{gen}", "by": "prepass:simp"})
 
 
 def rules(led: Ledger, rule: str | None = None) -> list[Json]:
@@ -444,6 +456,38 @@ def test_the_hypothesis_carry_never_ends_a_task_by_itself(tmp_path: Path, led: L
     assert all(ln["outcome"]["sent_back"] is False and ln["outcome"]["last_round"] for ln in lines)
 
 
+@pytest.mark.parametrize("last", [False, True])
+def test_an_outline_the_carry_accepted_is_not_relabelled_no_progress(tmp_path: Path, led: Ledger, last: bool) -> None:
+    """The text sent back in round 1, resubmitted unchanged in round 2: accepted by the carry, so the task ends on an
+    accepted outline, never as `no-progress`, whether round 2 is the last (of 2) or fix rounds remain (of 3)."""
+    cfg = HypCarry(texts=1, shown=1)
+    rows: list[Json] = [{"index": 0, "kind": "lemma", "status": "open", "sig": "(P : Prog) (p : ℕ → ℝ) : 0 < P.U p"}]
+    raw = tmp_path / "raw"
+    (raw / "outline").mkdir(parents=True)
+    o = outline_(led, Lean(""), raw / "outline", None)
+    o = dataclasses.replace(o, hyp_carry=cfg, lf={**o.lf, "formal_statement": LEAF_STATEMENT})
+    assert E.hyp_round(dataclasses.replace(o, round_at=E.RoundAt(round=1, last=False)), "outline A", rows)
+    assert E.hyp_round(dataclasses.replace(o, round_at=E.RoundAt(round=2, last=last)), "outline A", rows) is None
+    caps = spec.Caps(steps=90, minutes=60, fix_rounds=1 if last else 2, fix_steps=40, fix_minutes=20)
+    rp = rounds.round_plan(scaffold.load("v23"), caps, "outline")
+
+    def st() -> Json:
+        return {
+            "final": {"scored": True, "outcome": "outline", "rounds": 2},
+            "rounds": [{"round": 1}, {"round": 2, "progress": {"no_progress": True}}],
+        }
+
+    done = st()
+    assert runner.hyp_carried(raw, done)
+    assert not rounds.mark_no_progress(done, rp, carried=runner.hyp_carried(raw, done))
+    assert done["final"]["outcome"] == "outline"
+    # without the carry's acceptance, an unchanged fix round with rounds left is still no progress (v22's rule)
+    assert not runner.hyp_carried(tmp_path / "elsewhere", st())
+    assert not runner.hyp_carried(raw, {"rounds": [{"round": 1}]}) and not runner.hyp_carried(raw, {})
+    assert rounds.mark_no_progress(plain := st(), rp) is (not last)
+    assert plain["final"]["outcome"] == ("outline" if last else "no-progress")
+
+
 # ----------------------------------------------------------------------------- 2b. the pre-check's patch round
 
 
@@ -595,9 +639,9 @@ def test_the_extension_holds_for_the_last_step_or_half_proved(led: Ledger) -> No
     sp = spec_(case_cap={"gpu_h": 2.5})
     m = manifest(led, n=3)
     assert B.extension(sp, led, LEAF) is None  # nothing proved
-    led.put_proof(row(1, 0)["key"], {"text": "p", "task": "x"})
+    prove(led, 0)
     assert B.extension(sp, led, LEAF) is None  # 1 of 3, and not the riskiest
-    led.put_proof(row(1, 2)["key"], {"text": "p", "task": "x"})
+    prove(led, 2)
     ext = B.extension(sp, led, LEAF)
     assert ext == {"min": 60.0, "why": "last_step", "gen": 1, "left": 1, "proved": 2, "steps": 3}
     assert B.extension(spec_(sc="v22", case_cap={"gpu_h": 2.5}), led, LEAF) is None
@@ -610,7 +654,7 @@ def test_the_extension_holds_for_the_last_step_or_half_proved(led: Ledger) -> No
 def test_the_extension_for_the_riskiest_or_half(led: Ledger) -> None:
     sp = spec_(case_cap={"gpu_h": 2.5}, extension_probe=True)
     manifest(led, n=3)
-    led.put_proof(row(1, 1)["key"], {"text": "p", "task": "x"})  # the riskiest step (`-- riskiest`)
+    prove(led, 1)  # the riskiest step (`-- riskiest`)
     assert (B.extension(sp, led, LEAF) or {})["why"] == "riskiest_proved"
     d = copy.deepcopy(scaffold.declaration("v23"))
     d["extension"] = {"total_gpu_h": 3.5, "proved_frac": 0.3}
@@ -627,10 +671,64 @@ def test_the_extension_for_the_riskiest_or_half(led: Ledger) -> None:
         ST._scaffold.cache_clear()  # pyright: ignore[reportPrivateUsage]
 
 
+def test_a_step_the_pre_pass_closed_never_triggers_the_extension(led: Ledger, tmp_path: Path) -> None:
+    """The riskiest step closed by the outline's pre-pass: at the outline's end nothing a task proved, so no
+    extension; that step is neither proved nor left. A hole task proving one of the two open steps then leaves one:
+    `last_step`."""
+    sp = spec_(case_cap={"gpu_h": 2.5})
+    m = manifest(led, n=3)
+    prepass_prove(led, 1)  # the riskiest step (`-- riskiest`), at the outline's end
+    assert B.extension(sp, led, LEAF) is None
+    assert B.case_cap_hit(sp, led, LEAF, m, {"next": "start"}) is None and rules(led, "extension") == []
+    assert not B.task_proved(sp, led, row(1, 1)["key"])
+    prepass_prove(led, 0)
+    assert B.extension(sp, led, LEAF) is None  # two steps closed by the pre-pass, one open: still no task's proof
+    led2 = Ledger(DirStore(tmp_path / "bucket2"), "env")
+    manifest(led2, n=3)
+    prepass_prove(led2, 1)
+    prove(led2, 0)  # a hole task proved step 1; step 3 is the last one open
+    assert B.extension(sp, led2, LEAF) == {
+        "min": 60.0,
+        "why": "last_step",
+        "gen": 1,
+        "left": 1,
+        "proved": 1,
+        "steps": 2,
+    }
+
+
+def test_a_hole_task_proving_the_riskiest_step_triggers_the_extension(led: Ledger) -> None:
+    sp = spec_(case_cap={"gpu_h": 2.5})
+    manifest(led, n=3)
+    prove(led, 1, trial="t8")  # an earlier trial's proof of the same step, reused at extraction: not this run's
+    assert not B.task_proved(sp, led, row(1, 1)["key"]) and B.extension(sp, led, LEAF) is None
+    attempt(led, row(1, 1)["key"], ST.hole_task_id(SKEL1, 1), outcome="proved")  # this trial's hole task
+    assert B.task_proved(sp, led, row(1, 1)["key"])
+    ext = B.extension(sp, led, LEAF)
+    assert ext is not None and (ext["why"], ext["proved"], ext["left"], ext["steps"]) == ("riskiest_proved", 1, 2, 3)
+
+
+def test_an_arm_a_cut_counts_as_one_step_a_task_proved(led: Ledger) -> None:
+    """Arm A cut step 2 of three into two lemmas (gen 2 keeps steps 1 and 3). The cut counts as one step, proved when
+    both lemmas are and a task proved one; a cut the pre-pass closed whole is no step at all."""
+    sp = spec_(case_cap={"gpu_h": 2.5})
+    keep0, keep2 = row(1, 0), {**row(1, 2), "index": 1}
+    cut = [{**row(2, 0), "index": 2}, {**row(2, 1), "index": 3}]
+    manifest(led, n=3)
+    manifest(led, gen=2, holes=[keep0, keep2, *cut], split={"from_gen": 1, "holes": [1]})
+    prove(led, 0)  # step 1, by its gen-1 hole task
+    assert B.extension(sp, led, LEAF) is None  # steps 1, 3 and the cut: 1 of 3 proved, not the riskiest
+    prepass_prove(led, 0, gen=2)
+    assert B.extension(sp, led, LEAF) is None  # the cut half closed by the pre-pass: still open
+    prove(led, 1, gen=2)
+    ext = B.extension(sp, led, LEAF)
+    assert ext is not None and (ext["why"], ext["proved"], ext["left"], ext["steps"]) == ("last_step", 2, 1, 3)
+
+
 def test_the_case_cap_lifts_for_open_steps_only(led: Ledger) -> None:
     sp = spec_(case_cap={"gpu_h": 0.5})
     m = manifest(led, n=2)
-    led.put_proof(row(1, 0)["key"], {"text": "p", "task": "x"})
+    prove(led, 0)
     attempt(led, row(1, 1)["key"], "a", outcome="timeout", model_min=40.0, at="2000-01-01T01:00:00Z")
     assert B.case_cap_hit(sp, led, LEAF, m, {"next": "retry"}) is None  # 0.67 h of 0.5 + 1.0
     (line,) = rules(led, "extension")
@@ -645,7 +743,7 @@ def test_the_case_cap_lifts_for_open_steps_only(led: Ledger) -> None:
 def test_the_reserve_funds_past_the_cap_for_the_open_step_only(led: Ledger) -> None:
     sp = spec_(case_cap={"gpu_h": 1.0}, reserve={"live": [], "reserved_min": 0})
     manifest(led, n=2)
-    led.put_proof(row(1, 0)["key"], {"text": "p", "task": "x"})
+    prove(led, 0)
     attempt(led, row(1, 1)["key"], "a", outcome="timeout", model_min=50.0, at="2000-01-01T01:00:00Z")
     hole = record(
         spec_("hole", task=f"{SKEL1}-h02-a2", v5={"key": row(1, 1)["key"]}), f"{SKEL1}-h02-a2", "t", 4, "hole"

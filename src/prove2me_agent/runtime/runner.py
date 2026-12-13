@@ -587,6 +587,13 @@ class Calls:
             self.t.room()
 
 
+def hyp_carried(raw: Path, st: Json) -> bool:
+    """v23: the hypothesis carry accepted the outline of the task's last round (raw/outline/hyp_carry.json)."""
+    rs: list[object] = list(st.get("rounds") or [])
+    last = rs[-1] if rs else None
+    return isinstance(last, dict) and X.hyp_accepted(raw / "outline", cast(Json, last).get("round"))
+
+
 def run_rounds(t: TaskRun) -> Json:
     """The task's rounds to their end (see the module's docstring); returns rounds.json's content, its `final` adjusted
     for a fix round that changed nothing (`no-progress`) and for a verdict our check could not give (`check_error`,
@@ -619,7 +626,7 @@ def run_rounds(t: TaskRun) -> Json:
     try:
         with loop.task_lock(raw):
             st = HR.run_rounds(engine)
-        if rounds.mark_no_progress(st, rp):
+        if rounds.mark_no_progress(st, rp, carried=hyp_carried(raw, st)):
             evidence.save_rounds(raw, st)
             t.log(f"[{raw.name}] no progress in round {st['final']['rounds']}: fix rounds left unused")
     except prepare.EnvStop as e:
