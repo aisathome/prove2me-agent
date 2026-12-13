@@ -443,7 +443,7 @@ def test_the_base_commit_is_the_same_on_every_runner(tmp_path: Path, monkeypatch
         (tree / "f.lean").write_text("x\n")
         P.base_commit(tree, P.run_git)
         out = subprocess.run(
-            ["git", "log", "-1", "--format=%H %an <%ae> %aI %cn"], cwd=tree, capture_output=True, text=True, check=True
+            ["git", "log", "-1", "--format=%H %an <%ae> %at %cn"], cwd=tree, capture_output=True, text=True, check=True
         )
         heads.append(out.stdout.strip())
-    assert heads[0] == heads[1] and heads[0].endswith(" base <base@local> 2000-01-01T00:00:00+00:00 base")
+    assert heads[0] == heads[1] and heads[0].endswith(" base <base@local> 946684800 base")
