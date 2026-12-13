@@ -141,6 +141,24 @@ kept:
 (`tests/runtime_replay.py`): a call it makes that the trace does not hold there, or an answer or argument that differs,
 fails with the task and the call's index. `tests/expected/runtime-replay-v22.json` holds the counts. With a locked
 corpus older than v4 these tests skip with that reason.
+## The check's rounds
+
+`runtime/check-v22.json` (from corpus-v4) holds every round of the same 100 tasks as research's check judged it: per
+case the leaf's fields the check reads, the outline task's `skeleton.json`, and per round the model's files, the
+ledger entries the round read, the statement index's answers and a tape of the round's 1,028 Lean runs in all (each
+with its command, the sha256 of the file it compiled, and the exit, output and seconds Lean gave in the run).
+`expected` is what the run recorded: each round's check.json and the files the last round kept, without timings and
+with the check's mark normalised.
+
+`tests/regression/test_runtime_check.py` judges each round again with Lean answered from the tape
+(`runtime_check_corpus.Tape`: a run out of order, or of another file, fails the case at once).
+`tests/expected/runtime-check-v22.json` holds the counts (cases by role, rounds, Lean runs, outcomes), how many cases
+equal research's (all 100) and a sha256 of the package's results. With a locked corpus before v4 the tests skip and
+say so, even where the corpus is required.
+
+The part is built from a private export the research repo makes with its v21 replay (`expect_rounds`); the export
+keeps a case only when the package's replay already equals research's. Cases are renamed `<role>-NN`; any other
+research task id in a text (a ledger entry's source) becomes `task-NNN`, and a trial's name `trial-NN`.
 
 ## People and ids
 

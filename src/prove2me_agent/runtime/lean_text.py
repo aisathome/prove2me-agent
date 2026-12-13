@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Reading Lean 4 source text for the runtime: comments blanked with the offsets kept, the target theorem's name and
-namespace, and the definitions a statement's preamble declares itself.
+"""Reading Lean 4 source text for the runtime: comments and literals blanked with the offsets kept (and their spans),
+the target theorem's name and namespace, the preamble's imports, and the definitions a preamble declares itself.
 
 `blank_comments` lexes string and char literals, so a `/-` or `--` inside one is not a comment. It is the same lexer
-as the harness's (`aisathome_harness.lean.lexer`), kept here so that rendering a prompt needs no harness.
+as the harness's (`aisathome_harness.lean.lexer`), kept here so that the runtime's text work needs no harness.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 _RAW_STR = re.compile(r'r(#*)"')
 _CHAR = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|.)|[^\\'\n])'")
@@ -36,13 +37,56 @@ def _ident(ch: str) -> bool:
     return ch.isalnum() or ch in "_'!?.₀₁₂₃₄₅₆₇₈₉ₐₑₒₓ"
 
 
+@dataclass(frozen=True)
+class Lexed:
+    """A lexed text: the mask, and the spans of its string literals, comments and literal text."""
+
+    mask: str
+    strings: list[tuple[int, int, bool]]  # (start, end, interpolated) of every ordinary string literal
+    comments: list[tuple[int, int]]  # every comment (a nested block comment as one)
+    literals: list[tuple[int, int]]  # the literal text of every string, raw string and char literal
+
+
 def code_mask(text: str, *, literals: bool) -> str:
     """`text` with every character of a comment replaced by a space (newlines kept); with `literals`, the text of
     string and char literals too. Offsets stay valid."""
+    return lex(text, literals=literals).mask
+
+
+def strings(text: str) -> list[tuple[int, int, bool]]:
+    """(start, end, interpolated) of every ordinary string literal (not raw strings, not chars), in order."""
+    return lex(text, literals=True).strings
+
+
+def comments(text: str) -> list[tuple[int, int]]:
+    """(start, end) of every comment (line and block comments, a nested block comment as one), in order."""
+    return lex(text, literals=True).comments
+
+
+def literal_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) of the literal text of every string, raw string and char literal, in order (an interpolated
+    string's code in braces is not part of it)."""
+    return lex(text, literals=True).literals
+
+
+def braced_strings(text: str) -> list[int]:
+    """Lines (1-based) of string literals with a `{` in them: whether their braces hold code depends on the syntax
+    that takes them, which a lexer cannot always know, so a check that must not miss code refuses them."""
+    return [text.count("\n", 0, a) + 1 for a, b, _ in strings(text) if "{" in text[a:b]]
+
+
+def lex(text: str, *, literals: bool) -> Lexed:
+    """Lean's lexer for comments and literals (the harness's `lean.lexer`): the mask (comments blanked, and with
+    `literals` the literal text too) and the spans."""
     out = list(text)
     n = len(text)
+    spans: list[tuple[int, int, bool]] = []
+    comment_spans: list[tuple[int, int]] = []
+    literal_ranges: list[tuple[int, int]] = []
 
     def blank(a: int, b: int, *, comment: bool) -> None:
+        if b > a:
+            (comment_spans if comment else literal_ranges).append((a, b))
         if not (comment or literals):
             return
         for k in range(a, b):
@@ -58,6 +102,7 @@ def code_mask(text: str, *, literals: bool) -> str:
                 j += 2
             elif c == '"':
                 blank(seg, j + 1, comment=False)
+                spans.append((i, j + 1, interp))
                 return j + 1
             elif interp and c == "{":
                 blank(seg, j + 1, comment=False)
@@ -66,6 +111,7 @@ def code_mask(text: str, *, literals: bool) -> str:
             else:
                 j += 1
         blank(seg, n, comment=False)
+        spans.append((i, n, interp))
         return n
 
     def code(i: int, *, closing: bool) -> int:
@@ -120,7 +166,7 @@ def code_mask(text: str, *, literals: bool) -> str:
         return n
 
     code(0, closing=False)
-    return "".join(out)
+    return Lexed("".join(out), sorted(spans), sorted(comment_spans), sorted(literal_ranges))
 
 
 def blank_comments(text: str) -> str:
@@ -165,3 +211,115 @@ def inline_definitions(preamble: str) -> list[str]:
     if any(m.group(1).startswith("Definitions.") for m in _ANY_IMPORT.finditer(code)):
         return []
     return [m.group(2) or m.group(1) for m in _PREAMBLE_DECL.finditer(code)]
+
+
+# a plain `import M` line (what the check files and the outline's helpers read and write)
+IMPORT_LINE = re.compile(r"^[ \t]*import[ \t]+(\S+)[ \t]*$", re.M)
+
+
+def split_preamble(preamble: str) -> tuple[list[str], str]:
+    """(imported modules, the rest of the preamble): imports must come first in a Lean file."""
+    code = blank_comments(preamble)
+    mods = [m.group(1) for m in IMPORT_LINE.finditer(code)]
+    rest = "".join(
+        line
+        for line, c in zip(preamble.splitlines(True), code.splitlines(True), strict=False)
+        if not IMPORT_LINE.match(c.rstrip("\n"))
+    )
+    return mods, rest
+
+
+def rename_target(preamble: str, formal: str, new: str = "p2m_check_target") -> tuple[str, str, str]:
+    """(the statement with its theorem renamed, the original full name, the renamed full name). The renamed
+    declaration keeps its namespace prefix (`A.B.c` -> `A.B.<new>`): Lean opens a dotted declaration's namespaces
+    while elaborating its signature. Raises ValueError when the statement declares no theorem."""
+    m = DECL_RE.search(blank_comments(formal))
+    if not m:
+        raise ValueError("no theorem declaration in the formal statement")
+    name = formal[m.start(2) : m.end(2)]
+    prefix = name.rsplit(".", 1)[0] + "." if "." in name else ""
+    renamed = prefix + new
+    ns = namespace_at(preamble + "\n" + formal[: m.start(2)])
+
+    def full(n: str) -> str:
+        return n[len("_root_.") :] if n.startswith("_root_.") else ".".join([*ns, n])
+
+    return formal[: m.start(2)] + renamed + formal[m.end(2) :], full(name), full(renamed)
+
+
+_OPEN, _CLOSE = "([{⟨⦃", ")]}⟩⦄"
+_BINDS = re.compile(r"(?<![\w.'])(?:let|have|set)(?![\w'])")
+_SCOPE_LINE = re.compile(r"^\s*(?:namespace|section|end)\b")
+SKELETON_FORMS = ("open", "root")
+
+
+def _assign_at(code: str, start: int) -> int:
+    """The offset of the first `:=` after `start` outside brackets (the start of the proof), or -1. A `:=` that
+    belongs to a `let`/`have` inside the statement is skipped."""
+    depth, i, binds = 0, start, 0
+    while i < len(code) - 1:
+        c = code[i]
+        if c in _OPEN:
+            depth += 1
+        elif c in _CLOSE:
+            depth -= 1
+        elif _BINDS.match(code, i) and (i == 0 or not (code[i - 1].isalnum() or code[i - 1] in "_.'")):
+            binds += 1
+            i += 3
+            continue
+        elif depth == 0 and code.startswith(":=", i):
+            if binds:
+                binds -= 1
+            else:
+                return i
+        i += 1
+    return -1
+
+
+def skeleton(preamble: str, formal: str, form: str) -> str | None:
+    """The solution file a task starts from: the preamble's imports and its other lines, then `theorem solution` with
+    the statement's own binders and conclusion, proved by `sorry`. `form` "open": `solution` at the top level, the
+    target's namespaces opened and the statement's own lines before it kept; "root": the statement's text verbatim
+    with the theorem renamed `_root_.solution` (only for a name without dots). None when the form does not apply."""
+    mods, rest = split_preamble(preamble)
+    code = blank_comments(formal)
+    m = DECL_RE.search(code)
+    if not m or namespace_at(rest):
+        return None  # no theorem, or the preamble leaves a namespace open
+    name = formal[m.start(2) : m.end(2)]
+    assign = _assign_at(code_mask(formal, literals=True), m.end(2))
+    if assign < 0:
+        return None
+    head = "".join(f"import {x}\n" for x in mods) + "\n" + (rest.strip("\n") + "\n\n" if rest.strip() else "")
+    proof = " := by\n  sorry\n"
+    if form == "root":
+        if "." in name.removeprefix("_root_."):
+            return None
+        hole = re.compile(r"\bsorry\b").search(code, assign)
+        if not hole:
+            return None
+        tail = formal[hole.end() :] or "\n"  # the namespace's `end` lines
+        return (
+            head + formal[: m.start(2)] + "_root_.solution" + formal[m.end(2) : assign].rstrip() + proof.rstrip("\n")
+        ) + tail
+    _, full, _ = rename_target(preamble, formal)
+    ns = full.split(".")[:-1]
+    opens = "open " + " ".join(".".join(ns[:k]) for k in range(1, len(ns) + 1)) + "\n" if ns else ""
+    before = "".join(
+        line
+        for line, c in zip(formal[: m.start()].splitlines(True), code[: m.start()].splitlines(True), strict=False)
+        if not _SCOPE_LINE.match(c)
+    ).strip("\n")
+    return (
+        head
+        + opens
+        + (before + "\n" if before else "")
+        + "theorem solution"
+        + formal[m.end(2) : assign].rstrip()
+        + proof
+    )
+
+
+def code_of(text: str) -> str:
+    """A Lean file's code for comparison: comments blanked, whitespace runs collapsed."""
+    return " ".join(blank_comments(text).split())

@@ -36,6 +36,7 @@ TESTS = ROOT / "tests"
 sys.path.insert(0, str(TESTS))
 
 import recordings as R  # noqa: E402
+import runtime_check_corpus as RCC  # noqa: E402
 import runtime_corpus as RC  # noqa: E402
 import runtime_replay as RT  # noqa: E402
 
@@ -63,6 +64,8 @@ REGRESSION_TESTS = ["tests/regression"]
 RUNTIME_SOURCE = ("recorded.json", "synthetic.json")
 # the runtime's session and rounds traces (from corpus v4): the private export's file -> the corpus's
 RUNTIME_TRACES = {"sessions.json": RT.SESSIONS, "rounds.json": RT.ROUNDS}
+# and the check's: the recorded rounds with their Lean tape, ledger, index answers and research's verdicts
+CHECK_SOURCE = "check.json"
 
 
 # ----------------------------------------------------------------------------- files
@@ -336,7 +339,7 @@ def originals(src: Path) -> tuple[set[str], dict[str, str | None]]:
                 names.update(people(strings(o)))
                 if f == "yields.json":
                     names.update(o["counts"])
-    for f in (*RUNTIME_SOURCE, *RUNTIME_TRACES):
+    for f in (*RUNTIME_SOURCE, *RUNTIME_TRACES, CHECK_SOURCE):
         if (src / "runtime" / f).exists():
             o = read(src / "runtime" / f)
             walk(o)  # an account id or name field in a runtime trace is scrubbed and checked like the trials'
@@ -654,6 +657,70 @@ def write_runtime_expected(doc: dict[str, Any], folder: Path) -> dict[str, Any]:
     return summary
 
 
+# ----------------------------------------------------------------------------- the check's rounds
+
+# a research task id in full (`t31-p2m-1a2b3c-s1-h05`, `bench-<name>-p2m-1a2b3c-s2-rest`); the denylist matches
+# its start
+TASK_ID = re.compile(r"\b(?:t\d+[a-z]*|bench-[\w.-]+?)-p2m-[0-9a-f]{6}(?:-(?:s\d+|submit))?(?:-(?:h\d+|rest|asm))?\b")
+
+
+def check_doc(src: Path) -> dict[str, Any]:
+    """The check part from the private export in `src`/runtime/check.json: each case renamed `<role>-NN` in its order,
+    every research task id in any text (the case's own, and other tasks' in its ledger entries) replaced by its case
+    name or `task-NNN`, and each trial's name by `trial-NN`, in the inputs and the expectations alike."""
+    path = src / "runtime" / CHECK_SOURCE
+    if not path.exists():
+        raise SystemExit(f"{path}: missing (the check's export of the recorded rounds)")
+    raw = read(path)
+    names: dict[str, str] = {}
+    n: dict[str, int] = {}
+    for c in raw["cases"]:
+        n[c["role"]] = n.get(c["role"], 0) + 1
+        names[c["task"]] = f"{c['role']}-{n[c['role']]:02d}"
+    trials = sorted(
+        {str(c["leaf"].get("trial")) for c in raw["cases"] if c["leaf"].get("trial")}, key=len, reverse=True
+    )
+    others: dict[str, str] = {}
+
+    def task(m: re.Match) -> str:
+        t = m.group(0)
+        if t not in names and t not in others:
+            others[t] = f"task-{len(others) + 1:03d}"
+        return names.get(t) or others[t]
+
+    trial_rx = re.compile(r"(?<![\w.-])(" + "|".join(map(re.escape, trials)) + r")(?![\w.])") if trials else None
+    trial_code = {t: f"trial-{k:02d}" for k, t in enumerate(sorted(trials), 1)}
+
+    def text(s: str) -> str:
+        s = TASK_ID.sub(task, s)
+        return trial_rx.sub(lambda m: trial_code[m.group(1)], s) if trial_rx else s
+
+    def walk(o: Any) -> Any:
+        if isinstance(o, dict):
+            return {text(k): walk(v) for k, v in o.items()}
+        if isinstance(o, list):
+            return [walk(v) for v in o]
+        return text(o) if isinstance(o, str) else o
+
+    cases = []
+    for c in raw["cases"]:
+        case = {"case": names[c["task"]], **{k: v for k, v in c.items() if k != "task"}}
+        cases.append(walk(case))
+    return relink({"scaffold": raw["scaffold"], "cases": cases})
+
+
+def write_check_expected(doc: dict[str, Any], folder: Path) -> dict[str, Any]:
+    """The check part's summary from the package's replay of it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        res = RCC.results(doc, Path(tmp))
+    summary = RCC.summary(doc, res)
+    if summary["same_as_research"] != summary["counts"]["cases"]:
+        raise SystemExit("the check part does not replay to the recorded verdicts:\n" + RCC.explain(doc, res))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / RCC.SUMMARY).write_text(R.dump(summary))
+    return summary
+
+
 # ----------------------------------------------------------------------------- expected decisions
 
 
@@ -709,6 +776,8 @@ def update_expected(args) -> None:
     write_runtime_expected(doc, R.EXPECTED)
     if all((corpus / p).exists() for p in RUNTIME_TRACES.values()):
         write_replay_expected({p: read(corpus / p) for p in RUNTIME_TRACES.values()}, R.EXPECTED)
+    if (corpus / RCC.FILE).exists():
+        write_check_expected(json.loads((corpus / RCC.FILE).read_text(encoding="utf-8")), R.EXPECTED)
     print(
         f"rewrote the summaries in {R.EXPECTED}/ from the corpus in {corpus}; "
         f"the selection's full decisions are in {to}/"
@@ -757,6 +826,10 @@ def build(src: Path, out: Path, expected: Path) -> dict:
     if traces:
         replay = write_replay_expected(traces, expected)
         print(f"runtime traces: {replay['sessions']['tasks']} sessions, {replay['rounds']['rounds']} rounds")
+    print("replaying the check's recorded rounds ...")
+    cdoc = scrub(check_doc(src), code, ids)
+    write(out / RCC.FILE, cdoc)
+    checked = write_check_expected(cdoc, expected)
     sizes["runtime"] = size(out / "runtime")
     hits = check([out, expected], src)
     if hits:
@@ -768,6 +841,10 @@ def build(src: Path, out: Path, expected: Path) -> dict:
     print(
         f"runtime: {runtime['same_as_research']} of {[c['messages'] for c in runtime['counts'].values()]} "
         "messages byte-identical to research v22"
+    )
+    print(
+        f"check: {checked['same_as_research']} of {checked['counts']['cases']} recorded cases judged as research v22 "
+        "did"
     )
     run_tests(out, expected, [], REGRESSION_TESTS)
     return sizes
