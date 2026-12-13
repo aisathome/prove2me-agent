@@ -5,20 +5,42 @@
     holes/<env>/<key>/proof.json             the first checked proof (written once)
     holes/<env>/<key>/attempts/<task>.json   one per attempt
     holes/<env>/by-sig/<sig key>/<key>       the same statement in other contexts
+    holes/leaves/<trial>/<leaf>/gen<g>.json  an outline's manifest (its holes, keys, the dry assembly; written once)
+    holes/leaves/<trial>/<leaf>/gen<g>-asm.json   its assembly's result (gen<g>-asm-a<n>.json: attempt n)
+    holes/leaves/<trial>/<leaf>/runs/<task>.json  an outline task's end (its model minutes, accepted or not)
+    holes/leaves/<trial>/<leaf>/result.json  the leaf proved (or disproved) by an outline or in-place task itself
+
+`<leaf>` is the leaf's id (`p2m-` and 6 hex). A bench or an isolated plan (`ledger_isolate`) has a ledger of its own
+under `holes/bench/<trial>/` (`prefix_of`).
 
 The layout and the records are the research runtime's, unchanged: tasks of either runtime read each other's
-entries. This module holds the part the check uses (the outline gate reads proofs and attempts, and writes the
-statements, the pre-pass's proofs and plausible's counterexamples); the decisions on top of it are elsewhere.
+entries. Each object is written by one task only (attempts, outline runs) or written once (statement, proof,
+manifest, assembly, result), so workers on several hosts never read-modify-write the same object.
 """
 
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
 Json = dict[str, Any]
 PREFIX = "holes/"
+_GEN = re.compile(r"/gen(\d+)\.json$")
+_TRIAL = re.compile(r"^[a-z0-9][a-z0-9.-]{0,15}$")
+# the manifests of a leaf filed under its alias by a trial before leaves had ids: (trial, leaf id) -> those manifests
+Legacy = Callable[["Ledger", str, str], list[Json]]
+
+
+def prefix_of(spec: Mapping[str, Any]) -> str:
+    """The ledger's prefix for a task: `holes/bench/<trial>/` for an isolated plan's task (`ledger_isolate`: a bench's
+    arms share no proof with each other or with the trials), else `holes/`."""
+    trial = str(spec.get("trial") or "")
+    if spec.get("ledger_isolate") and _TRIAL.match(trial):
+        return f"{PREFIX}bench/{trial}/"
+    return PREFIX
 
 
 class Store(Protocol):
@@ -59,8 +81,8 @@ def _dumps(rec: Json) -> bytes:
 class Ledger:
     """The hole ledger of one environment over a store."""
 
-    def __init__(self, store: Store, env: str, prefix: str = PREFIX) -> None:
-        self.st, self.env, self.prefix = store, env, prefix
+    def __init__(self, store: Store, env: str, prefix: str = PREFIX, legacy: Legacy | None = None) -> None:
+        self.st, self.env, self.prefix, self.legacy = store, env, prefix, legacy
 
     def _k(self, *parts: str) -> str:
         return self.prefix + "/".join(parts)
@@ -107,3 +129,59 @@ class Ledger:
         """Keys of the same statement in any context."""
         pre = self._k(self.env, "by-sig", sig_key) + "/"
         return [k[len(pre) :] for k in self.st.list(pre)]
+
+    # ------------------------------------------------------------------------- a leaf's folder
+
+    def put_manifest(self, trial: str, leaf: str, gen: int, m: Json) -> bool:
+        return self._put_once(self._k("leaves", trial, leaf, f"gen{gen}.json"), m)
+
+    def _manifests_at(self, trial: str, leaf: str) -> list[Json]:
+        pre = self._k("leaves", trial, leaf) + "/"
+        found = sorted((int(g.group(1)), k) for k in self.st.list(pre) if (g := _GEN.search(k)))
+        return [json.loads(self.st.get(k)) for _, k in found]
+
+    def manifests(self, trial: str, leaf: str) -> list[Json]:
+        """The leaf's manifests, oldest first. A leaf with nothing under its id may have been filed under its alias by
+        a trial before leaves had ids: `legacy` finds those (the research runtime's leaf registry), else none."""
+        ms = self._manifests_at(trial, leaf)
+        if ms or self.legacy is None:
+            return ms
+        return self.legacy(self, trial, leaf)
+
+    def manifests_under(self, trial: str, folder: str) -> list[Json]:
+        """The manifests in one leaf folder, as they are (for `legacy`)."""
+        return self._manifests_at(trial, folder)
+
+    def trials(self) -> list[str]:
+        """The trials with a leaf folder in the ledger."""
+        pre = self._k("leaves") + "/"
+        return sorted({k[len(pre) :].split("/")[0] for k in self.st.list(pre) if "/" in k[len(pre) :]})
+
+    def put_outline_run(self, trial: str, leaf: str, task: str, rec: Json) -> None:
+        """An outline task's end (a resumed task writes its own record again)."""
+        self.st.put(self._k("leaves", trial, leaf, "runs", f"{task}.json"), _dumps(rec))
+
+    def outline_runs(self, trial: str, leaf: str) -> list[Json]:
+        pre = self._k("leaves", trial, leaf, "runs") + "/"
+        return [json.loads(self.st.get(k)) for k in self.st.list(pre) if k.endswith(".json")]
+
+    def put_result(self, trial: str, leaf: str, rec: Json) -> bool:
+        return self._put_once(self._k("leaves", trial, leaf, "result.json"), rec)
+
+    def result(self, trial: str, leaf: str) -> Json | None:
+        return self._get(self._k("leaves", trial, leaf, "result.json"))
+
+    def put_assembly(self, trial: str, leaf: str, gen: int, rec: Json, attempt: int = 1) -> bool:
+        name = f"gen{gen}-asm" + (f"-a{attempt}" if attempt > 1 else "") + ".json"
+        return self._put_once(self._k("leaves", trial, leaf, name), {**rec, "attempt": attempt})
+
+    def assembly(self, trial: str, leaf: str, gen: int) -> Json | None:
+        """The newest assembly of the outline (its `attempt` set), or None."""
+        pre = self._k("leaves", trial, leaf) + "/"
+        pat = re.compile(rf"/gen{gen}-asm(?:-a(\d+))?\.json$")
+        found = sorted((int(mt.group(1) or 1), k) for k in self.st.list(pre) if (mt := pat.search(k)))
+        if not found:
+            return None
+        n, k = found[-1]
+        rec: Json = json.loads(self.st.get(k))
+        return {**rec, "attempt": n}

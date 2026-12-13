@@ -452,6 +452,35 @@
           "type": "integer",
           "minimum": 0
         },
+        "free_gens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "outlines the gateway consumed that did not count against the plan's skeletons (at most 1)"
+        },
+        "riskiest_released": {
+          "type": "object",
+          "description": "the outline's held steps released at its start: every first task would start at once",
+          "additionalProperties": false,
+          "required": [
+            "free",
+            "queued",
+            "tasks"
+          ],
+          "properties": {
+            "free": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "queued": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tasks": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
         "hole_leaf": {
           "type": "object",
           "description": "a hole task's leaf as its outline made it"

@@ -9,6 +9,7 @@ id. The inputs are in `runtime_cases.py`: a made-up theorem as an outline, a hol
   definitions, a disproof try, a restart, an assembly repair, ...) is stored as a diff from its role's prompt, so the
   file shows what that branch adds.
 - Every fix-round message (the outline gate's included) and every nudge is stored whole.
+- The step pre-check's prompt (one model call on an accepted outline, `holes/precheck.py`) is stored whole.
 
 A change to a template or to the code that fills it changes a file here, so a pull request shows the words a model
 will read; syrupy fails on a missing snapshot and on one no test uses. These cases also use every template file
@@ -31,6 +32,7 @@ from syrupy.assertion import SnapshotAssertion
 from syrupy.extensions.single_file import SingleFileSnapshotExtension, WriteMode
 
 from prove2me_agent.runtime import cli, prompts, scaffold, templates
+from prove2me_agent.runtime.holes import precheck
 
 
 class Text(SingleFileSnapshotExtension):
@@ -88,6 +90,32 @@ def test_nudge(kind: cli.Nudge, snap: SnapshotAssertion) -> None:
     assert shown(cli.nudge(sc(), kind, "Example_lemma")) == snap
 
 
+# an accepted outline of an invented theorem with three open steps, one of them left out of the pre-check
+PRECHECK_LEAF: Json = {
+    "theorem_name": "Example.sum_le",
+    "natural_language_statement": "For natural numbers a and b, a + b is at most 2 * max a b.",
+}
+PRECHECK_OUTLINE: Json = {
+    "outline": "theorem step_one (a b : Nat) : a ≤ max a b := by\n  sorry\n\n"
+    "theorem step_two (a b : Nat) : b ≤ max a b := by\n  sorry\n\n"
+    "theorem solution (a b : Nat) : a + b ≤ 2 * max a b := by\n  have h1 := step_one a b\n  have h2 := step_two a b\n"
+    "  omega\n",
+    "holes": [
+        {"index": 0, "kind": "lemma", "status": "open", "sig": "(a b : Nat) : a ≤ max a b"},
+        {"index": 1, "kind": "lemma", "status": "open", "sig": "(a b : Nat) : b ≤ max a b"},
+        {"index": 2, "kind": "lemma", "status": "proved", "sig": "(a : Nat) : a ≤ a"},
+    ],
+}
+
+
+def precheck_prompt() -> str:
+    return precheck.prompt(sc(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
+
+
+def test_precheck_prompt(snap: SnapshotAssertion) -> None:
+    assert f"# precheck (precheck)\n\n{precheck_prompt()}\n" == snap
+
+
 def test_the_snapshots_cover_every_role_and_message_kind() -> None:
     roles = {role_of(x) for x in BASES.values()} | {role_of(x[0]) for x in PROMPTS.values()}
     fix_roles = {str(f["role"]) for f in FIXES.values()}
@@ -105,6 +133,7 @@ def all_messages() -> Iterator[Callable[[], object]]:
         yield functools.partial(prompts.fix_message, sc(), prompts.fix_from_json(f))
     for k in cli.NUDGES:
         yield functools.partial(cli.nudge, sc(), k, "Example_lemma")
+    yield precheck_prompt
 
 
 def test_every_template_file_is_used(monkeypatch: pytest.MonkeyPatch) -> None:

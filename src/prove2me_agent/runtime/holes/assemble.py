@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """The assembly: an outline's base text (its dry assembly, or the in-place task's file) with every block's proof,
 and our full check of it. The outline gate uses it for an outline whose every step the pre-pass closed (that outline
-and those proofs are a whole proof); the assembly task proper builds on the same functions.
+and those proofs are a whole proof); the assembly task (`assemble_leaf`) checks it once per attempt and records the
+result in the ledger, and the assembly repair starts from it (`repair_seed`).
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -57,10 +60,18 @@ def without_context_imports(text: str, hl: Json) -> str:
     )
 
 
-def drop_unlisted_imports(text: str, fp: Json | None) -> tuple[str, list[str]]:
+def pinned_modules(x: Json | None) -> set[str]:
+    """The pinned platform imports of a leaf or a manifest (`platform_imports`: the statement's own proved imports)."""
+    return {str(p["module"]) for p in R.arr(x, "platform_imports")}
+
+
+def drop_unlisted_imports(
+    text: str, fp: Json | None, pinned: set[str] | frozenset[str] = frozenset()
+) -> tuple[str, list[str]]:
     """(the text without its `import Theorems.*` lines that no Formalpedia list of the outline or its holes allows,
-    those modules): our check refuses such a file before Lean runs, so dropping them can only help."""
-    allowed = PI.modules(fp)
+    those modules): our check refuses such a file before Lean runs, so dropping them can only help. A pinned import
+    (the statement's own) always stays."""
+    allowed = PI.modules(fp) | set(pinned)
     code = H.blank(text)
     keep: list[str] = []
     dropped: list[str] = []
@@ -107,9 +118,10 @@ def assembly_text(m: Json, led: Ledger, base: str | None = None) -> str:
         }
     text = H.assemble(base, proofs)
     fp = assembly_fp(m)
+    keep = pinned_modules(m)  # the statement's own pinned imports: never pruned, never dropped
     if fp:  # unused Formalpedia imports would be citations on prove2me
-        text = PI.prune_imports(text, fp)
-    return drop_unlisted_imports(text, fp)[0]
+        text = PI.prune_imports(text, {**fp, "imports": [i for i in R.arr(fp, "imports") if i["module"] not in keep]})
+    return drop_unlisted_imports(text, fp, keep)[0]
 
 
 def assembly_check(lf: Json, m: Json, led: Ledger, check: Checks, out: Path) -> tuple[str, Json | None, Json]:
@@ -120,3 +132,63 @@ def assembly_check(lf: Json, m: Json, led: Ledger, check: Checks, out: Path) -> 
     (out / "assembled.lean").write_text(text)
     fp = assembly_fp(m, text)
     return text, fp, check({**lf, "fp": fp} if fp else lf, text, out)
+
+
+ERRORS_MAX = 6000  # Lean's error lines kept with a failed assembly or in-place try, in characters
+
+
+def lean_error_text(log_text: str, cap: int = ERRORS_MAX) -> str:
+    """Lean's messages from the first error on (our wrapper's lines, traces and successful builds left out), capped,
+    for the assembly repair's prompt."""
+    out: list[str] = []
+    started = False
+    for line in log_text.splitlines():
+        if line.startswith(("$ ", "trace:", "✔", "[exit ")):
+            continue
+        if not started and re.match(r"^error\b", line):
+            started = True
+        if started:
+            out.append(line)
+    return "\n".join(out)[:cap]
+
+
+def assemble_leaf(
+    lf: Json, m: Json, led: Ledger, check: Checks, out: Path, attempt: int, stamp: Callable[[], str]
+) -> Json:
+    """The assembly and our full check, recorded in the ledger once per attempt (with the text, and Lean's errors of
+    a failed one for its repair). {"outcome": proved / assembly_failed / not_ready (a step has no proof), ...}."""
+    try:
+        text, _, r = assembly_check(lf, m, led, check, out)
+    except ValueError as e:
+        return {"outcome": "not_ready", "detail": str(e)}
+    rec: Json = {
+        "outcome": "proved" if r.get("outcome") == "proved" else "assembly_failed",
+        "check_outcome": r.get("outcome"),
+        "detail": r.get("detail"),
+        "axioms": r.get("axioms"),
+        "gen": m["gen"],
+        "at": stamp(),
+        "text_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "attempt": attempt,
+    }
+    if rec["outcome"] == "assembly_failed" and (out / "check.log").exists():
+        rec["errors"] = lean_error_text((out / "check.log").read_text(errors="replace"))
+    led.put_assembly(str(m["trial"]), str(m["leaf"]), int(m["gen"]), {**rec, "text": text}, attempt)
+    return rec
+
+
+def repair_seed(m: Json, led: Ledger, frm: str) -> tuple[str, str]:
+    """(the file the assembly repair starts from, Lean's errors it is shown): the assembly's text and errors (`from`
+    assembly), or the in-place task's last file with every lemma's proof put in, and its errors (`from` rest).
+    Raises ValueError when a proof or the file is missing."""
+    if frm == "assembly":
+        asm = led.assembly(str(m["trial"]), str(m["leaf"]), int(m["gen"])) or {}
+        text = str(asm.get("text") or assembly_text(m, led))
+        return text, str(asm.get("errors") or asm.get("detail") or "")
+    tries = [a for a in led.attempts(rest_key(m)) if not a.get("free_retry")]
+    last = next(
+        (a for a in sorted(tries, key=lambda a: str(a.get("at") or ""), reverse=True) if a.get("last_text")), None
+    )
+    if not last:
+        raise ValueError("the in-place task left no file")
+    return assembly_text(m, led, base=str(last["last_text"])), str(last.get("errors") or "")

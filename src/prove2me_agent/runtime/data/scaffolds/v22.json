@@ -38,6 +38,7 @@
     "write-again":                      {"file": "write-again.md", "sha256": "af1cb5a0796e3f4ccf731b4a1073b04ffa4017642ebf9e54634c864afc21fc99"},
     "churn-nudge":                      {"file": "churn-nudge.md", "sha256": "ded2778d1f9e0fbd842f4d4cbe0bbd7cbcad189d1674923aab280010ac405765"},
     "go-on":                            {"file": "go-on.md", "sha256": "49ef7433a10f9d725f7766f36d61666c9802781357ace0e899c9a60eb8d2f9e0"},
+    "precheck":                         {"file": "precheck.md", "sha256": "38f086ddc70e26020969cae72ee41544afc517d7e273457d1d84632fc8309e3d"},
     "prompt/arith-hints":               {"file": "prompt/arith-hints.md", "sha256": "ff5de0626528e78c238fb51ee07fe5a668f89d1c43ba272af645ba8296723b35"},
     "prompt/asm-repair":                {"file": "prompt/asm-repair.md", "sha256": "de7bf206512c0d9f0f8fcab118bcda5a881c681220f0c1bd8661303ea06da20f"},
     "prompt/asm-repair-cut":            {"file": "prompt/asm-repair-cut.md", "sha256": "be9b3ea549f132438699430f138c65659a03587b68fec12477e467d4caed5981"},

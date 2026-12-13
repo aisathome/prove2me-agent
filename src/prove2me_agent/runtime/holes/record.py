@@ -1,0 +1,325 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A task's end into the ledger: an accepted outline's manifest, a hole, in-place or assembly-repair try (its attempt,
+and its proof when our check proved it), an outline task's model minutes, the leaf's own result.
+
+Every record keeps the research runtime's fields, so the decisions of either runtime read the other's. A `check_error`
+(our check failed) or an `infra` end (the gateway consumed the round) is no failure of the model's: the first one on
+a step is a free retry, and the files our check judged are kept with it so it can be judged again.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, cast
+
+from prove2me_agent.runtime.holes import assemble as A
+from prove2me_agent.runtime.holes import extract as E
+from prove2me_agent.runtime.holes import state as ST
+from prove2me_agent.runtime.holes.ledger import Ledger
+
+Json = dict[str, Any]
+Spec = Mapping[str, Any]
+
+# a hole try's outcome -> its failure kind (an outcome not listed is its own kind)
+FAILURE = {
+    "refused": "sorry",
+    "compile_error": "compile_error",
+    "no-progress": "no_progress",
+    "timeout": "timeout",
+    "no_solution": "no_solution",
+    "type_mismatch": "type_mismatch",
+    "axioms": "axioms",
+    "not_theorem": "not_theorem",
+    "disproved": "false",
+}
+KEPT_MAX = 20000  # a check_error attempt's files kept for a re-judge, in characters each
+LAST_TEXT_MAX = 60000  # an in-place task's last file, kept for its one more try
+MANIFEST_DROPS = ("task", "date", "worker", "v5", "hole_leaf", "why", "task_fields", "reserve", "reserve_min")
+CHECK_FIELDS = ("outcome", "axioms", "same_expr", "build_s", "env")
+RESTATE = re.compile(r"^\s*RESTATE:\s*step\s+(\d+)\s*:?\s*(.*)$", re.I | re.M)
+ERROR_LINE = re.compile(r"^error: (?:\./)*Solutions/\S+?:\d+:\d+:", re.M)
+
+
+def _minutes(rounds: list[Json] | None) -> float:
+    return round(sum(float(r.get("model_min") or 0) for r in rounds or []), 1)
+
+
+# ----------------------------------------------------------------------------- the outline's manifest
+
+
+def manifest_spec(spec: Spec | None) -> Json:
+    """The task spec as a manifest keeps it (the plan's limits for later decisions), without the task's own fields."""
+    return {k: v for k, v in (spec or {}).items() if k not in MANIFEST_DROPS}
+
+
+def cached_outline(out: Path, text: str) -> Json | None:
+    """The manifest the outline's round made (its gate extracts the steps), when it is of this very text and was not
+    refused; None otherwise."""
+    try:
+        m = json.loads((out / "outline.json").read_text())
+    except (OSError, ValueError):
+        return None
+    m = ST.obj(m)
+    if m.get("outline_sha256") != hashlib.sha256(text.encode()).hexdigest() or m.get("rejected"):
+        return None
+    return m
+
+
+def commit_outline(led: Ledger, m: Json, spec: Spec | None) -> Json:
+    """A manifest into the ledger (written once), with the task's spec and the leaf's ledger folder."""
+    m = {**m, "spec": manifest_spec(spec), **({"leaf": ST.ledger_leaf(spec)} if spec and spec.get("leaf") else {})}
+    led.put_manifest(str(m["trial"]), str(m["leaf"]), int(m["gen"]), m)
+    return m
+
+
+def record_outline_run(led: Ledger, spec: Spec, final: Mapping[str, Any] | None, rounds: list[Json] | None) -> Json:
+    """An outline task's end into the leaf's folder (`runs/`): its model minutes count against the budgets whether or
+    not its outline was accepted."""
+    v5 = ST.obj(spec.get("v5"))
+    out = ST.obj(final).get("outcome")
+    rec: Json = {
+        "task": v5.get("task") or spec.get("task"),
+        "gen": int(v5.get("gen") or 1),
+        "trial": spec["trial"],
+        "leaf": spec["leaf"],
+        "outcome": out,
+        "accepted": out == "outline",
+        "model_min": _minutes(rounds),
+        "at": E.now(),
+    }
+    led.put_outline_run(str(spec["trial"]), ST.ledger_leaf(spec), str(rec["task"]), rec)
+    return rec
+
+
+# ----------------------------------------------------------------------------- tries
+
+
+def check_error_infra(
+    led: Ledger,
+    key: str,
+    spec: Spec,
+    outcome: str,
+    check: Mapping[str, Any] | None,
+    files: Mapping[str, str | None] | None,
+) -> Json:
+    """A `check_error` or `infra` end as unscored infrastructure: failure `infra`, `unscored`, `free_retry` when it is
+    the first of its kind on this step from another task, and `kept`: our check's verdict and the files it judged.
+    {} for any other outcome."""
+    if outcome not in ("check_error", "infra"):
+        return {}
+    task = ST.obj(spec.get("v5")).get("task")  # the same task recorded again (a resume) keeps its own retry
+    first = not any(
+        a.get("free_retry") and a.get("task") != task and a.get("unscored", "check_error") == outcome
+        for a in led.attempts(key)
+    )
+    ck = check or {}
+    fs = {n: t for n, t in (files or {}).items() if t is not None}
+    kept = {
+        "check": {k: ck.get(k) for k in ("outcome", "detail", "target", "file", "env")},
+        "files": {n: t[:KEPT_MAX] for n, t in fs.items()},
+        "truncated": sorted(n for n, t in fs.items() if len(t) > KEPT_MAX),
+    }
+    return {"failure": "infra", "unscored": outcome, "free_retry": first, "kept": kept}
+
+
+def stall_fields(rounds: list[Json]) -> Json:
+    """Lean's error count per scored round and `stalled`: the last round did not lower it (or there is nothing to
+    compare: one round, or a round without a count)."""
+    errs: list[Any] = []
+    for r in rounds:
+        if r.get("unscored"):
+            continue
+        c: object = r.get("errors")
+        errs.append(
+            cast(Sequence[Any], c)[0] if isinstance(c, (list, tuple)) else c
+        )  # a recorded [errors, sorrys] pair
+    stalled = len(errs) < 2 or errs[-1] is None or errs[-2] is None or errs[-1] >= errs[-2]
+    return {"errors_by_round": errs, "stalled": bool(stalled)}
+
+
+def record_hole(
+    led: Ledger,
+    spec: Spec,
+    final: Mapping[str, Any] | None,
+    proof_text: str | None,
+    check: Mapping[str, Any] | None,
+    rounds: list[Json],
+    *,
+    extra: Json | None = None,
+    disproof_text: str | None = None,
+    files: Mapping[str, str | None] | None = None,
+    notes_text: str | None = None,
+    session_text: str | None = None,
+    claim: Mapping[str, Any] | None = None,
+) -> Json:
+    """A hole task's end: its attempt (plus `extra`: the release), and its proof when our check proved it. A disproved
+    step keeps the disproof; a refused try ends the step and keeps what its task said (NOTES.md, else its session's
+    words); a session that ended on the model's claim keeps the claim (the step is failed, never false)."""
+    v5 = ST.obj(spec.get("v5"))
+    key, task = str(v5["key"]), str(v5["task"])
+    out = str(ST.obj(final).get("outcome") or "not run")
+    rec: Json = {
+        "task": task,
+        "trial": spec["trial"],
+        "leaf": spec["leaf"],
+        "gen": v5.get("gen"),
+        "attempt": v5.get("attempt", 1),
+        "outcome": out,
+        "failure": None
+        if out == "proved"
+        else FAILURE.get(out, out),  # dispatch: ok (any other outcome is its own kind)
+        "time_cap": any(r.get("cap") == "time" for r in rounds),
+        "rounds": len(rounds),
+        "steps": sum(int(r.get("steps") or 0) for r in rounds),
+        "model_min": _minutes(rounds),
+        "model": spec.get("model") or "agent",
+        "scaffold": spec.get("scaffold"),
+        "at": E.now(),
+    }
+    if v5.get("mode"):
+        rec["mode"] = v5["mode"]
+    if out == "refused" and rec["time_cap"]:
+        rec["failure"] = "time_cap"
+    rec["key_v"] = "d12"
+    if out == "disproved" and disproof_text:
+        rec["disproof_text"] = disproof_text[: ST.DISPROOF_MAX]
+    if out == "refused" and not v5.get("mode"):
+        rec["ends_hole"] = True
+        if notes_text and notes_text.strip():
+            rec["said"] = notes_text.strip()[: ST.SAID_MAX]
+        elif session_text and session_text.strip():
+            rec["said_session"] = session_text.strip()[: ST.SAID_MAX]
+    if out == "compile_error":
+        rec.update(stall_fields(rounds))
+    if claim and out not in ("proved", "disproved"):
+        keys = (
+            "claim",
+            "counterexample",
+            "claimed_at_step",
+            "step",
+            "steps_after_claim",
+            "model_min_after_claim",
+            "limits",
+        )
+        rec.update(claimed_false={k: claim.get(k) for k in keys}, failure="claimed_false", ends_hole=True)
+        if notes_text and notes_text.strip():
+            rec["said"] = notes_text.strip()[: ST.SAID_MAX]
+    rec.update(check_error_infra(led, key, spec, out, check, files))
+    rec.update(extra or {})
+    led.add_attempt(key, task, rec)
+    if out == "proved" and proof_text:
+        ck = check or {}
+        led.put_proof(
+            key, {"text": proof_text, "task": task, "at": E.now(), "check": {k: ck.get(k) for k in CHECK_FIELDS}}
+        )
+    return rec
+
+
+def record_rest(
+    led: Ledger,
+    spec: Spec,
+    outcome: str,
+    text: str | None,
+    check: Mapping[str, Any] | None = None,
+    files: Mapping[str, str | None] | None = None,
+    rounds: list[Json] | None = None,
+    left: int | None = None,
+    errors: str | None = None,
+) -> Json:
+    """The in-place task's attempt (and its file when it closed the in-place gaps): its model minutes; when it did not
+    finish, what it left (Lean's errors plus `sorry`s outside the blocks), its last file and Lean's errors, for one
+    more try or the assembly repair."""
+    v5 = ST.obj(spec.get("v5"))
+    key, task = str(v5["key"]), str(v5["task"])
+    rec: Json = {
+        "task": task,
+        "outcome": outcome,
+        "at": E.now(),
+        **check_error_infra(led, key, spec, outcome, check, files),
+    }
+    if rounds is not None:
+        rec.update(trial=spec["trial"], leaf=spec["leaf"], model_min=_minutes(rounds))
+    if outcome not in ("rest_done", "proved", "disproved"):
+        if left is not None:
+            rec["left"] = int(left)
+        if text:
+            rec["last_text"] = text[:LAST_TEXT_MAX]
+        if errors:
+            rec["errors"] = errors[: A.ERRORS_MAX]
+    led.add_attempt(key, task, rec)
+    if outcome == "rest_done" and text:
+        led.put_proof(key, {"text": text, "task": task, "at": E.now()})
+    return rec
+
+
+def restate_of(notes: str | None) -> tuple[int, str] | None:
+    """The assembly repair's `RESTATE: step <n>: why` (NOTES.md's first such line): (the step's index, why)."""
+    mt = RESTATE.search(notes or "")
+    if not mt or int(mt.group(1)) < 1:
+        return None
+    return int(mt.group(1)) - 1, mt.group(2).strip()[: ST.SAID_MAX]
+
+
+def record_asm_repair(
+    led: Ledger,
+    spec: Spec,
+    outcome: str,
+    rounds: list[Json] | None = None,
+    notes: str | None = None,
+    check: Mapping[str, Any] | None = None,
+    files: Mapping[str, str | None] | None = None,
+) -> Json:
+    """An assembly repair's attempt (its proof is the leaf's result): outcome, model minutes, and a `restate` the task
+    asked for in its NOTES.md."""
+    v5 = ST.obj(spec.get("v5"))
+    key, task = str(v5["key"]), str(v5["task"])
+    rec: Json = {
+        "task": task,
+        "outcome": outcome,
+        "at": E.now(),
+        "trial": spec["trial"],
+        "leaf": spec["leaf"],
+        "gen": v5.get("gen"),
+        "asm_repair": v5.get("asm_repair"),
+        "model_min": _minutes(rounds),
+        **check_error_infra(led, key, spec, outcome, check, files),
+    }
+    rs = restate_of(notes) if outcome not in ("proved", "disproved") else None
+    if rs:
+        rec.update(restate=rs[0], said=rs[1])
+    led.add_attempt(key, task, rec)
+    return rec
+
+
+def record_result(led: Ledger, spec: Spec, outcome: str, text: str | None, check: Mapping[str, Any] | None) -> Json:
+    """An outline or in-place task proved (or disproved) the leaf's own statement: the leaf's result, its file and our
+    check, written once. Nothing follows it."""
+    v5 = ST.obj(spec.get("v5"))
+    ck = check or {}
+    rec: Json = {
+        "outcome": outcome,
+        "task": v5.get("task") or spec.get("task"),
+        "role": v5.get("role"),
+        "gen": v5.get("gen"),
+        "trial": spec["trial"],
+        "leaf": spec["leaf"],
+        "leaf_id": spec.get("leaf_id"),
+        "scaffold": spec.get("scaffold"),
+        "text": text,
+        "at": E.now(),
+        "check": {k: ck.get(k) for k in (*CHECK_FIELDS, "target", "file")},
+    }
+    led.put_result(str(spec["trial"]), ST.ledger_leaf(spec), rec)
+    return rec
+
+
+# ----------------------------------------------------------------------------- Lean's errors
+
+
+def error_count(log_text: str | None) -> int | None:
+    """Lean's error messages for a solution file in a check log; None without a log."""
+    return None if log_text is None else len(ERROR_LINE.findall(log_text))

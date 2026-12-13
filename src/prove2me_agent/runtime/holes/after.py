@@ -1,0 +1,788 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What follows a task: the holes' stage at the end of a model task (`after_run`), the assembly task (`assemble`),
+and a hole task whose step is closed already when it starts (`closed_hole`).
+
+At a model task's end, by its role and outcome (RULES.md, "The leaf's decisions"):
+
+- an accepted outline: its manifest (the round's extraction) with the step pre-check's order goes into the ledger;
+  a repair outline keeps the earlier outlines' running tasks on the steps it kept and cancels the others; then the
+  first tasks (`decide.first_tasks`);
+- an outline or in-place task that proved (or disproved) the leaf: the leaf's result and, for a proof, its
+  explanation; the leaf's other open tasks are cancelled;
+- an outline task without an accepted outline: a new outline, told why, unless the lemma budget or the case cap stop
+  the leaf (one the gateway consumed is free once; one our check could not judge ends the leaf);
+- a hole, in-place or assembly-repair task: its attempt into the ledger, then the leaf's decision (`decide.advance`);
+  a decision that ends the leaf or replaces its outline cancels the outline's open tasks.
+
+Every new model task is funded from the leaf's reserve (`fund`), and the tasks are created with fixed ids. The
+record returned is the result's `score.v5`, as the research runtime writes it.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, assert_never
+
+from prove2me_agent.runtime.holes import assemble as A
+from prove2me_agent.runtime.holes import budget as B
+from prove2me_agent.runtime.holes import decide as D
+from prove2me_agent.runtime.holes import explain as X
+from prove2me_agent.runtime.holes import extract as E
+from prove2me_agent.runtime.holes import precheck as P
+from prove2me_agent.runtime.holes import record as RC
+from prove2me_agent.runtime.holes import state as ST
+from prove2me_agent.runtime.holes import tasks as TK
+from prove2me_agent.runtime.holes.ledger import Ledger
+
+Json = dict[str, Any]
+Spec = Mapping[str, Any]
+Log = Callable[[str], None]
+SafeText = Callable[[object, int], str]
+# an outline's extraction when its round's manifest is not there: (spec, leaf, text, out folder) -> its manifest,
+# uncommitted
+Extract = Callable[[Spec, Json, str, Path], Json]
+
+NOTES_MAX = 4000  # characters of the model's NOTES.md read
+SAID_CAP = 700  # characters of each message quoted from a session without NOTES.md
+INFRA_WHY = "The earlier outline task was cut off by a network or node error before it ended; write the outline again."
+REPAIR_UNCHANGED = (
+    "The earlier task was to repair an outline and left it unchanged. Write a new outline; the steps that failed "
+    "before are listed below."
+)
+NOT_WRITTEN = (
+    "The earlier outline task never wrote its outline into the solution file: it ended with the statement's own "
+    "`sorry` only. Write the outline in the file early (lemmas proved by `sorry`, `solution` combining them, then "
+    "`p2m-check`) and refine it there; exploring in `Scratch.lean` leaves nothing behind."
+)
+FALSE_SAID = re.compile(
+    r"(statement|step|lemma|claim|hole)[^.\n]{0,40}\b(is|appears|seems|looks)(\s+to\s+be)?\s+(\*\*)?false", re.I
+)
+CLOSED_BY = re.compile(r"^[\w][\w.:'!?/₀-₉-]{0,199}$")  # the gateway's closed_by
+KEY = re.compile(r"^[0-9a-f]{12,64}$")
+SPEC_V2 = 2  # the task spec's version
+
+
+@dataclass(frozen=True, kw_only=True)
+class World:
+    """What the holes' stages need from outside: the ledger, the gateway's queue (None: no gateway), the queue's task
+    record, Lean (our check, for an assembly and a reuse), the outline's extraction, the model capacity an outline's
+    first tasks would meet (None: unknown), the runtime's release commit, the gateway's text rule, the log."""
+
+    led: Ledger
+    queue: B.Queue | None
+    record: TK.TaskRecord
+    ops: E.Ops
+    extract: Extract
+    capacity: Callable[[Spec], Json | None]
+    release: str | None
+    safe_text: SafeText
+    log: Log
+
+
+# ----------------------------------------------------------------------------- the model's files
+
+
+def read_json(f: Path) -> Json:
+    try:
+        return ST.obj(json.loads(f.read_text()))
+    except (OSError, ValueError):
+        return {}
+
+
+def notes_head(raw: Path) -> str | None:
+    """The model's report (NOTES.md, collected from its home after the session), or None."""
+    f = raw / "NOTES.md"
+    try:
+        return f.read_text(errors="replace")[:NOTES_MAX] if f.is_file() and not f.is_symlink() else None
+    except OSError:
+        return None
+
+
+def said_from_events(raw: Path, cap: int = SAID_CAP) -> str | None:
+    """For a task that left no NOTES.md, the model's own words from its session: the first message where it calls the
+    step false (if any) and its last message, each capped; None when it said nothing."""
+    texts: list[str] = []
+    try:
+        with open(raw / "events.jsonl", errors="replace") as fh:
+            for line in fh:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                ev = ST.obj(e)
+                part = ev.get("part") or ST.obj(ev.get("properties")).get("part")
+                p = ST.obj(part)
+                if p.get("type") == "text" and str(p.get("text") or "").strip():
+                    t = str(p["text"]).strip()
+                    if not texts or texts[-1] != t:
+                        texts.append(t)
+    except OSError:
+        return None
+    if not texts:
+        return None
+    false = next((t for t in texts if FALSE_SAID.search(t)), None)
+    out = ["(The task wrote no NOTES.md; from its session.)"]
+    if false and false != texts[-1]:
+        out.append("Where it called the step false: " + false[:cap])
+    out.append("Its last message: " + texts[-1][:cap])
+    return "\n\n".join(out)
+
+
+def round_files(raw: Path) -> dict[str, str | None]:
+    """The model's files our check judged, kept with a check_error for a later re-judge."""
+    names = ("solution.lean", "solution_neg.lean")
+    return {n: (raw / n).read_text(errors="replace") for n in names if (raw / n).exists()}
+
+
+def rest_left(raw: Path, text: str | None, lf: Mapping[str, Any]) -> int | None:
+    """What an in-place task left at its end: Lean's errors in its final check plus the `sorry`s outside the blocks."""
+    log = raw / "check.log"
+    errs = RC.error_count(log.read_text(errors="replace")) if log.exists() else None
+    blocks = [str(b) for b in ST.items(lf.get("v5_blocks"))]
+    holes = A.holes_outside_blocks(text, blocks) if text else None
+    if errs is None and holes is None:
+        return None
+    return int(errs or 0) + int(holes or 0)
+
+
+def not_written(ck: Mapping[str, Any]) -> bool:
+    """An outline task's round refused for `sorry` alone: the file is still the seeded statement."""
+    why = (
+        set(ST.obj(ck.get("refused_lines")))
+        or {str(x) for x in ST.items(ck.get("refused"))}
+        or {x.strip() for x in str(ck.get("detail") or "").split(";")}
+    )
+    return ck.get("outcome") == "refused" and ck.get("file") != "neg" and why == {"sorry"}
+
+
+def rejected_rows(st: Mapping[str, Any], gen: int, text: str | None) -> list[Json]:
+    """What an outline task without an accepted outline adds to the leaf's history: each round's refusal (outcome and
+    our check's detail; consecutive rounds with the same reason once), else the one reason given (`text`)."""
+    rows: list[Json] = []
+    last: tuple[object, str] | None = None
+    for r in (ST.obj(x) for x in ST.items(st.get("rounds"))):
+        o, d = r.get("outcome"), str(r.get("detail") or "").strip()
+        if not o or o == "outline" or (o, d) == last:
+            continue
+        last = (o, d)
+        rows.append({"gen": gen, "round": r.get("round"), "outcome": o, "text": d[:1500] or o})
+    if not rows and text:
+        rows.append({"gen": gen, "outcome": ST.obj(st.get("final")).get("outcome") or "refused", "text": text[:1500]})
+    return rows
+
+
+def probe_manifest(raw: Path, sol: Path) -> Json | None:
+    """The outline round's manifest of the task's final file (a refused one too), or None."""
+    import hashlib
+
+    try:
+        m = ST.obj(json.loads((raw / "outline" / "outline.json").read_text()))
+        text = sol.read_text()
+    except (OSError, ValueError):
+        return None
+    return m if m.get("outline_sha256") == hashlib.sha256(text.encode()).hexdigest() else None
+
+
+# ----------------------------------------------------------------------------- the gateway
+
+
+def create_tasks(w: World, tasks: list[Json]) -> list[str]:
+    """The tasks created (fixed ids: an existing one answers 200 and stays as it is)."""
+    made: list[str] = []
+    if w.queue is None:
+        return made
+    for t in tasks:
+        try:
+            code, body = w.queue.create(t)
+        except OSError as e:
+            w.log(f"[{t['id']}] create: gateway unreachable ({type(e).__name__}); a later decision creates it")
+            continue
+        if code in (200, 201):
+            made.append(str(t["id"]))
+            w.log(f"[{t['id']}] {'created' if code == 201 else 'exists'}")
+        else:
+            w.log(f"[{t['id']}] create: HTTP {code} {w.safe_text(body, 300)}")
+    return made
+
+
+def _cancel(w: World, q: B.Queue, tid: str, why: str, by: str) -> bool:
+    try:
+        code, _ = q.call("POST", q._t(tid) + "/cancel", {"reason": why, "closed_by": by})  # pyright: ignore[reportPrivateUsage] - the queue client's task path
+        if code == 400:  # a gateway without closed_by on cancel
+            code, _ = q.cancel(tid, why)
+    except OSError as e:
+        w.log(f"[{tid}] cancel: gateway unreachable ({type(e).__name__})")
+        return False
+    if code == 200:
+        w.log(f"[{tid}] cancelled ({why})")
+        return True
+    w.log(f"[{tid}] cancel: HTTP {code}")
+    return False
+
+
+def _listed(w: World, spec: Spec, states: Iterable[str], what: str) -> list[str] | None:
+    q = w.queue
+    if q is None:
+        return None
+    found: list[str] = []
+    for state in states:
+        try:
+            code, body = q.list(state=state)
+        except OSError as e:
+            w.log(f"[{spec['task']}] {what}: gateway unreachable ({type(e).__name__})")
+            return None
+        if code != 200:
+            w.log(f"[{spec['task']}] {what}: list HTTP {code}")
+            return None
+        found += [str(t["id"]) for t in B.tasks_of(body) if t.get("state", state) in states]
+    return found
+
+
+def cancel_stale(w: World, spec: Spec, gen: int, states: tuple[str, ...] = ("queued", "leased")) -> list[str]:
+    """The leaf went to a new outline (or ended): the open tasks of its outlines 1..`gen` (queued: never run; leased:
+    the worker loses its lease) are cancelled, closed by this task; the task itself and later outlines are never
+    touched. `states`: the queued ones only when a cap or budget stopped a live outline (its running tasks finish)."""
+    outlines = [ST.skel_id(spec, g) for g in range(1, gen + 1)]
+    found = _listed(w, spec, states, "cancel")
+    if not found or w.queue is None:
+        return []
+    mine = [t for t in found if t != spec["task"] and any(t == o or t.startswith(o + "-") for o in outlines)]
+    why = w.safe_text(f"outline refuted or leaf done: {spec['task']}", 200)
+    return [t for t in dict.fromkeys(mine) if _cancel(w, w.queue, t, why, str(spec["task"]))]
+
+
+def siblings_kept(w: World, spec: Spec, m: Mapping[str, Any]) -> tuple[set[str], list[str]]:
+    """A repair outline was accepted: the queued and running hole tasks of the earlier outlines on a step the repair
+    kept (an open lemma of `m` with the same key) go on, and their keys are returned as busy, so no second task is
+    made for them; the others are cancelled. A gateway that cannot be read: no busy keys, nothing cancelled."""
+    keep = {
+        str(r["key"])
+        for r in ST.rows_of(m)
+        if r.get("kind") == "lemma" and r.get("status") != "proved" and r.get("key")
+    }
+    olds = {g: ST.manifest_of(w.led, spec, g) for g in range(1, int(m["gen"]))}
+    found = _listed(w, spec, ("queued", "leased"), "siblings")
+    if found is None or w.queue is None:
+        return set(), []
+    busy: set[str] = set()
+    stale: list[str] = []
+    for tid in dict.fromkeys(found):
+        for g, om in olds.items():
+            o = ST.skel_id(spec, g)
+            if tid == o or not tid.startswith(o + "-"):
+                continue
+            mt = re.fullmatch(re.escape(o) + r"-h(\d+)(?:-a\d+)?", tid)
+            row = next((r for r in ST.rows_of(om or {}) if mt and r["index"] == int(mt.group(1)) - 1), None)
+            if row and row.get("key") in keep:
+                busy.add(str(row["key"]))
+            else:
+                stale.append(tid)
+    why = w.safe_text(f"step replaced by repair outline {spec['task']}", 200)
+    return busy, [t for t in stale if _cancel(w, w.queue, t, why, str(spec["task"]))]
+
+
+# ----------------------------------------------------------------------------- the reserve
+
+
+def with_reserve(w: World, spec: Spec) -> tuple[Json, str]:
+    """The spec the leaf's decisions read, with the leaf's live siblings and their caps (`reserve`), and the state:
+    "off" (no case budget), "ok", or "unknown" (the gateway could not be read: no model task may be created now)."""
+    if B.budget_min(spec) is None:
+        return dict(spec), "off"
+    rv = B.reserve_view(w.queue, spec, w.log, w.led)
+    return ({**spec, "reserve": rv}, "ok") if rv is not None else (dict(spec), "unknown")
+
+
+def fund(
+    w: World, spec: Spec, state: str, tasks: list[Json], cancelled: Iterable[str] = ()
+) -> tuple[list[Json], Json | None]:
+    """The decision's tasks out of the leaf's budget (`budget.allot`): the siblings it cancelled hold no cap any more
+    (their minutes go into the ledger first); with the reserve unknown no model task is created. Returns (the tasks
+    to create, the record: {"allotted"} or {"unknown", "held"}, and `stranded` when nothing is left to start them)."""
+    if state == "off" or not tasks:
+        return tasks, None
+    if state == "unknown":
+        keep = [t for t in tasks if ST.obj(ST.obj(t.get("spec")).get("v5")).get("role") in B.NO_MODEL_ROLES]
+        held = [t["id"] for t in tasks if t not in keep]
+        if held:
+            w.log(f"[{spec.get('task')}] reserve unknown: {len(held)} model task(s) not created")
+        return keep, {"unknown": True, "held": held}
+    gone = list(cancelled)
+    rv = ST.obj(spec.get("reserve"))
+    B.record_cancelled(spec, w.led, rv, gone)
+    aspec = {**spec, "reserve": B.without(rv, gone)}
+    tasks, rec = B.allot(aspec, tasks, w.led, ST.ledger_leaf(spec), w.log)
+    out: Json = {"allotted": rec} if rec else {}
+    if B.stranded(aspec, tasks, rec):
+        out["stranded"] = True
+    return tasks, out
+
+
+def decision_fields(d: Mapping[str, Any] | None) -> Json:
+    """Why a leaf ended, for the task's result: the end's outcome and the lemma budget's or the case cap's numbers,
+    with the decision they stopped; {} otherwise."""
+    x = ST.obj(d)
+    out: Json = {k: x[k] for k in ("budget", "cap") if x.get(k) and x.get("outcome") in ("budget_spent", "case_cap")}
+    if out:
+        out["end"] = x["outcome"]
+        if x.get("stopped"):
+            out["stopped"] = x["stopped"]
+    return out
+
+
+def _cancel_after(w: World, spec: Spec, d: Mapping[str, Any] | None, out: Json) -> None:
+    x = ST.obj(d)
+    if x.get("next") in ("reskeleton", "done") and not x.get("repair"):  # a repair keeps them
+        gen = int(x.get("gen") or ST.obj(spec.get("v5")).get("gen") or 1)
+        out["cancelled"] = cancel_stale(w, spec, gen, ("queued",) if D.keeps_running(x) else ("queued", "leased"))
+
+
+# ----------------------------------------------------------------------------- the outline's end
+
+
+def outline_precheck(
+    spec: Spec, lf: Mapping[str, Any], m: Json, raw: Path, ask: P.Ask, log: Log
+) -> tuple[Json, Json | None]:
+    """The step pre-check of an accepted outline, recorded in raw/precheck.json (with the answer) and in the manifest
+    (`precheck`, which orders the first tasks). A failed call orders nothing."""
+    got = P.precheck(ST.scaffold_of(spec), lf, m, ask)
+    if got is None:
+        return m, None
+    rec, a = got
+    (raw / "precheck.json").write_text(
+        json.dumps({**rec, "answer": a.get("text")}, ensure_ascii=False, indent=1) + "\n"
+    )
+    log(
+        f"[{spec['task']}] pre-check: {rec['judged']} of {rec['asked']} steps judged, flagged "
+        f"{[i + 1 for i in rec['order']]}" + (f" ({rec['error']})" if rec.get("error") else "")
+    )
+    return {**m, "precheck": rec}, rec
+
+
+def _accepted_outline(
+    w: World, spec: Spec, lf: Json, raw: Path, dspec: Json, ask: P.Ask | None, out: Json
+) -> list[Json]:
+    v5 = ST.obj(spec.get("v5"))
+    order = int(spec.get("order") or 0)
+    probe = bool(spec.get("probe"))
+    text = (raw / "solution.lean").read_text()
+    plan: Json = {"plan": (raw / "PLAN.md").read_text(errors="replace")} if (raw / "PLAN.md").exists() else {}
+    m = RC.cached_outline(raw / "outline", text)
+    busy: set[str] = set()
+    pre_on = not probe and ask is not None
+    pc: Json | None = None
+    if v5.get("repair") and not probe:
+        if not m:
+            m = {**w.extract(spec, lf, text, raw / "outline"), **plan}
+        busy, out["cancelled"] = siblings_kept(w, spec, m)
+        if pre_on and ask is not None:
+            m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
+        m = RC.commit_outline(w.led, {**m, **plan, "kept_running": sorted(busy)}, spec)
+    elif m:
+        if pre_on and ask is not None:
+            m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
+        m = RC.commit_outline(w.led, {**m, **plan}, spec)
+    else:
+        m = {**w.extract(spec, lf, text, raw / "outline"), **plan}
+        if not m.get("rejected"):
+            if pre_on and ask is not None:
+                m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
+            m = RC.commit_outline(w.led, m, spec)
+    out.update(holes=m["n"], lemmas=m["lemmas"], inplace=m["inplace"])
+    if pc is not None:
+        out["precheck"] = {k: pc.get(k) for k in ("order", "judged", "asked", "model_s", "error") if k in pc}
+        if spec.get("case_cap"):  # its model time counts in the leaf's budget
+            B.record_precheck(spec, w.led, pc)
+    cap = None if probe else w.capacity(spec)
+    tasks = [] if probe else D.first_tasks(dspec, m, w.led, order, w.record, busy=busy, capacity=cap)
+    if cap is not None:
+        out["capacity"] = cap
+    if not tasks and spec.get("case_cap") and not probe:
+        c = B.case_cap_hit(dspec, w.led, ST.ledger_leaf(spec), m, {"next": "start"})
+        if c:
+            out.update(next="done", cap=c)
+    return tasks
+
+
+def write_explanation(spec: Spec, lf: Mapping[str, Any], raw: Path, text: str, led: Ledger, log: Log) -> None:
+    """explanation.md beside a proof of the leaf by an outline or in-place task: the plan is the outline task's own
+    (PLAN.md) or, for an in-place task, its outline's (the manifest's `plan`); the lemmas are the outline's."""
+    v5 = ST.obj(spec.get("v5"))
+    if v5.get("role") == "rest":
+        m = ST.manifest_of(led, spec, v5.get("gen")) or {}
+        plan, outline = m.get("plan"), m.get("outline")
+    else:
+        plan = (raw / "PLAN.md").read_text(errors="replace") if (raw / "PLAN.md").exists() else None
+        outline = text
+    f = X.write(
+        raw,
+        None if plan is None else str(plan),
+        None if outline is None else str(outline),
+        text,
+        ST.obj(lf.get("fp")),
+        str(spec["trial"]),
+        str(spec["scaffold"]),
+    )
+    log(f"[{spec['task']}] {f.name} written ({'from PLAN.md' if plan else 'no PLAN.md'})")
+
+
+def _outline_refused(
+    w: World, spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], dspec: Json, out: Json
+) -> list[Json]:
+    v5 = ST.obj(spec.get("v5"))
+    final = ST.obj(st.get("final"))
+    outcome = str(final["outcome"])
+    ck = read_json(raw / "check.json")
+    why = (
+        f"The earlier outline ended `{outcome}`"
+        + (f": {ck['detail']}" if ck.get("detail") else "")
+        + ". Write an outline that compiles with its `sorry`s."
+    )
+    written = not not_written({**ck, "outcome": outcome})
+    if v5.get("repair") and not written:
+        why = REPAIR_UNCHANGED
+    elif not written:
+        why = NOT_WRITTEN
+    rej: Json | None = (
+        {"text": ck["detail"]} if outcome in ("degenerate_outline", "inline_proof") and ck.get("detail") else None
+    )
+    refused = ST.obj(ST.obj(ck.get("salvage")).get("refused"))
+    if refused.get("rule") == "main_replaced" and refused.get("detail"):
+        rej = {"text": refused["detail"]}  # salvage made `solution` one hole; the next outline is told so
+    stop = D.outline_retry_stop(dspec, w.led)
+    hist = rejected_rows(st, int(v5.get("gen") or 1), str(ST.obj(rej).get("text") or why))
+    tasks = [] if stop else TK.skeleton_retry(spec, int(spec.get("order") or 0), why, w.record, rej, history=hist)
+    out.update(rejected=outcome, **({"next": "done", **stop} if stop else {}))
+    return tasks
+
+
+# ----------------------------------------------------------------------------- a model task's end
+
+
+def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, ask: P.Ask | None = None) -> Json:
+    """The holes' stage at a model task's end (the module's docstring). `st`: the run's state ({"final", "rounds"});
+    `ask`: the step pre-check's model call (None: no pre-check). Returns the result's `score.v5` record."""
+    v5 = ST.obj(spec.get("v5"))
+    role, order = ST.role_of(spec), int(spec.get("order") or 0)
+    led = w.led
+    final = ST.obj(st.get("final"))
+    rounds = [ST.obj(r) for r in ST.items(st.get("rounds"))]
+    outcome = final.get("outcome")
+    out: Json = {"role": v5.get("role"), "gen": v5.get("gen")}
+    tasks: list[Json] = []
+    probe = bool(spec.get("probe"))
+    if role == "skeleton" and not probe:
+        RC.record_outline_run(led, spec, final, rounds)
+    dspec: Json = dict(spec)  # the spec the leaf's decisions read
+    if not probe:  # the leaf's running tasks' live model minutes count in the budgets
+        fl = B.inflight_minutes(w.queue, spec, w.log)
+        if fl is not None:
+            dspec = {**spec, "inflight": fl}
+            out["inflight"] = fl
+    dspec, rstate = with_reserve(w, dspec)
+    if rstate == "ok":
+        rv = ST.obj(dspec["reserve"])
+        out["reserve"] = {"reserved_min": rv["reserved_min"], "live": [ST.obj(r)["id"] for r in ST.items(rv["live"])]}
+    match role:
+        case "skeleton":
+            tasks = _skeleton_end(w, spec, lf, raw, st, dspec, ask, out)
+        case "rest" if outcome in ("proved", "disproved"):
+            RC.record_rest(led, spec, str(outcome), None)
+            _leaf_result(w, spec, lf, raw, str(outcome), out)
+        case "rest" if v5.get("asm_repair"):
+            ck = read_json(raw / "check.json")
+            files = round_files(raw) if outcome == "check_error" else None
+            rec = RC.record_asm_repair(led, spec, str(outcome or "not run"), rounds, notes_head(raw), ck, files)
+            d, tasks = D.advance(dspec, led, order, w.record)
+            out.update(next=ST.obj(d).get("next"), asm_repair=v5["asm_repair"], **decision_fields(d))
+            if rec.get("restate") is not None:
+                out["restate"] = int(rec["restate"]) + 1
+        case "rest":
+            tasks = _rest_end(w, spec, lf, raw, rounds, final, dspec, order, out)
+        case "hole":
+            tasks = _hole_end(w, spec, raw, rounds, final, dspec, order, out)
+        case "asm" | None:  # no holes stage after a model run
+            pass
+        case _:
+            assert_never(role)
+    tasks, frec = fund(w, dspec, rstate, tasks, ST.strs(out.get("cancelled")))
+    if frec:
+        out["reserve"] = {**ST.obj(out.get("reserve")), **{k: v for k, v in frec.items() if k != "stranded"}}
+        if frec.get("stranded"):
+            out.update(next="done", end="case_cap", cap={"rule": "reserve", "cap": spec.get("case_cap")})
+    out["created"] = create_tasks(w, tasks)
+    return out
+
+
+def _leaf_result(w: World, spec: Spec, lf: Json, raw: Path, outcome: str, out: Json) -> None:
+    """An outline or in-place task proved (or disproved) the leaf: its result, its explanation, the leaf's open tasks
+    cancelled."""
+    f = raw / ("solution_neg.lean" if outcome == "disproved" else "solution.lean")
+    RC.record_result(w.led, spec, outcome, f.read_text() if f.exists() else None, read_json(raw / "check.json"))
+    out.update(result=outcome, next="done")
+    if outcome == "proved" and f.exists():
+        write_explanation(spec, lf, raw, f.read_text(), w.led, w.log)
+    out["cancelled"] = cancel_stale(w, spec, int(ST.obj(spec.get("v5")).get("gen") or 1))
+
+
+def _skeleton_end(
+    w: World, spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], dspec: Json, ask: P.Ask | None, out: Json
+) -> list[Json]:
+    final = ST.obj(st.get("final"))
+    outcome = final.get("outcome")
+    sol = raw / "solution.lean"
+    if outcome == "outline" and sol.exists():
+        return _accepted_outline(w, spec, lf, raw, dspec, ask, out)
+    if outcome in ("proved", "disproved"):
+        _leaf_result(w, spec, lf, raw, str(outcome), out)
+        return []
+    if spec.get("probe"):
+        m = probe_manifest(raw, sol)
+        if m:
+            gen = int(m["gen"])
+            w.led.put_manifest(str(spec["trial"]), ST.ledger_leaf(spec), gen, {**m, "spec": RC.manifest_spec(spec)})
+            out.update(holes=m["n"], rejected=ST.obj(m.get("rejected")).get("rule"))
+        return []
+    if not final.get("scored") and outcome == "infra":
+        stop = D.outline_retry_stop(dspec, w.led)
+        out.update(rejected="infra", **({"next": "done", **stop} if stop else {}))
+        return [] if stop else TK.skeleton_retry(spec, int(spec.get("order") or 0), INFRA_WHY, w.record, free=True)
+    if final.get("unscored") == "check_error_env":
+        out.update(rejected="check_error", next="done", stopped="env_check_error")
+        return []
+    if final.get("scored") and outcome:
+        return _outline_refused(w, spec, lf, raw, st, dspec, out)
+    return []  # dispatch: ok (an outline task that ended unscored otherwise waits for the leaf's next decision)
+
+
+def _hole_end(
+    w: World, spec: Spec, raw: Path, rounds: list[Json], final: Json, dspec: Json, order: int, out: Json
+) -> list[Json]:
+    v5 = ST.obj(spec.get("v5"))
+    outcome = final.get("outcome")
+    sol, neg = raw / "solution.lean", raw / "solution_neg.lean"
+    ck = read_json(raw / "check.json")
+    proof = sol.read_text() if outcome == "proved" and sol.exists() else None
+    claim = next((ST.obj(r["false_exit"]) for r in reversed(rounds) if r.get("false_exit")), None)
+    notes = notes_head(raw) if outcome == "refused" or claim else None
+    rec = RC.record_hole(
+        w.led,
+        spec,
+        final,
+        proof,
+        ck,
+        rounds,
+        extra={"release": w.release} if spec.get("v") == SPEC_V2 else None,
+        disproof_text=neg.read_text() if outcome == "disproved" and neg.exists() else None,
+        files=round_files(raw) if outcome == "check_error" else None,
+        notes_text=notes,
+        claim=claim,
+        session_text=said_from_events(raw) if outcome == "refused" and notes_head(raw) is None else None,
+    )
+    out.update(key=str(v5["key"])[:12], failure=rec["failure"])
+    d, tasks = D.advance(dspec, w.led, order, w.record)
+    out["next"] = ST.obj(d).get("next")
+    out.update(decision_fields(d))
+    _cancel_after(w, spec, d, out)
+    return tasks
+
+
+def _rest_end(
+    w: World, spec: Spec, lf: Json, raw: Path, rounds: list[Json], final: Json, dspec: Json, order: int, out: Json
+) -> list[Json]:
+    outcome = str(final.get("outcome") or "not run")
+    sol, log_f = raw / "solution.lean", raw / "check.log"
+    ck = read_json(raw / "check.json")
+    text = sol.read_text() if sol.exists() else None
+    errors = (
+        A.lean_error_text(log_f.read_text(errors="replace")) if outcome == "compile_error" and log_f.exists() else None
+    )
+    rec = RC.record_rest(
+        w.led,
+        spec,
+        outcome,
+        text,
+        ck,
+        round_files(raw) if outcome == "check_error" else None,
+        rounds=rounds,
+        left=rest_left(raw, text, lf),
+        errors=errors,
+    )
+    d, tasks = D.advance(dspec, w.led, order, w.record)
+    out["next"] = ST.obj(d).get("next")
+    out.update(decision_fields(d))
+    if rec.get("free_retry"):  # our check failed: the in-place task runs again (once)
+        tasks = TK.rest_retry(spec, w.led, order, w.record) + tasks
+        out["next"] = "rest"
+    else:
+        _cancel_after(w, spec, d, out)
+    return tasks
+
+
+# ----------------------------------------------------------------------------- the assembly task
+
+
+def assemble(spec: Spec, lf: Json, raw: Path, w: World) -> Json:
+    """An assembly task: no model. The steps' proofs in the outline's base, then our full check, recorded in the
+    ledger; a proof gets its explanation. {"outcome", "detail", "check_outcome", "fp" (the proof's imports, for its
+    leaf.json), "next" (a failed assembly's decision: its repair, or the end; else None)}."""
+    v5 = ST.obj(spec.get("v5"))
+    m = ST.manifest_of(w.led, spec, v5.get("gen"))
+    asm = raw / "assembly"
+    if m is None:
+        return {"outcome": "no_manifest", "detail": None, "check_outcome": None, "fp": None, "next": None}
+    r = A.assemble_leaf(lf, m, w.led, w.ops.check, asm, int(v5.get("attempt") or 1), E.now)
+    fp: Json | None = None
+    if r["outcome"] == "proved":
+        text = (asm / "assembled.lean").read_text()
+        X.write(
+            asm,
+            None if m.get("plan") is None else str(m["plan"]),
+            None if m.get("outline") is None else str(m["outline"]),
+            text,
+            A.assembly_fp(m, text),
+            str(m["trial"]),
+            str(ST.obj(m.get("spec")).get("scaffold") or ""),
+        )
+        sol = asm / "solution.lean"
+        fp = A.assembly_fp(m, sol.read_text() if sol.exists() else text)
+    nxt: Json | None = None
+    if r["outcome"] == "assembly_failed":
+        dspec, rstate = with_reserve(w, spec)
+        d, tasks = D.advance(dspec, w.led, int(spec.get("order") or 0), w.record)
+        tasks, frec = fund(w, dspec, rstate, tasks)
+        nxt = {
+            "next": ST.obj(d).get("next"),
+            "created": create_tasks(w, tasks),
+            **decision_fields(d),
+            **({"reserve": frec} if frec else {}),
+        }
+    return {
+        "outcome": r["outcome"],
+        "detail": r.get("detail"),
+        "check_outcome": r.get("check_outcome"),
+        "fp": fp,
+        "next": nxt,
+    }
+
+
+# ----------------------------------------------------------------------------- a hole closed before its task
+
+
+def closed_by_text(s: str) -> str:
+    """The gateway's closed_by shape (a task id or reuse:<by>, no spaces, at most 200 characters)."""
+    t = re.sub(r"[^\w.:'!?/₀-₉-]", "_", s.strip())[:200]
+    return t if CLOSED_BY.match(t) else "reuse:" + re.sub(r"[^\w.:-]", "_", t)[:190]
+
+
+def closed_by(led: Ledger, spec: Spec) -> str | None:
+    """What closed a hole task's step, when the ledger has its proof (another task's id, or `reuse:<by>`); None when
+    it is open, or proved by this very task (a resume)."""
+    v5 = ST.obj(spec.get("v5"))
+    if v5.get("role") != "hole" or not v5.get("key"):
+        return None
+    p = led.proof(str(v5["key"]))
+    if not p:
+        return None
+    by = str(p.get("by") or "")
+    if by.startswith("formalpedia:"):
+        return closed_by_text("reuse:" + by)
+    if p.get("reused_from"):
+        k = str(p["reused_from"]).lower()
+        if not KEY.match(k):
+            raise ValueError(f"hole key {p['reused_from']!r} is not hex")
+        return closed_by_text("reuse:ledger:h-" + k[:12])
+    t = str(p.get("task") or "")
+    if t and t == spec.get("task"):
+        return None
+    if by:  # the pre-pass, run by the outline task t
+        return closed_by_text(t or "reuse:" + by)
+    return closed_by_text(t) if t else "reuse:ledger"
+
+
+def reuse_at_start(w: World, spec: Spec, raw: Path) -> str | None:
+    """Before a hole task's model run: a proof of the same statement made meanwhile in another context is moved into
+    this step's context and checked (`extract.reuse`); on success the step is closed. A failed try never fails the
+    task: the model runs instead."""
+    v5 = ST.obj(spec.get("v5"))
+    hl = ST.obj(spec.get("hole_leaf")) or ST.obj(ST.obj(w.led.statement(str(v5.get("key") or ""))).get("leaf"))
+    hole = ST.obj(hl.get("hole"))
+    if not hl or not hole.get("sig_key"):
+        return None
+    if not [k for k in w.led.same_statement(str(hole["sig_key"])) if k != hole.get("key")]:
+        return None
+    hl = {**hl, "id": spec["task"]}  # the hole task's own check workspace, not its outline's
+    try:
+        ok = E.reuse(hl, w.led, w.ops, raw / "reuse", str(spec["task"]))
+    except Exception as e:  # noqa: BLE001 - a reuse try must never fail the task: the model runs instead
+        w.log(f"[{spec['task']}] reuse at start: {type(e).__name__}: {w.safe_text(e, 200)}")
+        return None
+    if ok:
+        w.log(f"[{spec['task']}] reuse at start: the same statement's proof from another context checks here")
+    return closed_by(w.led, spec) if ok else None
+
+
+def closed_hole(spec: Spec, raw: Path, raw_ref: str, w: World) -> Json | None:
+    """A hole task whose step the ledger has closed already (another task, the pre-pass, an import, a reuse) ends at
+    its start, no model: outcome `closed`; the leaf's next tasks follow from the ledger as after any hole task. The
+    result (without provenance), or None when the step is open."""
+    by = closed_by(w.led, spec) or reuse_at_start(w, spec, raw)
+    if not by:
+        return None
+    v5 = ST.obj(spec.get("v5"))
+    dspec, rstate = with_reserve(w, spec)
+    d, tasks = D.advance(dspec, w.led, int(spec.get("order") or 0), w.record)
+    tasks, frec = fund(w, dspec, rstate, tasks)
+    made = create_tasks(w, tasks)
+    raw.mkdir(parents=True, exist_ok=True)
+    (raw / "closed.json").write_text(json.dumps({"closed_by": by, "key": v5["key"], "at": E.now()}, indent=1) + "\n")
+    w.log(f"[{spec['task']}] hole closed already ({by}); no model task")
+    row: Json = {
+        "id": spec["task"],
+        "leaf": spec["leaf"],
+        "trial": spec["trial"],
+        "group": spec["group"],
+        "theorem": spec["theorem"],
+        "outcome": "closed",
+        "scored": False,
+        "proved_in_round": None,
+        "rounds": 0,
+        "round_outcomes": [],
+        "holes_by_round": [],
+        "steps": 0,
+        "model_min": 0,
+        "awake_min": 0,
+        "first_write_step": None,
+        "builds": 0,
+        "lean_queries": 0,
+        "library_search_share": None,
+        "long_turns": 0,
+        "gateway_errors": 0,
+        "detail": None,
+        "closed_by": by,
+        "v5": {
+            "role": "hole",
+            "gen": v5.get("gen"),
+            "key": str(v5["key"])[:12],
+            "next": ST.obj(d).get("next"),
+            "created": made,
+            **({"reserve": frec} if frec else {}),
+        },
+    }
+    return {
+        "outcome": "closed",
+        "checks_passed": False,
+        "closed_by": by,
+        "score": row,
+        "steps": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "model_min": 0,
+        "awake_min": 0,
+        "raw_ref": raw_ref,
+    }
