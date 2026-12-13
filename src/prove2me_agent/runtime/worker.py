@@ -615,9 +615,9 @@ def build(
     warm: Callable[[], object] | None = None,
 ) -> Worker:
     """The worker of this runner's configuration (ConfigError when a part is missing or malformed)."""
-    wc = config.worker(env, socket.gethostname())
+    wc = config.worker(env, socket.gethostname(), submit=submit)
     host = config.host(env)
-    submit = submit or wc.submit
+    submit = wc.submit
     if submit:
         config.submit(env)  # the submit worker needs its part; checked before it claims anything
     client = G.Queue.from_env(env)

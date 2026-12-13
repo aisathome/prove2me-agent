@@ -22,6 +22,7 @@ evidence folders and the fetched selections), `trees/`, `runs/`, `queue/` (this 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -280,6 +281,41 @@ def _tree_files(d: Path) -> dict[str, bytes]:
     return out
 
 
+def _bundle_files(d: Path, names: list[str]) -> dict[str, bytes]:
+    """The files a bundle's install is judged by, as they are under `d`: the bundle's own files (`names`, those
+    present) and everything in mirror/ (a file the bundle lacks counts as a difference)."""
+    out = {n: (d / n).read_bytes() for n in names if (d / n).is_file()}
+    m = d / "mirror"
+    if m.is_dir():
+        out.update({x.relative_to(d).as_posix(): x.read_bytes() for x in sorted(m.rglob("*")) if x.is_file()})
+    return out
+
+
+def _install_beside(x: Path, d: Path, bid: str, names: list[str]) -> str | None:
+    """The unpacked bundle `x` into the existing folder `d` (a date-named selection's folder can hold that day's
+    evidence already); why not, or None. The mark is claimed first and atomically (a link fails when another install
+    holds it), so two different bundles never mix; what a partial install left is kept only when it equals this
+    bundle; selection.json, what makes the selection present, goes in last and only then."""
+    files = [n for n in names if n != "selection.json"]
+    want = _bundle_files(x, files)
+    with contextlib.suppress(FileExistsError):  # held already: by this bundle (a partial install) or another
+        os.link(x / MARK, d / MARK)
+    have = (d / MARK).read_text().strip()
+    if have != bid:
+        return f"selection {d.name} is here from bundle {have}"
+    for e in x.iterdir():
+        if e.name not in (MARK, "selection.json") and not (d / e.name).exists():
+            os.rename(e, d / e.name)
+    if _bundle_files(d, files) != want:
+        return f"raw/{d.name} holds files that differ from the bundle (a partial install?); remove them to go on"
+    sel = d / "selection.json"
+    if not sel.exists():
+        os.rename(x / "selection.json", sel)
+    elif sel.read_bytes() != (x / "selection.json").read_bytes():
+        return f"raw/{d.name}/selection.json differs from the bundle's"
+    return None
+
+
 def ensure_bundle(spec: Mapping[str, Any], raw: Path, st: Store | None, log: Log = _print) -> str | None:
     """Make the selection of a claimed task's spec available as raw/<selection>/, from the bundle it names. None when
     it is (fetched now, before from the same bundle, or a copy here checked equal to the bundle once); else why not
@@ -320,7 +356,7 @@ def ensure_bundle(spec: Mapping[str, Any], raw: Path, st: Store | None, log: Log
     try:
         tar = _fetch_bundle(st, bid)
         x = tmp / "x"
-        unpack(tar, x)
+        names = unpack(tar, x)
         try:
             got: object = json.loads((x / "selection.json").read_text())
         except ValueError:
@@ -336,11 +372,9 @@ def ensure_bundle(spec: Mapping[str, Any], raw: Path, st: Store | None, log: Log
                 if not (d / "selection.json").is_file():
                     raise
         else:
-            # a date-named selection's folder can hold that day's evidence already: the entries go in beside it, the
-            # mark first and selection.json last (what makes the selection present)
-            for e in sorted(x.iterdir(), key=lambda q: q.name == "selection.json"):
-                if not (d / e.name).exists():
-                    os.rename(e, d / e.name)
+            why = _install_beside(x, d, bid, names)
+            if why:
+                return f"{what}: {why}"
         log(f"bundle {bundle_label(bid)}: selection {snap} fetched and checked")
     except BundleError as e:
         return f"{what}: {e}"

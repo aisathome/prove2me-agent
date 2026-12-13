@@ -121,7 +121,7 @@ def test_create_unreachable_is_logged(queue: G.Queue) -> None:
 def test_claim_and_control_fit_task_control(queue: G.Queue, fake: F.FakeGateway) -> None:
     G.create_tasks(queue, [G.task_record(SPEC, "t90-a", "o", 1, "skeleton")], log=NOLOG)
     code, body = queue.claim("w-1", 600, kinds=["p2m-v17"], hold_seconds=600)
-    assert code == 200 and body["lease"] == "lease-1"
+    assert code == 200 and body["lease"]["id"] == "lease-1" and body["lease"]["ttl_seconds"] == 600
     assert queue.claim("w-1", 600, task="t90-a", kinds=["p2m-v17"])[0] == 200  # the task, not the kinds, is sent
     assert queue.waiting("w-1")[0] == 204
     assert queue.heartbeat("t90-a", "w-1", "lease-1")[0] == 200
