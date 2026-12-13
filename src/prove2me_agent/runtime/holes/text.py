@@ -603,14 +603,15 @@ def source_signature(text: str, cmds: list[Command], i: int, offset: int) -> str
     at = SORRY.search(code, offset)
     if c.start + k > offset or at is None or at.start() != offset:
         return None
-    head = re.sub(r"\s+", " ", seg[m.end() : k]).strip()
+    src = lean_text.code_mask(text, literals=False)  # the statement keeps its string and char literals
+    head = re.sub(r"\s+", " ", src[c.start + m.end() : c.start + k]).strip()
     own, typ = split_signature(head)
     if not typ:
         return None
     bound = {n for g in own if (p := _group_parts(g)) for n in p[1]}
     used = _tokens(" ".join(own) + " " + typ) - bound
     picked: list[tuple[str, list[str], str]] = []
-    groups = [p for g in _variable_groups(cmds, i, code) if (p := _group_parts(g)) is not None]
+    groups = [p for g in _variable_groups(cmds, i, src) if (p := _group_parts(g)) is not None]
     names: set[str] = set()
     changed = True
     while changed:  # a variable a picked one mentions is used too

@@ -398,13 +398,17 @@ def ab_coin(spec: Spec, key: str) -> Arm:
     return "A" if h[0] & 1 == 0 else "B"
 
 
+def _scored(led: Ledger, row: Mapping[str, Any]) -> list[Json]:
+    return [a for a in led.attempts(str(row["key"])) if not a.get("free_retry")]
+
+
 def ab_due(spec: Spec, led: Ledger, row: Mapping[str, Any]) -> bool:
     """The step's next try is the second try the A/B replaces: one scored try that failed (not proved, not shown
     false, not a disproof attempt, not ended on a claim that the step is false), and no disproof attempt due (a refused
     try gets that first)."""
     if row.get("kind") != "lemma" or not row.get("key"):
         return False
-    tries = [a for a in led.attempts(str(row["key"])) if not a.get("free_retry")]
+    tries = _scored(led, row)
     if len(tries) != 1:
         return False
     a = tries[0]
@@ -413,12 +417,25 @@ def ab_due(spec: Spec, led: Ledger, row: Mapping[str, Any]) -> bool:
     return TK.disproof_due(spec, led, row) is None
 
 
+def _split_pending(spec: Spec, led: Ledger, rows: Mapping[int, Json], due: list[int]) -> bool:
+    """An earlier decision of this outline sent a step to arm A and its repair has not ended yet: another step of
+    the outline still waits for its second try and its coin says A (a repair outline has one id per outline, so a
+    second repair would never be posted)."""
+    return any(
+        i not in due and not led.proof(str(r["key"])) and ab_due(spec, led, r) and ab_coin(spec, str(r["key"])) == "A"
+        for i, r in rows.items()
+        if r.get("kind") == "lemma" and r.get("key")
+    )
+
+
 def ab_split(spec: Spec, m: Mapping[str, Any], led: Ledger, d: Json) -> Json:
     """v23 (`second_try: ab`): a retry's steps whose next try is the second (`ab_due`) go by their coin: arm A, a short
     repair outline that cuts the step into smaller lemmas with its try's notes (one repair for every A step of the
-    decision; the decision's other steps retry beside it, `also_retry`), or arm B, a fresh task seeded with its try's
-    last file and notes. An A step with no room for a repair goes B (`forced`). Both arms are capped at
-    `second_try.minutes` (`tasks.next_tasks`, `tasks.reskeleton_task`). Each choice writes an `ab_arm` line."""
+    decision; the decision's other steps retry beside it, `also_retry`), or arm B, a fresh task seeded with its first
+    try's last file and notes (`from`: that try's task). The other arm is `forced` when the coin's cannot run: A with
+    no room for a repair or with another step's split repair still pending, B when the first try kept no file; with
+    neither, the step gets a plain retry (`blank`). Both arms are capped at `second_try.minutes`
+    (`tasks.next_tasks`, `tasks.reskeleton_task`). Each choice writes an `ab_arm` line."""
     sc = ST.scaffold_of(spec).second_try
     if sc.mode != "ab" or d.get("next") != "retry":
         return d
@@ -427,23 +444,11 @@ def ab_split(spec: Spec, m: Mapping[str, Any], led: Ledger, d: Json) -> Json:
     due = [i for i in holes if i in rows and ab_due(spec, led, rows[i])]
     if not due:
         return d
-    arms: Json = {}
-    a_steps: list[int] = []
     depth = _repair_room(spec) if m.get("outline") else None
-    for i in due:
-        arm = ab_coin(spec, str(rows[i]["key"]))
-        forced = arm == "A" and depth is None
-        arms[str(i)] = {"arm": "B" if forced else arm, "coin": arm, "forced": forced}
-        if arm == "A" and not forced:
-            a_steps.append(i)
-        RL.write(
-            led,
-            spec,
-            "ab_arm",
-            hole=str(rows[i]["key"]),
-            inputs={"gen": m["gen"], "index": i, "coin": arm, "repair_room": depth is not None},
-            outcome={"arm": arms[str(i)]["arm"], "forced": forced, "minutes": sc.minutes},
-        )
+    pending = _split_pending(spec, led, rows, due)
+    why: Json = {"repair_room": depth is not None, "split_pending": pending}
+    arms = _arms(spec, m, led, rows, due, depth is not None and not pending, why)
+    a_steps = [i for i in due if arms[str(i)]["arm"] == "A"]
     if not a_steps:
         return {**d, "ab": arms}
     assert depth is not None
@@ -457,6 +462,48 @@ def ab_split(spec: Spec, m: Mapping[str, Any], led: Ledger, d: Json) -> Json:
         "ab": arms,
         **({"also_retry": rest} if rest else {}),
     }
+
+
+def ab_start(spec: Spec, m: Mapping[str, Any], led: Ledger, holes: list[int]) -> Json:
+    """v23 (`second_try: ab`): the arms of an accepted outline's first tasks on steps it kept whose next try is the
+    second (`ab_due`): arm B when the first try kept a file (arm A is `forced` to B: the outline was just made), else
+    a plain retry (`blank`). {} with nothing due."""
+    if ST.scaffold_of(spec).second_try.mode != "ab":
+        return {}
+    rows = {int(r["index"]): r for r in ST.rows_of(m)}
+    due = [i for i in holes if i in rows and ab_due(spec, led, rows[i])]
+    return _arms(spec, m, led, rows, due, False, {"at": "outline_start"}) if due else {}
+
+
+def _arms(
+    spec: Spec, m: Mapping[str, Any], led: Ledger, rows: Mapping[int, Json], due: list[int], can_a: bool, why: Json
+) -> Json:
+    """Each due step's arm by its coin, or the other arm when the coin's cannot run (`forced`), or `blank`; one
+    `ab_arm` line each."""
+    sc = ST.scaffold_of(spec).second_try
+    arms: Json = {}
+    for i in due:
+        coin: Arm = ab_coin(spec, str(rows[i]["key"]))
+        first = _scored(led, rows[i])[0]
+        can: dict[str, bool] = {"A": can_a, "B": bool(first.get("last_text"))}
+        arm = coin if can[coin] else next((x for x in ("B", "A") if can[x]), "blank")
+        arms[str(i)] = {"arm": arm, "coin": coin, "forced": arm != coin, "from": first.get("task")}
+        RL.write(
+            led,
+            spec,
+            "ab_arm",
+            hole=str(rows[i]["key"]),
+            inputs={
+                "gen": m["gen"],
+                "index": i,
+                "coin": coin,
+                **why,
+                "first_file": can["B"],
+                "first_try": first.get("task"),
+            },
+            outcome={"arm": arm, "forced": arm != coin, "minutes": sc.minutes},
+        )
+    return arms
 
 
 # ----------------------------------------------------------------------------- the budget gates
@@ -602,7 +649,8 @@ def first_tasks(
             inputs={"gen": m["gen"], "riskiest": "inplace", "holes": holes},
             outcome={"started": holes},
         )
-    out = TK.next_tasks(sp, m, {"next": "start", "holes": holes}, led, order, rec)
+    ab = ab_start(sp, m, led, holes)
+    out = TK.next_tasks(sp, m, {"next": "start", "holes": holes, **({"ab": ab} if ab else {})}, led, order, rec)
     if m.get("inplace") and first["rest"]:
         out += TK.next_tasks(sp, m, {"next": "rest"}, led, order, rec)
     return out

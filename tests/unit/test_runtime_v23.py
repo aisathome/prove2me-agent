@@ -189,7 +189,10 @@ def test_a_task_spec_may_name_v23_and_its_arm() -> None:
 
     doc = copy.deepcopy(SPECS["hole"])
     doc["scaffold"] = "v23"
-    doc["v5"].update(arm="B", seed_last=True)
+    doc["v5"].update(arm="B", seed_last=True, seed_from="t9-p2m-0a1b2c-s1-h01")
+    with pytest.raises(spec.SpecError, match=r"pins\.scaffold"):  # the pin must name the same scaffold
+        spec.check(doc)
+    doc["pins"]["scaffold"] = "v23"
     assert spec.check(doc).scaffold == "v23"
     doc["v5"]["arm"] = "C"
     with pytest.raises(spec.SpecError, match="arm"):
@@ -716,9 +719,16 @@ def test_arm_a_cuts_the_step_in_a_short_repair_beside_the_other_retries(led: Led
     assert ids(made) == [f"{TRIAL}-{LEAF}-s2", ST.hole_id(SKEL1, ib, 2)]
     assert made[1]["spec"]["v5"]["arm"] == "B"
     assert {r["outcome"]["arm"] for r in rules(led, "ab_arm")} == {"A", "B"}
-    # no room for a repair: arm A goes B, recorded as forced
+    # no room for a repair and no file for arm B: a plain retry, recorded as forced
     forced = D.ab_split(spec_(repair_gens=2), m, led, {"next": "retry", "holes": [ia]})
-    assert forced["next"] == "retry" and forced["ab"][str(ia)] == {"arm": "B", "coin": "A", "forced": True}
+    assert forced["next"] == "retry" and forced["ab"][str(ia)]["arm"] == "blank" and forced["ab"][str(ia)]["forced"]
+    # another step's split repair still pending: arm A goes B (the first try kept a file)
+    attempt(led, row(1, 2)["key"], ST.hole_id(SKEL1, 2), outcome="compile_error", stalled=False, last_text="y")
+    later = D.ab_split(spec_(), m, led, {"next": "retry", "holes": [2]})
+    arm2 = later["ab"]["2"]
+    assert later["next"] == "retry" and arm2["arm"] in ("A", "B")
+    assert D.ab_coin(spec_(), row(1, 2)["key"]) == "A"  # step 1's repair (its coin A, its second try not run) pends
+    assert arm2 == {"arm": "B", "coin": "A", "forced": True, "from": ST.hole_id(SKEL1, 2)}
     # the arm A outline's end
     sp2 = spec_(task=f"{TRIAL}-{LEAF}-s2", gen=2, v5={"repair": {"split": [ia], "depth": 1, "from_gen": 1}})
     assert D.precheck_patch(sp2, m, led) is None  # a split repair is never patched
@@ -870,3 +880,96 @@ def test_schema_refuses_an_unknown_feature_value() -> None:
     with pytest.raises(scaffold.ScaffoldError, match="false_claim_notes"):
         scaffold.from_dict(d)
     jsonschema.Draft202012Validator.check_schema(scaffold.schema())
+
+
+# ----------------------------------------------------------------------------- the review's fixes
+
+
+def test_arm_b_continues_the_try_its_spec_names(led: Ledger) -> None:
+    _, key = coin_key("B")
+    attempt(led, key, "first", outcome="timeout", last_text="first file", notes="n1", at="2000-01-01T00:01:00Z")
+    attempt(led, key, "other", outcome="timeout", last_text="other file", at="2000-01-01T00:02:00Z")
+    pinned = spec_("hole", v5={"key": key, "seed_last": True, "seed_from": "first", "task": "x"})
+    got = SD.hole_fields(pinned, led)
+    assert got["seed_text"] == "first file" and got["v23_continue"] == {"notes": "n1", "from": "first"}
+    newest = spec_("hole", v5={"key": key, "seed_last": True, "task": "x"})
+    assert SD.hole_fields(newest, led)["seed_text"] == "other file"
+    with pytest.raises(SD.SeedMissing, match="gone"):
+        SD.hole_fields(spec_("hole", v5={"key": key, "seed_last": True, "seed_from": "gone", "task": "x"}), led)
+    assert SD.hole_fields(spec_("rest", v5={"key": key, "seed_last": True}), led) == {}
+
+
+def test_a_kept_steps_second_try_after_a_repair_goes_by_the_ab(led: Ledger) -> None:
+    ib, kb = coin_key("B")
+    ia, ka = coin_key("A")
+    m = manifest(led, n=3)
+    attempt(led, kb, ST.hole_id(SKEL1, ib), outcome="compile_error", stalled=False, last_text="file b")
+    attempt(led, ka, ST.hole_id(SKEL1, ia), outcome="compile_error", stalled=False)
+    arms = D.ab_start(spec_(), m, led, [ia, ib, 2])
+    assert arms[str(ib)] == {"arm": "B", "coin": "B", "forced": False, "from": ST.hole_id(SKEL1, ib)}
+    assert arms[str(ia)]["arm"] == "blank" and arms[str(ia)]["forced"]  # no repair right after one, no file
+    assert str(2) not in arms and D.ab_start(spec_(sc="v22"), m, led, [ib]) == {}
+    assert D.ab_start(spec_(), m, led, [2]) == {}
+    tasks = D.first_tasks({**spec_(), "riskiest_released": None}, m, led, 4, record, capacity={"free": 9, "queued": 0})
+    b = next(t for t in tasks if t["spec"]["v5"].get("index") == ib)
+    assert b["spec"]["v5"]["seed_from"] == ST.hole_id(SKEL1, ib) and b["spec"]["caps"]["minutes"] == 15
+
+
+def test_arm_a_has_no_pre_check() -> None:
+    split = spec_(v5={"repair": {"split": [0]}})
+    assert B.precheck_min(split) == 0.0 and B.precheck_min(spec_()) > 0
+
+
+def test_a_withdrawn_or_earlier_verdict_claims_nothing() -> None:
+    withdrawn = "Previous verdict: FALSE -- it fails for n = 0\n\nVerdict: TRUE, with the bound fixed\n"
+    assert watches.parse_claim_anywhere(withdrawn) is None
+    later_true = "FALSE: the step fails for n = 0 since the sum is empty\n\nVerdict: PROVED after all\n"
+    assert watches.parse_claim_anywhere(later_true) is None
+    stale_only = "Earlier verdict: FALSE -- the old route\n"
+    assert watches.parse_claim_anywhere(stale_only) is None
+    assert watches.parse_claim_anywhere("Verdict: TRUE\n\nVerdict: FALSE -- n = 0 breaks it\n") is not None
+
+
+def test_a_hypothesis_in_the_conclusion_is_not_carried() -> None:
+    hyps, ns = E.leaf_hypotheses("theorem t (n : ℕ) (hp : 0 < n) : n ≠ 0 := by sorry")
+    assert E.hyp_missing(hyps, "(n : ℕ) : 0 < n", ns) == [("hp", "0 < n")]
+    assert E.hyp_missing(hyps, "(n : ℕ) : 0 < n → n ≠ 0", ns) == []
+    assert E.hyp_missing(hyps, "(n : ℕ) : (0 < n) → n ≠ 0", ns) == []
+
+
+def test_a_source_statement_keeps_its_literals() -> None:
+    text = 'theorem s (n : ℕ) : "foo".length = n + 3 - n := by sorry\n'
+    cmds = H.commands(text)
+    off = text.index("sorry")
+    assert H.source_signature(text, cmds, H.enclosing(cmds, off) or 0, off) == '(n : ℕ) : "foo".length = n + 3 - n'
+
+
+def test_the_hypothesis_carry_and_a_false_claim_are_logged(led: Ledger, tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    (raw / "outline").mkdir(parents=True)
+    sent = [{"text_sha256": "ab", "holes": [0], "missing": [{"index": 0, "name": "hP", "type": "P.Standing"}]}]
+    (raw / "outline" / "hyp_carry.json").write_text(json.dumps({"texts": ["ab"], "sent": sent}))
+    assert PA.hyp_lines(led, spec_(), raw) == 1 and PA.hyp_lines(led, spec_(sc="v22"), raw) == 0
+    (line,) = rules(led, "hyp_carry")
+    assert line["outcome"] == {"sent_back": True, "holes": [0]}
+    (raw / "outline" / "hyp_carry.json").write_text("{")
+    assert PA.hyp_lines(led, spec_(), raw) == 0
+    i, key = coin_key("A")
+    manifest(led, n=3)
+    h = tmp_path / "h"
+    h.mkdir()
+    (h / "NOTES.md").write_text("# State\n\nVerdict: FALSE -- the sum is empty for n = 0, so the bound fails\n")
+    (h / "Neg_ex.lean").write_text("theorem neg : True := trivial\n")
+    fe: Json = {"claim": "the sum is empty for n = 0", "counterexample": "n = 0", "step": 12}
+    st: Json = {"final": {"outcome": "refused"}, "rounds": [{"round": 1, "false_exit": fe}]}
+    PA.after_run(hole_spec(i), {"slug": "ex"}, h, st, world(led, Queue()))
+    (claimed,) = rules(led, "false_claim")
+    assert claimed["hole"] == key and claimed["outcome"]["counterexample"] is True
+    assert claimed["inputs"]["notes"] == "anywhere"
+
+
+def test_render_takes_a_scaffold(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from prove2me_agent.runtime import cli
+
+    assert cli.main(["render", "nudge", "resume", "--scaffold", "v23"]) == 0
+    assert capsys.readouterr().out

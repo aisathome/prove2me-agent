@@ -9,7 +9,7 @@ p2m-runtime scaffold show                 the scaffold declaration, as loaded an
 p2m-runtime spec check FILE...            check task specs against the contract (exit 1 on any error)
 p2m-runtime render prompt LEAF.json       a task's first prompt (--steps, --minutes: its round-1 caps)
 p2m-runtime render fix FIX.json           a fix-round message
-p2m-runtime render nudge KIND [--slug S]  a nudge or the resume text, with sample values
+p2m-runtime render nudge KIND [--slug S]  a nudge or the resume text, with sample values (render: --scaffold v22|v23)
 p2m-runtime env                           which configuration variables are set (never their values)
 
 A model task runs through stages.RunnerStages: the leaf, the Lean check in this host's jail, the harness's session in
@@ -106,7 +106,7 @@ def cmd_spec(a: argparse.Namespace) -> int:
 
 
 def cmd_render(a: argparse.Namespace) -> int:
-    sc = scaffold.load("v22")
+    sc = scaffold.load(a.scaffold)
     match a.what:
         case "prompt":
             m = prompts.first_prompt(sc, prompts.leaf_from_json(_read_json(Path(a.arg))), a.steps, a.minutes)
@@ -258,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--steps", type=int, default=110, help="prompt: round 1's steps")
     p.add_argument("--minutes", type=int, default=110, help="prompt: round 1's minutes")
     p.add_argument("--slug", default="Example_lemma", help="nudge: the leaf's file slug")
+    p.add_argument("--scaffold", choices=scaffold.SCAFFOLDS, default="v22", help="the scaffold whose texts render it")
     p.set_defaults(fn=cmd_render)
     p = sub.add_parser("env", help="which configuration variables are set")
     p.set_defaults(fn=cmd_env)

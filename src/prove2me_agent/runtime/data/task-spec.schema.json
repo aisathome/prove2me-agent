@@ -232,6 +232,11 @@
                 "seed_last": {
                   "const": true,
                   "description": "v23: the task starts from the step's last try's file and notes"
+                },
+                "seed_from": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "v23: the task id of the try whose file and notes the task starts from"
                 }
               }
             },

@@ -756,7 +756,8 @@ def set_equations(text: str) -> list[tuple[str, str, set[str]]]:
 
 def hyp_missing(hyps: list[tuple[str, str, set[str]]], sig: str, ns: list[str]) -> list[tuple[str, str]]:
     """The hypotheses a lemma statement `sig` drops: on variables it binds (by name), and neither restated (the same
-    type, each `∧` part of it, or a binder of the same name) nor assumed after its colon."""
+    type, each `∧` part of it, or a binder of the same name) nor assumed after its colon (`... → `); the conclusion
+    itself does not carry it."""
     groups, concl = H.split_signature(sig)
     own = _groups(groups, ns)
     names = {n for n, _ in own}
@@ -768,7 +769,8 @@ def hyp_missing(hyps: list[tuple[str, str, set[str]]], sig: str, ns: list[str]) 
             continue
         t = _norm_expr(ty, ns)
         parts = [_outer_parens(x) for x in _depth_split(t, " ∧ ")]
-        if t in types or all(p in types for p in parts) or (t and t in concl_n):
+        assumed = bool(t) and any(f"{x} →" in concl_n for x in (t, f"({t})"))  # an antecedent, not the conclusion
+        if t in types or all(p in types for p in parts) or assumed:
             continue
         out.append((n, ty))
     return out
@@ -1061,16 +1063,19 @@ def source_switch(
 
 
 def hyp_round(o: Outline, text: str, rows: list[Json]) -> Json | None:
-    """The hypothesis carry with the task's own record of the texts it sent back (out/hyp_carry.json)."""
+    """The hypothesis carry with the task's own record of the texts it sent back (out/hyp_carry.json: their sha256s,
+    and what each one dropped, for the task end's rule lines)."""
     assert o.hyp_carry is not None
     f = o.out / "hyp_carry.json"
     try:
-        seen = [str(x) for x in R.arr(json.loads(f.read_text()), "texts")] if f.exists() else []
+        rec: Json = json.loads(f.read_text()) if f.exists() else {}
     except (OSError, ValueError):
-        seen = []
+        rec = {}
+    seen = [str(x) for x in R.arr(rec, "texts")]
     rej = hyp_carry(o.hyp_carry, str(o.lf.get("formal_statement") or ""), text, rows, seen)
     if rej and rej["text_sha256"] not in seen:
-        f.write_text(json.dumps({"texts": [*seen, rej["text_sha256"]]}) + "\n")
+        sent = [*R.arr(rec, "sent"), {k: rej[k] for k in ("text_sha256", "holes", "missing")}]
+        f.write_text(json.dumps({"texts": [*seen, rej["text_sha256"]], "sent": sent}) + "\n")
     return rej
 
 

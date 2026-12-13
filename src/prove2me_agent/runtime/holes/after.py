@@ -430,6 +430,28 @@ def ceiling_lines(led: Ledger, spec: Spec, rounds: list[Json]) -> int:
     return n
 
 
+def hyp_lines(led: Ledger, spec: Spec, raw: Path) -> int:
+    """v23 (`rule_log`): one `hyp_carry` line per outline text the hypothesis carry sent back (the outline gate's
+    record, raw/outline/hyp_carry.json). Returns the lines written."""
+    f = raw / "outline" / "hyp_carry.json"
+    if not RL.on(spec) or not f.exists():
+        return 0
+    try:
+        sent = ST.items(ST.obj(json.loads(f.read_text())).get("sent"))
+    except (OSError, ValueError):
+        return 0
+    for n, x in enumerate(sent, 1):
+        RL.write(
+            led,
+            spec,
+            "hyp_carry",
+            hole=f"text{n}",
+            inputs={"text_sha256": x.get("text_sha256"), "missing": x.get("missing")},
+            outcome={"sent_back": True, "holes": x.get("holes")},
+        )
+    return len(sent)
+
+
 def _decided_stop(w: World, spec: Spec, d: Mapping[str, Any] | None) -> None:
     """v23: the stop line of a leaf a decision outside a model task's end stopped (an assembly, a closed step)."""
     x = ST.obj(d)
@@ -511,7 +533,8 @@ def _accepted_outline(
     plan: Json = {"plan": (raw / "PLAN.md").read_text(errors="replace")} if (raw / "PLAN.md").exists() else {}
     m = RC.cached_outline(raw / "outline", text)
     busy: set[str] = set()
-    pre_on = not probe and ask is not None
+    # v23: the second try's arm A (a split repair) has no pre-check, so both arms get the same model minutes
+    pre_on = not probe and ask is not None and not ST.obj(v5.get("repair")).get("split")
     pc: Json | None = None
     if v5.get("repair") and not probe:
         if not m:
@@ -634,6 +657,7 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
     probe = bool(spec.get("probe"))
     if role == "skeleton" and not probe:
         RC.record_outline_run(led, spec, final, rounds)
+        hyp_lines(led, spec, raw)
         split = ST.ints(ST.obj(v5.get("repair")).get("split"))
         for i in split:  # v23: how the second try's arm A (a repair that cuts the step) ended
             RL.write(
@@ -761,6 +785,16 @@ def _hole_end(
         session_text=said_from_events(raw) if outcome == "refused" and notes_head(raw) is None else None,
     )
     out.update(key=str(v5["key"])[:12], failure=rec["failure"])
+    claim = ST.obj(rec.get("claimed_false"))
+    if claim:  # v23: the task ended on a claim that its step is false
+        RL.write(
+            w.led,
+            spec,
+            "false_claim",
+            hole=str(v5["key"]),
+            inputs={"notes": ST.scaffold_of(spec).false_claim_notes, "model_min": rec.get("model_min")},
+            outcome={"claim": claim.get("claim"), "counterexample": bool(claim.get("counterexample"))},
+        )
     if v5.get("arm"):  # v23: how the second try's arm B ended
         RL.write(
             w.led,
@@ -839,6 +873,7 @@ def assemble(spec: Spec, lf: Json, raw: Path, w: World) -> Json:
         )
         sol = asm / "solution.lean"
         fp = A.assembly_fp(m, sol.read_text() if sol.exists() else text)
+        _decided_stop(w, spec, {"next": "done", "outcome": "proved"})
     nxt: Json | None = None
     if r["outcome"] == "assembly_failed":
         dspec, rstate = with_reserve(w, spec)

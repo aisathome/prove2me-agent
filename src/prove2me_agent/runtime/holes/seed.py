@@ -86,15 +86,19 @@ def rest_fields(spec: Spec, led: Ledger) -> Json:
 
 
 def hole_fields(spec: Spec, led: Ledger) -> Json:
-    """v23, the second try's arm B (`seed_last` in a hole task's spec): the leaf starts from the step's newest try's
-    last file (`seed_text`) and is told that try's notes (`v23_continue`: the first prompt's `continued`). {} for any
-    other hole task; `SeedMissing` when no try kept a file."""
+    """v23, the second try's arm B (`seed_last` in a hole task's spec): the leaf starts from the last file of the try
+    it continues (`seed_from`, that try's task; the step's newest try for a spec without it) as `seed_text`, and is
+    told that try's notes (`v23_continue`: the first prompt's `continued`). {} for any other hole task; `SeedMissing`
+    when that try kept no file."""
     v5 = ST.obj(spec.get("v5"))
-    if not v5.get("seed_last"):
+    if v5.get("role") != "hole" or not v5.get("seed_last"):
         return {}
-    tries = ST.by_time([a for a in led.attempts(str(v5["key"])) if a.get("last_text")])
+    pin = v5.get("seed_from")
+    tries = ST.by_time(
+        [a for a in led.attempts(str(v5["key"])) if a.get("last_text") and (not pin or a.get("task") == pin)]
+    )
     if not tries:
-        raise SeedMissing(f"no last file of {v5['key'][:12]} in the ledger for {v5.get('task')}")
+        raise SeedMissing(f"no last file of {v5['key'][:12]} ({pin or 'any try'}) in the ledger for {v5.get('task')}")
     last = tries[-1]
     return {"seed_text": str(last["last_text"]), "v23_continue": {"notes": last.get("notes"), "from": last.get("task")}}
 
