@@ -339,6 +339,7 @@ def originals(src: Path) -> tuple[set[str], dict[str, str | None]]:
     for f in (*RUNTIME_SOURCE, *RUNTIME_TRACES):
         if (src / "runtime" / f).exists():
             o = read(src / "runtime" / f)
+            walk(o)  # an account id or name field in a runtime trace is scrubbed and checked like the trials'
             names.update(people(strings(o)))
             # a platform theorem's author (`fp.imports[].author`, `@name`), the platform's bots excepted
             names.update(a.removeprefix("@") for a in authors(o) if not BOT.fullmatch(a))

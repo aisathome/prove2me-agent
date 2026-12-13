@@ -152,6 +152,7 @@ are named here by the module that will hold them.
 | a hole or in-place round whose context falls by `drop_switch.fall` (25 %) after at least `drop_switch.min_tokens` (60,000): the drop-switch message (write the state down, split the step) | after a compaction the model has lost its working state; writing it down keeps the round useful |
 | a preempted model request is a pause, up to `preempt_pause.wait_cap_min` (120) minutes per round; then the task is checkpointed and given back | a shared gateway preempts requests under load; that is not the model failing, and the task can resume elsewhere |
 | a resumed session gets the resume text, which says whether a machine stop or a model-gateway error interrupted it | the model must know its work is still in the files and why it stopped |
+| the sandbox resolves code hosts and prove2me's own site (`prove2.me`, `www.prove2.me`, and the older `prove2me.com` names) to nothing (`session.SINKHOLE`); research v22 listed only `prove2me.com`, the one intended difference in what a session is set up with | the model must not look up a submitted proof; the sandbox's only way out is the forwarder to the model gateway, so this is defence in depth |
 
 ## The outline task (`watches.py`, `session.py`; `check/outline.py`, to come)
 
@@ -185,6 +186,7 @@ are named here by the module that will hold them.
 | one fix round of `caps.fix_steps` (20) steps and `caps.fix_minutes` (20) after a fixable verdict | a short fix round often rescues a nearly right file; a second one rarely did |
 | a hole or in-place task gets up to `fix_while_falling.extra` (2) fix rounds more while Lean's errors plus `sorry`s fall | a file that is getting better is worth a few more minutes |
 | no fix round after one that left the holes unchanged | the model is stuck on the same gaps |
+| a hole or in-place task whose last verdict is our check's error is not scored, even after an unchanged fix round (research v22 relabelled that case `no-progress`: an intended difference) | our check failed, not the model |
 | a round that ended far below its caps (under `short_round_unscored.frac`, a third) with at least `short_round_unscored.errors` (2) gateway errors is unscored and run again | the gateway ended it, not the model |
 | round 1 that ended on the endpoint's context-overflow error is unscored and starts again from its file | the endpoint ended it, not the model |
 | a compile error in every round ends the hole try, after a last fix round that did not lower the errors | the leaf goes to a new or repaired outline sooner; retries after a stalled compile error did not prove |
