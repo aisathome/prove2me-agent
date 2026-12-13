@@ -176,7 +176,9 @@ p2m-runtime release package --tree T --out O --commit C --lake-manifest F
 ```
 
 `run-task`, `cleanup-task` and `checkpoint-task` are the worker's child (the harness's child protocol). The worker
-needs the AIs@home harness (`aisathome_harness`, 0.4.1 or later) on the Python path; nothing else.
+needs the AIs@home harness (`aisathome_harness`, 0.4.1 or later) on the Python path, and the package's own
+dependencies: `jsonschema` and what it pulls in (one of them, `rpds-py`, is a compiled wheel). The Lean environment
+and the sandbox's knowledge mount ship in the package (`runtime/data/`).
 
 ### Configuration
 

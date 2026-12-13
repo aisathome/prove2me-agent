@@ -28,6 +28,8 @@ from typing import TYPE_CHECKING, Any, Literal, assert_never, cast, get_args
 from prove2me_agent.runtime import config, prompts, release, scaffold, spec
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from prove2me_agent.runtime import task
 
 Nudge = Literal[
@@ -137,11 +139,26 @@ def stages() -> task.Stages:
     return STG.RunnerStages.from_env(os.environ)
 
 
+def warmer() -> Callable[[], object]:
+    """The worker's periodic Mathlib warm-up: this runner's stages, built on the first call."""
+    from prove2me_agent.runtime import worker
+
+    built: list[task.Stages] = []
+
+    def warm() -> object:
+        if not built:
+            built.append(stages())
+        built[0].warm(worker.stamped)
+        return None
+
+    return warm
+
+
 def cmd_worker(a: argparse.Namespace) -> int:
     from prove2me_agent.runtime import worker
 
     try:
-        w = worker.build(os.environ, submit=a.submit, once=a.once, keep_trees=a.keep_trees)
+        w = worker.build(os.environ, submit=a.submit, once=a.once, keep_trees=a.keep_trees, warm=warmer())
     except config.ConfigError as e:
         print(f"worker: {e}", file=sys.stderr)
         return 2

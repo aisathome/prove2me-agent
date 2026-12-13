@@ -505,6 +505,24 @@ def test_relink(tmp_path: Path, links: Links) -> None:
     assert links.calls == [(lh.env_dir, tmp_path / "tree")]
 
 
+def test_relink_never_writes_through_a_restored_symlink(tmp_path: Path, links: Links) -> None:
+    lh = make_host(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / ".lake").symlink_to(outside)  # a checkpoint keeps the model's symlinks
+    lh.relink(tree)
+    assert not (tree / ".lake").is_symlink() and (tree / ".lake" / "packages").is_dir()
+    assert list(outside.iterdir()) == []
+    (tree / ".lake" / "pkgset").symlink_to(outside / "mark")
+    shutil.rmtree(tree / ".lake" / "packages")
+    (tree / ".lake" / "packages").symlink_to(outside)
+    lh.relink(tree)
+    assert not (tree / ".lake" / "packages").is_symlink() and not (tree / ".lake" / "pkgset").exists()
+    assert list(outside.iterdir()) == []
+
+
 # ----------------------------------------------------------------------------- configuration
 
 
