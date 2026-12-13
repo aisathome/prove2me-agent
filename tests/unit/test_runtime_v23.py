@@ -629,7 +629,7 @@ def test_the_reserve_funds_past_the_cap_for_the_open_step_only(led: Ledger) -> N
 
 
 def hole_spec(i: int, att: int = 1, **v5: Any) -> Json:
-    tid = ST.hole_id(SKEL1, i, att)
+    tid = ST.hole_task_id(SKEL1, i, att)
     return spec_("hole", 1, tid, v5={"index": i, "attempt": att, "key": row(1, i)["key"], **v5})
 
 
@@ -659,7 +659,7 @@ def test_arm_b_starts_from_the_first_tries_file(led: Ledger, tmp_path: Path) -> 
     out = PA.after_run(hole_spec(i), {"slug": "ex"}, raw, st, world(led, Queue()))
     (a,) = led.attempts(key)
     assert a["last_text"].endswith("half done\n") and a["notes"] == "Reduced it to one case."
-    assert out["created"] == [ST.hole_id(SKEL1, i, 2)]
+    assert out["created"] == [ST.hole_task_id(SKEL1, i, 2)]
     (line,) = rules(led, "ab_arm")
     assert line["hole"] == key and line["outcome"] == {"arm": "B", "forced": False, "minutes": 15}
     d, tasks = D.advance(spec_(), led, 4, record)
@@ -697,14 +697,20 @@ def test_arm_a_cuts_the_step_in_a_short_repair_beside_the_other_retries(led: Led
     attempt(
         led,
         ka,
-        ST.hole_id(SKEL1, ia),
+        ST.hole_task_id(SKEL1, ia),
         outcome="compile_error",
         failure="compile_error",
         stalled=False,
         notes="Odd case open.",
     )
     attempt(
-        led, kb, ST.hole_id(SKEL1, ib), outcome="compile_error", failure="compile_error", stalled=False, last_text="x"
+        led,
+        kb,
+        ST.hole_task_id(SKEL1, ib),
+        outcome="compile_error",
+        failure="compile_error",
+        stalled=False,
+        last_text="x",
     )
     m = led.manifests(TRIAL, LEAF)[0]
     d = D.ab_split(spec_(), m, led, {"next": "retry", "holes": sorted([ia, ib])})
@@ -716,19 +722,19 @@ def test_arm_a_cuts_the_step_in_a_short_repair_beside_the_other_retries(led: Led
     assert (f["index"], f["why"], f["said"]) == (ia, "split", "Odd case open.")
     dd, made = D.advance(spec_(), led, 4, record)
     assert dd is not None and dd["next"] == "reskeleton"
-    assert ids(made) == [f"{TRIAL}-{LEAF}-s2", ST.hole_id(SKEL1, ib, 2)]
+    assert ids(made) == [f"{TRIAL}-{LEAF}-s2", ST.hole_task_id(SKEL1, ib, 2)]
     assert made[1]["spec"]["v5"]["arm"] == "B"
     assert {r["outcome"]["arm"] for r in rules(led, "ab_arm")} == {"A", "B"}
     # no room for a repair and no file for arm B: a plain retry, recorded as forced
     forced = D.ab_split(spec_(repair_gens=2), m, led, {"next": "retry", "holes": [ia]})
     assert forced["next"] == "retry" and forced["ab"][str(ia)]["arm"] == "blank" and forced["ab"][str(ia)]["forced"]
     # another step's split repair still pending: arm A goes B (the first try kept a file)
-    attempt(led, row(1, 2)["key"], ST.hole_id(SKEL1, 2), outcome="compile_error", stalled=False, last_text="y")
+    attempt(led, row(1, 2)["key"], ST.hole_task_id(SKEL1, 2), outcome="compile_error", stalled=False, last_text="y")
     later = D.ab_split(spec_(), m, led, {"next": "retry", "holes": [2]})
     arm2 = later["ab"]["2"]
     assert later["next"] == "retry" and arm2["arm"] in ("A", "B")
     assert D.ab_coin(spec_(), row(1, 2)["key"]) == "A"  # step 1's repair (its coin A, its second try not run) pends
-    assert arm2 == {"arm": "B", "coin": "A", "forced": True, "from": ST.hole_id(SKEL1, 2)}
+    assert arm2 == {"arm": "B", "coin": "A", "forced": True, "from": ST.hole_task_id(SKEL1, 2)}
     # the arm A outline's end
     sp2 = spec_(task=f"{TRIAL}-{LEAF}-s2", gen=2, v5={"repair": {"split": [ia], "depth": 1, "from_gen": 1}})
     assert D.precheck_patch(sp2, m, led) is None  # a split repair is never patched
@@ -903,16 +909,16 @@ def test_a_kept_steps_second_try_after_a_repair_goes_by_the_ab(led: Ledger) -> N
     ib, kb = coin_key("B")
     ia, ka = coin_key("A")
     m = manifest(led, n=3)
-    attempt(led, kb, ST.hole_id(SKEL1, ib), outcome="compile_error", stalled=False, last_text="file b")
-    attempt(led, ka, ST.hole_id(SKEL1, ia), outcome="compile_error", stalled=False)
+    attempt(led, kb, ST.hole_task_id(SKEL1, ib), outcome="compile_error", stalled=False, last_text="file b")
+    attempt(led, ka, ST.hole_task_id(SKEL1, ia), outcome="compile_error", stalled=False)
     arms = D.ab_start(spec_(), m, led, [ia, ib, 2])
-    assert arms[str(ib)] == {"arm": "B", "coin": "B", "forced": False, "from": ST.hole_id(SKEL1, ib)}
+    assert arms[str(ib)] == {"arm": "B", "coin": "B", "forced": False, "from": ST.hole_task_id(SKEL1, ib)}
     assert arms[str(ia)]["arm"] == "blank" and arms[str(ia)]["forced"]  # no repair right after one, no file
     assert str(2) not in arms and D.ab_start(spec_(sc="v22"), m, led, [ib]) == {}
     assert D.ab_start(spec_(), m, led, [2]) == {}
     tasks = D.first_tasks({**spec_(), "riskiest_released": None}, m, led, 4, record, capacity={"free": 9, "queued": 0})
     b = next(t for t in tasks if t["spec"]["v5"].get("index") == ib)
-    assert b["spec"]["v5"]["seed_from"] == ST.hole_id(SKEL1, ib) and b["spec"]["caps"]["minutes"] == 15
+    assert b["spec"]["v5"]["seed_from"] == ST.hole_task_id(SKEL1, ib) and b["spec"]["caps"]["minutes"] == 15
 
 
 def test_arm_a_has_no_pre_check() -> None:
