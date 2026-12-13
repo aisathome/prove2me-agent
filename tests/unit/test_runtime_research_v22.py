@@ -38,6 +38,21 @@ DIFFERS: dict[tuple[str, str], str] = {
     ("gateway", "IdError"): "research's IdError is a ValueError; the package raises ValueError",
     ("submit_proof", "no-explanation"): "the reason names no research CLI option (--explanation, v8)",
 }
+# Flaws research v22 has that the package fixes on purpose. No golden case reaches them, so the goldens are unchanged;
+# each has its test at the end of this file, where research would answer the other way: what -> the package's answer.
+FIXED: dict[str, str] = {
+    "submit_run: a saved verify_post without a submission id (a 4xx)": "no POST was made: our check runs again before "
+    "the next POST (research skips the check on any saved verify_post)",
+    "submit_run: the spec's proof.dir": "a path out of the proof task's evidence (absolute, `..`, a symlink out) is "
+    "refused (research copies from wherever it points)",
+    "submit_proof: the token refresh before the POST": "done before the intent is written, so prove2me not answering "
+    "it leaves no intent (research's left one, and the retry ended as an ambiguous POST)",
+    "checkpoint-task of a submit task": "sends the folder under its own day (a resumed one's is not the claim's) and "
+    "returns 3 when the upload failed (research: this claim's day, and 0 always)",
+    "worker --submit": "named <host>-submit without P2M_WORKER, never the model worker's <host>-1 and its state folder",
+    "bundle: install into an existing folder": "the mark is claimed atomically and what an earlier install left must "
+    "equal the bundle, else nothing is made present (research kept any existing entry under its own mark)",
+}
 RESEARCH_KINDS = "other, p2m-v7, p2m-v8, p2m-v9, p2m-v17, p2m-v18"
 BASE = "https://p2m.invalid/api/v1"
 
@@ -456,3 +471,137 @@ def test_client_policy(case: dict[str, Any]) -> None:
     assert slept == case["slept"]
     assert c.requests == case["requests"]
     assert len(seq) == case["left"]
+
+
+# ----------------------------------------------------------------------------- the research flaws fixed (FIXED)
+
+
+def run_submit(sc: dict[str, Any], root: Path, spec: dict[str, Any] | None = None) -> tuple[Any, T.Server, list[Any]]:
+    """SB.run over research's scripted world (as test_submit_run): (the result, the server, the rechecks made)."""
+    g = T.load("submit_run")
+    spec = {**g["spec"], **(spec or {})}
+    work, _raw, st, pmd = T.setup_run(sc, root, spec["task"])
+    server = T.Server({**sc, "theorem": T.THM})
+    rechecks: list[Any] = []
+
+    def recheck(leaf: Any, solution: Path, out: Path) -> dict[str, Any]:
+        rechecks.append(solution.parent.name)
+        return sc.get("recheck", T.CHECK)
+
+    res = SB.run(
+        spec,
+        work=work,
+        st=st,
+        project=SB.SubmitProject(pmd),
+        client_factory=lambda: client_over(server),
+        gw=cast(Any, T.FakeGw()),
+        queue=cast(Any, T.FakeQueue()),
+        recheck=recheck,
+        log=NOLOG,
+        sleep=NOLOG,
+        poll_s=15,
+        clock=lambda: T.FIXED_CLOCK,
+    )
+    return res, server, rechecks
+
+
+def test_fixed_a_refused_post_is_checked_again(tmp_path: Path) -> None:
+    prev = {"theorem_id": T.LEAF["theorem_id"], "theorem_name": "Foo.bar", "submitted": False}
+    refused = {**prev, "verify_post": {"http": 400, "error": "bad request"}}
+    sc = {"name": "4xx", "prev": refused, "recheck": {"outcome": "failed", "detail": "no"}}
+    res, server, rechecks = run_submit(sc, tmp_path / "a")
+    assert rechecks and res["outcome"] == "refused" and ["POST", "/verify"] not in server.log
+    # a POST that may have reached prove2me (its intent) is never checked again or repeated
+    g = T.load("submit_run")
+    d = tmp_path / "b" / "work" / "raw" / T.DATE / g["spec"]["task"]
+    d.mkdir(parents=True)
+    (d / SB.INTENT).write_text("{}")
+    assert SB.post_made(d)
+    assert SB.post_made(d.parent) is False
+    (d / SB.INTENT).unlink()
+    (d / "submit.json").write_text(json.dumps({**prev, "submitted": True, "verify_post": {"submission_id": "s-1"}}))
+    assert SB.post_made(d)
+    (d / "submit.json").write_text(json.dumps(refused))
+    assert not SB.post_made(d)
+    (d / "submit.json").write_text("[]")
+    assert not SB.post_made(d)
+
+
+@pytest.mark.parametrize("sub", ["../../2030-01-01-t90", "/etc", "assembly/../..", "a\\b"])
+def test_fixed_a_proof_path_out_of_the_evidence_is_refused(sub: str, tmp_path: Path) -> None:
+    g = T.load("submit_run")
+    res, server, rechecks = run_submit({"name": "path"}, tmp_path, {"proof": {**g["spec"]["proof"], "dir": sub}})
+    assert res["outcome"] == "refused" and "leaves the proof task" in res["score"]["reason"]
+    assert not rechecks and not server.log
+
+
+def test_fixed_a_proof_folder_linked_out_of_the_evidence_is_not_read(tmp_path: Path) -> None:
+    g = T.load("submit_run")
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "solution.lean").write_text(T.SOL)
+    root = tmp_path / "w"
+    sc: dict[str, Any] = {"name": "link", "no_proof": True}
+    spec = {"proof": {**g["spec"]["proof"], "dir": "out"}}
+    work, _raw, st, pmd = T.setup_run(sc, root, g["spec"]["task"])
+    evid = work / "raw" / "2030-01-01" / T.PROOF_TASK
+    evid.mkdir(parents=True)
+    (evid / "out").symlink_to(outside)
+    res = SB.run(
+        {**g["spec"], **spec},
+        work=work,
+        st=st,
+        project=SB.SubmitProject(pmd),
+        client_factory=lambda: client_over(T.Server({})),
+        gw=cast(Any, T.FakeGw()),
+        queue=cast(Any, T.FakeQueue()),
+        recheck=lambda leaf, solution, out: T.CHECK,
+        log=NOLOG,
+        sleep=NOLOG,
+    )
+    assert res["outcome"] == "error" and "not in the evidence" in res["score"]["reason"]
+    assert SB.proof_ref_ok({"task": "x", "date": "2030-01-01"}) is False
+    assert SB.proof_ref_ok({"task": T.PROOF_TASK, "date": "2030-01-01", "dir": 3}) is False
+
+
+def test_fixed_no_intent_when_the_token_refresh_fails(tmp_path: Path) -> None:
+    raw, d = T.setup_submit({}, tmp_path)
+    server = T.Server({"theorem": T.THM})
+    c = client_over(server)
+    calls: list[int] = []
+
+    def token() -> str:
+        calls.append(1)
+        if server.log:  # the theorem was read: this is the refresh before the POST
+            raise Transient("prove2me did not answer the token refresh")
+        return "tok"
+
+    c.token = token  # the refresh made to fail
+    with pytest.raises(Transient):
+        SB.submit_proof(d, client=c, raw_root=raw, log=NOLOG, out_log=NOLOG, sync=lambda: True, sleep=NOLOG)
+    assert not (d / SB.INTENT).exists()
+    assert all(r[0] == "GET" for r in server.log) and len(calls) == len(server.log) + 1
+
+
+BUNDLE_FIXED = [
+    # an earlier install's mirror that is not the bundle's: nothing is made present
+    ({"b-sel/mirror/Definitions/Def_Foo.lean": "def foo := 2\n"}, "differ from the bundle"),
+    # another bundle holds the folder's mark: its entries and ours never mix
+    ({"b-sel/.bundle": "@other\n"}, "is here from bundle sha256-"),
+    # a partial install of this very bundle (its mark and mirror): completed
+    ({"b-sel/.bundle": "@good\n", "b-sel/mirror/Definitions/Def_Foo.lean": "def foo := 1\n"}, None),
+]
+
+
+@pytest.mark.parametrize(("before", "why"), BUNDLE_FIXED)
+def test_fixed_a_bundle_into_an_existing_folder(before: dict[str, str], why: str | None, tmp_path: Path) -> None:
+    t = T.tars()
+    case: dict[str, Any] = {"before": {"b-sel/t1-task/run.json": "{}", **before}, "store": ["good"]}
+    raw = T.bundle_raw(case, tmp_path, t)
+    st = T.bundle_store(case, tmp_path, t)
+    got = S.ensure_bundle({"selection": "b-sel", "bundle": T.bid_of(t["good"])}, raw, st, log=NOLOG)
+    after = T.listing(raw)
+    if why is None:
+        assert got is None and after["b-sel/selection.json"] and after["b-sel/t1-task/run.json"] == "{}"
+    else:
+        assert got is not None and why in got and "b-sel/selection.json" not in after

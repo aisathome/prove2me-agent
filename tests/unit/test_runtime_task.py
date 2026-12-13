@@ -295,6 +295,32 @@ def test_cleanup_and_checkpoint(tmp_path: Path) -> None:
     assert TK.checkpoint_task(child(tmp_path, FakeStages(), store=False), s) == 0
 
 
+def test_submit_checkpoint_finds_a_resumed_folder_and_reports_a_failed_upload(tmp_path: Path) -> None:
+    """A submit child that resumed another host's folder works under that host's day, not this claim's: the
+    checkpoint sends that folder, and a failed upload is not reported as saved."""
+    c = child(tmp_path, FakeStages())
+    assert c.store is not None
+    sub = {**spec_of(), "role": "submit", "task": "t90-x-submit-1", "date": "2030-01-03"}
+    older = c.paths({**sub, "date": "2030-01-01"}).raw
+    older.mkdir(parents=True)
+    (older / "submit.json").write_text('{"verify_post": {"submission_id": "s-1"}}')
+    assert not c.paths(sub).raw.exists()
+    assert TK.checkpoint_task(c, sub) == 0
+    keys = c.store.list("evidence/t90-x-submit-1/")
+    assert any(k.endswith("submit.json") for k in keys)
+
+    class Down(K.DirStore):
+        def put(self, key: str, data: bytes) -> None:
+            raise K.StoreError("down")
+
+        def put_file(self, key: str, path: Path) -> None:
+            raise K.StoreError("down")
+
+    c.store = Down(tmp_path / "store-down")
+    (older / "submit.json").write_text('{"verify_post": {"submission_id": "s-2"}}')
+    assert TK.checkpoint_task(c, sub) == 3
+
+
 def test_child_main_runs_and_names_where_it_failed(tmp_path: Path) -> None:
     stages = FakeStages(pii_hits=ValueError("screen broke"))
     c = child(tmp_path, stages)

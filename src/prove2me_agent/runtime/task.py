@@ -556,9 +556,10 @@ def checkpoint_task(c: Child, spec: Json) -> int:
         return 0
     p = c.paths(spec)
     if is_submit(spec):  # its state is its evidence folder (submit-intent.json, submit.json)
-        if p.raw.is_dir():
-            SU.sync(c.store, p.raw, c.work, spec["task"], spec["date"], log=c.log)
-        return 0
+        # the child may have resumed another host's folder under that host's day (submit.folder), not this claim's
+        dirs = [p.raw] if p.raw.is_dir() else sorted(S.raw_root(c.work).glob(f"*/{spec['task']}"))
+        ok = [SU.sync(c.store, d, c.work, spec["task"], d.parent.name, log=c.log) for d in dirs if d.is_dir()]
+        return 0 if all(ok) else 3
     lf = c.stages.leaf(spec, False)
     try:
         c.stages.stop_sandbox(spec, lf)

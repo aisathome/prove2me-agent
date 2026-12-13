@@ -181,7 +181,7 @@ The worker's tuning has defaults and is checked when the worker starts (a malfor
 
 | variable | default | |
 |---|---|---|
-| `P2M_WORKER`, `P2M_WORKER_INSTANCE` | `<host>-1`, `1` | the worker's name; instance `submit` is the submit worker |
+| `P2M_WORKER`, `P2M_WORKER_INSTANCE` | `<host>-1`, `1` | the worker's name (a submit worker, by instance or `--submit`: `<host>-submit`); instance `submit` is the submit worker |
 | `P2M_MIN_FREE_GB` | 8 | no claim below this much free disk under `P2M_WORK` |
 | `P2M_HOLD_S` | the gateway's | how long a given-back task waits for this worker |
 | `P2M_BUSY_FILE` | none | holds the task id while a child runs |

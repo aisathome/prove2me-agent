@@ -185,7 +185,7 @@ def status(env: Mapping[str, str]) -> dict[Part, dict[str, bool]]:
 # in TUNING means "unset": the setting is off.
 
 TUNING: dict[str, str] = {
-    "P2M_WORKER": "",  # the worker's name; unset: <host>-<P2M_WORKER_INSTANCE>
+    "P2M_WORKER": "",  # the worker's name; unset: <host>-<P2M_WORKER_INSTANCE> (a submit worker: <host>-submit)
     "P2M_WORKER_INSTANCE": "1",  # the unit's instance; `submit` is the submit worker
     "P2M_MIN_FREE_GB": "8",  # no new claim below this much free disk under P2M_WORK
     "P2M_HOLD_S": "",  # how long the gateway holds a given-back task for this worker; unset: the gateway's
@@ -235,8 +235,10 @@ def tuning(env: Mapping[str, str], var: str) -> str:
     return env.get(var, "").strip() or TUNING[var]
 
 
-def worker(env: Mapping[str, str], hostname: str) -> WorkerConfig:
-    """The worker's tuning, checked: ConfigError naming every malformed value."""
+def worker(env: Mapping[str, str], hostname: str, *, submit: bool = False) -> WorkerConfig:
+    """The worker's tuning, checked: ConfigError naming every malformed value. `submit`: the worker was asked to be
+    the submit worker (`worker --submit`) whatever its instance; without P2M_WORKER it is named <host>-submit then, so
+    it never shares a model worker's name, state folder, leases or held tasks."""
     bad: list[str] = []
 
     def num(var: str, lo: float, whole: bool = False, hi: float | None = None) -> float | None:
@@ -257,6 +259,7 @@ def worker(env: Mapping[str, str], hostname: str) -> WorkerConfig:
         return 0.0 if x is None else x
 
     instance = tuning(env, "P2M_WORKER_INSTANCE")
+    is_submit = submit or instance == "submit"
     spot = tuning(env, "P2M_SPOT_WATCH")
     if spot not in ("", "0", "1"):
         bad.append("P2M_SPOT_WATCH must be 0 or 1")
@@ -281,8 +284,8 @@ def worker(env: Mapping[str, str], hostname: str) -> WorkerConfig:
     if endpoint and not endpoint.startswith(("https://", "http://")):
         raise ConfigError("worker configuration: P2M_S3_ENDPOINT is not a URL")
     return WorkerConfig(
-        name=tuning(env, "P2M_WORKER") or f"{hostname.split('.')[0]}-{instance}",
-        submit=instance == "submit",
+        name=tuning(env, "P2M_WORKER") or f"{hostname.split('.')[0]}-{'submit' if is_submit else instance}",
+        submit=is_submit,
         min_free_gb=min_free_gb,
         hold_s=None if hold is None else int(hold),
         busy_file=Path(busy) if busy else None,

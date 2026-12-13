@@ -613,6 +613,8 @@ def submit_proof(
                 return out
             st, r = 0, {}
             for wait in (*POST_WAIT_S, None):
+                # the token first: prove2me not answering its refresh is Transient with no intent left behind
+                c.token()
                 intent = {"at": _now(), "solution_sha256": hashlib.sha256(solution).hexdigest()}
                 (d / INTENT).write_text(json.dumps(intent) + "\n")
                 if sync and sync() is False:  # the intent must be where another host looks, or no POST
@@ -721,16 +723,41 @@ def folder(spec: Mapping[str, Any], st: S.Store | None, root: Path, log: Log = _
     return d
 
 
+PROOF_TASK = re.compile(r"[a-z0-9][a-z0-9.-]*-p2m-[0-9a-f]{6}-[a-z0-9-]+")  # the spec's proof.task
+PROOF_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+PROOF_DIR_PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+
+
+def proof_ref_ok(p: Mapping[str, Any]) -> bool:
+    """Whether the spec's proof reference names a folder inside the proof task's evidence: a task id, a date, and a
+    `dir` of plain relative names (no absolute path, no `..`)."""
+    task, date, sub = p.get("task"), p.get("date"), p.get("dir", "")
+    if not (isinstance(task, str) and PROOF_TASK.fullmatch(task) and isinstance(date, str)):
+        return False
+    if not PROOF_DATE.fullmatch(date) or not isinstance(sub, str):
+        return False
+    return sub == "" or all(PROOF_DIR_PART.fullmatch(x) for x in sub.split("/"))
+
+
+def _inside(base: Path, sub: str) -> Path | None:
+    """base/sub when it resolves inside base (a symlink out of it is refused too), else None."""
+    got = base / sub
+    return got if got.resolve().is_relative_to(base.resolve()) else None
+
+
 def proof_source(spec: Mapping[str, Any], st: S.Store | None, root: Path, log: Log = _print) -> Path | None:
-    """The proof task's folder with the proof (this host's evidence, else fetched from the store), or None."""
+    """The proof task's folder with the proof (this host's evidence, else fetched from the store), or None. The
+    reference must pass `proof_ref_ok` (the caller checks it) and the folder stay inside the task's evidence."""
     p = spec["proof"]
-    local = root / p["date"] / p["task"] / p.get("dir", "")
-    if (local / "solution.lean").exists():
+    sub: str = p.get("dir", "")
+    local = _inside(root / p["date"] / p["task"], sub)
+    if local is not None and (local / "solution.lean").exists():
         return local
     if st is not None:
         got = S.fetch_evidence(st, p["task"], root, log=log)
-        if got and (got[0] / p.get("dir", "") / "solution.lean").exists():
-            return got[0] / p.get("dir", "")
+        there = _inside(got[0], sub) if got else None
+        if there is not None and (there / "solution.lean").exists():
+            return there
     return None
 
 
@@ -917,6 +944,24 @@ def run(
         raise
 
 
+def post_made(d: Path) -> bool:
+    """Whether the folder's POST reached prove2me or may have: a submission id in submit.json, or the intent of a
+    POST that got no answer. Only then is our check not run again (submit_proof posts nothing more then). A saved
+    `verify_post` without either (a 4xx: prove2me refused it, nothing was posted) is no such POST: the next try
+    runs the check again before it posts."""
+    if (d / INTENT).exists():
+        return True
+    try:
+        prev: Any = json.loads((d / "submit.json").read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(prev, dict):
+        return False
+    rec = cast(Json, prev)
+    vp: Any = rec.get("verify_post")
+    return bool(rec.get("submitted")) and isinstance(vp, dict) and bool(cast(Json, vp).get("submission_id"))
+
+
 def _copy_proof(spec: Mapping[str, Any], d: Path, st: S.Store | None, root: Path, log: Log) -> bool:
     if all((d / n).exists() for n in PROOF_FILES):
         return True
@@ -954,6 +999,8 @@ def _run(
     def res(outcome: str, reason: str | None = None, **kw: Any) -> Json:
         return result(spec, d, work, outcome, reason, **kw)
 
+    if not proof_ref_ok(p):
+        return res("refused", "the task's proof reference leaves the proof task's evidence (task, date or dir)")
     if not _copy_proof(spec, d, st, root, log):
         return res("error", f"the proof is not in the evidence of {p['task']} ({p.get('dir') or '.'})")
     if sha256(d / "solution.lean") != p["solution_sha256"]:
@@ -970,10 +1017,7 @@ def _run(
             f"the proof's check is not the verified one "
             f"(check.json verified: {ck.get('verified')!r}, want {VERIFIED!r})",
         )
-    try:
-        posted_before = bool(json.loads((d / "submit.json").read_text()).get("verify_post"))
-    except (OSError, ValueError):
-        posted_before = False
+    posted_before = post_made(d)
     lf: Json = json.loads((d / "leaf.json").read_text())
     # a POST made already is never repeated; the leaf's selection names its definitions
     rv: Mapping[str, Any] = (

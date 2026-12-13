@@ -192,7 +192,13 @@ class FakeGateway:
             want = body.get("kinds")
             for t in self.tasks.values():
                 if not want or t["kind"] in want:
-                    return 200, {"task": {"state": "leased", **t}, "lease": "lease-1"}
+                    # the gateway's claim answer: the lease is an object (the worker reads lease["id"])
+                    lease = {
+                        "id": "lease-1",
+                        "expires_at": "2000-01-01T00:10:00Z",
+                        "ttl_seconds": body["lease_seconds"],
+                    }
+                    return 200, {"task": {"state": "leased", **t}, "lease": lease}
             return 204, None
         parts = rest.split("/")
         if len(parts) == 4 and parts[1] == "tasks" and method == "POST":

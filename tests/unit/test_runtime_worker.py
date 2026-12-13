@@ -268,6 +268,8 @@ def test_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         W.build(env, submit=True, log=NOLOG)
     ws = W.build({**env, "P2M_SUBMIT_KEY_SSM": "/k", "P2M_PROJECT_MD": "/p.md"}, submit=True, log=NOLOG)
     assert ws.kinds == ["p2m-submit"] and ws.gate is None
+    # `worker --submit` on instance 1 is not the model worker <host>-1: its own name, state folder and held tasks
+    assert ws.name.endswith("-submit") and ws.name != w.name and ws.state != w.state
     f.write_text("{}")
     with pytest.raises(config.ConfigError, match="lane table"):
         W.build(env, submit=False, log=NOLOG)
@@ -278,6 +280,9 @@ def test_worker_config() -> None:
     assert wc.name == "host-a-1" and not wc.submit and wc.spot_watch is None and wc.reconcile_every_s == 3600
     wc = config.worker({"P2M_WORKER_INSTANCE": "submit", "P2M_SPOT_WATCH": "1", "P2M_BUILD_SLOTS": "4"}, "h")
     assert wc.submit and wc.spot_watch is True and wc.build_slots == 4 and wc.name == "h-submit"
+    wc = config.worker({}, "h", submit=True)  # `worker --submit`, instance 1
+    assert wc.submit and wc.name == "h-submit"
+    assert config.worker({"P2M_WORKER": "mine"}, "h", submit=True).name == "mine"  # an explicit name is kept
     bad = {"P2M_SPOT_WATCH": "yes", "P2M_BUILD_SLOTS": "9", "P2M_MIN_FREE_GB": "x", "P2M_WORKERS_PER_SLOT": "1.5"}
     with pytest.raises(config.ConfigError) as e:
         config.worker(bad, "h")
