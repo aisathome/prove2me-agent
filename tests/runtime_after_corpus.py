@@ -8,7 +8,9 @@ ledger objects its end read (the ledger as it was before the task's end), the le
 model capacity its decision met, the step pre-check's answer, the run's files the end reads, an assembly's Lean runs
 with the answers Lean gave in the run (a tape), and the clock. `expected` is what the run left: the ledger objects the
 task wrote and the tasks of the leaf its decision created (their ids, roles and caps), taken from the run's evidence
-and the ledger alone, never from an implementation.
+and the ledger alone, never from an implementation. The evidence cannot show a task created and never run (cancelled
+while queued) or a cancel, so `research` holds what research's own replay of the case created (every id) and
+cancelled; the package's must be the same (a submit task is the worker's, so it is left out).
 
 `replay` runs the package's stage (`holes.after.after_run`, or `assemble`) on a case with a fake gateway, Lean from the
 tape and the clock frozen. A proved assembly's submit task is the worker's (`submit.after_proved`), not the holes',
@@ -49,10 +51,17 @@ SHOWN = 3
 Json = dict[str, Any]
 
 
+NOT_REPLAYED = (
+    "NOT REPLAYED: the locked corpus is corpus-v{have}; the holes replay needs corpus-v{want}, which is not published "
+    "yet. This is no pass: the package's after stage has not been compared with research v22's recorded decisions."
+)
+
+
 def load() -> Json:
     """The holes part of the corpus, or skip the calling test with the reason."""
-    if RCC.locked_version() < FIRST_VERSION and not os.environ.get("P2M_CORPUS"):
-        pytest.skip(f"the locked corpus predates the holes part (corpus-v{FIRST_VERSION})")
+    have = RCC.locked_version()
+    if have < FIRST_VERSION and not os.environ.get("P2M_CORPUS"):
+        pytest.skip(NOT_REPLAYED.format(have=have, want=FIRST_VERSION))
     try:
         path = recordings.root() / FILE
         if not path.exists():
@@ -219,6 +228,7 @@ def replay(case: Json, tmp: Path) -> Json:
             writes.append({"key": k[len(root) :], "rec": rec})
     known = set(cast(list[str], case["known"]))
     nxt: dict[str, Json] = {}
+    created = sorted({str(t["id"]) for t in q.created if "-submit-" not in str(t["id"])})
     for t in q.created:
         sp = cast(Json, t.get("spec") or {})
         role = ST.obj(sp.get("v5")).get("role")
@@ -228,12 +238,23 @@ def replay(case: Json, tmp: Path) -> Json:
             row["caps"] = {"steps": c.get("steps"), "minutes": c.get("minutes"), "fix_rounds": c.get("fix_rounds")}
         if t["id"] in known:
             nxt[str(t["id"])] = row
-    return {"writes": writes, "next": [nxt[k] for k in sorted(nxt)]}
+    return {
+        "writes": writes,
+        "next": [nxt[k] for k in sorted(nxt)],
+        "created": created,
+        "cancelled": sorted(set(q.cancelled)),
+    }
 
 
 def expected_of(case: Json) -> Json:
     want = cast(Json, case["expected"])
-    return {"writes": want["writes"], "next": [r for r in cast(list[Json], want["next"]) if r.get("role") != "submit"]}
+    research = cast(Json, case["research"])
+    return {
+        "writes": want["writes"],
+        "next": [r for r in cast(list[Json], want["next"]) if r.get("role") != "submit"],
+        "created": sorted(str(t) for t in cast(list[str], research["created"]) if "-submit-" not in str(t)),
+        "cancelled": sorted(str(t) for t in cast(list[str], research["cancelled"])),
+    }
 
 
 def results(doc: Json, tmp: Path) -> dict[str, str]:
@@ -268,6 +289,8 @@ def summary(doc: Json, res: dict[str, str]) -> Json:
             "roles": dict(sorted(Counter(str(c["role"]) for c in cases).items())),
             "writes": sum(len(cast(list[Any], expected_of(c)["writes"])) for c in cases),
             "created": dict(sorted(created.items())),
+            "created_all": sum(len(cast(list[Any], expected_of(c)["created"])) for c in cases),
+            "cancelled": sum(len(cast(list[Any], expected_of(c)["cancelled"])) for c in cases),
             "lean_runs": sum(len(cast(list[Any], c["lean"])) for c in cases),
             "prechecks": sum(c.get("pre") is not None for c in cases),
         },

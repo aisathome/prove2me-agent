@@ -70,10 +70,15 @@ def cached_outline(out: Path, text: str) -> Json | None:
 
 
 def commit_outline(led: Ledger, m: Json, spec: Spec | None) -> Json:
-    """A manifest into the ledger (written once), with the task's spec and the leaf's ledger folder."""
+    """A manifest into the ledger (written once), with the task's spec and the leaf's ledger folder. Returns the
+    manifest the ledger holds: when the generation is there already (a resumed task whose first end wrote it), that
+    one, so the first tasks follow the manifest every other decision reads (its pre-check's order too)."""
     m = {**m, "spec": manifest_spec(spec), **({"leaf": ST.ledger_leaf(spec)} if spec and spec.get("leaf") else {})}
-    led.put_manifest(str(m["trial"]), str(m["leaf"]), int(m["gen"]), m)
-    return m
+    trial, leaf, gen = str(m["trial"]), str(m["leaf"]), int(m["gen"])
+    if led.put_manifest(trial, leaf, gen, m):
+        return m
+    have = next((x for x in led.manifests_under(trial, leaf) if int(x["gen"]) == gen), None)
+    return have if have is not None else m
 
 
 def record_outline_run(led: Ledger, spec: Spec, final: Mapping[str, Any] | None, rounds: list[Json] | None) -> Json:

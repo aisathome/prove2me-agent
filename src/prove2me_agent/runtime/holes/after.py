@@ -14,14 +14,17 @@ At a model task's end, by its role and outcome (RULES.md, "The leaf's decisions"
 - a hole, in-place or assembly-repair task: its attempt into the ledger, then the leaf's decision (`decide.advance`);
   a decision that ends the leaf or replaces its outline cancels the outline's open tasks.
 
-Every new model task is funded from the leaf's reserve (`fund`), and the tasks are created with fixed ids. The
-record returned is the result's `score.v5`, as the research runtime writes it.
+Every new model task is funded from the leaf's reserve (`fund`), and the tasks are created with fixed ids; a create
+the gateway cannot take now (unreachable, 429 or 5xx) is tried again before the task ends (`CREATE_WAITS_S`), and one
+that never lands is named in the record (`create_failed`). The record returned is the result's `score.v5`, as the
+research runtime writes it.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,13 +67,18 @@ FALSE_SAID = re.compile(
 CLOSED_BY = re.compile(r"^[\w][\w.:'!?/₀-₉-]{0,199}$")  # the gateway's closed_by
 KEY = re.compile(r"^[0-9a-f]{12,64}$")
 SPEC_V2 = 2  # the task spec's version
+# the waits between the tries of a create the gateway could not take (unreachable, 429, 5xx): about 6.5 minutes in all,
+# inside the lease the worker keeps renewing; the created tasks may be the leaf's only ones, so no later decision
+# would make them again
+CREATE_WAITS_S = (10.0, 30.0, 90.0, 270.0)
 
 
 @dataclass(frozen=True, kw_only=True)
 class World:
     """What the holes' stages need from outside: the ledger, the gateway's queue (None: no gateway), the queue's task
     record, Lean (our check, for an assembly and a reuse), the outline's extraction, the model capacity an outline's
-    first tasks would meet (None: unknown), the runtime's release commit, the gateway's text rule, the log."""
+    first tasks would meet (None: unknown), the runtime's release commit, the gateway's text rule, the log, and the
+    wait between a create's tries."""
 
     led: Ledger
     queue: B.Queue | None
@@ -81,6 +89,7 @@ class World:
     release: str | None
     safe_text: SafeText
     log: Log
+    sleep: Callable[[float], None] = time.sleep
 
 
 # ----------------------------------------------------------------------------- the model's files
@@ -190,23 +199,45 @@ def probe_manifest(raw: Path, sol: Path) -> Json | None:
 # ----------------------------------------------------------------------------- the gateway
 
 
+def _create_one(w: World, q: B.Queue, t: Json) -> bool:
+    """One create, tried again after each of CREATE_WAITS_S while the gateway cannot take it now (unreachable, 429,
+    5xx); a refusal (another 4xx) is final."""
+    waits = list(CREATE_WAITS_S)
+    while True:
+        try:
+            code, body = q.create(t)
+        except OSError as e:
+            why = f"gateway unreachable ({type(e).__name__})"
+        else:
+            if code in (200, 201):
+                w.log(f"[{t['id']}] {'created' if code == 201 else 'exists'}")
+                return True
+            why = f"HTTP {code} {w.safe_text(body, 300)}"
+            if code != 429 and code < 500:
+                w.log(f"[{t['id']}] create: {why}")
+                return False
+        if not waits:
+            w.log(f"[{t['id']}] create: {why}; not created")
+            return False
+        wait = waits.pop(0)
+        w.log(f"[{t['id']}] create: {why}; again in {wait:.0f} s")
+        w.sleep(wait)
+
+
 def create_tasks(w: World, tasks: list[Json]) -> list[str]:
     """The tasks created (fixed ids: an existing one answers 200 and stays as it is)."""
-    made: list[str] = []
     if w.queue is None:
-        return made
-    for t in tasks:
-        try:
-            code, body = w.queue.create(t)
-        except OSError as e:
-            w.log(f"[{t['id']}] create: gateway unreachable ({type(e).__name__}); a later decision creates it")
-            continue
-        if code in (200, 201):
-            made.append(str(t["id"]))
-            w.log(f"[{t['id']}] {'created' if code == 201 else 'exists'}")
-        else:
-            w.log(f"[{t['id']}] create: HTTP {code} {w.safe_text(body, 300)}")
-    return made
+        return []
+    q = w.queue
+    return [str(t["id"]) for t in tasks if _create_one(w, q, t)]
+
+
+def created_fields(w: World, tasks: list[Json]) -> Json:
+    """The decision's tasks created: {"created": ids} and, when the gateway took some of them in none of its tries,
+    {"create_failed": their ids} (with a gateway; without one nothing is created and nothing failed)."""
+    made = create_tasks(w, tasks)
+    failed = [str(t["id"]) for t in tasks if str(t["id"]) not in made] if w.queue is not None else []
+    return {"created": made, **({"create_failed": failed} if failed else {})}
 
 
 def _cancel(w: World, q: B.Queue, tid: str, why: str, by: str) -> bool:
@@ -397,6 +428,10 @@ def _accepted_outline(
         out["precheck"] = {k: pc.get(k) for k in ("order", "judged", "asked", "model_s", "error") if k in pc}
         if spec.get("case_cap"):  # its model time counts in the leaf's budget
             B.record_precheck(spec, w.led, pc)
+    res = None if probe else w.led.result(str(spec["trial"]), ST.ledger_leaf(spec))
+    if res:  # another task proved (or disproved) the leaf while this outline ran: nothing more to start
+        out.update(next="done", end=res.get("outcome"), by=res.get("task"))
+        return []
     cap = None if probe else w.capacity(spec)
     tasks = [] if probe else D.first_tasks(dspec, m, w.led, order, w.record, busy=busy, capacity=cap)
     if cap is not None:
@@ -514,19 +549,22 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
         out["reserve"] = {**ST.obj(out.get("reserve")), **{k: v for k, v in frec.items() if k != "stranded"}}
         if frec.get("stranded"):
             out.update(next="done", end="case_cap", cap={"rule": "reserve", "cap": spec.get("case_cap")})
-    out["created"] = create_tasks(w, tasks)
+    out.update(created_fields(w, tasks))
     return out
 
 
 def _leaf_result(w: World, spec: Spec, lf: Json, raw: Path, outcome: str, out: Json) -> None:
     """An outline or in-place task proved (or disproved) the leaf: its result, its explanation, the leaf's open tasks
-    cancelled."""
+    cancelled: those of every outline, a newer one than the task's own too (a repair outline queued or running, and
+    the outline after the newest manifest, which has none yet)."""
     f = raw / ("solution_neg.lean" if outcome == "disproved" else "solution.lean")
     RC.record_result(w.led, spec, outcome, f.read_text() if f.exists() else None, read_json(raw / "check.json"))
     out.update(result=outcome, next="done")
     if outcome == "proved" and f.exists():
         write_explanation(spec, lf, raw, f.read_text(), w.led, w.log)
-    out["cancelled"] = cancel_stale(w, spec, int(ST.obj(spec.get("v5")).get("gen") or 1))
+    gens = [int(ST.obj(spec.get("v5")).get("gen") or 1)]
+    gens += [int(m["gen"]) for m in w.led.manifests(str(spec["trial"]), ST.ledger_leaf(spec))]
+    out["cancelled"] = cancel_stale(w, spec, max(gens) + 1)
 
 
 def _skeleton_end(
@@ -615,8 +653,9 @@ def _rest_end(
     d, tasks = D.advance(dspec, w.led, order, w.record)
     out["next"] = ST.obj(d).get("next")
     out.update(decision_fields(d))
-    if rec.get("free_retry"):  # our check failed: the in-place task runs again (once)
-        tasks = TK.rest_retry(spec, w.led, order, w.record) + tasks
+    if rec.get("free_retry") and ST.obj(d).get("next") != "done":  # our check failed: the in-place task runs again
+        retry = TK.rest_retry(spec, w.led, order, w.record)  # (once); the decision may have asked for it already
+        tasks = retry + [t for t in tasks if t["id"] not in {r["id"] for r in retry}]
         out["next"] = "rest"
     else:
         _cancel_after(w, spec, d, out)
@@ -657,7 +696,7 @@ def assemble(spec: Spec, lf: Json, raw: Path, w: World) -> Json:
         tasks, frec = fund(w, dspec, rstate, tasks)
         nxt = {
             "next": ST.obj(d).get("next"),
-            "created": create_tasks(w, tasks),
+            **created_fields(w, tasks),
             **decision_fields(d),
             **({"reserve": frec} if frec else {}),
         }
@@ -737,7 +776,7 @@ def closed_hole(spec: Spec, raw: Path, raw_ref: str, w: World) -> Json | None:
     dspec, rstate = with_reserve(w, spec)
     d, tasks = D.advance(dspec, w.led, int(spec.get("order") or 0), w.record)
     tasks, frec = fund(w, dspec, rstate, tasks)
-    made = create_tasks(w, tasks)
+    made = created_fields(w, tasks)
     raw.mkdir(parents=True, exist_ok=True)
     (raw / "closed.json").write_text(json.dumps({"closed_by": by, "key": v5["key"], "at": E.now()}, indent=1) + "\n")
     w.log(f"[{spec['task']}] hole closed already ({by}); no model task")
@@ -769,7 +808,7 @@ def closed_hole(spec: Spec, raw: Path, raw_ref: str, w: World) -> Json | None:
             "gen": v5.get("gen"),
             "key": str(v5["key"])[:12],
             "next": ST.obj(d).get("next"),
-            "created": made,
+            **made,
             **({"reserve": frec} if frec else {}),
         },
     }

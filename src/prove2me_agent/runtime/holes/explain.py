@@ -21,6 +21,7 @@ from typing import Any, Literal
 
 from prove2me_agent.runtime.check import outline as O
 from prove2me_agent.runtime.holes import state as ST
+from prove2me_agent.runtime.holes import text as H
 
 Json = dict[str, Any]
 Kind = Literal["goal", "method"]
@@ -164,8 +165,9 @@ def lemma_names(outline: str | None) -> list[str]:
 
 
 def imports_of(text: str, fp: Mapping[str, Any] | None) -> list[Json]:
-    """The solution's Formalpedia imports (`import Theorems.*`) with their records from `fp` (name, author)."""
-    mods = list(dict.fromkeys(re.findall(r"(?m)^[ \t]*import[ \t]+(Theorems\.\S+)", text or "")))
+    """The solution's Formalpedia imports (`import Theorems.*`, read with its comments blanked, as the submit step
+    reads them) with their records from `fp` (name, author)."""
+    mods = [m for m in dict.fromkeys(H.imports_of(text or "")) if m.startswith("Theorems.")]
     by = {str(ST.obj(i).get("module")): ST.obj(i) for i in ST.items(ST.obj(fp).get("imports"))}
     return [by[m] for m in mods if m in by]
 
