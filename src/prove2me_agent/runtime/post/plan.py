@@ -19,7 +19,7 @@ import json
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 from typing import Any, cast
@@ -184,6 +184,9 @@ def clamp(spec: Json, cap_min: float, floor_min: float, sc: scaffold.Scaffold) -
 class Tasks:
     tasks: list[Json]  # in claim order
     left: list[str]  # the leaves left out, and why
+    pii: list[tuple[str, str]] = field(
+        default_factory=list[tuple[str, str]]
+    )  # (selection, leaf) left out as personal data
 
 
 def _int_at_least(v: object, lo: int) -> bool:
@@ -225,6 +228,7 @@ def tasks(plan: Json, root: Path, allow_pii: bool = False) -> Tasks:
     lanes = cast(Json, plan.get("lanes") or {})
     out: list[Json] = []
     left: list[str] = []
+    pii: list[tuple[str, str]] = []
     seen: set[str] = set()
     plan_cap = plan.get("case_cap")
     for i, b in enumerate(cast(list[Json], plan["blocks"])):
@@ -281,6 +285,7 @@ def tasks(plan: Json, root: Path, allow_pii: bool = False) -> Tasks:
                     f"{lf['id']}: the gateway would refuse it as personal data ({len(hits)} hits, e.g. "
                     f"{hits[0]['kind']} in {hits[0]['in']})"
                 )
+                pii.append((snap, str(lf["id"])))
                 continue
             steps = sc.post.round1.steps if opt("steps") is None else opt("steps")
             minutes = sc.post.round1.minutes if opt("minutes") is None else opt("minutes")
@@ -344,7 +349,7 @@ def tasks(plan: Json, root: Path, allow_pii: bool = False) -> Tasks:
             t = gateway.task_record(spec, tid, title, order, "skeleton", gen=1)
             out.append({**t, "created_by": plan.get("created_by") or DEFAULT_CREATOR})
     out.sort(key=lambda t: int(t["order"]))  # stable: within an order, the plan's sequence
-    return Tasks(out, left)
+    return Tasks(out, left, pii)
 
 
 def order_notes(plan: Json) -> list[str]:

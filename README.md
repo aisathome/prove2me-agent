@@ -264,7 +264,7 @@ src/prove2me_agent/selection/
   headless.py   the whole run unattended and resumable, with the dry-run proposal
   migrate.py    a state folder from the research code's files
   choose.py     the default lane and the moderate-hard leaves
-  proposal.py   selection.json, proposal.md, plan files
+  proposal.py   selection.json, proposal.md, plan files (the poster's format, runtime/data/plan.schema.json)
   scan.py       the window scan
   state.py      what carries from one trial to the next
   cli.py        p2m-select

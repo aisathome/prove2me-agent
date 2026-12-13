@@ -16,6 +16,8 @@ the full lists in the corpus's selection/expected-detail/. See tests/regression/
 
 from __future__ import annotations
 
+import json
+
 import pytest
 import recordings
 from recordings import trial as recording
@@ -178,9 +180,14 @@ def test_proposal_and_plans(replay):
     plans = proposal.plans(run.settings, sel)
     lane = plans[f"t{run.settings.trial}.json"]
     assert lane["blocks"][0]["leaves"] == ["p2m-3ad60f"] and len(lane["blocks"][1]["leaves"]) == len(exp["lane"])
-    assert lane["case_cap"]["default"] == run.settings.raw["lanes"]["default"]["case_cap_gpu_h"]
+    assert lane["case_cap"] == {"gpu_h": run.settings.raw["lanes"]["default"]["case_cap_gpu_h"]}
+    assert lane["blocks"][0]["case_cap"] == {"gpu_h": run.settings.raw["lanes"]["calibration"]["case_cap_gpu_h"]}
     mh = plans[f"t{run.settings.trial}-mh.json"]
     assert len(mh["blocks"][0]["leaves"]) == len(exp["moderate_hard"])
+    from prove2me_agent.runtime.post import plan as post_plan
+
+    for name, p in plans.items():  # the poster reads what the selection writes
+        assert post_plan.errors(json.loads(json.dumps(p))) == [], name
     assert "dry run" in proposal.markdown(sel)
 
 
