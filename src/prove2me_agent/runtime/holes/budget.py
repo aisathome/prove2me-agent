@@ -1,0 +1,486 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A leaf's budgets: the model work it has done (`leaf_events`), the lemma budget, the plan's case cap, and the
+reserve that keeps a leaf's tasks, run in parallel, inside that cap (RULES.md, "The leaf's decisions").
+
+- The **lemma budget** (`lemma_budget`): since the leaf's last step proved by a model, at most
+  `lemma_budget.outlines` accepted outlines and `lemma_budget.hours` GPU-hours.
+- The **case cap** (the spec's `case_cap`: `gpu_h`, `outlines` beyond `from_gen`): no new model task past it.
+- The **reserve** (`reserve_caps`): the leaf's live siblings (queued and leased, read from the gateway once per
+  decision: `reserve_view`) hold their whole caps; each new task's caps are cut to what the case cap leaves
+  (`allot`), and a task the reserve cannot give `reserve_caps.min_task_min` minutes waits for a later decision.
+
+The gateway's live tasks reach the decisions only through the spec (`reserve`, `inflight`), read once per task end;
+a child's spec never carries them (`holes/tasks.child_spec`).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, Protocol, cast
+
+from prove2me_agent.runtime.holes import extract as E
+from prove2me_agent.runtime.holes import state as ST
+from prove2me_agent.runtime.holes.assemble import rest_key
+from prove2me_agent.runtime.holes.ledger import Ledger
+
+Json = dict[str, Any]
+Spec = Mapping[str, Any]
+Log = Callable[[str], None]
+
+NO_MODEL_ROLES = ("asm", "assembly")  # the assembly runs no model (internal and gateway role names)
+# decisions that start new model work on a failed step, or a new outline: what the lemma budget gates
+BUDGET_GATED = ("reskeleton", "retry")
+# every decision that starts a model task: what the case cap gates
+CAP_GATED = ("reskeleton", "retry", "start", "rest", "asm_repair")
+
+
+class Queue(Protocol):
+    """The gateway's queue as the holes read and change it (the harness's QueueClient)."""
+
+    def list(self, state: str = "", kind: str = "", exported: str = "") -> tuple[int, Any]: ...
+
+    def get(self, task: str) -> tuple[int, Any]: ...
+
+    def create(self, task: Json) -> tuple[int, Any]: ...
+
+    def call(self, method: str, path: str = "", body: Json | None = None) -> tuple[int, Any]: ...
+
+    def cancel(self, task: str, reason: str = "") -> tuple[int, Any]: ...
+
+    @staticmethod
+    def _t(task: str) -> str: ...
+
+
+def tasks_of(body: object) -> list[Json]:
+    return [ST.obj(t) for t in ST.items(ST.obj(body).get("tasks"))]
+
+
+# ----------------------------------------------------------------------------- the leaf's model work
+
+
+def leaf_events(spec: Spec, led: Ledger, leaf: str) -> list[Json]:
+    """The leaf's model work in this trial, oldest first: each hole, in-place and assembly-repair attempt on the keys
+    of its outlines (this trial's and this leaf's: the ledger is shared by statement) and each outline task's end
+    (`runs/`), plus the running tasks' minutes so far (the spec's `inflight`). `proved`: a step proved by a model of
+    this leaf (the pre-pass, imports and reuse record no attempt)."""
+    trial, alias = spec["trial"], spec.get("leaf")
+    keys: dict[str, tuple[str, int]] = {}
+    for mm in led.manifests(str(trial), leaf):
+        for r in ST.rows_of(mm):
+            if r.get("kind") == "lemma" and r.get("key"):
+                keys.setdefault(str(r["key"]), ("hole", int(mm["gen"])))
+        if mm.get("inplace"):
+            keys.setdefault(rest_key(mm), ("rest", int(mm["gen"])))
+        if mm.get("base") and mm.get("env"):
+            keys.setdefault(ST.asm_repair_key(mm), ("asm_repair", int(mm["gen"])))
+    out: list[Json] = []
+    for k, (kind, gen) in keys.items():
+        for a in led.attempts(k):
+            if a.get("trial", trial) != trial or a.get("leaf", alias) != alias:
+                continue
+            o = a.get("outcome")
+            out.append(
+                {
+                    "at": str(a.get("at") or ""),
+                    "min": float(a.get("model_min") or 0),
+                    "kind": kind,
+                    "gen": int(a.get("gen") or gen),
+                    "task": a.get("task"),
+                    "proved": o == "proved" if kind != "rest" else o in ("rest_done", "proved"),
+                }
+            )
+    for r in led.outline_runs(str(trial), leaf):
+        out.append(
+            {
+                "at": str(r.get("at") or ""),
+                "min": float(r.get("model_min") or 0),
+                "kind": "outline",
+                "gen": int(r.get("gen") or 0),
+                "proved": False,
+                "accepted": bool(r.get("accepted")),
+                "task": r.get("task"),
+            }
+        )
+    fl = ST.obj(spec.get("inflight"))
+    if fl and float(fl.get("min") or 0) > 0:
+        out.append(
+            {
+                "at": "~inflight",
+                "min": float(fl["min"]),
+                "kind": "inflight",
+                "gen": 0,
+                "proved": False,
+                "tasks": ST.items(fl.get("tasks")),
+            }
+        )
+    return sorted(out, key=lambda e: str(e["at"]))
+
+
+def lemma_budget(spec: Spec, led: Ledger, leaf: str, reskeleton: bool) -> Json | None:
+    """None, or why the leaf stops: since its last step proved by a model, `outlines_since` accepted outlines (at
+    least `lemma_budget.outlines`; only for a new outline, `reskeleton`) or `hours_since` GPU-hours (at least
+    `lemma_budget.hours`, for any new try). An outline counts after the last proof by its outline task's end
+    (`runs/`), else by its generation against the proving task's."""
+    cfg = ST.scaffold_of(spec).lemma_budget
+    ev = leaf_events(spec, led, leaf)
+    proved = [e for e in ev if e["proved"]]
+    last_at = str(proved[-1]["at"]) if proved else ""
+    last_gen = max((int(e["gen"]) for e in proved), default=0)
+    hours = sum(float(e["min"]) for e in ev if str(e["at"]) > last_at) / 60
+    runs: dict[int, str] = {}
+    for e in ev:
+        if e["kind"] == "outline" and e.get("accepted"):
+            runs[int(e["gen"])] = max(runs.get(int(e["gen"]), ""), str(e["at"]))
+    since = sum(
+        1
+        for mm in led.manifests(str(spec["trial"]), leaf)
+        if (runs[int(mm["gen"])] > last_at if int(mm["gen"]) in runs else int(mm["gen"]) > last_gen)
+    )
+    n, x = int(cfg.outlines), float(cfg.hours)
+    info: Json = {
+        "outlines_since": since,
+        "hours_since": round(hours, 2),
+        "last_proved": last_at or None,
+        "limits": {"outlines": n, "hours": x},
+    }
+    if reskeleton and n and since >= n:
+        return {"rule": "outlines", **info}
+    if x and hours >= x:
+        return {"rule": "hours", **info}
+    return None
+
+
+def case_cap_hit(spec: Spec, led: Ledger, leaf: str, m: Mapping[str, Any] | None, d: Mapping[str, Any]) -> Json | None:
+    """None, or why the leaf starts no new model task under the plan's `case_cap`: its tasks used `gpu_h` GPU-hours
+    or more, the reserve funds no task and nothing of the leaf is live (`reserve_hit`), or the decision is an outline
+    beyond the cap's first plus `outlines`."""
+    cap = ST.obj(spec.get("case_cap"))
+    if not cap or not (d.get("next") in CAP_GATED or d.get("almost") or d.get("rest_attempt")):
+        return None
+    used = sum(float(e["min"]) for e in leaf_events(spec, led, leaf)) / 60
+    gpu_h = cap.get("gpu_h")
+    if gpu_h and used >= float(gpu_h):
+        return {"rule": "gpu_h", "used_h": round(used, 2), "cap": cap}
+    r = reserve_hit(spec, led, leaf)
+    if r:
+        return r
+    g = int(ST.obj(m).get("gen") or ST.obj(spec.get("v5")).get("gen") or 1)
+    if (
+        d.get("next") == "reskeleton"
+        and cap.get("outlines") is not None
+        and g + 1 - int(cap.get("from_gen") or 1) > int(cap["outlines"])
+    ):
+        return {"rule": "outlines", "used_h": round(used, 2), "cap": cap}
+    return None
+
+
+# ----------------------------------------------------------------------------- the live tasks
+
+
+def live_model_ms(t: Mapping[str, Any]) -> float:
+    """A task's live model time in ms: the project view's `live.model_ms`, else the public list's `live.model_s`."""
+    live = ST.obj(t.get("live"))
+    return float(live.get("model_ms") or 0) or float(live.get("model_s") or 0) * 1000
+
+
+def leaf_prefix(spec: Spec) -> str | None:
+    """`<trial>-<leaf id>-s`: every task of the leaf's outlines starts with it."""
+    if not spec.get("leaf_id") or not spec.get("trial"):
+        return None
+    return f"{spec['trial']}-{spec['leaf_id']}-s"
+
+
+def inflight_minutes(client: Queue | None, spec: Spec, log: Log) -> Json | None:
+    """The leaf's leased tasks other than this one, with their live model minutes: {"min", "tasks"}; None when the
+    gateway cannot be read (the budgets then count finished work only)."""
+    pre = leaf_prefix(spec)
+    if client is None or pre is None:
+        return None
+    try:
+        code, body = client.list(state="leased")
+    except OSError as e:
+        log(f"[{spec.get('task')}] in-flight minutes: gateway unreachable ({type(e).__name__})")
+        return None
+    if code != 200:
+        return None
+    rows = [
+        t
+        for t in tasks_of(body)
+        if str(t.get("id") or "").startswith(pre)
+        and t.get("id") != spec.get("task")
+        and t.get("state", "leased") == "leased"
+    ]
+    return {"min": round(sum(live_model_ms(t) for t in rows) / 60000, 1), "tasks": sorted(str(t["id"]) for t in rows)}
+
+
+# ----------------------------------------------------------------------------- the reserve
+
+
+def budget_min(spec: Spec) -> float | None:
+    """The leaf's case budget in model minutes (`case_cap.gpu_h` x 60), or None: no reserve (no such cap, a probe)."""
+    cap = ST.obj(spec.get("case_cap"))
+    if not cap.get("gpu_h") or spec.get("probe"):
+        return None
+    return float(cap["gpu_h"]) * 60
+
+
+def min_task_min(spec: Spec) -> float:
+    return float(ST.scaffold_of(spec).reserve_min_task_min)
+
+
+def fix_total(spec: Spec) -> int:
+    """A task's fix rounds at most: its caps' `fix_rounds`, plus `fix_while_falling.extra` for a hole or in-place task
+    with at least one."""
+    n = int(ST.obj(spec.get("caps")).get("fix_rounds") or 0)
+    if n >= 1 and ST.obj(spec.get("v5")).get("role") in ("hole", "rest"):
+        n += ST.scaffold_of(spec).fix_while_falling_extra
+    return n
+
+
+def precheck_min(spec: Spec) -> float:
+    """An outline task's step pre-check (run in its after stage) at most: its timeout."""
+    if ST.obj(spec.get("v5")).get("role") != "skeleton":
+        return 0.0
+    return float(ST.scaffold_of(spec).step_precheck.timeout_s) / 60
+
+
+def _number(x: object) -> float | None:
+    """A JSON number as a float; None for anything else (a bool too)."""
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def full_cap_min(spec: Spec) -> float:
+    """A task's model minutes at most: round 1 plus every fix round it may get (plus an outline's pre-check); a funded
+    task's `reserve_min` when lower."""
+    c = ST.obj(spec.get("caps"))
+    full = float(c.get("minutes") or 0) + fix_total(spec) * float(c.get("fix_minutes") or 0) + precheck_min(spec)
+    r = _number(spec.get("reserve_min"))
+    return min(full, r) if r is not None else full
+
+
+def clamp(spec: Spec, cap_min: float, floor_min: float) -> Json:
+    """The spec with its caps cut to `cap_min` model minutes in all: the fix rounds kept when round 1 still gets
+    `floor_min`, else none and round 1 the whole cap. `reserve_min` records the cap."""
+    c = dict(ST.obj(spec.get("caps")))
+    if cap_min < full_cap_min({**spec, "reserve_min": None}):
+        fixes = fix_total(spec) * float(c.get("fix_minutes") or 0)
+        room = cap_min - precheck_min(spec)  # an outline's pre-check stays reserved
+        if room - fixes >= floor_min:
+            c["minutes"] = math.floor(room - fixes)
+        else:
+            c.update(minutes=max(1, math.floor(room)), fix_rounds=0)
+    return {**spec, "caps": c, "reserve_min": math.floor(cap_min)}
+
+
+def fit_rounds(
+    fix_rounds: int, base: int | None, minutes: float, fix_minutes: float, reserve_min: object
+) -> tuple[int, int | None, bool]:
+    """A funded task's round plan (the spec's `reserve_min`): no more fix rounds (the extra ones while the errors fall
+    included) than its reserve leaves room for after round 1, and no infrastructure retry of a round (a retry runs
+    with its own caps, past the reserve; an `infra` end gets a funded task of its own). Returns (fix rounds, the base
+    of the extra ones, infra retry). Unchanged without a reserve."""
+    r = _number(reserve_min)
+    if r is None:
+        return fix_rounds, base, True
+    room = r - float(minutes)
+    most = max(0, math.floor(room / fix_minutes)) if fix_minutes > 0 else fix_rounds
+    if fix_rounds <= most:
+        return fix_rounds, base, False
+    return most, None if base is None else min(base, most), False
+
+
+def live_siblings(client: Queue | None, spec: Spec, log: Log, ended: Iterable[str] = ()) -> list[Json] | None:
+    """The leaf's queued and leased model tasks other than this one: {"id", "state", "cap_min", "live_min"} (the cap
+    from each task's spec; the leaf's own whole cap when it cannot be read). A sibling whose end the ledger has
+    already (`ended`) is not live. None when the gateway cannot be read: the reserve is unknown."""
+    pre = leaf_prefix(spec)
+    if client is None or pre is None:
+        return None
+    done = set(ended)
+    rows: list[Json] = []
+    try:
+        for state in ("queued", "leased"):
+            code, body = client.list(state=state)
+            if code != 200:
+                return None
+            rows += [
+                t
+                for t in tasks_of(body)
+                if str(t.get("id") or "").startswith(pre)
+                and t.get("id") != spec.get("task")
+                and t.get("id") not in done
+                and t.get("state", state) == state
+                and t.get("role") not in NO_MODEL_ROLES
+            ]
+    except OSError as e:
+        log(f"[{spec.get('task')}] reserve: gateway unreachable ({type(e).__name__})")
+        return None
+    out: list[Json] = []
+    fallback = full_cap_min({**spec, "reserve_min": None})
+    for t in {str(t["id"]): t for t in rows}.values():
+        sp: object = t.get("spec")
+        if not ST.obj(sp):
+            try:
+                code, body = client.get(str(t["id"]))
+                sp = ST.obj(body).get("task") if code == 200 else None
+                sp = ST.obj(sp).get("spec") if sp is not None else None
+            except (OSError, AttributeError):
+                sp = None
+        sd = ST.obj(sp)
+        if sd and ST.obj(sd.get("v5")).get("role") in NO_MODEL_ROLES:
+            continue
+        cap = full_cap_min(sd) if sd and sd.get("caps") else fallback
+        out.append(
+            {
+                "id": t["id"],
+                "state": t.get("state"),
+                "cap_min": round(cap, 1),
+                "live_min": round(live_model_ms(t) / 60000, 1),
+            }
+        )
+    return sorted(out, key=lambda r: str(r["id"]))
+
+
+def _reserved(live: list[Json]) -> float:
+    return round(sum(max(float(r["cap_min"]), float(r["live_min"])) for r in live), 1)
+
+
+def reserve_view(client: Queue | None, spec: Spec, log: Log, led: Ledger | None = None) -> Json | None:
+    """What the leaf's decisions read (spec `reserve`): {"live": live_siblings, "reserved_min": their caps (a running
+    task past its cap counts its minutes so far)}; None without a budget or a gateway."""
+    if budget_min(spec) is None:
+        return None
+    ended: set[str] = set()
+    if led is not None:
+        ended = {str(e["task"]) for e in leaf_events(spec, led, ST.ledger_leaf(spec)) if e.get("task")}
+    live = live_siblings(client, spec, log, ended)
+    if live is None:
+        return None
+    return {"live": live, "reserved_min": _reserved(live)}
+
+
+def without(rv: Json, cancelled: Iterable[str]) -> Json:
+    """The reserve view after the decision cancelled some live siblings: a cancelled task holds no cap any more."""
+    gone = set(cancelled)
+    if not gone or not rv:
+        return rv
+    live = [r for r in (ST.obj(r) for r in ST.items(rv.get("live"))) if r["id"] not in gone]
+    return {**rv, "live": live, "reserved_min": _reserved(live)}
+
+
+def record_cancelled(spec: Spec, led: Ledger, rv: Json, cancelled: Iterable[str]) -> list[str]:
+    """The minutes the cancelled live siblings ran, into the leaf's ledger (as outline runs, outcome `cancelled`), so
+    every later decision counts them: a cancelled task records no attempt."""
+    gone = set(cancelled)
+    out: list[str] = []
+    for r in (ST.obj(r) for r in ST.items(ST.obj(rv).get("live"))):
+        if r["id"] in gone and float(r.get("live_min") or 0) > 0:
+            led.put_outline_run(
+                str(spec["trial"]),
+                ST.ledger_leaf(spec),
+                str(r["id"]),
+                {
+                    "task": r["id"],
+                    "gen": 0,
+                    "trial": spec["trial"],
+                    "leaf": spec["leaf"],
+                    "outcome": "cancelled",
+                    "accepted": False,
+                    "model_min": float(r["live_min"]),
+                    "at": E.now(),
+                },
+            )
+            out.append(str(r["id"]))
+    return out
+
+
+def record_precheck(spec: Spec, led: Ledger, pc: Mapping[str, Any] | None) -> bool:
+    """An outline's step pre-check model time into the leaf's ledger (an outline run of its own, `<task>-precheck`)."""
+    s = float(ST.obj(pc).get("model_s") or 0)
+    if s <= 0:
+        return False
+    tid = f"{spec['task']}-precheck"
+    led.put_outline_run(
+        str(spec["trial"]),
+        ST.ledger_leaf(spec),
+        tid,
+        {
+            "task": tid,
+            "gen": 0,
+            "trial": spec["trial"],
+            "leaf": spec["leaf"],
+            "outcome": "precheck",
+            "accepted": False,
+            "model_min": round(s / 60, 1),
+            "at": E.now(),
+        },
+    )
+    return True
+
+
+def stranded(spec: Spec, created: list[Json], rec: list[Json]) -> bool:
+    """allot deferred every model task of the decision and nothing of the leaf is live: no later decision would come,
+    so the leaf ends (`case_cap`, rule `reserve`)."""
+    model = [t for t in created if ST.obj(ST.obj(t.get("spec")).get("v5")).get("role") not in NO_MODEL_ROLES]
+    return bool(any(r.get("deferred") for r in rec) and not model and not ST.obj(spec.get("reserve")).get("live"))
+
+
+def recorded_min(spec: Spec, led: Ledger, leaf: str) -> float:
+    """The leaf's model minutes in the ledger, without the in-flight estimate (the live siblings' caps stand in)."""
+    return sum(float(e["min"]) for e in leaf_events(spec, led, leaf) if e["kind"] != "inflight")
+
+
+def free_min(spec: Spec, led: Ledger, leaf: str) -> float | None:
+    """The leaf's budget not spent and not reserved by a live sibling; None without a reserve view."""
+    b, rv = budget_min(spec), spec.get("reserve")
+    if b is None or not isinstance(rv, dict):
+        return None
+    return b - recorded_min(spec, led, leaf) - float(ST.obj(cast(object, rv)).get("reserved_min") or 0)
+
+
+def reserve_hit(spec: Spec, led: Ledger, leaf: str) -> Json | None:
+    """The free budget cannot fund one more task of `min_task_min` minutes and nothing of the leaf is live: the leaf
+    ends. With a live sibling the decision stands and allot defers its tasks."""
+    f = free_min(spec, led, leaf)
+    rv = ST.obj(spec.get("reserve"))
+    if f is None or f >= min_task_min(spec) or rv.get("live"):
+        return None
+    return {
+        "rule": "reserve",
+        "used_h": round(recorded_min(spec, led, leaf) / 60, 2),
+        "reserved_h": round(float(rv.get("reserved_min") or 0) / 60, 2),
+        "free_min": round(f, 1),
+        "cap": spec.get("case_cap"),
+    }
+
+
+def allot(spec: Spec, tasks: list[Json], led: Ledger, leaf: str, log: Log) -> tuple[list[Json], list[Json]]:
+    """The decision's new tasks funded in order from the free budget: each model task's caps cut to what is left
+    (`clamp`), a task the budget cannot give `min_task_min` minutes left out (deferred); assemblies and tasks already
+    live pass as they are. Returns (the tasks to create, the record of each)."""
+    free = free_min(spec, led, leaf)
+    if free is None:
+        return tasks, []
+    floor_min = min_task_min(spec)
+    live = {str(ST.obj(r).get("id")) for r in ST.items(ST.obj(spec.get("reserve")).get("live"))}
+    out: list[Json] = []
+    rec: list[Json] = []
+    for t in tasks:
+        sp = ST.obj(t.get("spec"))
+        if ST.obj(sp.get("v5")).get("role") in NO_MODEL_ROLES or t.get("id") in live:
+            out.append(t)
+            continue
+        a = min(full_cap_min({**sp, "reserve_min": None}), free)
+        if a < floor_min:
+            rec.append({"task": t["id"], "deferred": True})
+            continue
+        out.append({**t, "spec": clamp(sp, a, floor_min)})
+        rec.append({"task": t["id"], "min": math.floor(a)})
+        free -= math.floor(a)
+    if any(r.get("deferred") for r in rec):
+        log(
+            f"[{spec.get('task')}] reserve: {sum(1 for r in rec if r.get('deferred'))} task(s) wait for the leaf's "
+            f"budget ({free:.0f} min free of {budget_min(spec):.0f})"
+        )
+    return out, rec

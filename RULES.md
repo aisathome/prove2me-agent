@@ -214,7 +214,7 @@ The texts, the contract, the session, its watches, the rounds and the check are 
 | round 1 that ended on the endpoint's context-overflow error is unscored and starts again from its file | the endpoint ended it, not the model |
 | a compile error in every round ends the hole try, after a last fix round that did not lower the errors | the leaf goes to a new or repaired outline sooner; retries after a stalled compile error did not prove |
 
-## The leaf's decisions (`holes/decide.py`, `holes/precheck.py`, `holes/assemble.py`, to come)
+## The leaf's decisions (`holes/after.py`, `holes/decide.py`, `holes/precheck.py`, `holes/budget.py`, `holes/assemble.py`)
 
 | rule | reason |
 |---|---|
@@ -226,6 +226,11 @@ The texts, the contract, the session, its watches, the rounds and the check are 
 | the lemma budget: a leaf stops after `lemma_budget.outlines` (2) accepted outlines in a row with no step proved by a model, or `lemma_budget.hours` (4) GPU-hours since its last proved step | one stopping rule over repairs and retries, so a leaf that is not moving does not keep the runners |
 | each new task's minute cap is at most what the leaf's case cap leaves after its recorded minutes and its live siblings' caps; a task the reserve cannot give `reserve_caps.min_task_min` (15) waits | a leaf's total must not pass its case cap, whatever runs in parallel |
 | every step proved but the assembly fails on Lean errors: a short glue-only task on the assembled file, `asm_repair.steps` (30) and `.minutes` (30), at most `asm_repair.tries` (2) | the parts are proved; what fails is usually the glue between them |
+| a glue task may answer `RESTATE: step <n>: why` in its NOTES.md: that step goes back alone as a repair outline | a statement that cannot be glued is a step to rewrite, not a glue error |
+| a failed assembly runs again only when the assembled text changed (at most 2 assemblies per outline) | the same check is never run twice on the same text |
+| a step our check could not judge (`check_error`), or a round the gateway consumed (`infra`), is a free retry once; the files our check judged are kept with it | infrastructure is not the model's failure |
+| a leaf proved (or disproved) by an outline or in-place task ends there; its open tasks are cancelled | nothing that follows can add to a proof |
+| a statement's pinned platform imports (`platform_imports`) travel with its holes and are never dropped from an assembly | the statement needs them; the index's imports may be pruned, the statement's may not |
 
 ## Messages (`prompts.py`, `data/prompts/`)
 

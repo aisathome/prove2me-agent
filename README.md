@@ -133,8 +133,12 @@ in [RULES.md](RULES.md#runtime-rules). This package holds so far:
   the dry assembly. Lean is behind one interface (`check.lean.Lean`); the tests answer it from rules
   (`tests/lean_fake.py`) or from the recorded runs, and the recorded rounds are judged as research v22 judged them
   (`tests/regression/test_runtime_check.py`, from corpus-v4).
+- the **holes** (`holes/`): what follows each task, from the hole ledger alone: the step pre-check of an accepted
+  outline, the decision per step (try, hold back behind the riskiest, retry, almost done, repair the outline,
+  start over), the assembly and its glue repair, the lemma budget, the case cap and the reserve, and the tasks
+  each decision creates. The gateway, the gateway's task record and Lean are injected (`holes/after.py`, `World`).
 
-The Lean check is not wired into a task yet, and the session's rounds and the holes are not in the package yet: a
+The Lean check and the holes are not wired into a task yet, and the session's rounds are not in the package yet: a
 model task's child gives the task back to the queue (`task.Stages`, `task.NoStages`), and a submit task's check before
 its POST too.
 
@@ -268,7 +272,16 @@ src/prove2me_agent/runtime/
     text.py     hole statements: scopes, context, signatures
     ledger.py   the hole ledger (format unchanged)
     extract.py  extraction, pre-pass, plausible, reuse, the gate
-    assemble.py the dry assembly
+    assemble.py the assembly (dry, real) and the assembly repair's seed
+    state.py    the steps' statuses and the plain decision, from the ledger
+    decide.py   the leaf's decision after each task: riskiest first, repairs, almost done, the budget gates
+    tasks.py    the tasks a decision asks for (child specs, fixed ids)
+    budget.py   the lemma budget, the case cap, the reserve
+    precheck.py the step pre-check (one model call on an accepted outline)
+    record.py   a task's end into the ledger
+    explain.py  the submission's explanation.md
+    seed.py     what the holes add to a task's leaf
+    after.py    the stages: after a model task, the assembly, a hole closed at its start
   worker.py     the queue worker: lanes, claim checks, the slot gate, the child per task
   task.py       one task in the child: the route by role, checkpoints, the result, the stages interface
   store.py      checkpoints, evidence and trial bundles in the store

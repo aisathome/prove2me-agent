@@ -184,6 +184,9 @@ def hole_leaf(
             "of": n,
             **({"key_v": "d12"} if d12 else {}),
         },
+        # the parent statement's pinned platform imports, which the hole's preamble (the outline's imports) carries
+        # too; not part of the key, so a leaf without pins keeps its keys
+        **({"platform_imports": lf["platform_imports"]} if lf.get("platform_imports") else {}),
     }
 
 
@@ -1002,6 +1005,8 @@ def outline(o: Outline, text: str) -> Json:
     m["formalpedia"] = PI.manifest_stats(rows)
     if (R.obj(lf, "fp")).get("imports"):  # the outline's own imports (an assembly needs their stubs)
         m["fp"] = {k: v for k, v in lf["fp"].items() if k != "prompt"}
+    if lf.get("platform_imports"):  # the statement's pinned imports (never dropped from an assembly)
+        m["platform_imports"] = lf["platform_imports"]
     fzs: list[Json] = [r["plausible"] for r in rows if r.get("plausible")]
     if fzs:
         m["plausible"] = {
