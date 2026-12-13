@@ -15,13 +15,17 @@ under `holes/bench/<trial>/` (`prefix_of`).
 
 The layout and the records are the research runtime's, unchanged: tasks of either runtime read each other's
 entries. Each object is written by one task only (attempts, outline runs) or written once (statement, proof,
-manifest, assembly, result), so workers on several hosts never read-modify-write the same object.
+manifest, assembly, result), so workers on several hosts never read-modify-write the same object. A write-once is
+one atomic store call (`Store.put_new`: S3's conditional put, a local file's exclusive create): of two tasks writing
+the same object, exactly one writes it, and the other is told so and reads what the first wrote.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
@@ -50,7 +54,31 @@ class Store(Protocol):
 
     def put(self, key: str, data: bytes) -> None: ...
 
+    def put_new(self, key: str, data: bytes) -> bool:
+        """Write `key` only if it does not exist, atomically; False when it does (another writer was first)."""
+        ...
+
     def list(self, prefix: str) -> list[str]: ...
+
+
+TMP_SUFFIX = ".part"  # a file being written; a store's list leaves it out
+
+
+def create_once(p: Path, data: bytes) -> bool:
+    """Write the file `p` only if it does not exist, atomically (a whole temporary file, then a hard link, which fails
+    when `p` exists): of two writers, exactly one gets True, and a reader never sees a half-written file."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{p.name}.", suffix=TMP_SUFFIX)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        try:
+            os.link(tmp, p)
+        except FileExistsError:
+            return False
+        return True
+    finally:
+        os.unlink(tmp)
 
 
 class DirStore:
@@ -67,10 +95,14 @@ class DirStore:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
 
+    def put_new(self, key: str, data: bytes) -> bool:
+        return create_once(self.root / key, data)
+
     def list(self, prefix: str) -> list[str]:
         if not self.root.exists():
             return []
-        keys = (str(p.relative_to(self.root)) for p in self.root.rglob("*") if p.is_file())
+        files = (p for p in self.root.rglob("*") if p.is_file() and not p.name.endswith(TMP_SUFFIX))
+        keys = (str(p.relative_to(self.root)) for p in files)
         return sorted(k for k in keys if k.startswith(prefix))
 
 
@@ -97,10 +129,8 @@ class Ledger:
         return rec
 
     def _put_once(self, key: str, rec: Json) -> bool:
-        if self._exists(key):
-            return False
-        self.st.put(key, _dumps(rec))
-        return True
+        """Write a write-once object; False when another task wrote it first (the caller reads that one)."""
+        return self.st.put_new(key, _dumps(rec))
 
     def put_statement(self, key: str, rec: Json) -> bool:
         ok = self._put_once(self._k(self.env, key, "statement.json"), rec)
@@ -166,14 +196,22 @@ class Ledger:
         return [json.loads(self.st.get(k)) for k in self.st.list(pre) if k.endswith(".json")]
 
     def put_result(self, trial: str, leaf: str, rec: Json) -> bool:
+        """The leaf's result, written once; False when another task's is there (`result` reads it)."""
         return self._put_once(self._k("leaves", trial, leaf, "result.json"), rec)
 
     def result(self, trial: str, leaf: str) -> Json | None:
         return self._get(self._k("leaves", trial, leaf, "result.json"))
 
     def put_assembly(self, trial: str, leaf: str, gen: int, rec: Json, attempt: int = 1) -> bool:
-        name = f"gen{gen}-asm" + (f"-a{attempt}" if attempt > 1 else "") + ".json"
-        return self._put_once(self._k("leaves", trial, leaf, name), {**rec, "attempt": attempt})
+        """The outline's assembly attempt, written once; False when another task's is there (`assembly_at`)."""
+        return self._put_once(self._asm_key(trial, leaf, gen, attempt), {**rec, "attempt": attempt})
+
+    def _asm_key(self, trial: str, leaf: str, gen: int, attempt: int) -> str:
+        return self._k("leaves", trial, leaf, f"gen{gen}-asm" + (f"-a{attempt}" if attempt > 1 else "") + ".json")
+
+    def assembly_at(self, trial: str, leaf: str, gen: int, attempt: int) -> Json | None:
+        """One assembly attempt of the outline, or None."""
+        return self._get(self._asm_key(trial, leaf, gen, attempt))
 
     def assembly(self, trial: str, leaf: str, gen: int) -> Json | None:
         """The newest assembly of the outline (its `attempt` set), or None."""

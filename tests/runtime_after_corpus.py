@@ -93,6 +93,12 @@ class Store(DirStore):
         self.puts.append(key)
         super().put(key, data)
 
+    def put_new(self, key: str, data: bytes) -> bool:
+        ok = super().put_new(key, data)
+        if ok:
+            self.puts.append(key)
+        return ok
+
 
 class Queue:
     """The gateway as the case's decision saw it: the leaf's live tasks; creates and cancels recorded."""

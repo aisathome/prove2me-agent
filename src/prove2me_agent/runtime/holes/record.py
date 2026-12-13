@@ -322,7 +322,7 @@ def record_asm_repair(
 
 def record_result(led: Ledger, spec: Spec, outcome: str, text: str | None, check: Mapping[str, Any] | None) -> Json:
     """An outline or in-place task proved (or disproved) the leaf's own statement: the leaf's result, its file and our
-    check, written once. Nothing follows it."""
+    check, written once. Nothing follows it. Returns the result the ledger holds: another task's when it wrote first."""
     v5 = ST.obj(spec.get("v5"))
     ck = check or {}
     rec: Json = {
@@ -338,8 +338,9 @@ def record_result(led: Ledger, spec: Spec, outcome: str, text: str | None, check
         "at": E.now(),
         "check": {k: ck.get(k) for k in (*CHECK_FIELDS, "target", "file")},
     }
-    led.put_result(str(spec["trial"]), ST.ledger_leaf(spec), rec)
-    return rec
+    if led.put_result(str(spec["trial"]), ST.ledger_leaf(spec), rec):
+        return rec
+    return led.result(str(spec["trial"]), ST.ledger_leaf(spec)) or rec
 
 
 # ----------------------------------------------------------------------------- Lean's errors

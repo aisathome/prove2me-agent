@@ -173,8 +173,11 @@ def assemble_leaf(
     }
     if rec["outcome"] == "assembly_failed" and (out / "check.log").exists():
         rec["errors"] = lean_error_text((out / "check.log").read_text(errors="replace"))
-    led.put_assembly(str(m["trial"]), str(m["leaf"]), int(m["gen"]), {**rec, "text": text}, attempt)
-    return rec
+    if led.put_assembly(str(m["trial"]), str(m["leaf"]), int(m["gen"]), {**rec, "text": text}, attempt):
+        return rec
+    # another task assembled this attempt first, and the leaf's decisions follow its record: so does this task
+    held = led.assembly_at(str(m["trial"]), str(m["leaf"]), int(m["gen"]), attempt)
+    return rec if held is None else {k: held.get(k) for k in rec}
 
 
 def repair_seed(m: Json, led: Ledger, frm: str) -> tuple[str, str]:
