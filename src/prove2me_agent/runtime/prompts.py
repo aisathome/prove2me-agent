@@ -46,6 +46,8 @@ PROMPT_NL_MAX = 3000  # characters of the informal statement in the first prompt
 FAILED_SHOWN = 12  # failed steps listed in an outline's prompt
 CLAIM_MAX = 1000  # characters of a claimed-false step's claim and counterexample
 RESTATE_MAX = 1000  # characters of the reason a step must change its statement
+PRECHECK_WHY = "precheck_"  # v23: a failed step's `why` when the pre-check flagged it: precheck_<verdict>
+SPLIT_WHY = "split"  # v23: a failed step's `why` when the second try's arm A cuts it
 OFFERED_MAX = 7000  # characters of the "what earlier outlines found" section
 OFFERED_SIG_FALSE, OFFERED_SIG_NOTES, OFFERED_EVIDENCE, OFFERED_SAID = 400, 300, 500, 500
 REJECTED_ROWS, REJECTED_ROW_MAX = 8, 1200  # earlier refusals listed, and characters of each
@@ -165,6 +167,13 @@ class Restart:
 
 
 @dataclass(frozen=True, kw_only=True)
+class Continued:
+    """v23, the second try's arm B: the step's earlier try did not finish; the task starts from its last file."""
+
+    notes: str | None  # that try's NOTES.md
+
+
+@dataclass(frozen=True, kw_only=True)
 class OutlineTask:
     role: Literal["outline"]
     min_holes: int
@@ -190,6 +199,7 @@ class HoleTask:
     disproof_try: bool  # this task is the short disproof attempt after a refused try
     claim_exit: bool  # a claim that the step is false ends the task (not after an earlier claim)
     restart: Restart | None
+    continued: Continued | None  # v23: the second try's arm B (an optional key in the JSON form)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -318,7 +328,24 @@ def _repair_section(tx: Texts, t: OutlineTask, rep: Repair, sol: str) -> str:
         for f in t.failed
         if f.why == "restate" and f.index in holes
     )
-    return out + restate
+    return out + restate + _v23_steps(tx, t.failed, holes)
+
+
+def _v23_steps(tx: Texts, failed: tuple[FailedStep, ...], holes: set[int]) -> str:
+    """v23: the steps the pre-check flagged (`precheck_patch`, why `precheck_<verdict>`) and the step the second try's
+    arm A cuts into smaller lemmas (why `split`), each with what is known about it."""
+    out: list[str] = []
+    for f in failed:
+        if f.index not in holes or not f.why:
+            continue
+        if f.why.startswith(PRECHECK_WHY):
+            verdict = f.why[len(PRECHECK_WHY) :]
+            why = (f.said or "(no reason given)").strip()[:RESTATE_MAX]
+            out.append(tx.render(_PROMPT + "precheck-step", n=f.index + 1, verdict=verdict, why=why))
+        elif f.why == SPLIT_WHY:
+            notes = (f.said or "(no notes)").strip()[:RESTART_NOTES_MAX]
+            out.append(tx.render(_PROMPT + "split-step", n=f.index + 1, notes=notes))
+    return "".join(out)
 
 
 def _offered_section(tx: Texts, off: Offered | None, carry: bool) -> str:
@@ -379,8 +406,15 @@ def outline_defs_used(t: HoleTask) -> list[str]:
     return names
 
 
-def _work_sections(tx: Texts, sol: str, restart: Restart | None) -> str:
+def _work_sections(tx: Texts, sol: str, restart: Restart | None, continued: Continued | None = None) -> str:
     out = tx.render(_PROMPT + "work-loop", sol=sol)
+    if continued is not None:  # v23: the second try's arm B
+        notes = (
+            tx.render(_PROMPT + "continue-notes", notes=continued.notes.strip()[:RESTART_NOTES_MAX])
+            if continued.notes
+            else ""
+        )
+        out += tx.render(_PROMPT + "continue", sol=sol, notes=notes)
     if restart is not None:
         notes = (
             tx.render(_PROMPT + "restart-notes", notes=restart.notes.strip()[:RESTART_NOTES_MAX])
@@ -463,7 +497,7 @@ def _hole_extra(sc: Scaffold, t: HoleTask, sol: str, neg: str, steps: int) -> st
         out += tx.render(_PROMPT + "false-stop", neg=neg, after=tx.render(_PROMPT + "false-stop-after-hole"))
     if t.levels:
         out += tx.render(_PROMPT + "ulift-hint", u=t.levels[0])
-    return out + _work_sections(tx, sol, t.restart)
+    return out + _work_sections(tx, sol, t.restart, t.continued)
 
 
 def _rest_extra(tx: Texts, t: RestTask, sol: str, neg: str) -> str:
@@ -930,11 +964,12 @@ class InputError(ValueError):
     """A prompt input that is not in the expected form (a missing, unknown or mistyped key)."""
 
 
-def _keys(d: object, keys: tuple[str, ...], where: str) -> dict[str, Any]:
+def _keys(d: object, keys: tuple[str, ...], where: str, optional: tuple[str, ...] = ()) -> dict[str, Any]:
+    """`d` as an object with exactly `keys`, plus any of `optional` (a later scaffold's key an earlier input lacks)."""
     if not isinstance(d, dict):
         raise InputError(f"{where}: an object is expected")
     obj = cast(dict[str, Any], d)
-    missing, extra = set(keys) - obj.keys(), obj.keys() - set(keys)
+    missing, extra = set(keys) - obj.keys(), obj.keys() - set(keys) - set(optional)
     if missing or extra:
         raise InputError(f"{where}: missing {sorted(missing)}, unknown {sorted(extra)}")
     return obj
@@ -987,6 +1022,13 @@ def _restart(x: object, where: str) -> Restart | None:
         return None
     d = _keys(x, ("steps", "notes"), where)
     return Restart(steps=_opt_int(d["steps"], where), notes=_opt_str(d["notes"], where))
+
+
+def _continued(x: object, where: str) -> Continued | None:
+    if x is None:
+        return None
+    d = _keys(x, ("notes",), where)
+    return Continued(notes=_opt_str(d["notes"], where))
 
 
 def _failed(x: object, where: str) -> FailedStep:
@@ -1097,6 +1139,7 @@ def _task(x: object) -> OutlineTask | HoleTask | RestTask:
                     "restart",
                 ),
                 "task",
+                optional=("continued",),
             )
             defs = d["extra_defs"]
             if not isinstance(defs, dict):
@@ -1116,6 +1159,7 @@ def _task(x: object) -> OutlineTask | HoleTask | RestTask:
                 disproof_try=_bool(d["disproof_try"], "task.disproof_try"),
                 claim_exit=_bool(d["claim_exit"], "task.claim_exit"),
                 restart=_restart(d["restart"], "task.restart"),
+                continued=_continued(d.get("continued"), "task.continued"),  # dispatch: ok (optional: v23 only)
             )
         case "rest":
             d = _keys(x, ("role", "lines", "asm_repair", "restart"), "task")

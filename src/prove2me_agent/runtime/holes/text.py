@@ -536,6 +536,111 @@ def context_text(text: str, upto: int, cmds: list[Command] | None = None) -> str
     return out
 
 
+# ----------------------------------------------------------------------------- a statement by its source text (v23)
+
+_THM_HEAD = re.compile(_ATTR + _MOD + r"(?:theorem|lemma)\s+[^\s(:{\[⦃]+")
+_BODY_SORRY = re.compile(r"^:=\s*(?:by\s+)?sorry\s*$")
+_TOKEN = re.compile(r"[^\W\d][\w'!?₀-₉]*(?:\.[^\W\d][\w'!?₀-₉]*)*")
+_PRIVATE = re.compile(r"(?m)^((?:@\[[^\]]*\]\s*)*)private\s+")
+
+
+def _variable_groups(cmds: list[Command], upto: int, code: str) -> list[str]:
+    """The binder groups of the `variable` commands in force at command `upto` (a closed section's are gone)."""
+    stack: list[list[str]] = [[]]
+    for c in cmds[:upto]:
+        if c.kind != "scope":
+            continue
+        match c.keyword:
+            case "namespace" | "section" | "noncomputable section":
+                stack.append([])
+            case "end":
+                if len(stack) > 1:
+                    stack.pop()
+            case "variable":
+                body = re.sub(r"\s+", " ", code[c.start : c.end]).strip()
+                body = re.sub(r"^.*?\bvariable\b", "", body).strip()
+                groups, _ = split_signature(body + " :")
+                stack[-1] += groups
+            case _:  # dispatch: ok (the other scope commands bind no variable)
+                pass
+    return [g for level in stack for g in level]
+
+
+def _group_parts(g: str) -> tuple[str, list[str], str] | None:
+    """(the opening bracket, the names, the type) of a binder group `(a b : T)`; None without a type."""
+    inner = g[1:-1]
+    k = _top_colon(inner)
+    if k < 0:
+        return (g[0], [], inner.strip()) if g[0] == "[" else None
+    names = inner[:k].split()
+    return g[0], names, inner[k + 1 :].strip()
+
+
+def _tokens(s: str) -> set[str]:
+    out: set[str] = set()
+    for t in _TOKEN.findall(s):
+        out.add(t)
+        out.add(t.split(".")[0])
+    return out
+
+
+def source_signature(text: str, cmds: list[Command], i: int, offset: int) -> str | None:
+    """The statement of the `theorem`/`lemma` at command `i` by its source text, when its whole proof is the `sorry` at
+    `offset`: the section `variable`s it uses (a variable its binders or type mention, the variables those mention,
+    and the instance binders on them only), then its own binders, ` : `, its type. None for any other hole: a proof
+    with more than this `sorry`, a statement that is not a theorem, a header that does not split."""
+    c = cmds[i]
+    if c.kind != "theorem":
+        return None
+    code = blank(text)
+    seg = code[c.start : c.end]
+    m = _THM_HEAD.search(seg)
+    if not m:
+        return None
+    k = seg.find(":=", m.end())
+    if k < 0 or not _BODY_SORRY.match(seg[k:].strip()) or len(SORRY.findall(seg)) != 1:
+        return None
+    at = SORRY.search(code, offset)
+    if c.start + k > offset or at is None or at.start() != offset:
+        return None
+    head = re.sub(r"\s+", " ", seg[m.end() : k]).strip()
+    own, typ = split_signature(head)
+    if not typ:
+        return None
+    bound = {n for g in own if (p := _group_parts(g)) for n in p[1]}
+    used = _tokens(" ".join(own) + " " + typ) - bound
+    picked: list[tuple[str, list[str], str]] = []
+    groups = [p for g in _variable_groups(cmds, i, code) if (p := _group_parts(g)) is not None]
+    names: set[str] = set()
+    changed = True
+    while changed:  # a variable a picked one mentions is used too
+        changed = False
+        for _, ns, ty in groups:
+            for n in ns:
+                if n in used and n not in names:
+                    names.add(n)
+                    used |= _tokens(ty) - bound
+                    changed = True
+    for br, ns, ty in groups:
+        if br == "[":
+            mentions = _tokens(ty) & {n for _, vs, _ in groups for n in vs}
+            if mentions and mentions <= names:
+                picked.append((br, ns, ty))
+            continue
+        keep = [n for n in ns if n in names]
+        if keep:
+            picked.append((br, keep, ty))
+    close = {"(": ")", "{": "}", "[": "]", "⦃": "⦄"}
+    vs = [f"{br}{' '.join(ns) + ' : ' if ns else ''}{ty}{close.get(br, ')')}" for br, ns, ty in picked]
+    return re.sub(r"\s+", " ", " ".join([*vs, *own]) + " : " + typ).strip()
+
+
+def public_context(ctx: str) -> str:
+    """A context module whose `private` declarations the hole can see: `private` dropped (a private definition is
+    invisible from another module)."""
+    return _PRIVATE.sub(r"\1", ctx)
+
+
 _IDENT = re.compile(r"[^\s()\[\]{}⟨⟩,;:=@|`]+")
 _LEAN_ID = re.compile(r"[^\W\d][\w'!?]*")
 _HEADER_BINDER = re.compile(r"[(\[{⦃]([^()\[\]{}⦃⦄:]*):(?!=)")

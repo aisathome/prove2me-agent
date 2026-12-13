@@ -1,0 +1,26 @@
+# prompt (p2m/prompt/v23), v23, as a diff from the same leaf without it
+
+--- v22
++++ precheck-patch
+@@ -115,7 +115,19 @@
+ ```lean
+--- step 1 (failed)
++-- step 1 (precheck_false)
+ example (n : ℕ) : half n ≤ n := sorry
+--- step 2 (failed)
++-- step 2 (precheck_doubtful)
+ example (n : ℕ) : half (n + 2) = half n + 1 := sorry
+ ```
++
++### Step 1 was flagged before any task tried it
++
++A check of the outline's steps, made before they were sent out, rated this step false: false for n = 0 without `0 < n`
++Fix that lemma's statement: add the hypothesis it needs (a hypothesis of the theorem it dropped, or a fact the outline
++knows at that point), or change the route there. Leave every other lemma exactly as it is.
++
++### Step 2 was flagged before any task tried it
++
++A check of the outline's steps, made before they were sent out, rated this step doubtful: needs `n` even
++Fix that lemma's statement: add the hypothesis it needs (a hypothesis of the theorem it dropped, or a fact the outline
++knows at that point), or change the route there. Leave every other lemma exactly as it is.
+ 

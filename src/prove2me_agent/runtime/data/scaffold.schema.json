@@ -30,12 +30,23 @@
     "asm_repair",
     "preempt_pause",
     "step_precheck",
-    "reserve_caps"
+    "reserve_caps",
+    "source_extract",
+    "lemmas_beside_inplace",
+    "hyp_carry",
+    "precheck_patch",
+    "false_claim_notes",
+    "active_ceiling",
+    "extension",
+    "second_try",
+    "rule_log",
+    "depth_gate"
   ],
   "properties": {
     "scaffold": {
       "enum": [
-        "v22"
+        "v22",
+        "v23"
       ],
       "description": "the scaffold's name; a task spec names it"
     },
@@ -563,6 +574,215 @@
           "minimum": 1
         }
       }
+    },
+    "source_extract": {
+      "description": "a lemma hole whose extracted statement does not compile alone or whose application does not elaborate is cut out by its source text (null: off)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "strip_private"
+          ],
+          "properties": {
+            "strip_private": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "lemmas_beside_inplace": {
+      "type": "boolean",
+      "description": "lemma steps start beside the in-place task even when it is the riskiest step"
+    },
+    "hyp_carry": {
+      "description": "each extracted lemma restates the leaf's hypotheses on its variables, else a fix round (null: off)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "texts",
+            "shown"
+          ],
+          "properties": {
+            "texts": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "shown": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      ]
+    },
+    "precheck_patch": {
+      "description": "a step the pre-check rates false or doubtful goes back to the outline as a patch round (null: a reorder only)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "verdicts"
+          ],
+          "properties": {
+            "verdicts": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "false",
+                  "doubtful"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "false_claim_notes": {
+      "enum": [
+        "first_line",
+        "anywhere"
+      ],
+      "description": "where NOTES.md's claim that the step is false may stand"
+    },
+    "active_ceiling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "factor",
+        "plus_min",
+        "exclude_queue",
+        "backstop"
+      ],
+      "properties": {
+        "factor": {
+          "type": "number",
+          "minimum": 1
+        },
+        "plus_min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exclude_queue": {
+          "type": "boolean"
+        },
+        "backstop": {
+          "type": "number",
+          "minimum": 1
+        }
+      },
+      "description": "a round's awake ceiling: max(factor x cap, cap + plus_min), queue wait excluded or not"
+    },
+    "extension": {
+      "description": "the targeted extension past the case cap (null: none)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "total_gpu_h",
+            "proved_frac"
+          ],
+          "properties": {
+            "total_gpu_h": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "proved_frac": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            }
+          }
+        }
+      ]
+    },
+    "second_try": {
+      "description": "a failed step's second try",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode"
+          ],
+          "properties": {
+            "mode": {
+              "const": "blank"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "minutes",
+            "seed"
+          ],
+          "properties": {
+            "mode": {
+              "const": "ab"
+            },
+            "minutes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "seed": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "rule_log": {
+      "type": "boolean",
+      "description": "every v23 rule that fires writes a line to the leaf's ledger"
+    },
+    "depth_gate": {
+      "description": "log a first outline that finished fast with few lemmas (null: off)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "minutes",
+            "max_lemmas"
+          ],
+          "properties": {
+            "minutes": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max_lemmas": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      ]
     }
   }
 }

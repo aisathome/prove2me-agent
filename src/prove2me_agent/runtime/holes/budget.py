@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Protocol, cast
 
 from prove2me_agent.runtime.holes import extract as E
+from prove2me_agent.runtime.holes import rules as RL
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes.assemble import rest_key
 from prove2me_agent.runtime.holes.ledger import Ledger
@@ -153,6 +154,72 @@ def lemma_budget(spec: Spec, led: Ledger, leaf: str, reskeleton: bool) -> Json |
     return None
 
 
+def extension(spec: Spec, led: Ledger, leaf: str) -> Json | None:
+    """v23 (`extension`): the minutes past the plan's case cap (up to `total_gpu_h` in all) the newest outline's open
+    steps may use, and why: {"min", "why", "gen", "left", "proved", "steps"}. It holds when no step is false, at least
+    one is proved, and exactly one step is left (the in-place task counts as one: `last_step`), at least
+    `proved_frac` of the steps are proved (`proved_frac`), or the riskiest step is (`riskiest_proved`). Stateless:
+    each decision reads it from the ledger again. None: no such extension."""
+    cfg = ST.scaffold_of(spec).extension
+    cap = ST.obj(spec.get("case_cap"))
+    if cfg is None or not cap.get("gpu_h") or spec.get("probe") or cfg.total_gpu_h <= float(cap["gpu_h"]):
+        return None
+    ms = led.manifests(str(spec["trial"]), leaf)
+    if not ms:
+        return None
+    m = ms[-1]
+    st = ST.statuses(led, spec, m)
+    rest = ST.rest_status(led, m)
+    lem = [(r, x) for r, x in zip(ST.rows_of(m), st, strict=False) if r.get("kind") == "lemma"]
+    if any(x.get("status") == "false" for _, x in lem):
+        return None
+    inplace = bool(m.get("inplace"))
+    proved = sum(1 for _, x in lem if x.get("status") == "proved") + int(inplace and rest == "proved")
+    steps = len(lem) + int(inplace)
+    left = steps - proved
+    if not proved or not left:
+        return None
+    rk = ST.riskiest(m)
+    rk_proved = bool(
+        rk
+        and (
+            (rk[0] == "rest" and rest == "proved")
+            or (rk[0] == "hole" and any(int(r["index"]) == rk[1] and x.get("status") == "proved" for r, x in lem))
+        )
+    )
+    why = (
+        "last_step"
+        if left == 1
+        else "proved_frac"
+        if proved >= cfg.proved_frac * steps
+        else "riskiest_proved"
+        if rk_proved
+        else None
+    )
+    if why is None:
+        return None
+    extra = (cfg.total_gpu_h - float(cap["gpu_h"])) * 60
+    return {"min": round(extra, 1), "why": why, "gen": m["gen"], "left": left, "proved": proved, "steps": steps}
+
+
+def extension_task(d: Mapping[str, Any]) -> bool:
+    """A decision whose tasks may draw on the extension: work on the newest outline's open steps (a try, the held
+    steps' start, the in-place task, the assembly repair) or the second try's arm A (a repair that cuts one step);
+    never a new outline."""
+    n = d.get("next")
+    if n == "reskeleton":
+        return bool(ST.obj(d.get("repair")).get("split"))
+    return n in ("retry", "start", "rest", "asm_repair") or bool(d.get("almost") or d.get("rest_attempt"))
+
+
+def task_on_extension(t: Mapping[str, Any]) -> bool:
+    """A created task that may draw on the extension (`extension_task`, from its spec)."""
+    v5 = ST.obj(ST.obj(t.get("spec")).get("v5"))
+    if v5.get("role") == "skeleton":
+        return bool(ST.obj(v5.get("repair")).get("split"))
+    return v5.get("role") in ("hole", "rest")
+
+
 def case_cap_hit(spec: Spec, led: Ledger, leaf: str, m: Mapping[str, Any] | None, d: Mapping[str, Any]) -> Json | None:
     """None, or why the leaf starts no new model task under the plan's `case_cap`: its tasks used `gpu_h` GPU-hours
     or more, the reserve funds no task and nothing of the leaf is live (`reserve_hit`), or the decision is an outline
@@ -162,14 +229,25 @@ def case_cap_hit(spec: Spec, led: Ledger, leaf: str, m: Mapping[str, Any] | None
         return None
     used = sum(float(e["min"]) for e in leaf_events(spec, led, leaf)) / 60
     gpu_h = cap.get("gpu_h")
-    if gpu_h and used >= float(gpu_h):
-        return {"rule": "gpu_h", "used_h": round(used, 2), "cap": cap}
-    r = reserve_hit(spec, led, leaf)
+    ext = extension(spec, led, leaf) if extension_task(d) else None
+    extra_h = float(ext["min"]) / 60 if ext else 0.0
+    if gpu_h and used >= float(gpu_h) + extra_h:
+        return {"rule": "gpu_h", "used_h": round(used, 2), "cap": cap, **({"extension": ext} if ext else {})}
+    if ext and gpu_h and used >= float(gpu_h):
+        RL.write(
+            led,
+            spec,
+            "extension",
+            inputs={"used_h": round(used, 2), "cap_h": float(gpu_h), **ext},
+            outcome={"lifted": "gpu_h", "decision": d.get("next")},
+        )
+    r = reserve_hit(spec, led, leaf, float(ext["min"]) if ext else 0.0)
     if r:
         return r
     g = int(ST.obj(m).get("gen") or ST.obj(spec.get("v5")).get("gen") or 1)
     if (
         d.get("next") == "reskeleton"
+        and not ST.obj(d.get("repair")).get("split")  # v23's arm A cuts one step: not a new outline
         and cap.get("outlines") is not None
         and g + 1 - int(cap.get("from_gen") or 1) > int(cap["outlines"])
     ):
@@ -438,18 +516,20 @@ def recorded_min(spec: Spec, led: Ledger, leaf: str) -> float:
     return sum(float(e["min"]) for e in leaf_events(spec, led, leaf) if e["kind"] != "inflight")
 
 
-def free_min(spec: Spec, led: Ledger, leaf: str) -> float | None:
-    """The leaf's budget not spent and not reserved by a live sibling; None without a reserve view."""
+def free_min(spec: Spec, led: Ledger, leaf: str, extra: float = 0.0) -> float | None:
+    """The leaf's budget (plus `extra`: v23's extension) not spent and not reserved by a live sibling; None without a
+    reserve view."""
     b, rv = budget_min(spec), spec.get("reserve")
     if b is None or not isinstance(rv, dict):
         return None
-    return b - recorded_min(spec, led, leaf) - float(ST.obj(cast(object, rv)).get("reserved_min") or 0)
+    return b + extra - recorded_min(spec, led, leaf) - float(ST.obj(cast(object, rv)).get("reserved_min") or 0)
 
 
-def reserve_hit(spec: Spec, led: Ledger, leaf: str) -> Json | None:
-    """The free budget cannot fund one more task of `min_task_min` minutes and nothing of the leaf is live: the leaf
-    ends. With a live sibling the decision stands and allot defers its tasks."""
-    f = free_min(spec, led, leaf)
+def reserve_hit(spec: Spec, led: Ledger, leaf: str, extra: float = 0.0) -> Json | None:
+    """The free budget (with `extra`, the extension the decision may use) cannot fund one more task of
+    `min_task_min` minutes and nothing of the leaf is live: the leaf ends. With a live sibling the decision stands and
+    allot defers its tasks."""
+    f = free_min(spec, led, leaf, extra)
     rv = ST.obj(spec.get("reserve"))
     if f is None or f >= min_task_min(spec) or rv.get("live"):
         return None
@@ -466,7 +546,9 @@ def allot(spec: Spec, tasks: list[Json], led: Ledger, leaf: str, log: Log) -> tu
     """The decision's new tasks funded in order from the free budget: each model task's caps cut to what is left
     (`clamp`), a task the budget cannot give `min_task_min` minutes left out (deferred); assemblies and tasks already
     live pass as they are. Returns (the tasks to create, the record of each)."""
-    free = free_min(spec, led, leaf)
+    ext = extension(spec, led, leaf)
+    ext_min = float(ext["min"]) if ext else 0.0
+    free = free_min(spec, led, leaf, ext_min)
     if free is None:
         return tasks, []
     floor_min = min_task_min(spec)
@@ -478,12 +560,25 @@ def allot(spec: Spec, tasks: list[Json], led: Ledger, leaf: str, log: Log) -> tu
         if ST.obj(sp.get("v5")).get("role") in NO_MODEL_ROLES or t.get("id") in live:
             out.append(t)
             continue
-        a = min(full_cap_min({**sp, "reserve_min": None}), free)
+        on_ext = bool(ext) and task_on_extension(t)
+        avail = free if on_ext else free - ext_min  # only the newest outline's open steps draw on the extension
+        a = min(full_cap_min({**sp, "reserve_min": None}), avail)
         if a < floor_min:
             rec.append({"task": t["id"], "deferred": True})
             continue
         out.append({**t, "spec": clamp(sp, a, floor_min)})
         rec.append({"task": t["id"], "min": math.floor(a)})
+        if on_ext and ext and a > free - ext_min:  # this task uses minutes past the plan's case cap
+            rec[-1]["extension"] = ext["why"]
+            RL.write(
+                led,
+                spec,
+                "extension",
+                task=str(t["id"]),
+                hole=str(ST.obj(sp.get("v5")).get("key") or "") or None,
+                inputs={"free_min": round(free, 1), "cap_min": budget_min(spec), **ext},
+                outcome={"funded_min": math.floor(a), "past_cap_min": round(a - max(0.0, free - ext_min), 1)},
+            )
         free -= math.floor(a)
     if any(r.get("deferred") for r in rec):
         log(

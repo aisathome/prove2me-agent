@@ -20,10 +20,11 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, Literal
 
 from prove2me_agent.runtime.holes import assemble as A
 from prove2me_agent.runtime.holes import budget as B
+from prove2me_agent.runtime.holes import rules as RL
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes import tasks as TK
 from prove2me_agent.runtime.holes.ledger import Ledger
@@ -33,7 +34,8 @@ Json = dict[str, Any]
 Spec = Mapping[str, Any]
 LINEAGE = ("repair_gens", "repair_depth", "free_gens")
 # what a stopped decision loses: the fields that would have made its tasks
-STOP_DROPS = ("repair", "almost", "rest_attempt", "attempt", "gaps_left", "restate")
+STOP_DROPS = ("repair", "almost", "rest_attempt", "attempt", "gaps_left", "restate", "also_retry", "ab")
+Arm = Literal["A", "B"]
 
 
 def lineage(spec: Spec, m: Mapping[str, Any]) -> Json:
@@ -49,6 +51,19 @@ def lineage(spec: Spec, m: Mapping[str, Any]) -> Json:
 def riskiest_on(spec: Spec) -> bool:
     """Steps are held back behind the riskiest one, unless the outline's start released them (`riskiest_released`)."""
     return not spec.get("riskiest_released")
+
+
+def _rest_holds(spec: Spec, rk: tuple[str, int | None] | None) -> bool:
+    """The riskiest step is the in-place task and the lemma steps wait for it; never under `lemmas_beside_inplace`
+    (v23): a lemma step does not wait behind the in-place task."""
+    return bool(rk and rk[0] == "rest" and not ST.scaffold_of(spec).lemmas_beside_inplace)
+
+
+def _beside(spec: Spec, m: Mapping[str, Any]) -> bool:
+    """`lemmas_beside_inplace` changed what riskiest-first does to this outline: its riskiest step is the in-place
+    task."""
+    rk = ST.riskiest(m)
+    return bool(riskiest_on(spec) and rk and rk[0] == "rest" and ST.scaffold_of(spec).lemmas_beside_inplace)
 
 
 def spare_release(capacity: Mapping[str, Any] | None, n_tasks: int) -> Json | None:
@@ -74,7 +89,7 @@ def first_now(spec: Spec, m: Mapping[str, Any], open_: list[int], rest: RestStat
         return every
     rk = ST.riskiest(m)
     rest_open = rest == "open"
-    if rk and rk[0] == "rest" and rest_open and open_:
+    if _rest_holds(spec, rk) and rest_open and open_:
         return {"holes": [], "rest": True, "held": list(open_)}
     if rk and rk[0] == "hole" and rk[1] in open_ and len(open_) > 1:
         return {"holes": [rk[1]], "rest": bool(m.get("inplace")), "held": [i for i in open_ if i != rk[1]]}
@@ -94,7 +109,7 @@ def held_back(spec: Spec, m: Mapping[str, Any], st: list[Json], rest: RestStatus
     if not riskiest_on(spec):
         return set()
     rk = ST.riskiest(m)
-    if not rk:
+    if not rk or (rk[0] == "rest" and not _rest_holds(spec, rk)):
         return set()
     rows = ST.rows_of(m)
     if _riskiest_proved(rk, st, rows, rest):
@@ -114,7 +129,7 @@ def held_now(spec: Spec, m: Mapping[str, Any], st: list[Json], rest: RestStatus)
     if not riskiest_on(spec):
         return []
     rk = ST.riskiest(m)
-    if not rk:
+    if not rk or (rk[0] == "rest" and not _rest_holds(spec, rk)):
         return []
     rows = ST.rows_of(m)
     if not _riskiest_proved(rk, st, rows, rest):
@@ -207,6 +222,44 @@ def almost_done(spec: Spec, m: Mapping[str, Any], st: list[Json], rest: RestStat
     if rest_try:
         out.update(rest_attempt=rest_try, attempt=rest_try)
     return out
+
+
+def precheck_patch(spec: Spec, m: Mapping[str, Any], led: Ledger) -> Json | None:
+    """v23 (`precheck_patch`): the accepted outline's open lemma steps the pre-check rated one of the declared verdicts
+    go back to the outline as a patch round (a repair seeded with this outline, told each step's verdict and reason)
+    before any step is sent out. None: no flagged open step, no `why` to send, no room for a repair, or this outline is
+    itself a patch (one patch round per outline line)."""
+    cfg = ST.scaffold_of(spec).precheck_patch
+    if cfg is None or not m.get("outline"):
+        return None
+    rep = ST.obj(ST.obj(spec.get("v5")).get("repair"))
+    if rep.get("precheck") or rep.get("split"):  # a patch, or the second try's arm A: no patch of it
+        return None
+    steps = ST.obj(ST.obj(m.get("precheck")).get("steps"))
+    st = ST.statuses(led, spec, m)
+    open_ = {
+        int(r["index"])
+        for r, s in zip(ST.rows_of(m), st, strict=False)
+        if r.get("kind") == "lemma" and s.get("status") == "open"
+    }
+    flagged: dict[str, Json] = {}
+    for i, v in steps.items():
+        verdict, why = ST.obj(v).get("verdict"), str(ST.obj(v).get("why") or "").strip()
+        if verdict in cfg.verdicts and int(i) in open_ and why:
+            flagged[str(int(i))] = {"verdict": verdict, "why": why}
+    if not flagged:
+        return None
+    depth = _repair_room(spec)
+    if depth is None:
+        return None
+    holes = sorted(int(i) for i in flagged)
+    return {
+        "next": "reskeleton",
+        "outcome": None,
+        "holes": holes,
+        "repair": {"depth": depth, "from_gen": m["gen"], "holes": holes, "false": [], "precheck": True},
+        "precheck": flagged,
+    }
 
 
 def send_back(spec: Spec, m: Mapping[str, Any], index: int, said: object) -> Json | None:
@@ -334,6 +387,78 @@ def resume_deferred(spec: Spec, m: Mapping[str, Any], st: list[Json], led: Ledge
     return d
 
 
+# ----------------------------------------------------------------------------- the second try's A/B (v23)
+
+
+def ab_coin(spec: Spec, key: str) -> Arm:
+    """The second try's arm for a step: a coin seeded by the scaffold's `second_try.seed`, the trial, the leaf and the
+    step's statement key, so the same step gets the same arm in every decision (and a replay)."""
+    seed = ST.scaffold_of(spec).second_try.seed or ""
+    h = hashlib.sha256(f"{seed}\0{spec['trial']}\0{ST.ledger_leaf(spec)}\0{key}".encode()).digest()
+    return "A" if h[0] & 1 == 0 else "B"
+
+
+def ab_due(spec: Spec, led: Ledger, row: Mapping[str, Any]) -> bool:
+    """The step's next try is the second try the A/B replaces: one scored try that failed (not proved, not shown
+    false, not a disproof attempt, not ended on a claim that the step is false), and no disproof attempt due (a refused
+    try gets that first)."""
+    if row.get("kind") != "lemma" or not row.get("key"):
+        return False
+    tries = [a for a in led.attempts(str(row["key"])) if not a.get("free_retry")]
+    if len(tries) != 1:
+        return False
+    a = tries[0]
+    if a.get("outcome") in ("proved", "disproved") or a.get("mode") or a.get("claimed_false"):
+        return False
+    return TK.disproof_due(spec, led, row) is None
+
+
+def ab_split(spec: Spec, m: Mapping[str, Any], led: Ledger, d: Json) -> Json:
+    """v23 (`second_try: ab`): a retry's steps whose next try is the second (`ab_due`) go by their coin: arm A, a short
+    repair outline that cuts the step into smaller lemmas with its try's notes (one repair for every A step of the
+    decision; the decision's other steps retry beside it, `also_retry`), or arm B, a fresh task seeded with its try's
+    last file and notes. An A step with no room for a repair goes B (`forced`). Both arms are capped at
+    `second_try.minutes` (`tasks.next_tasks`, `tasks.reskeleton_task`). Each choice writes an `ab_arm` line."""
+    sc = ST.scaffold_of(spec).second_try
+    if sc.mode != "ab" or d.get("next") != "retry":
+        return d
+    rows = {int(r["index"]): r for r in ST.rows_of(m)}
+    holes = ST.ints(d.get("holes"))
+    due = [i for i in holes if i in rows and ab_due(spec, led, rows[i])]
+    if not due:
+        return d
+    arms: Json = {}
+    a_steps: list[int] = []
+    depth = _repair_room(spec) if m.get("outline") else None
+    for i in due:
+        arm = ab_coin(spec, str(rows[i]["key"]))
+        forced = arm == "A" and depth is None
+        arms[str(i)] = {"arm": "B" if forced else arm, "coin": arm, "forced": forced}
+        if arm == "A" and not forced:
+            a_steps.append(i)
+        RL.write(
+            led,
+            spec,
+            "ab_arm",
+            hole=str(rows[i]["key"]),
+            inputs={"gen": m["gen"], "index": i, "coin": arm, "repair_room": depth is not None},
+            outcome={"arm": arms[str(i)]["arm"], "forced": forced, "minutes": sc.minutes},
+        )
+    if not a_steps:
+        return {**d, "ab": arms}
+    assert depth is not None
+    rest = [i for i in holes if i not in a_steps]
+    return {
+        **d,
+        "next": "reskeleton",
+        "outcome": None,
+        "holes": sorted(a_steps),
+        "repair": {"depth": depth, "from_gen": m["gen"], "holes": sorted(a_steps), "false": [], "split": a_steps},
+        "ab": arms,
+        **({"also_retry": rest} if rest else {}),
+    }
+
+
 # ----------------------------------------------------------------------------- the budget gates
 
 
@@ -342,7 +467,8 @@ def budget_gate(spec: Spec, led: Ledger, leaf: str, d: Json) -> Json:
     outcome `budget_spent`, when the lemma budget says so."""
     if not (d.get("next") in B.BUDGET_GATED or d.get("almost") or d.get("rest_attempt")):
         return d
-    b = B.lemma_budget(spec, led, leaf, d["next"] == "reskeleton")
+    split = bool(ST.obj(d.get("repair")).get("split"))  # v23's arm A counts as a try, not as a new outline
+    b = B.lemma_budget(spec, led, leaf, d["next"] == "reskeleton" and not split)
     if not b:
         return d
     kept = {k: v for k, v in d.items() if k not in STOP_DROPS}
@@ -411,11 +537,15 @@ def advance(spec: Spec, led: Ledger, order: int, rec: TK.TaskRecord) -> tuple[Js
     d = ST.decide(m, st, rest, asm, gens, asm_retry(m, led, asm))
     d = adjust(sp, m, st, rest, led, d)
     d = resume_deferred(sp, m, st, led, d)
+    d = ab_split(sp, m, led, d)
     d = gates(sp, m, led, leaf, d)
     res = led.result(str(sp["trial"]), str(m["leaf"]))
     if res:
         return {**d, "next": "done", "outcome": res["outcome"], "by": res.get("task"), "gen": m["gen"]}, []
     tasks = TK.next_tasks(sp, m, d, led, order, rec) if ST.makes_tasks(ST.next_of(d)) else []
+    also = ST.ints(d.get("also_retry")) if d["next"] == "reskeleton" else []
+    if also:  # v23: the retry's other steps go on beside arm A's repair
+        tasks += TK.next_tasks(sp, m, {"next": "retry", "holes": also, "ab": d.get("ab")}, led, order, rec)
     v17_rest = d.get("v17_rest")
     if v17_rest and d["next"] in ("start", "retry"):
         att = int(v17_rest) if not isinstance(v17_rest, bool) else 1
@@ -464,6 +594,14 @@ def first_tasks(
             sp = {**sp, "riskiest_released": rel}
             first = first_now(sp, m, open_, rest)
     holes = [i for i in ST.ints(first["holes"]) if keys[i] not in taken]
+    if holes and m.get("inplace") and _beside(sp, m):
+        RL.write(
+            led,
+            spec,
+            "beside_inplace",
+            inputs={"gen": m["gen"], "riskiest": "inplace", "holes": holes},
+            outcome={"started": holes},
+        )
     out = TK.next_tasks(sp, m, {"next": "start", "holes": holes}, led, order, rec)
     if m.get("inplace") and first["rest"]:
         out += TK.next_tasks(sp, m, {"next": "rest"}, led, order, rec)

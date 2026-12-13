@@ -24,14 +24,14 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol, cast
+from typing import Any, Literal, Protocol, assert_never, cast
 
 from prove2me_agent.runtime import lean_text, prompts
 from prove2me_agent.runtime.prompts import Message
-from prove2me_agent.runtime.scaffold import Scaffold
+from prove2me_agent.runtime.scaffold import ClaimNotes, Scaffold
 
 Root = Literal["tree", "home"]
 Reason = Literal[
@@ -911,6 +911,49 @@ def parse_claim(notes: str | None) -> dict[str, str] | None:
     return None
 
 
+_VERDICT_FALSE = re.compile(
+    r"(?i)\bverdict\b[^:\n]{0,40}:\s*(?:\*\*|__)?\s*FALSE\b(?:\*\*|__)?\s*[.:;,—-]*\s*(.*?)\s*$"
+)
+
+
+def parse_claim_anywhere(notes: str | None) -> dict[str, str] | None:
+    """v23 (`false_claim_notes: anywhere`): {"claim", "counterexample"} when any line of the note is `FALSE: <why>` (at
+    least CLAIM_MIN characters, markdown bold allowed) or a verdict line `Verdict: FALSE ...`, so a claim survives a
+    note rewritten after a compaction (a heading or a summary above it). The counterexample is the first
+    `COUNTEREXAMPLE:` line anywhere, or empty (the watch needs the negation file in the tree anyway). The structured
+    claim first, then the verdict line."""
+    if not notes:
+        return None
+    lines = notes.splitlines()
+    cex = ""
+    for ln in lines:
+        c = _CEX_LINE.match(ln)
+        if c and len(c.group(1)) >= CEX_MIN:
+            cex = c.group(1)[:CLAIM_MAX]
+            break
+    for ln in lines:
+        m = _FALSE_LINE.match(ln)
+        if m and len(m.group(1)) >= CLAIM_MIN:
+            return {"claim": m.group(1)[:CLAIM_MAX], "counterexample": cex}
+    for i, ln in enumerate(lines):
+        v = _VERDICT_FALSE.search(ln)
+        if v:
+            rest = v.group(1) or next((x.strip() for x in lines[i + 1 : i + 4] if x.strip()), "")
+            return {"claim": ("FALSE. " + rest).strip()[:CLAIM_MAX], "counterexample": cex}
+    return None
+
+
+def claim_reader(notes: ClaimNotes) -> Callable[[str | None], dict[str, str] | None]:
+    """The scaffold's reading of NOTES.md for a claim that the step is false (`false_claim_notes`)."""
+    match notes:
+        case "first_line":
+            return parse_claim
+        case "anywhere":
+            return parse_claim_anywhere
+        case _:
+            assert_never(notes)
+
+
 def hedges(claim: dict[str, str]) -> list[str]:
     """The hedges in a claim's two lines (`?`, "probably", "needs checking", ...), lower-cased, in order."""
     text = f"{claim.get('claim') or ''}\n{claim.get('counterexample') or ''}"
@@ -924,8 +967,18 @@ class FalseClaimWatch:
     the session. A claim deleted before then stops the clock; a new one starts it again. State in false_exit.json, so
     a resumed session keeps the clock; it fires at most once per task."""
 
-    def __init__(self, raw: Path, events: Path, neg: str | None, steps: int, minutes: float, host: Host):
+    def __init__(
+        self,
+        raw: Path,
+        events: Path,
+        neg: str | None,
+        steps: int,
+        minutes: float,
+        host: Host,
+        read: Callable[[str | None], dict[str, str] | None] = parse_claim,
+    ):
         self.raw, self.events, self.neg, self.host = raw, events, neg, host
+        self.read_claim = read  # parse_claim, or v23's parse_claim_anywhere (`claim_reader`)
         self.max_steps, self.max_s = int(steps), float(minutes) * 60
         self._hedged_seen: list[str] | None = None
         st = _load(raw / FALSE_STATE)
@@ -969,7 +1022,7 @@ class FalseClaimWatch:
             self.steps += m.group(1) == b"step_finish"
 
     def claim(self) -> dict[str, str] | None:
-        c = parse_claim(self.host.read("home", NOTES, READ_LIMIT))
+        c = self.read_claim(self.host.read("home", NOTES, READ_LIMIT))
         if not c:
             return None
         hd = hedges(c)

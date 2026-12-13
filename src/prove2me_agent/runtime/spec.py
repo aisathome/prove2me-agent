@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The task spec: the contract between whoever posts prove2me tasks and the runtime that runs them.
 
-`data/task-spec.schema.json` is the contract (version 2, scaffold v22). A spec that does not validate is refused before
-any work, with every error named. The poster can run the same check before it posts (`p2m-runtime spec check FILE`).
+`data/task-spec.schema.json` is the contract (version 2, scaffolds v22 and v23). A spec that does not validate is
+refused before any work, with every error named. The poster can run the same check before it posts (`p2m-runtime spec
+check FILE`).
 `Spec` is the typed part the runtime routes on; the rest of the spec is read by the stage that owns it.
 """
 
@@ -15,6 +16,8 @@ from importlib import resources
 from typing import Any, Literal, assert_never, cast
 
 from jsonschema import Draft202012Validator
+
+from prove2me_agent.runtime.scaffold import ScaffoldName
 
 SPEC_VERSION = 2
 
@@ -42,7 +45,7 @@ class Spec:
     trial: str
     leaf_id: str
     theorem: str
-    scaffold: Literal["v22"]
+    scaffold: ScaffoldName
     caps: Caps | None  # None for a submit task, which runs no model
     raw: dict[str, Any]  # the whole validated spec, for the stage that reads the rest
 
@@ -97,6 +100,16 @@ def _role(doc: dict[str, Any]) -> TaskRole:
             raise SpecError(f"v5/role: {other!r} is not a task role")
 
 
+def _scaffold(x: object) -> ScaffoldName:
+    match x:
+        case "v22":
+            return "v22"
+        case "v23":
+            return "v23"
+        case _:
+            raise SpecError(f"scaffold: {x!r} is not a scaffold of this runtime")
+
+
 def check(doc: object) -> Spec:
     """The typed spec, or SpecError naming every error."""
     errs = errors(doc)
@@ -124,7 +137,7 @@ def check(doc: object) -> Spec:
         trial=d["trial"],
         leaf_id=d["leaf_id"],
         theorem=d["theorem"],
-        scaffold="v22",
+        scaffold=_scaffold(d["scaffold"]),
         caps=caps,
         raw=d,
     )

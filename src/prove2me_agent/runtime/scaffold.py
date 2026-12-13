@@ -4,8 +4,9 @@
 A scaffold is a JSON file under `data/scaffolds/`, checked against `data/scaffold.schema.json` when it is loaded:
 every key is required and no other key is allowed, so a setting can never come from a default in code. Its `texts`
 pin every text its messages are rendered from by file and sha256; loading reads them and fails when one is missing or
-changed (`templates.load`). The package knows one scaffold, v22. RULES.md (part "Runtime") gives the reason for each
-setting; the code names the setting.
+changed (`templates.load`). The package knows two scaffolds, v22 and v23; v23 is v22 plus the features its declaration
+turns on (each one a key that v22 declares off). RULES.md (part "Runtime") gives the reason for each setting; the code
+names the setting.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import jsonschema
 from prove2me_agent.runtime import templates
 from prove2me_agent.runtime.templates import MESSAGE_KINDS, MessageKind, Texts
 
-ScaffoldName = Literal["v22"]
+ScaffoldName = Literal["v22", "v23"]
 SCAFFOLDS: tuple[ScaffoldName, ...] = get_args(ScaffoldName)
 
 
@@ -49,6 +50,22 @@ class Check:
 
 
 @dataclass(frozen=True, kw_only=True)
+class SourceExtract:
+    """A lemma hole whose extracted statement does not round-trip is cut out by its source text (v23)."""
+
+    strip_private: bool  # the hole's context module drops `private` from the outline's definitions
+
+
+@dataclass(frozen=True, kw_only=True)
+class HypCarry:
+    """Each extracted lemma restates every leaf hypothesis (and local `set ... with` equation) on its variables (v23).
+    An outline text that does not is sent back as a fix round, for at most `texts` distinct texts per task."""
+
+    texts: int
+    shown: int  # missing hypotheses named in the fix message
+
+
+@dataclass(frozen=True, kw_only=True)
 class Outline:
     plan_step: int
     main_max_lines: int
@@ -56,6 +73,9 @@ class Outline:
     max_lines: int
     max_holes: int
     salvage_tries: int
+    # extraction's own features (declared at the top level of the scaffold; carried here for the outline check)
+    source_extract: SourceExtract | None
+    hyp_carry: HypCarry | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -116,6 +136,58 @@ class StepPrecheck:
     max_steps: int
 
 
+PrecheckVerdict = Literal["false", "doubtful"]
+ClaimNotes = Literal["first_line", "anywhere"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class PrecheckPatch:
+    """A step the pre-check rates one of `verdicts` sends its reason back to the outline as a patch round (v23)."""
+
+    verdicts: tuple[PrecheckVerdict, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ActiveCeiling:
+    """A round's ceiling on awake time: max(`factor` x the time cap, the cap + `plus_min`). `exclude_queue`: the time a
+    step waits for the model's first chunk (the gateway's queue) is not counted, with raw awake time still bounded at
+    `backstop` x the cap."""
+
+    factor: float
+    plus_min: int
+    exclude_queue: bool
+    backstop: float
+
+
+@dataclass(frozen=True, kw_only=True)
+class Extension:
+    """Past the plan's case cap, up to `total_gpu_h` in all, for the newest outline's open steps when exactly one step
+    is left open, at least `proved_frac` of its steps are proved, or its riskiest step is (v23)."""
+
+    total_gpu_h: float
+    proved_frac: float
+
+
+@dataclass(frozen=True, kw_only=True)
+class SecondTry:
+    """A failed step's second try: `blank` (a fresh task on an empty file, v22) or `ab`, a seeded coin per step between
+    a short re-decomposition (arm A) and a fresh session seeded with the first try's file and notes (arm B), both
+    capped at `minutes`."""
+
+    mode: Literal["blank", "ab"]
+    minutes: int | None
+    seed: str | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class DepthGate:
+    """A first outline that finished in under `minutes` model minutes with at most `max_lemmas` lemma steps is logged
+    (measurement only)."""
+
+    minutes: float
+    max_lemmas: int
+
+
 @dataclass(frozen=True, kw_only=True)
 class Scaffold:
     scaffold: ScaffoldName
@@ -143,6 +215,14 @@ class Scaffold:
     preempt_wait_cap_min: int
     step_precheck: StepPrecheck
     reserve_min_task_min: int
+    lemmas_beside_inplace: bool  # lemma steps start beside the in-place task even when it is the riskiest step
+    precheck_patch: PrecheckPatch | None
+    false_claim_notes: ClaimNotes  # where NOTES.md's claim that the step is false may stand
+    active_ceiling: ActiveCeiling
+    extension: Extension | None
+    second_try: SecondTry
+    rule_log: bool  # every v23 rule that fires writes a line to the leaf's ledger (`holes/rules.py`)
+    depth_gate: DepthGate | None
 
 
 def schema() -> dict[str, Any]:
@@ -154,6 +234,8 @@ def _file(name: ScaffoldName) -> str:
     match name:
         case "v22":
             return "v22.json"
+        case "v23":
+            return "v23.json"
         case _:
             assert_never(name)
 
@@ -181,7 +263,11 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         texts=texts,
         session=Session(**doc["session"]),
         check=Check(**doc["check"]),
-        outline=Outline(**o),
+        outline=Outline(
+            **o,
+            source_extract=SourceExtract(**se) if (se := doc["source_extract"]) is not None else None,
+            hyp_carry=HypCarry(**hc) if (hc := doc["hyp_carry"]) is not None else None,
+        ),
         write_nudge=WriteNudge(every=w["every"], churn=Churn(**w["churn"])),
         drop_switch=DropSwitch(**doc["drop_switch"]),
         reread_repeats=doc["reread_nudge"]["repeats"],
@@ -197,6 +283,20 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         preempt_wait_cap_min=doc["preempt_pause"]["wait_cap_min"],
         step_precheck=StepPrecheck(**doc["step_precheck"]),
         reserve_min_task_min=doc["reserve_caps"]["min_task_min"],
+        lemmas_beside_inplace=doc["lemmas_beside_inplace"],
+        precheck_patch=PrecheckPatch(verdicts=tuple(pp["verdicts"]))
+        if (pp := doc["precheck_patch"]) is not None
+        else None,
+        false_claim_notes=doc["false_claim_notes"],
+        active_ceiling=ActiveCeiling(**doc["active_ceiling"]),
+        extension=Extension(**ex) if (ex := doc["extension"]) is not None else None,
+        second_try=SecondTry(
+            mode=doc["second_try"]["mode"],
+            minutes=doc["second_try"].get("minutes"),  # dispatch: ok (the schema requires it for `ab` only)
+            seed=doc["second_try"].get("seed"),  # dispatch: ok (the schema requires it for `ab` only)
+        ),
+        rule_log=doc["rule_log"],
+        depth_gate=DepthGate(**dg) if (dg := doc["depth_gate"]) is not None else None,
     )
 
 

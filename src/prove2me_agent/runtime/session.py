@@ -21,6 +21,7 @@ reasons.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,7 +29,7 @@ from typing import Any, Literal, Protocol, assert_never
 
 from prove2me_agent.runtime import prompts, watches
 from prove2me_agent.runtime.prompts import Message, Role
-from prove2me_agent.runtime.scaffold import Scaffold
+from prove2me_agent.runtime.scaffold import ClaimNotes, Scaffold
 from prove2me_agent.runtime.watches import Host, OutlineRules
 
 PLAYBOOK = "prove2me-proof"  # the playbook in the knowledge mount, recorded in run.json
@@ -109,6 +110,7 @@ class HolePlan:
 class FalseExit:
     steps: int
     minutes: float
+    notes: ClaimNotes  # where NOTES.md's claim may stand (`false_claim_notes`)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -137,6 +139,20 @@ class SessionPlan:
     reread_repeats: int
 
 
+def awake_ceiling(sc: Scaffold, minutes: float) -> int:
+    """The harness's awake ceiling (`Timing.awake_ceiling`, a whole multiple of the round's time cap) for a round
+    capped at `minutes` model minutes (`active_ceiling`). Without `exclude_queue`: max(`factor` x cap, cap +
+    `plus_min`) of awake time, rounded up to a multiple of the cap (v22: 3). With it (v23): the ceiling counts
+    model-active time only, the queue wait before each step's first chunk left out; the harness's time cap counts that
+    time already and binds first (at 1 x cap, below max(3 x cap, cap + 45 min)), so the harness's own ceiling is only
+    the backstop on raw awake time, `backstop` x cap, against a session that hangs."""
+    c = sc.active_ceiling
+    if c.exclude_queue:
+        return math.ceil(c.backstop)
+    cap = max(float(minutes), 1.0)
+    return math.ceil(max(c.factor * cap, cap + c.plus_min) / cap - 1e-9)
+
+
 def model_options(sc: Scaffold, thinking_budget: int | None) -> dict[str, Any]:
     """The scaffold's model options, with the spec's thinking budget when it sets one (-1: the node's own)."""
     opts = dict(sc.model_options)
@@ -156,7 +172,7 @@ def plan(
     outline: OutlinePlan | None = None
     hole: HolePlan | None = None
     false_exit: FalseExit | None = None
-    claim = FalseExit(steps=sc.false_exit.steps, minutes=float(sc.false_exit.minutes))
+    claim = FalseExit(steps=sc.false_exit.steps, minutes=float(sc.false_exit.minutes), notes=sc.false_claim_notes)
     match role:
         case "outline":
             wn = sc.write_nudge
@@ -256,7 +272,13 @@ class TaskSession:
         events = self.events
         if p.false_exit is not None:
             self.false_watch = watches.FalseClaimWatch(
-                self.raw, events, p.targets[1], p.false_exit.steps, p.false_exit.minutes, self.host
+                self.raw,
+                events,
+                p.targets[1],
+                p.false_exit.steps,
+                p.false_exit.minutes,
+                self.host,
+                watches.claim_reader(p.false_exit.notes),
             )
         size = events.stat().st_size if events.exists() else 0
         self.reread_watch = watches.RereadWatch(events, p.reread_repeats, size, self.host)
