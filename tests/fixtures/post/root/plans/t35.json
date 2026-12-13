@@ -1,0 +1,40 @@
+{
+ "trial": "t35",
+ "scaffold": "v22",
+ "submit": "auto",
+ "index": true,
+ "outline_min_holes": 1,
+ "max_tries": 2,
+ "steps": 110,
+ "minutes": 110,
+ "fix_rounds": 1,
+ "fix_steps": 20,
+ "fix_minutes": 20,
+ "case_cap": {
+  "gpu_h": 2.0
+ },
+ "pins": {
+  "scaffold": "v22",
+  "harness_min": "0.4.1",
+  "statement_index": "627eb1723e31"
+ },
+ "per_source": 2,
+ "text": "Trial 35 runs the calibration leaf on scaffold v22.",
+ "_notes": [
+  "A synthetic plan for the tests."
+ ],
+ "blocks": [
+  {
+   "group": "calibration",
+   "lane": "calibration",
+   "selection": "2000-01-01",
+   "leaves": [
+    "p2m-a6ee9d"
+   ],
+   "order": 0,
+   "case_cap": {
+    "gpu_h": 1.5
+   }
+  }
+ ]
+}

@@ -1,0 +1,74 @@
+{
+ "schema": "p2m-trial/1",
+ "trial": 35,
+ "previous": 34,
+ "date": "2000-01-06",
+ "script": "synthetic",
+ "approved": "approved: a synthetic trial for the tests",
+ "selection": {
+  "lane": 14,
+  "reserves": 0,
+  "lookup_budget": 2300,
+  "lookup_round2": 0,
+  "req_per_usable": 192,
+  "mix_other": 0,
+  "per_ns_proven": 8,
+  "rules": {
+   "version": "v3",
+   "default": [
+    14,
+    14
+   ],
+   "hard": 0,
+   "continuation": "synthetic",
+   "default_per_creator": null,
+   "why": "synthetic",
+   "one_per_source": false,
+   "reuse_likely": "synthetic",
+   "submissions": "synthetic",
+   "lookups": "synthetic"
+  },
+  "in_hand": {},
+  "mh_in_hand": {},
+  "per_source": 2,
+  "submissions_out": "accepted_or_pending",
+  "ns_cap": "read_prescreened"
+ },
+ "lanes": {
+  "default": {
+   "scaffold": "v22",
+   "case_cap_gpu_h": 2.0,
+   "pins": {
+    "scaffold": "v22",
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   }
+  },
+  "calibration": {
+   "case_cap_gpu_h": 1.5
+  },
+  "moderate_hard": {
+   "scaffold": "v23",
+   "case_cap_gpu_h": 2.5,
+   "campaign_part": "moderate-hard leaf",
+   "leaves": 20,
+   "owner": "2000-01-06"
+  }
+ },
+ "plan": {
+  "submit": "auto",
+  "index": true,
+  "outline_min_holes": 1,
+  "max_tries": 2,
+  "steps": 110,
+  "minutes": 110,
+  "fix_rounds": 1,
+  "fix_steps": 20,
+  "fix_minutes": 20
+ },
+ "report": {
+  "cap_reference_gpu_h": 1.5,
+  "cap_reference_of": "synthetic"
+ },
+ "decisions": []
+}

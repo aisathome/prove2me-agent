@@ -195,5 +195,11 @@
   "extension": {"total_gpu_h": 3.5, "proved_frac": 0.5},
   "second_try": {"mode": "ab", "minutes": 15, "seed": "v23-ab-1"},
   "rule_log": true,
-  "depth_gate": {"minutes": 13, "max_lemmas": 2}
+  "depth_gate": {"minutes": 13, "max_lemmas": 2},
+  "post": {
+    "statement_index": "627eb1723e31",
+    "index": true,
+    "round1": {"steps": 110, "minutes": 110},
+    "fix": {"rounds": 1, "steps": 20, "minutes": 20}
+  }
 }

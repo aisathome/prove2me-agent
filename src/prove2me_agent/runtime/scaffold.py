@@ -190,6 +190,25 @@ class DepthGate:
 
 
 @dataclass(frozen=True, kw_only=True)
+class FixRounds:
+    rounds: int
+    steps: int
+    minutes: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class Post:
+    """What a poster reads to make a leaf's first (outline) task (`post/`): the statement index export the scaffold
+    runs on, whether a leaf is looked up in it when the plan does not say, and round 1's and the fix rounds' caps
+    when the plan gives none."""
+
+    statement_index: str
+    index: bool
+    round1: StepsMinutes
+    fix: FixRounds
+
+
+@dataclass(frozen=True, kw_only=True)
 class Scaffold:
     scaffold: ScaffoldName
     claim_kind: str
@@ -224,6 +243,7 @@ class Scaffold:
     second_try: SecondTry
     rule_log: bool  # every v23 rule that fires writes a line to the leaf's ledger (`holes/rules.py`)
     depth_gate: DepthGate | None
+    post: Post
 
 
 def schema() -> dict[str, Any]:
@@ -298,6 +318,12 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         ),
         rule_log=doc["rule_log"],
         depth_gate=DepthGate(**dg) if (dg := doc["depth_gate"]) is not None else None,
+        post=Post(
+            statement_index=doc["post"]["statement_index"],
+            index=doc["post"]["index"],
+            round1=StepsMinutes(**doc["post"]["round1"]),
+            fix=FixRounds(**doc["post"]["fix"]),
+        ),
     )
 
 

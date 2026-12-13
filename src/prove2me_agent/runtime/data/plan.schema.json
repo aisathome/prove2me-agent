@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/aisathome/prove2me-agent/runtime/plan.schema.json",
+  "title": "prove2me trial plan",
+  "description": "A plan `p2m-runtime post` makes tasks from: one outline task per leaf of each block, in order. The research runtime's plan format (its `p2m_queue.py add` reads the same file). A setting a block gives wins over the plan's `lanes` entry for the block's lane, which wins over the plan's own. Keys starting with `_` are notes and are not read.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["trial", "scaffold", "blocks"],
+  "patternProperties": {
+    "^_": {}
+  },
+  "$defs": {
+    "case_cap": {
+      "description": "the leaf's hard budget: no model task once the leaf used `gpu_h` GPU-h (or ran `outlines` outlines); null: none",
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "gpu_h": {"type": "number", "exclusiveMinimum": 0},
+            "outlines": {"type": "integer", "minimum": 0}
+          }
+        }
+      ]
+    },
+    "lane": {"enum": ["default", "hard", "continuation", "calibration"]},
+    "settings": {
+      "thinking_budget": {"type": ["integer", "null"], "minimum": -1},
+      "steps": {"type": "integer", "minimum": 1},
+      "minutes": {"type": "integer", "minimum": 1},
+      "fix_rounds": {"type": "integer", "minimum": 0},
+      "fix_steps": {"type": "integer", "minimum": 1},
+      "fix_minutes": {"type": "integer", "minimum": 1}
+    }
+  },
+  "properties": {
+    "trial": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,15}$", "description": "the trial id, t<N>"},
+    "scaffold": {"type": "string", "pattern": "^v[0-9]+$"},
+    "submit": {"enum": ["auto", "off"], "description": "auto: a proved leaf is submitted to prove2me (default off)"},
+    "index": {"type": "boolean", "description": "look leaves up in the statement index (on when the scaffold's declaration says so)"},
+    "outline_min_holes": {"type": "integer", "minimum": 1},
+    "max_tries": {"type": "integer", "minimum": 1},
+    "thinking_budget": {"$ref": "#/$defs/settings/thinking_budget"},
+    "steps": {"$ref": "#/$defs/settings/steps"},
+    "minutes": {"$ref": "#/$defs/settings/minutes"},
+    "fix_rounds": {"$ref": "#/$defs/settings/fix_rounds"},
+    "fix_steps": {"$ref": "#/$defs/settings/fix_steps"},
+    "fix_minutes": {"$ref": "#/$defs/settings/fix_minutes"},
+    "probe": {"type": "boolean", "description": "outline probes: the outline task and its extraction only"},
+    "hole_attempts": {"type": "integer", "minimum": 1},
+    "skeletons": {"type": "integer", "minimum": 1},
+    "hole_fix_rounds": {"type": "integer", "minimum": 0},
+    "case_cap": {"$ref": "#/$defs/case_cap"},
+    "ledger_isolate": {"type": "boolean", "description": "the plan's own hole ledger (benches only)"},
+    "lanes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "settings per lane, between a block's own and the plan's",
+      "patternProperties": {
+        "^(default|hard|continuation|calibration)$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "thinking_budget": {"$ref": "#/$defs/settings/thinking_budget"},
+            "steps": {"$ref": "#/$defs/settings/steps"},
+            "minutes": {"$ref": "#/$defs/settings/minutes"},
+            "fix_rounds": {"$ref": "#/$defs/settings/fix_rounds"},
+            "fix_steps": {"$ref": "#/$defs/settings/fix_steps"},
+            "fix_minutes": {"$ref": "#/$defs/settings/fix_minutes"}
+          }
+        }
+      }
+    },
+    "pins": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "frozen into every spec: the scaffold, the least harness release, the statement index export",
+      "properties": {
+        "scaffold": {"type": "string"},
+        "harness_min": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?"},
+        "statement_index": {"type": "string"}
+      }
+    },
+    "paired_with": {"type": "string", "description": "a paired run's bench: its trial"},
+    "created_by": {"type": "string", "description": "the tasks' creator (default: owner)"},
+    "per_source": {"type": "integer", "minimum": 1, "description": "leaves per source in the default lane (checked against the trial's settings)"},
+    "campaign_part": {"type": "string", "description": "the plan adds a part to the trial's campaign (a label: no parentheses or colons)"},
+    "text": {"type": "string", "description": "the trial's public text (its campaign page)"},
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["group", "selection", "leaves"],
+        "patternProperties": {
+          "^_": {}
+        },
+        "properties": {
+          "group": {"type": "string"},
+          "selection": {"type": "string", "description": "the selection the leaves come from (raw/<selection>/selection.json)"},
+          "leaves": {"type": "array", "items": {"type": "string"}, "description": "leaf ids (p2m-...) or aliases in the selection"},
+          "order": {"type": "integer", "minimum": 0, "description": "lower is claimed first (default: the block's index)"},
+          "lane": {"$ref": "#/$defs/lane"},
+          "arm": {"enum": ["control", "candidate"], "description": "a split's arm"},
+          "classes": {"type": "object", "additionalProperties": {"type": "string"}, "description": "leaf -> rubric class"},
+          "rubric": {"type": "string", "description": "the rubric's 12-hex id"},
+          "orphans": {"type": "object", "additionalProperties": {"type": ["string", "null"]}, "description": "a record only"},
+          "case_cap": {"$ref": "#/$defs/case_cap"},
+          "index": {"type": "boolean"},
+          "outline_min_holes": {"type": "integer", "minimum": 1},
+          "probe": {"type": "boolean"},
+          "hole_attempts": {"type": "integer", "minimum": 1},
+          "skeletons": {"type": "integer", "minimum": 1},
+          "hole_fix_rounds": {"type": "integer", "minimum": 0},
+          "thinking_budget": {"$ref": "#/$defs/settings/thinking_budget"},
+          "steps": {"$ref": "#/$defs/settings/steps"},
+          "minutes": {"$ref": "#/$defs/settings/minutes"},
+          "fix_rounds": {"$ref": "#/$defs/settings/fix_rounds"},
+          "fix_steps": {"$ref": "#/$defs/settings/fix_steps"},
+          "fix_minutes": {"$ref": "#/$defs/settings/fix_minutes"}
+        }
+      }
+    }
+  }
+}

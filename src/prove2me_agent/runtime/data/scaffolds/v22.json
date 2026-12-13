@@ -190,5 +190,11 @@
   "extension": null,
   "second_try": {"mode": "blank"},
   "rule_log": false,
-  "depth_gate": null
+  "depth_gate": null,
+  "post": {
+    "statement_index": "627eb1723e31",
+    "index": true,
+    "round1": {"steps": 110, "minutes": 110},
+    "fix": {"rounds": 1, "steps": 20, "minutes": 20}
+  }
 }

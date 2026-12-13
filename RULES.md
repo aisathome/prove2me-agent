@@ -264,6 +264,21 @@ inputs, outcome; each leaf's end writes a `leaf_stop` line with why it stopped.
 | the prompts are byte-identical to the research runtime's v22 texts for the recorded tasks in the test corpus (`tests/regression/test_runtime_v22.py`) | the move must not change the experiment; an intended change is a new text in a new scaffold |
 | the prompts say that a recursive helper must be `noncomputable def`, and that `omega` and `decide` need no import | our kernel replay refuses a compiled `_unsafe_rec` and imports outside its roots; a refusal at the check costs a round |
 
+## Posting a trial (`post/`)
+
+| rule | reason |
+|---|---|
+| a plan is posted only when the trial's settings file carries an approval line (`approved`) and the plan is made from it: the plan's settings as the file's `plan`, its scaffold, case cap and pins the default lane's (or a split's arm's, its blocks marked with the arm) or the moderate-hard leaves'; a trial before 21, a bench and a paired run's bench are refused | what runs is what was approved; a plan made before the settings changed would run something else under the same approval |
+| a plan must validate against `data/plan.schema.json` (unknown keys refused, `_` keys are notes), name a scaffold this runtime runs, and each block a selection and leaves the leaf registry knows | a setting the poster does not read would be silently dropped; a leaf without its registered id would get another task id |
+| a leaf's first task is `<trial>-<leaf id>-s1`, claimed as its scaffold's `claim_kind`; a trial t<N>'s tasks take the orders N × 1000 + 1 + the block's order | the same plan always gives the same ids, so a repeat post finds its tasks ("exists") instead of making new ones; a new trial's tasks are claimed after every earlier trial's |
+| round 1 and the fix rounds come from the plan (block, then the plan's `lanes` entry, then the plan), else from the scaffold's `post` block; the index is on unless both the plan and `post.index` leave it off, and then the plan must pin the statement index export the scaffold runs on (`post.statement_index`) | the caps and the index a task runs with are frozen at posting, and a pin no runner of the scaffold can meet would only be given back |
+| a case-capped leaf's first outline is cut to the budget: its caps plus the step pre-check's timeout within the cap, the fix round dropped when round 1 would get under `reserve_caps.min_task_min`; `reserve_min` records the cap | the reserve would refuse to fund more than the cap; posting a task it cannot fund wastes a claim |
+| a leaf whose first prompt or definitions the gateway would take for personal data is left out (unless `--allow-pii`) | the gateway sends such a session to trusted nodes only, and the runners have none |
+| every task's spec passes `spec.check` before anything is sent; one failure posts nothing | a poster can never queue a task the runners would refuse |
+| each selection the tasks use goes to the store as a trial bundle (the research format, byte for byte; id = sha256 of the tar; the manifest written last, never rewritten) before the tasks | a runner fetches the leaf's files by hash, so it runs the selection the task was posted with |
+| the statement index is not read at posting: the worker that claims a leaf's first task gates it | the poster needs no index, and the gate runs with the export the task pins |
+| after the tasks, the trial's campaign is put running with their leaves (merged onto the items it has; a plan's `campaign_part` adds a part), and its priority class set to `trial` unless an operator set one; a failure there is logged and never fails the post | the public page follows the queue, but the tasks are the record |
+
 ## The worker, the store and the submit task (`worker.py`, `task.py`, `store.py`, `submit.py`, `results.py`)
 
 | rule | reason |

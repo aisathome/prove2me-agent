@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/aisathome/prove2me-agent/runtime/trial-settings.schema.json",
+  "title": "prove2me trial settings, the parts the poster reads",
+  "description": "The research runtime's trial settings file (schema p2m-trial/1), as far as `p2m-runtime post` reads it: the approval line, the plan's settings and each lane's scaffold, case cap and pins. The file's other keys are the selection's and are not checked here.",
+  "type": "object",
+  "required": ["schema", "trial", "approved", "selection", "lanes", "plan"],
+  "properties": {
+    "schema": {"const": "p2m-trial/1"},
+    "trial": {"type": "integer", "minimum": 1},
+    "approved": {"type": ["string", "null"], "description": "the approval line for these settings (null: not yet approved)"},
+    "selection": {
+      "type": "object",
+      "properties": {
+        "per_source": {"type": "integer", "minimum": 1}
+      }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["submit", "index", "outline_min_holes", "max_tries", "steps", "minutes", "fix_rounds", "fix_steps", "fix_minutes"],
+      "properties": {
+        "submit": {"enum": ["auto", "off"]},
+        "index": {"type": "boolean"},
+        "outline_min_holes": {"type": "integer", "minimum": 1},
+        "max_tries": {"type": "integer", "minimum": 1},
+        "steps": {"type": "integer", "minimum": 1},
+        "minutes": {"type": "integer", "minimum": 1},
+        "fix_rounds": {"type": "integer", "minimum": 0},
+        "fix_steps": {"type": "integer", "minimum": 0},
+        "fix_minutes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "lanes": {
+      "type": "object",
+      "required": ["default", "moderate_hard"],
+      "properties": {
+        "default": {
+          "type": "object",
+          "required": ["scaffold", "case_cap_gpu_h", "pins"],
+          "properties": {
+            "scaffold": {"type": "string", "pattern": "^v[0-9]+$"},
+            "case_cap_gpu_h": {"type": ["number", "null"], "exclusiveMinimum": 0},
+            "pins": {"type": "object"},
+            "split": {
+              "type": "object",
+              "required": ["candidate"],
+              "properties": {"candidate": {"type": "string", "pattern": "^v[0-9]+$"}}
+            },
+            "paired": {"type": "object"}
+          }
+        },
+        "moderate_hard": {
+          "type": "object",
+          "required": ["scaffold", "case_cap_gpu_h"],
+          "properties": {
+            "scaffold": {"type": "string", "pattern": "^v[0-9]+$"},
+            "case_cap_gpu_h": {"type": "number", "exclusiveMinimum": 0}
+          }
+        }
+      }
+    }
+  }
+}
