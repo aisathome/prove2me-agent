@@ -1,0 +1,407 @@
+{
+ "evidence": {
+  "t90-a-submit-1": {
+   "at": "2030-01-02T09:00:00.123456789Z",
+   "submitted": true,
+   "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+   "theorem_name": "Foo.bar",
+   "verdict": {
+    "status": "ACCEPTED",
+    "updated_at": "2030-01-02T10:00:00Z"
+   },
+   "verify_post": {
+    "submission_id": "sub-a"
+   }
+  },
+  "t90-b-submit-1": {
+   "at": "2030-01-02T09:00:00.123456789Z",
+   "submitted": true,
+   "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+   "theorem_name": "Foo.bar",
+   "verdict": {
+    "status": "PENDING"
+   },
+   "verify_post": {
+    "submission_id": "sub-b"
+   }
+  },
+  "t90-c-submit-1": {
+   "at": "2030-01-02T09:00:00.123456789Z",
+   "submitted": true,
+   "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+   "theorem_name": "Foo.bar",
+   "verdict": {
+    "status": "ACCEPTED",
+    "updated_at": "2030-01-02T10:00:00Z"
+   },
+   "verify_post": {
+    "submission_id": "sub-c"
+   }
+  },
+  "t90-e-submit-1": null,
+  "t90-f-submit-1": {
+   "at": "2030-01-02T09:00:00.123456789Z",
+   "submitted": true,
+   "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+   "theorem_name": "Foo.bar",
+   "verdict": {
+    "status": "PENDING"
+   },
+   "verify_post": {
+    "submission_id": "sub-f"
+   }
+  },
+  "t90-g-submit-1": {
+   "at": "2030-01-02T09:00:00.123456789Z",
+   "submitted": true,
+   "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+   "theorem_name": "Foo.bar",
+   "verdict": {
+    "status": "ACCEPTED",
+    "updated_at": "2030-01-02T10:00:00Z"
+   },
+   "verify_post": {
+    "submission_id": "sub-g"
+   }
+  }
+ },
+ "gw": [
+  [
+   201,
+   {
+    "result": {
+     "id": "r-a"
+    }
+   }
+  ],
+  [
+   500,
+   {}
+  ],
+  [
+   500,
+   {}
+  ],
+  [
+   500,
+   {}
+  ],
+  [
+   500,
+   {}
+  ]
+ ],
+ "markers": {
+  "t90-c-submit-1": {
+   "error": "HTTP 500",
+   "posted": false
+  }
+ },
+ "out": {
+  "bad": 2,
+  "counts": {
+   "differs": 1,
+   "failed": 1,
+   "no evidence": 1,
+   "not submitted": 1,
+   "ok": 2,
+   "posted": 1
+  },
+  "rows": [
+   {
+    "action": "posted",
+    "campaign": "t90",
+    "item": "p2m-0a1b2c",
+    "result": "r-9a49ed2394a93a56",
+    "state": "accepted",
+    "task": "t90-a-submit-1",
+    "why": "not on the gateway"
+   },
+   {
+    "action": "failed",
+    "campaign": "t90",
+    "item": "p2m-0a1b2c",
+    "result": "r-3b50a0d2660e460e",
+    "state": "rejected",
+    "task": "t90-b-submit-1",
+    "why": "HTTP 500 {}"
+   },
+   {
+    "action": "ok",
+    "campaign": "t90",
+    "item": "p2m-0a1b2c",
+    "result": "r-3871bb19459a32cc",
+    "state": "accepted",
+    "task": "t90-c-submit-1",
+    "why": "the runner's post failed: HTTP 500"
+   },
+   {
+    "action": "no evidence",
+    "campaign": null,
+    "item": "p2m-0a1b2c",
+    "state": null,
+    "task": "t90-d-submit-1",
+    "why": null
+   },
+   {
+    "action": "not submitted",
+    "campaign": "t90",
+    "item": "p2m-0a1b2c",
+    "state": null,
+    "task": "t90-e-submit-1",
+    "why": "no submit.json; its result is on the gateway"
+   },
+   {
+    "action": "ok",
+    "campaign": "t90",
+    "item": "p2m-0a1b2c",
+    "result": "r-4bd3ce8bece42803",
+    "state": "pending",
+    "task": "t90-f-submit-1",
+    "why": "verdict not read (VerdictUnread: GET /verify: HTTP 500)"
+   },
+   {
+    "action": "differs",
+    "campaign": "t90",
+    "item": "p2m-0a1b2c",
+    "result": "r-a31003a9e368de06",
+    "state": "accepted",
+    "task": "t90-g-submit-1",
+    "why": "gateway rejected, record accepted"
+   }
+  ]
+ },
+ "posted": [
+  {
+   "campaign": "t90",
+   "external_id": "sub-a",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "alias": "N01",
+    "kind": "proof",
+    "trial": "t90"
+   },
+   "source": "prove2me",
+   "state": "accepted",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "t90-a-s1",
+   "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+   "verdict": "ACCEPTED",
+   "verdict_at": "2030-01-02T10:00:00Z"
+  },
+  {
+   "campaign": "t90",
+   "external_id": "sub-b",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "alias": "N01",
+    "kind": "proof",
+    "trial": "t90"
+   },
+   "source": "prove2me",
+   "state": "rejected",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "t90-b-s1",
+   "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+   "verdict": "REJECTED: no",
+   "verdict_at": "2030-01-03T00:00:00Z"
+  },
+  {
+   "campaign": "t90",
+   "external_id": "sub-b",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "alias": "N01",
+    "kind": "proof",
+    "trial": "t90"
+   },
+   "source": "prove2me",
+   "state": "rejected",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "t90-b-s1",
+   "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+   "verdict": "REJECTED: no",
+   "verdict_at": "2030-01-03T00:00:00Z"
+  },
+  {
+   "campaign": "t90",
+   "external_id": "sub-b",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "alias": "N01",
+    "kind": "proof",
+    "trial": "t90"
+   },
+   "source": "prove2me",
+   "state": "rejected",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "t90-b-s1",
+   "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+   "verdict": "REJECTED: no",
+   "verdict_at": "2030-01-03T00:00:00Z"
+  },
+  {
+   "campaign": "t90",
+   "external_id": "sub-b",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "alias": "N01",
+    "kind": "proof",
+    "trial": "t90"
+   },
+   "source": "prove2me",
+   "state": "rejected",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "t90-b-s1",
+   "url": "https://prove2.me/theorems/0a1b2c3d-0000-4000-8000-000000000001",
+   "verdict": "REJECTED: no",
+   "verdict_at": "2030-01-03T00:00:00Z"
+  }
+ ],
+ "results": [
+  {
+   "campaign": "t90",
+   "id": "r-3871bb19459a32cc",
+   "item": "p2m-0a1b2c",
+   "state": "accepted",
+   "task": "t90-c-s1"
+  },
+  {
+   "campaign": "t90",
+   "id": "r-4bd3ce8bece42803",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "alias": "N01",
+    "keep": "1"
+   },
+   "state": "pending",
+   "task": "t90-f-s1"
+  },
+  {
+   "campaign": "t90",
+   "id": "r-a31003a9e368de06",
+   "item": "p2m-0a1b2c",
+   "state": "rejected",
+   "task": "t90-g-s1"
+  },
+  {
+   "id": "r-other",
+   "item": "p2m-0a1b2c",
+   "state": "accepted",
+   "task": "t90-e-s1"
+  }
+ ],
+ "since": "2030-01-01",
+ "tasks": [
+  {
+   "created_at": "2030-01-02T00:00:00Z",
+   "id": "t90-a-submit-1",
+   "kind": "p2m-submit",
+   "labels": {
+    "campaign": "t90",
+    "leaf": "p2m-0a1b2c"
+   },
+   "outcome": "accepted",
+   "parent": "t90-a-s1",
+   "state": "done"
+  },
+  {
+   "created_at": "2030-01-02T01:00:00Z",
+   "id": "t90-b-submit-1",
+   "kind": "p2m-submit",
+   "labels": {
+    "campaign": "t90",
+    "leaf": "p2m-0a1b2c"
+   },
+   "outcome": "pending",
+   "parent": "t90-b-s1",
+   "state": "done"
+  },
+  {
+   "created_at": "2030-01-02T02:00:00Z",
+   "id": "t90-c-submit-1",
+   "kind": "p2m-submit",
+   "labels": {
+    "campaign": "t90",
+    "leaf": "p2m-0a1b2c"
+   },
+   "outcome": "accepted",
+   "parent": "t90-c-s1",
+   "state": "done"
+  },
+  {
+   "created_at": "2030-01-02T03:00:00Z",
+   "id": "t90-d-submit-1",
+   "kind": "p2m-submit",
+   "labels": {
+    "leaf": "p2m-0a1b2c"
+   },
+   "outcome": "refused",
+   "state": "failed"
+  },
+  {
+   "created_at": "2030-01-02T04:00:00Z",
+   "id": "t90-e-submit-1",
+   "labels": {
+    "campaign": "t90",
+    "leaf": "p2m-0a1b2c"
+   },
+   "outcome": "accepted",
+   "parent": "t90-e-s1",
+   "role": "submit",
+   "state": "done"
+  },
+  {
+   "created_at": "2030-01-02T05:00:00Z",
+   "id": "t90-f-submit-1",
+   "kind": "p2m-submit",
+   "labels": {
+    "campaign": "t90",
+    "leaf": "p2m-0a1b2c"
+   },
+   "outcome": "accepted",
+   "parent": "t90-f-s1",
+   "state": "done"
+  },
+  {
+   "created_at": "2030-01-02T06:00:00Z",
+   "id": "t90-g-submit-1",
+   "kind": "p2m-submit",
+   "labels": {
+    "campaign": "t90",
+    "leaf": "p2m-0a1b2c"
+   },
+   "outcome": "accepted",
+   "parent": "t90-g-s1",
+   "state": "done"
+  },
+  {
+   "created_at": "2029-01-01T00:00:00Z",
+   "id": "old-submit",
+   "kind": "p2m-submit",
+   "outcome": "accepted",
+   "state": "done"
+  },
+  {
+   "created_at": "2030-01-02T00:00:00Z",
+   "id": "t90-q-submit-1",
+   "kind": "p2m-submit",
+   "state": "queued"
+  },
+  {
+   "created_at": "2030-01-02T00:00:00Z",
+   "id": "t90-model",
+   "kind": "p2m-v17",
+   "state": "done"
+  }
+ ],
+ "verdicts": {
+  "sub-b": {
+   "error_message": "no",
+   "http": 200,
+   "status": "REJECTED",
+   "updated_at": "2030-01-03T00:00:00Z"
+  },
+  "sub-f": "raise"
+ }
+}

@@ -1,0 +1,654 @@
+{
+ "eligibility": {
+  "bundles": 1,
+  "model_kinds": [
+   "p2m-v17"
+  ],
+  "no_model_roles": [
+   "assembly"
+  ],
+  "opt_in_kinds": [
+   "p2m-v17"
+  ],
+  "scaffolds": [
+   "v22"
+  ],
+  "selections": [],
+  "spec_versions": [
+   2
+  ],
+  "submit_kinds": [
+   "p2m-submit"
+  ]
+ },
+ "eligible": [
+  {
+   "claim": null,
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-submit"
+   },
+   "why": null
+  },
+  {
+   "claim": null,
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-submit"
+   },
+   "why": null
+  },
+  {
+   "claim": null,
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-submit"
+   },
+   "why": "no submit worker"
+  },
+  {
+   "claim": null,
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v22"
+    }
+   },
+   "why": "kind p2m-v17 is not claimed (claims )"
+  },
+  {
+   "claim": null,
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v22"
+    }
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": null,
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v22"
+    }
+   },
+   "why": "kind p2m-v17 is not claimed (claims )"
+  },
+  {
+   "claim": null,
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v21"
+    }
+   },
+   "why": "kind p2m-v17 is not claimed (claims )"
+  },
+  {
+   "claim": null,
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v21"
+    }
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": null,
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v21"
+    }
+   },
+   "why": "kind p2m-v17 is not claimed (claims )"
+  },
+  {
+   "claim": null,
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v9"
+   },
+   "why": "kind p2m-v9 is not claimed (claims )"
+  },
+  {
+   "claim": null,
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v9"
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": null,
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v9"
+   },
+   "why": "kind p2m-v9 is not claimed (claims )"
+  },
+  {
+   "claim": null,
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "kind p2m-v17 is not claimed (claims )"
+  },
+  {
+   "claim": null,
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": null,
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "kind p2m-v17 is not claimed (claims )"
+  },
+  {
+   "claim": null,
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "bundle": "abcdef012345",
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "kind p2m-v17 is not claimed (claims )"
+  },
+  {
+   "claim": null,
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "bundle": "abcdef012345",
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": null,
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "bundle": "abcdef012345",
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "kind p2m-v17 is not claimed (claims )"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-submit"
+   },
+   "why": null
+  },
+  {
+   "claim": "p2m-v17",
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-submit"
+   },
+   "why": null
+  },
+  {
+   "claim": "p2m-v17",
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-submit"
+   },
+   "why": "no submit worker"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v22"
+    }
+   },
+   "why": null
+  },
+  {
+   "claim": "p2m-v17",
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v22"
+    }
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v22"
+    }
+   },
+   "why": null
+  },
+  {
+   "claim": "p2m-v17",
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v21"
+    }
+   },
+   "why": "scaffold v21 is not in this release"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v21"
+    }
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v21"
+    }
+   },
+   "why": "scaffold v21 is not in this release"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v9"
+   },
+   "why": "kind p2m-v9 is not claimed (claims p2m-v17)"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v9"
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v9"
+   },
+   "why": "kind p2m-v9 is not claimed (claims p2m-v17)"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "selection 2030-01-01-t90 is not in this release"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "selection 2030-01-01-t90 is not in this release"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "bundle": "abcdef012345",
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": null
+  },
+  {
+   "claim": "p2m-v17",
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "bundle": "abcdef012345",
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": "p2m-v17",
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "bundle": "abcdef012345",
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": null
+  },
+  {
+   "claim": "p2m-zz",
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-submit"
+   },
+   "why": null
+  },
+  {
+   "claim": "p2m-zz",
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-submit"
+   },
+   "why": null
+  },
+  {
+   "claim": "p2m-zz",
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-submit"
+   },
+   "why": "no submit worker"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v22"
+    }
+   },
+   "why": "the model workers do not start: P2M_CLAIM_KINDS ['p2m-zz']: none of them is in this release (p2m-v17)"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v22"
+    }
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v22"
+    }
+   },
+   "why": "the model workers do not start: P2M_CLAIM_KINDS ['p2m-zz']: none of them is in this release (p2m-v17)"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v21"
+    }
+   },
+   "why": "the model workers do not start: P2M_CLAIM_KINDS ['p2m-zz']: none of them is in this release (p2m-v17)"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v21"
+    }
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "scaffold": "v21"
+    }
+   },
+   "why": "the model workers do not start: P2M_CLAIM_KINDS ['p2m-zz']: none of them is in this release (p2m-v17)"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v9"
+   },
+   "why": "the model workers do not start: P2M_CLAIM_KINDS ['p2m-zz']: none of them is in this release (p2m-v17)"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v9"
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v9"
+   },
+   "why": "the model workers do not start: P2M_CLAIM_KINDS ['p2m-zz']: none of them is in this release (p2m-v17)"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "the model workers do not start: P2M_CLAIM_KINDS ['p2m-zz']: none of them is in this release (p2m-v17)"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "the model workers do not start: P2M_CLAIM_KINDS ['p2m-zz']: none of them is in this release (p2m-v17)"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": true,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "bundle": "abcdef012345",
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "the model workers do not start: P2M_CLAIM_KINDS ['p2m-zz']: none of them is in this release (p2m-v17)"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": false,
+   "submit": true,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "bundle": "abcdef012345",
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "no model worker"
+  },
+  {
+   "claim": "p2m-zz",
+   "model": true,
+   "submit": false,
+   "task": {
+    "kind": "p2m-v17",
+    "labels": {
+     "bundle": "abcdef012345",
+     "selection": "2030-01-01-t90"
+    }
+   },
+   "why": "the model workers do not start: P2M_CLAIM_KINDS ['p2m-zz']: none of them is in this release (p2m-v17)"
+  }
+ ],
+ "research_eligibility_keys": [
+  "bundles",
+  "model_kinds",
+  "no_model_roles",
+  "opt_in_kinds",
+  "scaffolds",
+  "selections",
+  "spec_versions",
+  "submit_kinds"
+ ],
+ "research_make_keys": [
+  "commit",
+  "date",
+  "eligibility",
+  "features",
+  "format",
+  "harness_min",
+  "kinds",
+  "made_at",
+  "opt_in_kinds",
+  "project",
+  "ref",
+  "scaffolds",
+  "spec_versions"
+ ]
+}

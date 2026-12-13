@@ -1,0 +1,458 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The runtime's worker, store, submit and release against research v22's answers (tests/expected/research-v22/).
+
+Each golden lists its cases and what the research runtime answered; the package runs the same cases here. A case the
+package answers differently on purpose is named in `DIFFERS` with the reason.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
+if os.environ.get("P2M_HARNESS_REQUIRED") != "1":
+    pytest.importorskip("aisathome_harness")
+
+import research_v22 as T
+from aisathome_harness import checkpoint as K
+
+from prove2me_agent.common.prove2me import SUBMIT, Prove2meClient, Transient
+from prove2me_agent.runtime import gateway as G
+from prove2me_agent.runtime import release as R
+from prove2me_agent.runtime import results as RS
+from prove2me_agent.runtime import store as S
+from prove2me_agent.runtime import submit as SB
+from prove2me_agent.runtime import worker as W
+
+NOLOG = lambda _m: None  # noqa: E731
+# What the package answers differently on purpose: (golden, case) -> why. The package runs scaffold v22 only and ships
+# no research CLI.
+DIFFERS: dict[tuple[str, str], str] = {
+    ("runnable_label", "v21"): "research registers older scaffolds; this release runs v22 only",
+    ("lane_table", "kinds"): "the log names this release's kinds (v22's only), not research's list",
+    ("gateway", "IdError"): "research's IdError is a ValueError; the package raises ValueError",
+    ("submit_proof", "no-explanation"): "the reason names no research CLI option (--explanation, v8)",
+}
+RESEARCH_KINDS = "other, p2m-v7, p2m-v8, p2m-v9, p2m-v17, p2m-v18"
+BASE = "https://p2m.invalid/api/v1"
+
+
+def norm(x: Any, root: Path, name: str) -> Any:
+    return json.loads(json.dumps(x).replace(str(root), name))
+
+
+# ----------------------------------------------------------------------------- claims
+
+
+@pytest.mark.parametrize("case", T.load("claim_rule"), ids=lambda c: repr(c["claim"]))
+def test_claim_rule(case: dict[str, Any]) -> None:
+    try:
+        got: dict[str, Any] = {"ok": R.claim_rule(["p2m-v17"], R.OPT_IN_KINDS, case["claim"])}
+    except ValueError as e:
+        got = {"error": str(e)}
+    assert got == {k: v for k, v in case.items() if k != "claim"}
+
+
+@pytest.mark.parametrize("i", range(len(T.load("lane_table"))))
+def test_lane_table(i: int, tmp_path: Path) -> None:
+    case = T.load("lane_table")[i]
+    f = tmp_path / "table.json"
+    doc = case["doc"]
+    f.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+    logs: list[str] = []
+    try:
+        t = W.read_lane_table(f, tmp_path, log=logs.append)
+    except ValueError as e:
+        assert {"error": str(e).replace(str(f), "<table>")} == {"error": case["error"]}
+        return
+    assert "error" not in case
+    assert t.kinds == case["kinds"]
+    assert [{"name": ln.name, "kinds": list(ln.kinds)} for ln in t.lanes] == case["lanes"]
+    assert [norm(t.env(ln), Path(t.no_index), "<no-index>") for ln in t.lanes] == case["env"]
+
+    def name(ln: W.Lane | None) -> str | None:
+        return ln.name if ln else None
+
+    assert {
+        "claimed": name(t.lane_of("p2m-v17")),
+        "pinned": name(t.lane_of(None, {"pins": {"kind": "p2m-v17"}})),
+        "scaffold": name(t.lane_of(None, {"scaffold": "v22"})),
+        "none": name(t.lane_of(None, {})),
+    } == case["lane_of"]
+    assert logs == [m.replace(RESEARCH_KINDS, "p2m-v17") for m in case["logs"]]  # DIFFERS lane_table kinds
+
+
+@pytest.mark.parametrize("case", T.load("pin_misses"), ids=lambda c: json.dumps(c["spec"])[:60])
+def test_pin_misses(case: dict[str, Any]) -> None:
+    assert W.pin_misses(case["spec"], case["harness"]) == case["misses"]
+
+
+@pytest.fixture
+def sel_root(tmp_path: Path) -> Path:
+    for rel, text in T.load("selection_files").items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    return tmp_path
+
+
+def test_selection_misses(sel_root: Path) -> None:
+    for case in T.load("selection_misses"):
+        assert W.selection_misses(case["spec"], sel_root) == case["misses"], case["spec"]
+
+
+def test_runnable_label(sel_root: Path) -> None:
+    for case in T.load("runnable_label"):
+        why = W.runnable_label(case["task"], sel_root)
+        if (case["task"].get("labels") or {}).get("scaffold") == "v21":  # DIFFERS runnable_label v21
+            assert (case["why"], why) == (None, "scaffold v21 is not in this release")
+            continue
+        assert why == case["why"], case["task"]
+
+
+# ----------------------------------------------------------------------------- bundles and the store
+
+
+@pytest.mark.parametrize("case", T.load("bundle"), ids=lambda c: c["name"])
+def test_bundle(case: dict[str, Any], tmp_path: Path) -> None:
+    t = T.tars()
+    if case["tar"]:
+        assert case["bundle"] == T.bid_of(t[case["tar"]])  # the same tar bytes as research's
+    root = tmp_path / case["name"]
+    raw = T.bundle_raw(case, root, t)
+    st = T.bundle_store(case, root, t)
+    logs: list[str] = []
+    why = S.ensure_bundle({"selection": case["snap"], "bundle": case["bundle"]}, raw, st, log=logs.append)
+    assert norm(why, root, "<case>") == case["why"]
+    assert T.listing(raw) == case["after"]
+    assert norm(logs, root, "<case>") == case["logs"]
+
+
+def test_store_keys_and_manifests(tmp_path: Path) -> None:
+    """A checkpoint and the evidence go to the same keys, with the same manifests, as research's."""
+    g = T.load("store")
+    work = tmp_path / "work"
+    for rel, text in g["files"].items():
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
+        (work / rel).write_text(text)
+    st = K.DirStore(tmp_path / "store")
+    p = S.Paths.of(work, g["task"], g["date"])
+    vol = ("at", "made_at", "host", "size", "sha256", "seconds", "created")
+    m1 = S.save(st, p, g["trial"], g["date"], "round", worker="w-1", log=NOLOG)
+    rounds = work / "raw" / g["date"] / g["task"] / "rounds.json"
+    rounds.write_text(json.dumps({"rounds": [{"n": 1}, {"n": 2}, {"n": 3}]}))
+    m2 = S.save(st, p, g["trial"], g["date"], "final", worker="w-1", log=NOLOG)
+    n = S.sync_evidence(st, p, g["date"], log=NOLOG)
+
+    def fixed(m: dict[str, Any] | None) -> dict[str, Any]:
+        return {k: v for k, v in norm(m or {}, work, "<work>").items() if k not in vol}
+
+    assert sorted(st.list("")) == g["keys"]
+    assert [fixed(m) for m in (m1, m2)] == [{k: v for k, v in m.items() if k not in vol} for m in g["manifests"]]
+    assert sorted(m2) == g["manifest_keys"]
+    assert n == g["evidence_sent"]
+    assert sorted(json.loads(st.get(f"evidence/{g['task']}/_index.json"))) == g["evidence_index_keys"]
+    assert fixed(S.remote_manifest(st, g["trial"], g["task"])) == {
+        k: v for k, v in g["remote_latest"].items() if k not in vol
+    }
+    assert S.remote_manifest(st, g["trial"], "no-such-task") == g["remote_missing"]
+
+
+def test_store_restores_what_it_saved(tmp_path: Path) -> None:
+    g = T.load("store")
+    work = tmp_path / "work"
+    for rel, text in g["files"].items():
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
+        (work / rel).write_text(text)
+    st = K.DirStore(tmp_path / "store")
+    p = S.Paths.of(work, g["task"], g["date"])
+    S.save(st, p, g["trial"], g["date"], "round", worker="w-1", log=NOLOG)
+    other = tmp_path / "other"
+    q = S.Paths.of(other, g["task"], g["date"])
+    S.restore(st, q, g["trial"], log=NOLOG)
+    assert (q.raw / "run.json").read_text() == g["files"][f"raw/{g['date']}/{g['task']}/run.json"]
+    assert (q.tree / "Proof.lean").exists()
+    assert not (q.tree / ".lake" / "packages").exists()
+
+
+# ----------------------------------------------------------------------------- the submit task's records
+
+
+def test_submit_records(tmp_path: Path) -> None:
+    g = T.load("submit_records")
+    raw = tmp_path / "raw"
+    for rel, text in g["proof_files"].items():
+        (raw / rel).parent.mkdir(parents=True, exist_ok=True)
+        (raw / rel).write_text(text)
+    for c in g["skip"]:
+        assert SB.skip_reason(c["spec"]) == c["why"], c["spec"]
+    assert SB.task_record(g["spec"], raw, raw) == g["record_own"]
+    assert SB.task_record(g["spec"], raw / "assembly", raw) == g["record_assembly"]
+    spec = {**g["spec"], "role": "submit", "proof": {"task": g["spec"]["task"]}, "worker": "w", "auto_retry": 0}
+    assert SB.retry_record(spec, "Token scanner timed out", clock=lambda: 1_900_000_000) == g["retry"]
+    assert SB.retry_id("t90-x-submit-abc") == g["retry_id"]
+    for c in g["transient"]:
+        assert (SB.transient_verdict(c["v"]), SB.verdict_text(c["v"])) == (c["why"], c["text"]), c["v"]
+    for c in g["result_of"]:
+        assert SB.result_of(c["out"]) == c["result"], c["out"]
+    for c in g["credits"]:
+        assert SB.credits_missing(c["expl"], c["imports"]) == c["missing"], c
+    for c in g["imports"]:
+        assert list(SB.platform_imports(c["solution"], c["fp"])) == c["out"], c
+        assert SB.has_sorry(c["solution"]) == c["sorry"], c
+
+
+# ----------------------------------------------------------------------------- prove2me's submit flow
+
+
+def client_over(server: T.Server) -> Prove2meClient:
+    """The submit task's client over a scripted prove2me, its token already fetched (the research side's fake client
+    counted no token refresh among its requests)."""
+    c = Prove2meClient(BASE, "k", policy=SUBMIT, transport=server.transport(), sleep=NOLOG)
+    c._token = {"access_token": "tok", "expires_at": 4e9}
+    return c
+
+
+@pytest.mark.parametrize("case", T.load("submit_proof")["cases"], ids=lambda c: c["scenario"]["name"])
+def test_submit_proof(case: dict[str, Any], tmp_path: Path) -> None:
+    sc = case["scenario"]
+    root = tmp_path / sc["name"]
+    raw, d = T.setup_submit(sc, root)
+    server = T.Server(sc)
+    slept: list[float] = []
+    syncs: list[bool] = []
+
+    def sync() -> bool:
+        syncs.append(True)
+        return not sc.get("sync_false")
+
+    try:
+        out = SB.submit_proof(
+            d,
+            client=client_over(server),
+            raw_root=raw,
+            log=NOLOG,
+            out_log=NOLOG,
+            sync=sync,
+            poll_s=15,
+            polls=sc.get("polls", 120),
+            sleep=slept.append,
+        )
+        got: dict[str, Any] = {"out": T.scrub(norm(out, root, "<case>"))}
+    except Transient as e:
+        got = {"transient": str(e)}
+    want = {k: case[k] for k in ("out", "transient") if k in case}
+    if sc["name"] == "no-explanation":  # DIFFERS submit_proof no-explanation
+        old = "v8 writes explanation.md beside a proof, or give --explanation"
+        want["out"]["reason"] = want["out"]["reason"].replace(
+            old, "the proof task writes explanation.md beside a proof"
+        )
+    assert got == want
+    assert sorted(p.name for p in d.iterdir()) == case["files"]
+    sj = json.loads((d / "submit.json").read_text()) if (d / "submit.json").exists() else None
+    assert T.scrub(sj) == case["submit_json"]
+    assert server.log == case["requests"]
+    assert slept == case["slept"]
+    assert len(syncs) == case["syncs"]
+
+
+# ----------------------------------------------------------------------------- the submit task
+
+
+@pytest.mark.parametrize("case", T.load("submit_run")["cases"], ids=lambda c: c["scenario"]["name"])
+def test_submit_run(case: dict[str, Any], tmp_path: Path) -> None:
+    g = T.load("submit_run")
+    sc = case["scenario"]
+    spec = {**g["spec"], **sc.get("spec", {})}
+    root = tmp_path / sc["name"]
+    work, raw, st, pmd = T.setup_run(sc, root, spec["task"])
+    server = T.Server({**sc, "theorem": sc.get("theorem", T.THM)})
+    if sc.get("theorem_transient"):
+        server.get = lambda _path: (503, {"error": "busy"})  # type: ignore[method-assign]
+    gw, queue = T.FakeGw(sc.get("gw")), T.FakeQueue(sc.get("queue"))
+    slept: list[float] = []
+    rechecks: list[list[Any]] = []
+
+    def recheck(leaf: Any, solution: Path, out: Path) -> dict[str, Any]:
+        rechecks.append([leaf.get("selection"), leaf.get("theorem_name"), solution.parent.name])
+        return sc.get("recheck", T.CHECK)
+
+    try:
+        res = SB.run(
+            spec,
+            work=work,
+            st=st,
+            project=SB.SubmitProject(pmd),
+            client_factory=lambda: client_over(server),
+            gw=cast(Any, gw),
+            queue=cast(Any, queue),
+            recheck=recheck,
+            log=NOLOG,
+            sleep=slept.append,
+            poll_s=15,
+            clock=lambda: T.FIXED_CLOCK,
+        )
+        got: dict[str, Any] = {"result": T.scrub(res)}
+    except Transient as e:
+        # research's fake raised with the path cut at the theorem's id; the live client names the whole path
+        got = {"raised": re.sub(r"/theorems/[0-9a-f-]+", "/theorems", f"Transient: {e}")}
+    assert got == {k: case[k] for k in ("result", "raised") if k in case}
+    d = raw / T.DATE / spec["task"]
+    files = sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file()) if d.exists() else []
+    assert files == case["files"]
+    assert slept == case["slept"]
+    assert rechecks == case["rechecks"]
+    assert T.scrub(queue.created) == case["created"]
+    assert T.scrub(gw.posted) == case["posted"]
+    marker = json.loads((d / "result-post.json").read_text()) if (d / "result-post.json").exists() else None
+    assert T.scrub(marker) == case["marker"]
+    crash = json.loads((d / "crash.json").read_text())["error"] if (d / "crash.json").exists() else None
+    assert (re.sub(r"/theorems/[0-9a-f-]+", "/theorems", crash) if crash else None) == case["crash"]
+    keys = sorted(k for k in st.list("") if not k.startswith(f"evidence/{T.PROOF_TASK}/"))
+    assert keys == case["store_keys"]
+
+
+# ----------------------------------------------------------------------------- results on the gateway
+
+
+def test_result_body(tmp_path: Path) -> None:
+    g = T.load("result_body")
+    want = {(o["name"], o["task"]): o for o in g["out"]}
+    for c in g["cases"]:
+        where = c["where"] or {}
+        d = T.folder_case(
+            tmp_path / c["name"],
+            c["submit"],
+            c["extra"],
+            where.get("parent", "2030-01-02"),
+            where.get("dname", "t90-p2m-0a1b2c-submit-x"),
+        )
+        for task in (None, T.PROOF_TASK):
+            w = want[(c["name"], task)]
+            try:
+                got: dict[str, Any] = {"body": RS.result_body(d, c["submit"], None, task=task, log=NOLOG)}
+            except Exception:  # noqa: BLE001 - the golden records only that it raised
+                got = {"error": "raised"}
+            assert got == {k: w[k] for k in ("body", "error") if k in w}, (c["name"], task)
+
+
+def test_plan_update() -> None:
+    for c in T.load("plan_update"):
+        action, why = RS.plan_update(c["body"], c["old"])
+        assert [action, why] == [c["action"], c["why"]], c
+        assert RS.update_body(c["body"], c["old"], action) == c["update"], c
+
+
+def test_post_with_retry() -> None:
+    for c in T.load("post_with_retry"):
+        gw = T.FakeGw(c["answers"])
+        slept: list[float] = []
+        body = {
+            "source": "prove2me",
+            "external_id": "sub-1",
+            "item": "p2m-0a1b2c",
+            "state": "accepted",
+            "verdict": "ACCEPTED: fine",
+            "reuse": {"name": "Foo.baz"},
+            "submitted_at": "2030-01-02T09:00:00Z",
+        }
+        code, r, n, e = RS.post_with_retry(cast(Any, gw), body, sleep=slept.append, log=NOLOG)
+        assert [code, r, n, e is not None, slept] == [c["code"], c["body"], c["tries"], c["error"], c["slept"]]
+        assert [p[2] for p in gw.posted] == c["posted"]
+
+
+def test_reconcile(tmp_path: Path) -> None:
+    g = T.load("reconcile")
+
+    def verdict(sid: str) -> dict[str, Any]:
+        v = g["verdicts"].get(sid, {"http": 200, "status": "PENDING"})
+        if v == "raise":
+            raise RS.VerdictUnread("GET /verify: HTTP 500")
+        return v
+
+    gw = T.FakeGw(g["gw"])
+    res = RS.reconcile(
+        cast(Any, gw),
+        since=g["since"],
+        fetch=T.rec_fetch(g["evidence"], g["markers"], tmp_path),
+        verdict=verdict,
+        tasks=g["tasks"],
+        results=g["results"],
+        sleep=NOLOG,
+        out=NOLOG,
+    )
+    assert {k: res[k] for k in ("rows", "counts", "bad")} == g["out"]
+    assert [p[2] for p in gw.posted] == g["posted"]
+
+
+# ----------------------------------------------------------------------------- release, gateway records, client
+
+
+def test_release_eligibility() -> None:
+    g = T.load("release")
+    assert R.eligibility() == g["eligibility"]
+    assert sorted(R.eligibility()) == g["research_eligibility_keys"]
+    assert set(g["research_make_keys"]) <= set(R.make("0" * 40))
+    for c in g["eligible"]:
+        why = R.eligible(g["eligibility"], c["task"], c["claim"], model_workers=c["model"], submit_worker=c["submit"])
+        assert why == c["why"], c
+
+
+def test_gateway_records() -> None:
+    g = T.load("gateway")
+    for c in g["typed"]:
+        try:
+            got: dict[str, Any] = {
+                "record": G.task_record(c["spec"], "t90-x", "A title " * 40, 7, c["role"], **c["kw"])
+            }
+        except ValueError as e:  # the golden records the exception's type
+            got = {"error": type(e).__name__}
+        want = {k: c[k] for k in ("record", "error") if k in c}
+        if want.get("error") == "IdError":  # DIFFERS gateway IdError
+            want["error"] = "ValueError"
+        assert got == want, c["role"]
+    for c in g["legacy"]:
+        assert G.legacy_forms(c["task"]) == c["forms"]
+    for c in g["closed_by"]:
+        assert G.closed_by_text(c["s"]) == c["out"]
+    for c in g["uses_model"]:
+        assert G.uses_model(c["t"]) == c["out"]
+
+
+@pytest.mark.parametrize("case", T.load("client"), ids=lambda c: json.dumps(c["answers"])[:50])
+def test_client_policy(case: dict[str, Any]) -> None:
+    """The submit task's client retries, waits and redacts as research's p2m_api.Client."""
+    import urllib.error
+
+    seq: list[Any] = list(case["answers"])
+    slept: list[float] = []
+    sent: list[str] = []
+
+    def transport(method: str, url: str, _h: dict[str, str], _b: bytes | None, _t: float) -> tuple[Any, ...]:
+        sent.append(method)
+        a = seq.pop(0)
+        if a == "net":
+            raise urllib.error.URLError("down")
+        if a == "bad":
+            return 200, b"{not json"
+        status, body, ra = a
+        return status, json.dumps(body).encode(), ra
+
+    c = Prove2meClient(BASE, "k", policy=SUBMIT, transport=transport, sleep=slept.append, clock=lambda: 1.0)
+    if case["kind"] == "get":
+        c._token = {"access_token": "t", "expires_at": 4e9}
+    try:
+        got: dict[str, Any] = {"get": list(c.get("/x?y=1"))} if case["kind"] == "get" else {"token": bool(c.token())}
+    except Transient as e:
+        got = {"transient": str(e)}
+    except RuntimeError as e:
+        got = {"runtime": str(e)}
+    want = {k: case[k] for k in ("get", "token", "transient", "runtime") if k in case}
+    assert got == want
+    assert slept == case["slept"]
+    assert c.requests == case["requests"]
+    assert len(seq) == case["left"]

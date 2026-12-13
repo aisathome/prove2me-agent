@@ -1,0 +1,145 @@
+[
+ {
+  "harness": "0.4.2",
+  "misses": [],
+  "spec": {
+   "pins": {
+    "harness_min": "0.4.1",
+    "kind": "p2m-v17",
+    "scaffold": "v22",
+    "spec": 2
+   },
+   "scaffold": "v22",
+   "v": 2
+  }
+ },
+ {
+  "harness": "0.4.2",
+  "misses": [
+   "pins name scaffold 'v22', kind 'p2m-v9'; this release runs 'v22' as 'p2m-v17'"
+  ],
+  "spec": {
+   "pins": {
+    "harness_min": "0.4.1",
+    "kind": "p2m-v9",
+    "scaffold": "v22",
+    "spec": 2
+   },
+   "scaffold": "v22",
+   "v": 2
+  }
+ },
+ {
+  "harness": "0.4.2",
+  "misses": [
+   "pins name scaffold 'v21', kind 'p2m-v17'; this release runs 'v22' as 'p2m-v17'"
+  ],
+  "spec": {
+   "pins": {
+    "harness_min": "0.4.1",
+    "kind": "p2m-v17",
+    "scaffold": "v21",
+    "spec": 2
+   },
+   "scaffold": "v22",
+   "v": 2
+  }
+ },
+ {
+  "harness": "0.4.2",
+  "misses": [
+   "spec version 3 in the pins"
+  ],
+  "spec": {
+   "pins": {
+    "harness_min": "0.4.1",
+    "kind": "p2m-v17",
+    "scaffold": "v22",
+    "spec": 3
+   },
+   "scaffold": "v22",
+   "v": 2
+  }
+ },
+ {
+  "harness": "0.4.2",
+  "misses": [
+   "harness 0.4.2 is below the pinned 0.5.0"
+  ],
+  "spec": {
+   "pins": {
+    "harness_min": "0.5.0",
+    "kind": "p2m-v17",
+    "scaffold": "v22",
+    "spec": 2
+   },
+   "scaffold": "v22",
+   "v": 2
+  }
+ },
+ {
+  "harness": "0.4.2",
+  "misses": [
+   "version 'x': N.N or N.N.N"
+  ],
+  "spec": {
+   "pins": {
+    "harness_min": "x",
+    "kind": "p2m-v17",
+    "scaffold": "v22",
+    "spec": 2
+   },
+   "scaffold": "v22",
+   "v": 2
+  }
+ },
+ {
+  "harness": "0.4.2",
+  "misses": [
+   "pins name scaffold 'v22', kind 'p2m-v9'; this release runs 'v22' as 'p2m-v17'",
+   "spec version 1 in the pins",
+   "harness 0.4.2 is below the pinned 9.9"
+  ],
+  "spec": {
+   "pins": {
+    "harness_min": "9.9",
+    "kind": "p2m-v9",
+    "scaffold": "v22",
+    "spec": 1
+   },
+   "scaffold": "v22",
+   "v": 2
+  }
+ },
+ {
+  "harness": "0.4.2",
+  "misses": [
+   "spec version 3 unknown to this release"
+  ],
+  "spec": {
+   "pins": {
+    "harness_min": "0.4.1",
+    "kind": "p2m-v17",
+    "scaffold": "v22",
+    "spec": 2
+   },
+   "scaffold": "v22",
+   "v": 3
+  }
+ },
+ {
+  "harness": "0.4.2",
+  "misses": [],
+  "spec": {
+   "pins": {
+    "harness_min": "0.4.1",
+    "kind": "p2m-v17",
+    "scaffold": "v22",
+    "spec": 2,
+    "statement_index": "abcdef012345"
+   },
+   "scaffold": "v22",
+   "v": 2
+  }
+ }
+]

@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""p2m-runtime: run prove2me tasks from the queue (the commands that run tasks are not in this package yet).
+"""p2m-runtime: run prove2me tasks from the queue.
 
+p2m-runtime worker [--submit] [--once]    the queue worker (instance `submit` or --submit: p2m-submit tasks only)
+p2m-runtime run-task SPEC OUT ERR         the worker's child: one task to its end (also cleanup-task, checkpoint-task)
+p2m-runtime reconcile [--since DATE]      the submit tasks' results against the gateway's (exit 1: some left wrong)
+p2m-runtime release write DIR --commit C  DIR/RELEASE.json (also: release claims, release show, release package)
 p2m-runtime scaffold show                 the scaffold declaration, as loaded and checked
 p2m-runtime spec check FILE...            check task specs against the contract (exit 1 on any error)
 p2m-runtime render prompt LEAF.json       a task's first prompt (--steps, --minutes: its round-1 caps)
@@ -8,7 +12,8 @@ p2m-runtime render fix FIX.json           a fix-round message
 p2m-runtime render nudge KIND [--slug S]  a nudge or the resume text, with sample values
 p2m-runtime env                           which configuration variables are set (never their values)
 
-worker, run-task, cleanup-task, checkpoint-task, release: to come; they exit 2.
+A model task needs the Lean check, the session and the holes; until those stages are in this package its child gives
+the task back (exit 4) and nothing runs.
 """
 
 from __future__ import annotations
@@ -18,9 +23,12 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Literal, assert_never, get_args
+from typing import TYPE_CHECKING, Any, Literal, assert_never, cast, get_args
 
-from prove2me_agent.runtime import config, prompts, scaffold, spec
+from prove2me_agent.runtime import config, prompts, release, scaffold, spec
+
+if TYPE_CHECKING:
+    from prove2me_agent.runtime import task
 
 Nudge = Literal[
     "first-edit",
@@ -37,7 +45,7 @@ Nudge = Literal[
     "go-on",
 ]
 NUDGES: tuple[Nudge, ...] = get_args(Nudge)
-TO_COME = ("worker", "run-task", "cleanup-task", "checkpoint-task", "release")
+CHILD_COMMANDS = ("run-task", "cleanup-task", "checkpoint-task")
 SAMPLE_SIGNATURE = "read Definitions/Def_Example.lean"
 
 
@@ -121,6 +129,96 @@ def cmd_env(_a: argparse.Namespace) -> int:
     return 0
 
 
+def stages() -> task.Stages:
+    """The stages the child runs (the Lean check, the session, the holes, the leaf): none in this build yet."""
+    from prove2me_agent.runtime import task
+
+    return task.NoStages()
+
+
+def cmd_worker(a: argparse.Namespace) -> int:
+    from prove2me_agent.runtime import worker
+
+    try:
+        w = worker.build(os.environ, submit=a.submit, once=a.once, keep_trees=a.keep_trees)
+    except config.ConfigError as e:
+        print(f"worker: {e}", file=sys.stderr)
+        return 2
+    return w.run_forever(once=a.once)
+
+
+def cmd_child(a: argparse.Namespace) -> int:
+    from prove2me_agent.runtime import submit as SU
+    from prove2me_agent.runtime import task
+
+    env = os.environ
+    c = task.child(env, stages())
+    submit = None
+    if a.spec_role_submit:
+        sc = config.submit(env)
+        key = SU.ssm_key(sc.submit_key_ssm, config.store(env).region)
+        submit = task.submit_runner(c, sc.project_md, sc.api_base, key)
+    return task.child_main([a.command, *a.args], c, submit)
+
+
+def cmd_reconcile(a: argparse.Namespace) -> int:
+    from prove2me_agent.runtime import results as R
+    from prove2me_agent.runtime import store
+    from prove2me_agent.runtime import submit as SU
+
+    env = os.environ
+    host = config.host(env)
+    gw = R.Results.from_env(env)
+    verdict = None
+    if not a.no_verdicts:
+        sc = config.submit(env)
+        key = SU.ssm_key(sc.submit_key_ssm, config.store(env).region)
+        verdict = R.prove2me_verdict(SU.client_factory(sc.api_base, key)())
+    st = store.open_store(env)
+    res = R.reconcile(
+        gw, since=a.since or R.recent(), fetch=R.store_fetch(st, R.evidence_dir(host.work)), verdict=verdict
+    )
+    return 1 if res["bad"] else 0
+
+
+def cmd_release(a: argparse.Namespace) -> int:
+    match a.action:
+        case "claims":
+            try:
+                print(json.dumps({"kinds": release.claims(release.eligibility(), a.claim_kinds)}))
+            except ValueError as e:
+                print(str(e), file=sys.stderr)
+                return 3
+            return 0
+        case "write":
+            if not release.COMMIT_RE.fullmatch(a.commit or ""):
+                print("--commit: 40 hex", file=sys.stderr)
+                return 2
+            r = release.make(a.commit, a.ref, a.date)
+            (Path(a.dir) / "RELEASE.json").write_text(json.dumps(r, indent=1) + "\n")
+            print(json.dumps({k: r[k] for k in ("commit", "harness_min", "kinds")}))
+            return 0
+        case "package":
+            if not (a.tree and a.out and a.lake_manifest):
+                print("release package TREE OUT --commit C --lake-manifest FILE", file=sys.stderr)
+                return 2
+            try:
+                r = release.package(Path(a.tree), Path(a.out), a.commit or "", Path(a.lake_manifest), a.ref, a.date)
+            except (ValueError, OSError) as e:
+                print(e, file=sys.stderr)
+                return 1
+            print(json.dumps({k: r[k] for k in release.MANIFEST_KEYS}))
+            return 0
+        case "show":
+            f = Path(a.dir or release.CODE_ROOT) / "RELEASE.json"
+            print(
+                f.read_text() if f.exists() else json.dumps(release.release(Path(a.dir or release.CODE_ROOT)), indent=1)
+            )
+            return 0
+        case other:
+            raise SystemExit(f"release: claims, write, package or show; not {other!r}")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="p2m-runtime",
@@ -145,18 +243,43 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=cmd_render)
     p = sub.add_parser("env", help="which configuration variables are set")
     p.set_defaults(fn=cmd_env)
-    for name in TO_COME:
-        p = sub.add_parser(name, help="not in this package yet")
-        p.set_defaults(fn=None)
-    a, extra = ap.parse_known_args(argv)
-    if a.fn is not None and extra:
-        ap.error(f"unrecognized arguments: {' '.join(extra)}")
-    if a.fn is None:
-        print(
-            f"p2m-runtime {a.command}: not in this package yet (the research runtime still runs tasks)", file=sys.stderr
-        )
-        return 2
+    p = sub.add_parser("worker", help="the queue worker")
+    p.add_argument("--submit", action="store_true", help="claim p2m-submit tasks only")
+    p.add_argument("--once", action="store_true", help="stop when there is nothing to do")
+    p.add_argument("--keep-trees", action="store_true", help="keep a finished task's work folders")
+    p.set_defaults(fn=cmd_worker)
+    for name in CHILD_COMMANDS:
+        p = sub.add_parser(name, help="the worker's child")
+        p.add_argument("args", nargs="*")
+        p.set_defaults(fn=cmd_child)
+    p = sub.add_parser("reconcile", help="the submit tasks' results against the gateway's")
+    p.add_argument("--since", help="the first day (default: a week ago)")
+    p.add_argument("--no-verdicts", action="store_true", help="do not ask prove2me for pending verdicts")
+    p.set_defaults(fn=cmd_reconcile)
+    p = sub.add_parser("release", help="RELEASE.json, the claim rule, the runner package")
+    p.add_argument("action", choices=("write", "claims", "show", "package"))
+    p.add_argument("dir", nargs="?", help="write, show: the folder of RELEASE.json")
+    p.add_argument("--commit")
+    p.add_argument("--ref")
+    p.add_argument("--date")
+    p.add_argument("--claim-kinds", default="", help="claims: a lane's P2M_CLAIM_KINDS")
+    p.add_argument("--tree", help="package: the commit's tree (git archive)")
+    p.add_argument("--out", help="package: the empty output folder")
+    p.add_argument("--lake-manifest", help="package: the Lean environment's lake-manifest.json")
+    p.set_defaults(fn=cmd_release)
+    a = ap.parse_args(argv)
+    if a.fn is cmd_child:
+        a.spec_role_submit = _spec_is_submit(a.args)
     return a.fn(a)
+
+
+def _spec_is_submit(args: list[str]) -> bool:
+    """Whether the child's spec file is a submit task's (the submit child reads the submit part of the config)."""
+    try:
+        doc = json.loads(Path(args[0]).read_text(encoding="utf-8"))
+    except (IndexError, OSError, ValueError):
+        return False
+    return isinstance(doc, dict) and cast(dict[str, Any], doc).get("role") == "submit"
 
 
 if __name__ == "__main__":

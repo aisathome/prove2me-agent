@@ -1,0 +1,411 @@
+[
+ {
+  "answers": [
+   [
+    400,
+    {
+     "error": "reuse: not a public link"
+    }
+   ],
+   [
+    201,
+    {
+     "result": {
+      "id": "r-1"
+     }
+    }
+   ]
+  ],
+  "body": {
+   "result": {
+    "id": "r-1"
+   }
+  },
+  "code": 201,
+  "error": false,
+  "posted": [
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   }
+  ],
+  "slept": [],
+  "tries": 1
+ },
+ {
+  "answers": [
+   [
+    400,
+    {
+     "error": "verdict: key-shaped"
+    }
+   ],
+   [
+    201,
+    {
+     "result": {
+      "id": "r-1"
+     }
+    }
+   ]
+  ],
+  "body": {
+   "result": {
+    "id": "r-1"
+   }
+  },
+  "code": 201,
+  "error": false,
+  "posted": [
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED"
+   }
+  ],
+  "slept": [],
+  "tries": 1
+ },
+ {
+  "answers": [
+   [
+    400,
+    {
+     "error": "reuse: x"
+    }
+   ],
+   [
+    400,
+    {
+     "error": "verdict: y"
+    }
+   ],
+   [
+    200,
+    {
+     "result": {
+      "id": "r-1"
+     }
+    }
+   ]
+  ],
+  "body": {
+   "result": {
+    "id": "r-1"
+   }
+  },
+  "code": 200,
+  "error": false,
+  "posted": [
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED"
+   }
+  ],
+  "slept": [],
+  "tries": 1
+ },
+ {
+  "answers": [
+   [
+    500,
+    {}
+   ],
+   [
+    429,
+    {}
+   ],
+   "net",
+   [
+    201,
+    {
+     "result": {
+      "id": "r-1"
+     }
+    }
+   ]
+  ],
+  "body": {
+   "result": {
+    "id": "r-1"
+   }
+  },
+  "code": 201,
+  "error": false,
+  "posted": [
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   }
+  ],
+  "slept": [
+   5,
+   30,
+   120
+  ],
+  "tries": 4
+ },
+ {
+  "answers": [
+   [
+    503,
+    {}
+   ],
+   [
+    503,
+    {}
+   ],
+   [
+    503,
+    {}
+   ],
+   [
+    503,
+    {}
+   ]
+  ],
+  "body": {},
+  "code": 503,
+  "error": false,
+  "posted": [
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   }
+  ],
+  "slept": [
+   5,
+   30,
+   120
+  ],
+  "tries": 4
+ },
+ {
+  "answers": [
+   "net",
+   "net",
+   "net",
+   "net"
+  ],
+  "body": {},
+  "code": null,
+  "error": true,
+  "posted": [
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   },
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   }
+  ],
+  "slept": [
+   5,
+   30,
+   120
+  ],
+  "tries": 4
+ },
+ {
+  "answers": [
+   [
+    409,
+    {
+     "error": "conflict"
+    }
+   ]
+  ],
+  "body": {
+   "error": "conflict"
+  },
+  "code": 409,
+  "error": false,
+  "posted": [
+   {
+    "external_id": "sub-1",
+    "item": "p2m-0a1b2c",
+    "reuse": {
+     "name": "Foo.baz"
+    },
+    "source": "prove2me",
+    "state": "accepted",
+    "submitted_at": "2030-01-02T09:00:00Z",
+    "verdict": "ACCEPTED: fine"
+   }
+  ],
+  "slept": [],
+  "tries": 1
+ }
+]

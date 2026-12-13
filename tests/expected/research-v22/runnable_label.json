@@ -1,0 +1,64 @@
+[
+ {
+  "task": {
+   "labels": {}
+  },
+  "why": null
+ },
+ {
+  "task": {
+   "labels": {
+    "scaffold": "v22"
+   }
+  },
+  "why": null
+ },
+ {
+  "task": {
+   "labels": {
+    "scaffold": "v21"
+   }
+  },
+  "why": null
+ },
+ {
+  "task": {
+   "labels": {
+    "scaffold": "v22",
+    "selection": "s-ok"
+   }
+  },
+  "why": null
+ },
+ {
+  "task": {
+   "labels": {
+    "scaffold": "v22",
+    "selection": "s-gone"
+   }
+  },
+  "why": "selection s-gone is not in this release"
+ },
+ {
+  "task": {
+   "labels": {
+    "bundle": "0123456789ab",
+    "scaffold": "v22",
+    "selection": "s-gone"
+   }
+  },
+  "why": null
+ },
+ {
+  "task": {
+   "labels": {
+    "selection": "../x"
+   }
+  },
+  "why": "selection ../x is not in this release"
+ },
+ {
+  "task": {},
+  "why": null
+ }
+]

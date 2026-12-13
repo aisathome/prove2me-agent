@@ -1,0 +1,187 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The runtime against the gateway's API shape (tests/gateway_fake.py): every request it makes, with the gateway's
+request structs and public golden answers. No network."""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+if os.environ.get("P2M_HARNESS_REQUIRED") != "1":
+    pytest.importorskip("aisathome_harness")
+
+import gateway_fake as F
+import research_v22 as T
+
+from prove2me_agent.runtime import gateway as G
+from prove2me_agent.runtime import results as RS
+from prove2me_agent.runtime import submit as SB
+from prove2me_agent.runtime import task as TK
+
+NOLOG = lambda _m: None  # noqa: E731
+GW = "https://gateway.invalid"
+
+
+@pytest.fixture
+def fake() -> F.FakeGateway:
+    return F.FakeGateway()
+
+
+@pytest.fixture
+def key(tmp_path: Path) -> Path:
+    f = tmp_path / "queue.key"
+    f.write_text("test-key\n")
+    return f
+
+
+@pytest.fixture
+def queue(fake: F.FakeGateway, key: Path) -> G.Queue:
+    q = G.Queue(GW, key, "prove2me")
+    q._open = fake.open  # pyright: ignore[reportAttributeAccessIssue]
+    return q
+
+
+@pytest.fixture
+def results(fake: F.FakeGateway, key: Path) -> RS.Results:
+    r = RS.Results(GW, key, "prove2me")
+    r._open = fake.open  # pyright: ignore[reportAttributeAccessIssue]
+    return r
+
+
+SPEC: dict[str, Any] = {
+    **T.load("submit_records")["spec"],
+    "lane": "default",
+    "rubric_class": "moderate",
+    "rubric": "0123456789ab",
+    "selection_label": True,
+}
+
+
+def test_model_tasks_fit_task_new(queue: G.Queue, fake: F.FakeGateway) -> None:
+    recs = [
+        G.task_record(SPEC, "t90-a", "outline", 1, "skeleton", gen=1),
+        G.task_record(
+            SPEC,
+            "t90-b",
+            "hole",
+            2,
+            "hole",
+            gen=1,
+            hole_index=0,
+            parent="t90-a",
+            needs=["t90-a"],
+            hole_key="abcdef0123456789",
+        ),
+        G.task_record(SPEC, "t90-c", "rest", 3, "rest", retry_of="t90-b", replaces="t90-b"),
+        G.task_record(SPEC, "t90-d", "asm", 4, "asm", needs=["t90-b", "t90-c"]),
+    ]
+    assert G.create_tasks(queue, recs, log=NOLOG) == ["t90-a", "t90-b", "t90-c", "t90-d"]
+    assert G.create_tasks(queue, recs[:1], log=NOLOG) == ["t90-a"]  # an existing task answers 200
+    assert {t["role"] for t in fake.tasks.values()} == {"outline", "hole", "rest", "assembly"}
+    assert all(c[3] == "Bearer test-key" for c in fake.calls)
+
+
+def test_submit_task_fits_task_new(queue: G.Queue, fake: F.FakeGateway, tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "solution.lean").write_text(T.SOL)
+    (raw / "explanation.md").write_text("By rfl.")
+    rec = SB.task_record(SPEC, raw, raw)
+    assert G.create_tasks(queue, [rec], log=NOLOG) == [rec["id"]]
+    assert fake.tasks[rec["id"]]["kind"] == "p2m-submit"
+    retry = SB.retry_record({**rec["spec"], "task": rec["id"], "worker": "w"}, "Token scanner timed out")
+    assert G.create_tasks(queue, [retry], log=NOLOG) == [retry["id"]]
+
+
+def test_create_retries_older_forms_on_409(queue: G.Queue, fake: F.FakeGateway) -> None:
+    rec = G.task_record(SPEC, "t90-a", "outline", 1, "skeleton")
+    fake.answers["/tasks"] = [(409, {"error": "unknown label bundle"}), (409, {"error": "unknown label selection"})]
+    code, _body = queue.create(rec)
+    assert code == 201
+    sent = [c[2] for c in fake.calls]
+    assert "bundle" in sent[0]["labels"] and "bundle" not in sent[1]["labels"]
+    assert "selection" not in sent[2]["labels"]
+
+
+def test_create_unreachable_is_logged(queue: G.Queue) -> None:
+    def down(_req: urllib.request.Request, timeout: float | None = None) -> Any:
+        raise OSError("down")
+
+    queue._open = down  # pyright: ignore[reportAttributeAccessIssue]
+    logs: list[str] = []
+    assert G.create_tasks(queue, [G.task_record(SPEC, "t90-a", "o", 1, "skeleton")], log=logs.append) == []
+    assert "unreachable" in logs[0]
+
+
+def test_claim_and_control_fit_task_control(queue: G.Queue, fake: F.FakeGateway) -> None:
+    G.create_tasks(queue, [G.task_record(SPEC, "t90-a", "o", 1, "skeleton")], log=NOLOG)
+    code, body = queue.claim("w-1", 600, kinds=["p2m-v17"], hold_seconds=600)
+    assert code == 200 and body["lease"] == "lease-1"
+    assert queue.claim("w-1", 600, task="t90-a", kinds=["p2m-v17"])[0] == 200  # the task, not the kinds, is sent
+    assert queue.waiting("w-1")[0] == 204
+    assert queue.heartbeat("t90-a", "w-1", "lease-1")[0] == 200
+    assert queue.give_back("t90-a", "w-1", "lease-1", "stopping")[0] == 200
+
+
+def test_results_fit_task_result(queue: G.Queue, fake: F.FakeGateway) -> None:
+    """Every result the runtime completes a task with: the submit task's (research's goldens and the package's), a
+    model task's, the PII screen's, with and without closed_by."""
+    for case in T.load("submit_run")["cases"]:
+        if "result" in case:
+            F.check_result(case["result"])
+    spec = {**SPEC, "role": "submit", "proof": {"task": "t90-s1"}}
+    res = SB.result(spec, Path("/w/raw/d/t"), Path("/w"), "accepted", out={"verdict": {"status": "ACCEPTED"}})
+    assert queue.complete("t90-a", "w-1", "lease-1", res)[0] == 200
+    row = {"steps": 3, "model_min": 1.5, "awake_min": 2.0, "tokens_in": 10, "tokens_cached": 4, "tokens_out": 2}
+    model = TK.result_of({**SPEC, "caps": {}}, "raw/d/t", row, "proved", {"final": {"outcome": "proved"}})
+    assert queue.complete("t90-a", "w-1", "lease-1", {**model, "closed_by": "t90-other"})[0] == 200
+    assert fake.calls[-1][2]["closed_by"] == "t90-other" and "closed_by" not in fake.calls[-1][2]["result"]
+    assert queue.complete("t90-a", "w-1", "lease-1", TK.pii_result(SPEC, "raw/d/t", 2))[0] == 200
+
+
+def test_result_bodies_fit_result_in(results: RS.Results, fake: F.FakeGateway) -> None:
+    for o in T.load("result_body")["out"]:
+        if o.get("body"):
+            code, _r = results.post_result(o["body"])
+            assert code in (200, 201)
+    for case in T.load("submit_run")["cases"]:
+        for _m, _p, body in case["posted"]:
+            F.check_result_in(body)
+    assert all(c[3] == "Bearer test-key" for c in fake.calls)
+
+
+def test_public_lists_page_over_the_goldens(results: RS.Results, fake: F.FakeGateway) -> None:
+    rs = RS.fetch_results(results)
+    assert len(rs) == len(F.golden("results")["results"])
+    ts = RS.fetch_tasks(results)
+    assert [t["id"] for t in ts] == [t["id"] for t in F.golden("tasks")["tasks"]]
+    assert [c[3] for c in fake.calls] == [None] * 4  # public: no key sent
+    res = RS.reconcile(results, since="2026-01-01", fetch=lambda _t: None, verdict=None, out=NOLOG)
+    assert res["rows"] == [] and res["bad"] == 0  # the golden list has no submit task
+
+
+def test_result_list_error(results: RS.Results, fake: F.FakeGateway) -> None:
+    fake.answers["/results"] = [(503, {"error": "busy"})]
+    with pytest.raises(RuntimeError, match="HTTP 503 busy"):
+        RS.fetch_results(results)
+
+
+def test_stats_and_slot_log(
+    queue: G.Queue, fake: F.FakeGateway, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(urllib.request, "urlopen", fake.open)
+    stats = queue.stats()
+    assert stats["nodes"] == F.golden("stats")["nodes"]
+    G.create_tasks(queue, [G.task_record(SPEC, "t90-a", "o", 1, "skeleton")], log=NOLOG)
+    rec = G.log_slots(tmp_path, "start", queue, queue.stats)
+    assert rec["start"]["nodes"] == {k: stats["nodes"][k] for k in ("online", "slots", "busy", "held", "paused")}
+    assert rec["start"]["project"] == {"leased_model": 0, "queued_model": 1}
+    rec = G.log_slots(tmp_path, "start", queue, queue.stats)
+    assert len(rec["resumed"]) == 1
+    rec = G.log_slots(tmp_path, "end", None, lambda: json.loads("{nope"))
+    assert rec["end"]["error"] == "stats: JSONDecodeError"

@@ -207,3 +207,16 @@ session, the check and the leaf's decisions are named here by the module that wi
 | every message kind of every role has a committed snapshot (`tests/snapshots/__snapshots__/test_runtime_prompts/`) | a change to a text shows in review as the words the model will read |
 | the prompts are byte-identical to the research runtime's v22 texts for the recorded tasks in the test corpus (`tests/regression/test_runtime_v22.py`) | the move must not change the experiment; an intended change is a new text in a new scaffold |
 | the prompts say that a recursive helper must be `noncomputable def`, and that `omega` and `decide` need no import | our kernel replay refuses a compiled `_unsafe_rec` and imports outside its roots; a refusal at the check costs a round |
+
+## The worker, the store and the submit task (`worker.py`, `task.py`, `store.py`, `submit.py`, `results.py`)
+
+| rule | reason |
+|---|---|
+| a model worker claims only the kinds its lane table claims (`p2m-v17` is opt-in), and runs each task's child under that lane's image and statement index | a task runs with the environment it was posted for, and one lane never reads another's index |
+| a claimed task whose pins, selection or trial bundle this release cannot meet is given back with the reason, and skipped here for a while (an hour; 12 h for a missing selection; 10 min for a bundle) | another runner may meet it; asking again at once only spins |
+| a stage this build lacks gives the task back; it never runs half of the route | a half-run task leaves evidence that looks like a result |
+| a task's checkpoint and evidence go to the store after each round and at its end, under `ckpt/<trial>/<task>/` and `evidence/<task>/`; a failed upload is logged and never stops the run | a stop or a lost host resumes from the last round; the evidence outlives the runner |
+| a submit task posts only a proof whose solution and explanation match the sha256 its task names, whose check verified it (`kernel-replay-v1`), and whose check, run again before the post, proves it | what reaches prove2me is exactly what our full check proved |
+| a submit task writes its intent before the POST and never posts again after an intent without a submission id | a POST that may have reached prove2me is never repeated: a second submission of one proof is the platform's to sort out, not ours to cause |
+| a verdict prove2me gives for its own trouble (a timeout, no disk) is retried once, as a new submit task after 30 min | the proof was not judged; a fixed number keeps a broken platform from being flooded |
+| every submission's result goes to the gateway, retried on a network error, 429 or 5xx; a failed post leaves `result-post.json` in the evidence, and the idle submit worker's hourly reconcile posts what is missing | the public record of results must not depend on one request from a runner that may be gone |

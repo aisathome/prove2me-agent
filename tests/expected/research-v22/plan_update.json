@@ -1,0 +1,233 @@
+[
+ {
+  "action": "post",
+  "body": {
+   "campaign": "t90",
+   "external_id": "sub-1",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "kind": "proof"
+   },
+   "source": "prove2me",
+   "state": "accepted",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "a",
+   "url": "u",
+   "verdict": "ACCEPTED"
+  },
+  "old": null,
+  "update": {
+   "campaign": "t90",
+   "external_id": "sub-1",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "kind": "proof"
+   },
+   "source": "prove2me",
+   "state": "accepted",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "a",
+   "url": "u",
+   "verdict": "ACCEPTED"
+  },
+  "why": "not on the gateway"
+ },
+ {
+  "action": "update",
+  "body": {
+   "campaign": "t90",
+   "external_id": "sub-1",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "kind": "proof"
+   },
+   "source": "prove2me",
+   "state": "accepted",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "a",
+   "url": "u",
+   "verdict": "ACCEPTED"
+  },
+  "old": {
+   "campaign": "t90",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "x": "1"
+   },
+   "state": "pending",
+   "submitted_at": "2030-01-01T00:00:00.5Z",
+   "task": "a",
+   "verdict": "OLD",
+   "verdict_at": "2030-01-01T01:00:00Z"
+  },
+  "update": {
+   "campaign": "t90",
+   "external_id": "sub-1",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "kind": "proof",
+    "x": "1"
+   },
+   "source": "prove2me",
+   "state": "accepted",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "a",
+   "url": "u",
+   "verdict": "ACCEPTED"
+  },
+  "why": "pending -> accepted"
+ },
+ {
+  "action": "ok",
+  "body": {
+   "external_id": "sub-1",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "kind": "proof"
+   },
+   "source": "prove2me",
+   "state": "pending",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "a",
+   "url": "u",
+   "verdict": "ACCEPTED"
+  },
+  "old": {
+   "item": "p2m-0a1b2c",
+   "state": "pending",
+   "submitted_at": "2030-01-01T00:00:00.5Z",
+   "task": "a",
+   "verdict": "OLD",
+   "verdict_at": "2030-01-01T01:00:00Z"
+  },
+  "update": {
+   "external_id": "sub-1",
+   "item": "p2m-0a1b2c",
+   "labels": {},
+   "source": "prove2me",
+   "state": "pending",
+   "submitted_at": "2030-01-01T00:00:00Z",
+   "task": "a",
+   "url": "u",
+   "verdict": "OLD"
+  },
+  "why": null
+ },
+ {
+  "action": "differs",
+  "body": {
+   "external_id": "sub-1",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "kind": "proof"
+   },
+   "source": "prove2me",
+   "state": "rejected",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "a",
+   "url": "u",
+   "verdict": "ACCEPTED"
+  },
+  "old": {
+   "item": "p2m-0a1b2c",
+   "state": "accepted",
+   "submitted_at": "2030-01-01T00:00:00.5Z",
+   "task": "a",
+   "verdict": "OLD",
+   "verdict_at": "2030-01-01T01:00:00Z"
+  },
+  "update": {
+   "external_id": "sub-1",
+   "item": "p2m-0a1b2c",
+   "labels": {},
+   "source": "prove2me",
+   "state": "accepted",
+   "submitted_at": "2030-01-01T00:00:00Z",
+   "task": "a",
+   "url": "u",
+   "verdict": "OLD",
+   "verdict_at": "2030-01-01T01:00:00Z"
+  },
+  "why": "gateway accepted, record rejected"
+ },
+ {
+  "action": "relink",
+  "body": {
+   "campaign": "t90",
+   "external_id": "sub-1",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "kind": "proof"
+   },
+   "source": "prove2me",
+   "state": "accepted",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "b",
+   "url": "u",
+   "verdict": "ACCEPTED"
+  },
+  "old": {
+   "campaign": null,
+   "item": "p2m-0a1b2c",
+   "state": "accepted",
+   "submitted_at": "2030-01-01T00:00:00.5Z",
+   "task": "a",
+   "verdict": "OLD",
+   "verdict_at": "2030-01-01T01:00:00Z"
+  },
+  "update": {
+   "campaign": "t90",
+   "external_id": "sub-1",
+   "item": "p2m-0a1b2c",
+   "labels": {},
+   "source": "prove2me",
+   "state": "accepted",
+   "submitted_at": "2030-01-01T00:00:00Z",
+   "task": "b",
+   "url": "u",
+   "verdict": "OLD",
+   "verdict_at": "2030-01-01T01:00:00Z"
+  },
+  "why": "task a -> b, campaign - -> t90"
+ },
+ {
+  "action": "ok",
+  "body": {
+   "campaign": "t90",
+   "external_id": "sub-1",
+   "item": "p2m-0a1b2c",
+   "labels": {
+    "kind": "proof"
+   },
+   "source": "prove2me",
+   "state": "accepted",
+   "submitted_at": "2030-01-02T09:00:00Z",
+   "task": "a",
+   "url": "u",
+   "verdict": "ACCEPTED"
+  },
+  "old": {
+   "campaign": "t90",
+   "item": "p2m-0a1b2c",
+   "state": "accepted",
+   "submitted_at": "2030-01-01T00:00:00.5Z",
+   "task": "a",
+   "verdict": "OLD",
+   "verdict_at": "2030-01-01T01:00:00Z"
+  },
+  "update": {
+   "campaign": "t90",
+   "external_id": "sub-1",
+   "item": "p2m-0a1b2c",
+   "labels": {},
+   "source": "prove2me",
+   "state": "accepted",
+   "submitted_at": "2030-01-01T00:00:00Z",
+   "task": "a",
+   "url": "u",
+   "verdict": "OLD",
+   "verdict_at": "2030-01-01T01:00:00Z"
+  },
+  "why": null
+ }
+]

@@ -1,0 +1,2214 @@
+{
+ "cases": [
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 0,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 4,
+    "result": "accepted",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "http": 200,
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "accepted",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    },
+    "verdicts": [
+     {
+      "status": "PENDING"
+     },
+     {
+      "status": "ACCEPTED",
+      "updated_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   },
+   "slept": [
+    15,
+    15
+   ],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 4,
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "http": 200,
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "syncs": 3
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 5,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "REJECTED: type mismatch here",
+    "requests": 3,
+    "result": "rejected",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "error_message": "type mismatch\n  here",
+     "http": 200,
+     "status": "REJECTED"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "rejected",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    },
+    "verdicts": [
+     {
+      "error_message": "type mismatch\n  here",
+      "status": "REJECTED"
+     }
+    ]
+   },
+   "slept": [
+    15
+   ],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 3,
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "error_message": "type mismatch\n  here",
+     "http": 200,
+     "status": "REJECTED"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "syncs": 3
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 5,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "TIMEOUT",
+    "requests": 3,
+    "result": "error",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "http": 200,
+     "status": "TIMEOUT"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "error-verdict",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    },
+    "verdicts": [
+     {
+      "status": "TIMEOUT"
+     }
+    ]
+   },
+   "slept": [
+    15
+   ],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 3,
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "http": 200,
+     "status": "TIMEOUT"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "syncs": 3
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 5,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 5,
+    "result": "pending",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "pending",
+    "polls": 3,
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    },
+    "verdicts": []
+   },
+   "slept": [
+    15,
+    15,
+    15
+   ],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 5,
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "syncs": 3
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Proved"
+    },
+    "closed_elsewhere": {
+     "at": "<t>",
+     "status": "Proved"
+    },
+    "code": 7,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "closed elsewhere: prove2me shows the theorem Proved before our post; nothing posted",
+    "requests": 1,
+    "result": "closed_elsewhere",
+    "seen_status": "Proved",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ]
+   ],
+   "scenario": {
+    "name": "closed-elsewhere",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Proved"
+    }
+   },
+   "slept": [],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Proved"
+    },
+    "closed_elsewhere": {
+     "at": "<t>",
+     "status": "Proved"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 1,
+    "seen_status": "Proved",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "syncs": 1
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": false,
+     "status": "Proved"
+    },
+    "code": 3,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "theorem not open (status Proved, HTTP 200), other environment, or statement changed",
+    "requests": 1,
+    "result": "refused",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ]
+   ],
+   "scenario": {
+    "name": "not-open-other-statement",
+    "theorem": {
+     "formal_statement": "theorem bar : 1 = 2",
+     "mathlib_rev": null,
+     "status": "Proved"
+    }
+   },
+   "slept": [],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": false,
+     "status": "Proved"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 1,
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "syncs": 1
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": false,
+     "status": "Open"
+    },
+    "code": 3,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "theorem not open (status Open, HTTP 200), other environment, or statement changed",
+    "requests": 1,
+    "result": "refused",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ]
+   ],
+   "scenario": {
+    "name": "statement-changed",
+    "theorem": {
+     "formal_statement": "theorem bar (m : Nat) : m = m",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": false,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 1,
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "syncs": 1
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": "deadbeef",
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 3,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "theorem not open (status Open, HTTP 200), other environment, or statement changed",
+    "requests": 1,
+    "result": "refused",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ]
+   ],
+   "scenario": {
+    "name": "other-env",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": "deadbeef",
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": "deadbeef",
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 1,
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "syncs": 1
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 404,
+     "mathlib_rev": null,
+     "statement_matches_mirror": false,
+     "status": null
+    },
+    "code": 3,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "theorem not open (status None, HTTP 404), other environment, or statement changed",
+    "requests": 1,
+    "result": "refused",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ]
+   ],
+   "scenario": {
+    "name": "no-theorem",
+    "theorem": null
+   },
+   "slept": [],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 404,
+     "mathlib_rev": null,
+     "statement_matches_mirror": false,
+     "status": null
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 1,
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "syncs": 1
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 0,
+    "imports": [
+     {
+      "deprecated_at": null,
+      "http": 200,
+      "mathlib_rev": null,
+      "name": "Foo.baz",
+      "ok": true,
+      "rows": 1,
+      "status": "Proved"
+     }
+    ],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 5,
+    "result": "accepted",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "http": 200,
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "GET",
+     "/theorems"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "explanation": "This uses Foo.baz by alice.",
+    "imports": {
+     "Foo.baz": [
+      {
+       "deprecated_at": null,
+       "mathlib_rev": null,
+       "status": "Proved",
+       "theorem_name": "Foo.baz"
+      }
+     ]
+    },
+    "leaf": {
+     "fp": {
+      "imports": [
+       {
+        "author": "alice",
+        "module": "Theorems.Thm_Foo_baz",
+        "name": "Foo.baz"
+       }
+      ]
+     },
+     "id": "N01",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "selection": "2030-01-01-t90",
+     "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+     "theorem_name": "Foo.bar",
+     "trial": "t90"
+    },
+    "name": "import-proved",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "solution": "import Theorems.Thm_Foo_baz\ntheorem bar (n : Nat) : n = n := rfl\n",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    },
+    "verdicts": [
+     {
+      "status": "PENDING"
+     },
+     {
+      "status": "ACCEPTED",
+      "updated_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   },
+   "slept": [
+    15,
+    15
+   ],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [
+     {
+      "deprecated_at": null,
+      "http": 200,
+      "mathlib_rev": null,
+      "name": "Foo.baz",
+      "ok": true,
+      "rows": 1,
+      "status": "Proved"
+     }
+    ],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 5,
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "http": 200,
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "syncs": 3
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 3,
+    "imports": [
+     {
+      "deprecated_at": "2030-01-01",
+      "http": 200,
+      "mathlib_rev": null,
+      "name": "Foo.baz",
+      "ok": false,
+      "rows": 1,
+      "status": "Proved"
+     }
+    ],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "an imported platform theorem is not Proved (or deprecated, or another environment) now",
+    "requests": 2,
+    "result": "refused",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "GET",
+     "/theorems"
+    ]
+   ],
+   "scenario": {
+    "explanation": "This uses Foo.baz by alice.",
+    "imports": {
+     "Foo.baz": [
+      {
+       "deprecated_at": "2030-01-01",
+       "mathlib_rev": null,
+       "status": "Proved",
+       "theorem_name": "Foo.baz"
+      }
+     ]
+    },
+    "leaf": {
+     "fp": {
+      "imports": [
+       {
+        "author": "alice",
+        "module": "Theorems.Thm_Foo_baz",
+        "name": "Foo.baz"
+       }
+      ]
+     },
+     "id": "N01",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "selection": "2030-01-01-t90",
+     "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+     "theorem_name": "Foo.bar",
+     "trial": "t90"
+    },
+    "name": "import-deprecated",
+    "solution": "import Theorems.Thm_Foo_baz\ntheorem bar (n : Nat) : n = n := rfl\n",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [
+     {
+      "deprecated_at": "2030-01-01",
+      "http": 200,
+      "mathlib_rev": null,
+      "name": "Foo.baz",
+      "ok": false,
+      "rows": 1,
+      "status": "Proved"
+     }
+    ],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 2,
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "syncs": 1
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "out": {
+    "code": 2,
+    "reason": "the explanation does not credit each import (\"uses <name> by <author>\"): Foo.baz",
+    "result": "refused",
+    "submitted": false
+   },
+   "requests": [],
+   "scenario": {
+    "explanation": "No credit.",
+    "leaf": {
+     "fp": {
+      "imports": [
+       {
+        "author": "alice",
+        "module": "Theorems.Thm_Foo_baz",
+        "name": "Foo.baz"
+       }
+      ]
+     },
+     "id": "N01",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "selection": "2030-01-01-t90",
+     "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+     "theorem_name": "Foo.bar",
+     "trial": "t90"
+    },
+    "name": "import-uncredited",
+    "solution": "import Theorems.Thm_Foo_baz\ntheorem bar (n : Nat) : n = n := rfl\n",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": null,
+   "syncs": 0
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "out": {
+    "code": 2,
+    "reason": "solution has sorry or imports a platform theorem that is not a proved Formalpedia import (Theorems.Thm_Foo_baz)",
+    "result": "refused",
+    "submitted": false
+   },
+   "requests": [],
+   "scenario": {
+    "name": "import-unknown",
+    "solution": "import Theorems.Thm_Foo_baz\ntheorem bar (n : Nat) : n = n := rfl\n",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": null,
+   "syncs": 0
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "out": {
+    "code": 2,
+    "reason": "solution has sorry or imports a platform theorem that is not a proved Formalpedia import",
+    "result": "refused",
+    "submitted": false
+   },
+   "requests": [],
+   "scenario": {
+    "name": "sorry",
+    "solution": "theorem bar (n : Nat) : n = n := sorry\n",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": null,
+   "syncs": 0
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 0,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 4,
+    "result": "accepted",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "http": 200,
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "sorry-in-comment",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "solution": "-- no sorry\ntheorem bar (n : Nat) : n = n := rfl\n",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    },
+    "verdicts": [
+     {
+      "status": "PENDING"
+     },
+     {
+      "status": "ACCEPTED",
+      "updated_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   },
+   "slept": [
+    15,
+    15
+   ],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 4,
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "http": 200,
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "syncs": 3
+  },
+  {
+   "files": [
+    "leaf.json",
+    "solution.lean"
+   ],
+   "out": {
+    "code": 2,
+    "reason": "no explanation (<case>/raw/2030-01-02/t90-p2m-0a1b2c-submit-x/explanation.md; v8 writes explanation.md beside a proof, or give --explanation)",
+    "result": "refused",
+    "submitted": false
+   },
+   "requests": [],
+   "scenario": {
+    "explanation": null,
+    "name": "no-explanation",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": null,
+   "syncs": 0
+  },
+  {
+   "files": [
+    "CODEX_CONTROL",
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "out": {
+    "code": 2,
+    "reason": "the Codex ceiling control is never submitted (<case>/raw/2030-01-02/t90-p2m-0a1b2c-submit-x/CODEX_CONTROL exists)",
+    "result": "refused",
+    "submitted": false
+   },
+   "requests": [],
+   "scenario": {
+    "codex": true,
+    "name": "codex-marker",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": null,
+   "syncs": 0
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "out": {
+    "code": 2,
+    "reason": "the Codex ceiling control is never submitted (leaf N01 of trial t9-codex)",
+    "result": "refused",
+    "submitted": false
+   },
+   "requests": [],
+   "scenario": {
+    "leaf": {
+     "id": "N01",
+     "leaf": "N01",
+     "leaf_id": "p2m-0a1b2c",
+     "selection": "2030-01-01-t90",
+     "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+     "theorem_name": "Foo.bar",
+     "trial": "t9-codex"
+    },
+    "name": "codex-trial",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": null,
+   "syncs": 0
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean"
+   ],
+   "out": {
+    "code": 2,
+    "reason": "no mirror under <case>/raw has Theorems/Thm_Foo_bar.lean",
+    "result": "refused",
+    "submitted": false
+   },
+   "requests": [],
+   "scenario": {
+    "mirror": null,
+    "name": "no-mirror",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": null,
+   "syncs": 0
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 0,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 5,
+    "result": "accepted",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "http": 200,
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "post-429-then-ok",
+    "posts": [
+     {
+      "body": "slow",
+      "status": 429
+     },
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    },
+    "verdicts": [
+     {
+      "status": "PENDING"
+     },
+     {
+      "status": "ACCEPTED",
+      "updated_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   },
+   "slept": [
+    60,
+    15,
+    15
+   ],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 5,
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "http": 200,
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "syncs": 4
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 0,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 5,
+    "result": "accepted",
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "http": 200,
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "post-not-sent-then-ok",
+    "posts": [
+     {
+      "refused": true
+     },
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    },
+    "verdicts": [
+     {
+      "status": "PENDING"
+     },
+     {
+      "status": "ACCEPTED",
+      "updated_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   },
+   "slept": [
+    60,
+    15,
+    15
+   ],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 5,
+    "submitted": true,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verdict": {
+     "http": 200,
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "http": 200,
+     "submission_id": "sub-1",
+     "token": "[REDACTED]"
+    }
+   },
+   "syncs": 4
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 4,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "the post may have reached prove2me (HTTP 0, no submission id): check the account's submissions; nothing is posted again",
+    "requests": 5,
+    "result": "error",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "error": "gaierror",
+     "http": 0,
+     "sent": false
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "POST",
+     "/verify"
+    ],
+    [
+     "POST",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "post-no-name-thrice",
+    "posts": [
+     {
+      "noname": true
+     },
+     {
+      "noname": true
+     },
+     {
+      "noname": true
+     },
+     {
+      "noname": true
+     }
+    ],
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [
+    60,
+    300,
+    900
+   ],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 5,
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "error": "gaierror",
+     "http": 0,
+     "sent": false
+    }
+   },
+   "syncs": 6
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 4,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "the post may have reached prove2me (HTTP -1, no submission id): check the account's submissions; nothing is posted again",
+    "requests": 2,
+    "result": "error",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "error": "TimeoutError",
+     "http": -1,
+     "sent": null
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "POST",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "post-timeout",
+    "posts": [
+     {
+      "timeout": true
+     }
+    ],
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 2,
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "error": "TimeoutError",
+     "http": -1,
+     "sent": null
+    }
+   },
+   "syncs": 3
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 4,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "POST /verify: HTTP 400, refused by prove2me",
+    "requests": 2,
+    "result": "error",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "error": "{\"error\": \"bad file\"}",
+     "http": 400
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "POST",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "post-400",
+    "posts": [
+     {
+      "body": {
+       "error": "bad file"
+      },
+      "status": 400
+     }
+    ],
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 2,
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "error": "{\"error\": \"bad file\"}",
+     "http": 400
+    }
+   },
+   "syncs": 3
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 4,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "the post may have reached prove2me (HTTP 500, no submission id): check the account's submissions; nothing is posted again",
+    "requests": 2,
+    "result": "error",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "error": "\"oops\"",
+     "http": 500
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "POST",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "post-500",
+    "posts": [
+     {
+      "body": "oops",
+      "status": 500
+     }
+    ],
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 2,
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "error": "\"oops\"",
+     "http": 500
+    }
+   },
+   "syncs": 3
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "code": 4,
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "reason": "the post may have reached prove2me (HTTP 200, no submission id): check the account's submissions; nothing is posted again",
+    "requests": 2,
+    "result": "error",
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "http": 200,
+     "ok": true
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ],
+    [
+     "POST",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "post-200-no-id",
+    "posts": [
+     {
+      "body": {
+       "ok": true
+      },
+      "status": 200
+     }
+    ],
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 2,
+    "submitted": false,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar",
+    "verify_post": {
+     "http": 200,
+     "ok": true
+    }
+   },
+   "syncs": 3
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "out": {
+    "code": 0,
+    "result": "accepted",
+    "submitted": true,
+    "verdict": {
+     "status": "ACCEPTED"
+    },
+    "verify_post": {
+     "submission_id": "sub-0"
+    }
+   },
+   "requests": [],
+   "scenario": {
+    "name": "already-accepted",
+    "prev": {
+     "submitted": true,
+     "verdict": {
+      "status": "ACCEPTED"
+     },
+     "verify_post": {
+      "submission_id": "sub-0"
+     }
+    },
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": {
+    "submitted": true,
+    "verdict": {
+     "status": "ACCEPTED"
+    },
+    "verify_post": {
+     "submission_id": "sub-0"
+    }
+   },
+   "syncs": 0
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "out": {
+    "code": 5,
+    "reason": "REJECTED: nope",
+    "result": "rejected",
+    "submitted": true,
+    "verdict": {
+     "error_message": "nope",
+     "status": "REJECTED"
+    },
+    "verify_post": {
+     "submission_id": "sub-0"
+    }
+   },
+   "requests": [],
+   "scenario": {
+    "name": "already-rejected",
+    "prev": {
+     "submitted": true,
+     "verdict": {
+      "error_message": "nope",
+      "status": "REJECTED"
+     },
+     "verify_post": {
+      "submission_id": "sub-0"
+     }
+    },
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": {
+    "submitted": true,
+    "verdict": {
+     "error_message": "nope",
+     "status": "REJECTED"
+    },
+    "verify_post": {
+     "submission_id": "sub-0"
+    }
+   },
+   "syncs": 0
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "out": {
+    "at": "<t>",
+    "code": 0,
+    "leaf": "x",
+    "requests": 2,
+    "result": "accepted",
+    "submitted": true,
+    "verdict": {
+     "http": 200,
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-0"
+    }
+   },
+   "requests": [
+    [
+     "GET",
+     "/verify"
+    ],
+    [
+     "GET",
+     "/verify"
+    ]
+   ],
+   "scenario": {
+    "name": "resume-pending",
+    "prev": {
+     "at": "2030-01-01T00:00:00Z",
+     "leaf": "x",
+     "submitted": true,
+     "verify_post": {
+      "submission_id": "sub-0"
+     }
+    },
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    },
+    "verdicts": [
+     {
+      "status": "PENDING"
+     },
+     {
+      "status": "ACCEPTED",
+      "updated_at": "2030-01-02T10:00:00Z"
+     }
+    ]
+   },
+   "slept": [
+    15,
+    15
+   ],
+   "submit_json": {
+    "at": "<t>",
+    "leaf": "x",
+    "requests": 2,
+    "submitted": true,
+    "verdict": {
+     "http": 200,
+     "status": "ACCEPTED",
+     "updated_at": "2030-01-02T10:00:00Z"
+    },
+    "verify_post": {
+     "submission_id": "sub-0"
+    }
+   },
+   "syncs": 1
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit-intent.json"
+   ],
+   "out": {
+    "code": 4,
+    "reason": "a post may have reached prove2me before a stop (submit-intent.json, no submission id): check the account's submissions; nothing is posted again",
+    "result": "error",
+    "submitted": null
+   },
+   "requests": [],
+   "scenario": {
+    "intent": true,
+    "name": "intent-without-id",
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": null,
+   "syncs": 0
+  },
+  {
+   "files": [
+    "explanation.md",
+    "leaf.json",
+    "solution.lean",
+    "submit.json"
+   ],
+   "requests": [
+    [
+     "GET",
+     "/theorems/0a1b2c3d-0000-4000-8000-000000000001"
+    ]
+   ],
+   "scenario": {
+    "name": "sync-fails",
+    "posts": [
+     {
+      "body": {
+       "submission_id": "sub-1",
+       "token": "never-shown"
+      },
+      "status": 200
+     }
+    ],
+    "sync_false": true,
+    "theorem": {
+     "formal_statement": "theorem bar (n : Nat) : n = n",
+     "mathlib_rev": null,
+     "status": "Open"
+    }
+   },
+   "slept": [],
+   "submit_json": {
+    "at": "<t>",
+    "before": {
+     "http": 200,
+     "mathlib_rev": null,
+     "statement_matches_mirror": true,
+     "status": "Open"
+    },
+    "imports": [],
+    "leaf": "t90-p2m-0a1b2c-submit-x",
+    "requests": 1,
+    "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+    "theorem_name": "Foo.bar"
+   },
+   "syncs": 2,
+   "transient": "the submit intent could not be saved to the store; nothing posted"
+  }
+ ],
+ "date": "2030-01-02",
+ "leaf": {
+  "id": "N01",
+  "leaf": "N01",
+  "leaf_id": "p2m-0a1b2c",
+  "selection": "2030-01-01-t90",
+  "theorem_id": "0a1b2c3d-0000-4000-8000-000000000001",
+  "theorem_name": "Foo.bar",
+  "trial": "t90"
+ },
+ "mirror": "theorem bar (n : Nat) : n = n := by sorry\n",
+ "solution": "theorem bar (n : Nat) : n = n := rfl\n"
+}

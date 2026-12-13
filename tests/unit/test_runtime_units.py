@@ -492,12 +492,10 @@ def test_cli_renders(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None
         cli.main(["render", "nudge", "fallback"])
 
 
-def test_cli_env_and_the_commands_to_come(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_env(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setenv("P2M_GATEWAY", "https://secret.example")
     monkeypatch.delenv("P2M_API_BASE", raising=False)
     assert cli.main(["env"]) == 0
     out = capsys.readouterr().out
     assert "secret" not in out
     assert "P2M_API_BASE           set (default)" in out
-    for name in cli.TO_COME:
-        assert cli.main([name, "--anything"]) == 2

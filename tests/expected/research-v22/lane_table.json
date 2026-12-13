@@ -1,0 +1,202 @@
+[
+ {
+  "doc": {
+   "format": 1,
+   "lanes": [
+    {
+     "claim_kinds": "p2m-v17",
+     "image": "img/p2m:v17",
+     "name": "v17",
+     "statement_index": "/idx/a/index.sqlite"
+    }
+   ]
+  },
+  "env": [
+   {
+    "P2M_CLAIM_KINDS": "p2m-v17",
+    "P2M_IMAGE": "img/p2m:v17",
+    "P2M_LANE": "v17",
+    "P2M_STATEMENT_INDEX": "/idx/a/index.sqlite"
+   }
+  ],
+  "kinds": [
+   "p2m-v17"
+  ],
+  "lane_of": {
+   "claimed": "v17",
+   "none": null,
+   "pinned": "v17",
+   "scaffold": "v17"
+  },
+  "lanes": [
+   {
+    "kinds": [
+     "p2m-v17"
+    ],
+    "name": "v17"
+   }
+  ],
+  "logs": []
+ },
+ {
+  "doc": {
+   "format": 1,
+   "lanes": [
+    {
+     "claim_kinds": "p2m-v17",
+     "image": "img:1",
+     "name": "a",
+     "statement_index": null
+    },
+    {
+     "claim_kinds": "p2m-v17",
+     "image": "img:2",
+     "name": "b",
+     "statement_index": "/i/b.sqlite"
+    },
+    {
+     "claim_kinds": "p2m-zz",
+     "image": "img:3",
+     "name": "c",
+     "statement_index": null
+    }
+   ]
+  },
+  "env": [
+   {
+    "P2M_CLAIM_KINDS": "p2m-v17",
+    "P2M_IMAGE": "img:1",
+    "P2M_LANE": "a",
+    "P2M_STATEMENT_INDEX": "<no-index>"
+   },
+   {
+    "P2M_CLAIM_KINDS": "p2m-v17",
+    "P2M_IMAGE": "img:2",
+    "P2M_LANE": "b",
+    "P2M_STATEMENT_INDEX": "/i/b.sqlite"
+   }
+  ],
+  "kinds": [
+   "p2m-v17"
+  ],
+  "lane_of": {
+   "claimed": "a",
+   "none": null,
+   "pinned": "a",
+   "scaffold": "a"
+  },
+  "lanes": [
+   {
+    "kinds": [
+     "p2m-v17"
+    ],
+    "name": "a"
+   },
+   {
+    "kinds": [],
+    "name": "b"
+   }
+  ],
+  "logs": [
+   "lane table: kind p2m-v17 of lane b is lane a's",
+   "lane table: lane c claims nothing in this release (P2M_CLAIM_KINDS ['p2m-zz']: none of them is in this release (other, p2m-v7, p2m-v8, p2m-v9, p2m-v17, p2m-v18)); left out"
+  ]
+ },
+ {
+  "doc": {
+   "format": 2,
+   "lanes": []
+  },
+  "error": "lane table <table>: not format 1 with a list of lanes"
+ },
+ {
+  "doc": {
+   "format": 1,
+   "lanes": "x"
+  },
+  "error": "lane table <table>: not format 1 with a list of lanes"
+ },
+ {
+  "doc": {
+   "format": 1,
+   "lanes": [
+    1
+   ]
+  },
+  "error": "lane table <table>: a lane that is not an object"
+ },
+ {
+  "doc": {
+   "format": 1,
+   "lanes": [
+    {
+     "claim_kinds": "p2m-v17",
+     "image": "img:1",
+     "name": "Bad",
+     "statement_index": null
+    }
+   ]
+  },
+  "error": "lane table <table>: lane name 'Bad'"
+ },
+ {
+  "doc": {
+   "format": 1,
+   "lanes": [
+    {
+     "claim_kinds": "p2m-v17",
+     "image": "noTag",
+     "name": "a",
+     "statement_index": null
+    }
+   ]
+  },
+  "error": "lane table <table>: lane a: image 'noTag'"
+ },
+ {
+  "doc": {
+   "format": 1,
+   "lanes": [
+    {
+     "claim_kinds": "p2m-v17",
+     "image": "img:1",
+     "name": "a",
+     "statement_index": "rel/x"
+    }
+   ]
+  },
+  "error": "lane table <table>: lane a: statement_index 'rel/x'"
+ },
+ {
+  "doc": {
+   "format": 1,
+   "lanes": [
+    {
+     "claim_kinds": "P2M",
+     "image": "img:1",
+     "name": "a",
+     "statement_index": null
+    }
+   ]
+  },
+  "error": "lane table <table>: lane a: claim_kinds 'P2M'"
+ },
+ {
+  "doc": {
+   "format": 1,
+   "lanes": [
+    {
+     "claim_kinds": "p2m-zz",
+     "image": "img:1",
+     "name": "a",
+     "statement_index": null
+    }
+   ]
+  },
+  "error": "no lane of the table claims a kind of this release"
+ },
+ {
+  "doc": "not json",
+  "error": "lane table <table>: unreadable (JSONDecodeError)"
+ }
+]

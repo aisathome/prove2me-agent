@@ -1,0 +1,305 @@
+[
+ {
+  "answers": [
+   [
+    200,
+    {
+     "a": 1,
+     "api_key": "s",
+     "email": "e"
+    },
+    null
+   ]
+  ],
+  "get": [
+   200,
+   {
+    "a": 1,
+    "api_key": "[REDACTED]",
+    "email": "[REDACTED]"
+   }
+  ],
+  "kind": "get",
+  "left": 0,
+  "requests": 1,
+  "slept": [
+   0.25
+  ]
+ },
+ {
+  "answers": [
+   [
+    429,
+    {},
+    "40"
+   ],
+   [
+    500,
+    {},
+    null
+   ],
+   "net",
+   "bad",
+   [
+    200,
+    {
+     "ok": 1
+    },
+    null
+   ]
+  ],
+  "get": [
+   200,
+   {
+    "ok": 1
+   }
+  ],
+  "kind": "get",
+  "left": 0,
+  "requests": 5,
+  "slept": [
+   40,
+   20,
+   60,
+   180,
+   0.25
+  ]
+ },
+ {
+  "answers": [
+   [
+    503,
+    {},
+    null
+   ],
+   [
+    503,
+    {},
+    null
+   ],
+   [
+    503,
+    {},
+    null
+   ],
+   [
+    503,
+    {},
+    null
+   ],
+   [
+    503,
+    {},
+    null
+   ],
+   [
+    503,
+    {},
+    null
+   ]
+  ],
+  "kind": "get",
+  "left": 0,
+  "requests": 6,
+  "slept": [
+   5,
+   20,
+   60,
+   180,
+   300
+  ],
+  "transient": "GET /x: HTTP 503 after 6 tries"
+ },
+ {
+  "answers": [
+   [
+    404,
+    "missing",
+    null
+   ]
+  ],
+  "get": [
+   404,
+   {
+    "error": "\"missing\""
+   }
+  ],
+  "kind": "get",
+  "left": 0,
+  "requests": 1,
+  "slept": []
+ },
+ {
+  "answers": [
+   [
+    301,
+    {},
+    null
+   ]
+  ],
+  "get": [
+   301,
+   {
+    "error": "{}"
+   }
+  ],
+  "kind": "get",
+  "left": 0,
+  "requests": 1,
+  "slept": []
+ },
+ {
+  "answers": [
+   [
+    429,
+    {},
+    "999"
+   ],
+   [
+    200,
+    {},
+    null
+   ]
+  ],
+  "get": [
+   200,
+   {}
+  ],
+  "kind": "get",
+  "left": 0,
+  "requests": 2,
+  "slept": [
+   999,
+   0.25
+  ]
+ },
+ {
+  "answers": [
+   [
+    429,
+    {},
+    "soon"
+   ],
+   [
+    200,
+    {},
+    null
+   ]
+  ],
+  "get": [
+   200,
+   {}
+  ],
+  "kind": "get",
+  "left": 0,
+  "requests": 2,
+  "slept": [
+   5,
+   0.25
+  ]
+ },
+ {
+  "answers": [
+   [
+    200,
+    {
+     "access_token": "t",
+     "expires_at": 4000000000.0,
+     "version": "9"
+    },
+    null
+   ]
+  ],
+  "kind": "token",
+  "left": 0,
+  "requests": 1,
+  "slept": [],
+  "token": true
+ },
+ {
+  "answers": [
+   [
+    500,
+    {},
+    null
+   ],
+   "net",
+   [
+    200,
+    {
+     "access_token": "t",
+     "expires_at": 4000000000.0,
+     "version": "9"
+    },
+    null
+   ]
+  ],
+  "kind": "token",
+  "left": 0,
+  "requests": 3,
+  "slept": [
+   5,
+   20
+  ],
+  "token": true
+ },
+ {
+  "answers": [
+   [
+    401,
+    {},
+    null
+   ]
+  ],
+  "kind": "token",
+  "left": 0,
+  "requests": 1,
+  "runtime": "prove2me auth: HTTP 401",
+  "slept": []
+ },
+ {
+  "answers": [
+   [
+    502,
+    {},
+    null
+   ],
+   [
+    502,
+    {},
+    null
+   ],
+   [
+    502,
+    {},
+    null
+   ],
+   [
+    502,
+    {},
+    null
+   ],
+   [
+    502,
+    {},
+    null
+   ],
+   [
+    502,
+    {},
+    null
+   ]
+  ],
+  "kind": "token",
+  "left": 0,
+  "requests": 6,
+  "slept": [
+   5,
+   20,
+   60,
+   180,
+   300
+  ],
+  "transient": "prove2me auth: HTTP 502 after 6 tries"
+ }
+]

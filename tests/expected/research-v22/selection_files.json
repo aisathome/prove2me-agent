@@ -1,0 +1,7 @@
+{
+ "s-bad/selection.json": "{not json",
+ "s-nokey/selection.json": "{\"x\": 1}",
+ "s-ok/mirror/Definitions/Def_Bar.lean": "def bar := 1\n",
+ "s-ok/mirror/Definitions/Def_Foo.lean": "def foo := 1\n",
+ "s-ok/selection.json": "{\"leaves\": [{\"id\": \"N01\", \"closure\": [\"Foo\", \"Bar\"]}, {\"id\": \"N02\"}, {\"id\": \"N03\", \"closure\": \"Foo\"}, {\"id\": \"N04\", \"closure\": [\"Foo\", \"../x\", \"Gone1\", \"Gone2\"]}, {\"id\": \"N05\", \"closure\": [\"Gone\"]}]}"
+}

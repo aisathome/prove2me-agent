@@ -1,0 +1,38 @@
+[
+ {
+  "claim": null,
+  "ok": []
+ },
+ {
+  "claim": "",
+  "ok": []
+ },
+ {
+  "claim": "p2m-v17",
+  "ok": [
+   "p2m-v17"
+  ]
+ },
+ {
+  "claim": " p2m-v17 , p2m-zz",
+  "ok": [
+   "p2m-v17"
+  ]
+ },
+ {
+  "claim": "p2m-zz",
+  "error": "P2M_CLAIM_KINDS ['p2m-zz']: none of them is in this release (p2m-v17)"
+ },
+ {
+  "claim": [
+   "p2m-v17"
+  ],
+  "ok": [
+   "p2m-v17"
+  ]
+ },
+ {
+  "claim": [],
+  "ok": []
+ }
+]

@@ -1,0 +1,346 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The child's route (runtime/task.py) with fake stages: what it calls, in which order, and the result it builds."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+if os.environ.get("P2M_HARNESS_REQUIRED") != "1":
+    pytest.importorskip("aisathome_harness")
+
+from aisathome_harness import checkpoint as K
+from aisathome_harness import worker as HW
+
+from prove2me_agent.runtime import release as R
+from prove2me_agent.runtime import task as TK
+
+Json = dict[str, Any]
+NOLOG = lambda _m: None  # noqa: E731
+PINS = {"scaffold": "v22", "kind": "p2m-v17", "spec": 2, "harness_min": "0.4.1"}
+
+
+def spec_of(**kw: Any) -> Json:
+    s: Json = {
+        "v": 2,
+        "task": "t90-p2m-0a1b2c-s1",
+        "date": "2030-01-02",
+        "trial": "t90",
+        "leaf": "N01",
+        "leaf_id": "p2m-0a1b2c",
+        "selection": "2030-01-01-t90",
+        "theorem": "Foo.bar",
+        "scaffold": "v22",
+        "group": "open",
+        "caps": {"rounds": 3},
+        "pins": PINS,
+        "worker": "w-1",
+    }
+    s.update(kw)
+    return s
+
+
+class FakeStages:
+    """Every stage recorded in `calls`; answers set by the test."""
+
+    def __init__(self, **answers: Any) -> None:
+        self.calls: list[str] = []
+        self.a = answers
+
+    def _rec(self, name: str) -> Any:
+        self.calls.append(name)
+        v = self.a.get(name)
+        if isinstance(v, BaseException):
+            raise v
+        return v
+
+    def leaf(self, spec: Json, full: bool) -> Json:
+        self._rec("leaf")
+        return {"id": "N01", "theorem_name": "Foo.bar", "theorem_id": "0a1b2c3d-0000", "fp": {"hits": 2, "imports": []}}
+
+    def index_commit(self) -> str | None:
+        self.calls.append("index_commit")
+        return self.a.get("index_commit")
+
+    def warm(self, log: Callable[[str], None]) -> None:
+        self._rec("warm")
+
+    def relink(self, tree: Path) -> None:
+        self._rec("relink")
+
+    def remove(self, path: Path) -> None:
+        self._rec("remove")
+
+    def pii_hits(self, spec: Json, lf: Json) -> int:
+        return int(self._rec("pii_hits") or 0)
+
+    def closed_hole(self, spec: Json, client: Any, log: Callable[[str], None]) -> Json | None:
+        return self._rec("closed_hole")
+
+    def index_leaf(self, spec: Json, lf: Json, raw: Path, raw_ref: str, log: Callable[[str], None]) -> Any:
+        self._rec("index_leaf")
+        return self.a.get("gated"), lf
+
+    def leaf_imports(self, lf: Json, raw: Path) -> Json:
+        self._rec("leaf_imports")
+        return lf
+
+    def wait_for_gateway(self, ep: TK.Endpoint) -> None:
+        self._rec("wait_for_gateway")
+
+    def run_rounds(
+        self, spec: Json, lf: Json, raw: Path, ep: TK.Endpoint, room: Callable[[], object], log: Any
+    ) -> Json:
+        self._rec("run_rounds")
+        (raw / "run.json").write_text("{}")
+        work = raw.parents[2]  # the session's tree and HOME, as a checkpoint needs them
+        (work / "trees" / spec["task"] / "ws" / ".git").mkdir(parents=True, exist_ok=True)
+        (work / "runs" / f"p2m-{spec['task']}" / "home").mkdir(parents=True, exist_ok=True)
+        room()
+        return {"final": {"outcome": "proved"}, "rounds": [1]}
+
+    def after_run(self, spec: Json, lf: Json, raw: Path, state: Json, client: Any, ep: TK.Endpoint, log: Any) -> Any:
+        return self._rec("after_run")
+
+    def leaf_row(self, spec: Json, lf: Json, raw: Path, state: Json) -> tuple[Json, str]:
+        self._rec("leaf_row")
+        return {"steps": 7, "model_min": 1.0, "awake_min": 2.0, "tokens_in": 100, "tokens_out": 9}, "proved"
+
+    def outline_cost(self, raw: Path) -> Json | None:
+        return self._rec("outline_cost")
+
+    def assemble(self, spec: Json, lf: Json, raw: Path, client: Any, log: Any) -> Json:
+        self._rec("assemble")
+        r = self.a.get("asm") or {"outcome": "proved", "detail": "", "check_outcome": "proved", "fp": None}
+        if r["outcome"] == "proved":
+            (raw / "assembly").mkdir(parents=True, exist_ok=True)
+            (raw / "assembly" / "assembled.lean").write_text("theorem bar : True := trivial\n")
+        return r
+
+    def drop_sandbox(self, spec: Json, lf: Json) -> None:
+        self._rec("drop_sandbox")
+
+    def stop_sandbox(self, spec: Json, lf: Json) -> None:
+        self._rec("stop_sandbox")
+
+    def recheck(self, leaf: Mapping[str, Any], solution: Path, out: Path) -> Mapping[str, Any]:
+        return self._rec("recheck") or {}
+
+
+ENV = {
+    "P2M_GATEWAY": "https://gateway.invalid",
+    "P2M_QUEUE_PROJECT": "prove2me",
+    "P2M_QUEUE_KEY": "/nonexistent/queue.key",
+    "P2M_MODEL_KEY": "/nonexistent/model.key",
+    "P2M_BASE_URL": "https://gateway.invalid/v1",
+    "P2M_MODEL": "deep",
+}
+
+
+@pytest.fixture(autouse=True)
+def no_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(R, "engine_build", lambda *_a, **_k: {"system_fingerprint": "b1", "model": "deep"})
+
+
+def child(tmp_path: Path, stages: Any, store: bool = True) -> TK.Child:
+    st = K.DirStore(tmp_path / "store") if store else None
+    return TK.Child(ENV, tmp_path / "work", st, stages, log=NOLOG, queue=None)
+
+
+def test_skeleton_route(tmp_path: Path) -> None:
+    stages = FakeStages(after_run={"result": "open", "precheck": {"model_s": 30}}, outline_cost={"gpu_min": 1})
+    c = child(tmp_path, stages)
+    res = TK.run_task(c, spec_of(v5={"role": "skeleton", "gen": 1}))
+    assert stages.calls == [
+        "warm",
+        "leaf",
+        "pii_hits",
+        "index_leaf",
+        "leaf_imports",
+        "wait_for_gateway",
+        "run_rounds",
+        "after_run",
+        "leaf_row",
+        "outline_cost",
+    ]
+    assert res["outcome"] == "proved" and res["checks_passed"] is True
+    assert res["model_min"] == 1.5  # the pre-check's model time added
+    sc = res["score"]
+    assert sc["outline_cost"] == {"gpu_min": 1} and sc["v5"]["result"] == "open"
+    assert sc["formalpedia_leaf"] == {"hits": 2, "imports": 0}
+    assert set(sc["slots"]) == {"start", "end"}
+    assert sc["provenance"]["engine"] == {"system_fingerprint": "b1", "model": "deep"}
+    raw = tmp_path / "work" / "raw" / "2030-01-02" / "t90-p2m-0a1b2c-s1"
+    assert json.loads((raw / "provenance.json").read_text())["engine"]["model"] == "deep"
+    keys = K.DirStore(tmp_path / "store").list("")
+    assert any(k.startswith("ckpt/t90/t90-p2m-0a1b2c-s1/latest") for k in keys)
+    assert any(k.startswith("evidence/t90-p2m-0a1b2c-s1/") for k in keys)
+
+
+def test_gated_and_pii_and_outline_cost_error(tmp_path: Path) -> None:
+    stages = FakeStages(gated={"outcome": "reused", "score": {}})
+    res = TK.run_task(child(tmp_path, stages), spec_of(v5={"role": "rest"}))
+    assert res["outcome"] == "reused" and "provenance" in res["score"]
+    stages = FakeStages(pii_hits=3)
+    res = TK.run_task(child(tmp_path, stages), spec_of())
+    assert res["outcome"] == "skipped_pii" and res["score"]["pii_hits"] == 3
+    stages = FakeStages(outline_cost=ValueError("no cost"))
+    res = TK.run_task(child(tmp_path, stages, store=False), spec_of(v5={"role": "skeleton"}, allow_pii=True))
+    assert "outline_cost" not in res["score"] and "pii_hits" not in stages.calls
+
+
+def test_hole_closed_already(tmp_path: Path) -> None:
+    stages = FakeStages(closed_hole={"outcome": "closed", "score": {}})
+    res = TK.run_task(child(tmp_path, stages), spec_of(v5={"role": "hole"}))
+    assert res["outcome"] == "closed" and stages.calls == ["warm", "closed_hole"]
+
+
+def test_assembly(tmp_path: Path) -> None:
+    stages = FakeStages()
+    res = TK.run_task(child(tmp_path, stages), spec_of(v5={"role": "asm", "gen": 2}))
+    assert res["outcome"] == "proved" and res["score"]["v5"] == {"role": "asm", "gen": 2, "check_outcome": "proved"}
+    asm = tmp_path / "work" / "raw" / "2030-01-02" / "t90-p2m-0a1b2c-s1" / "assembly"
+    assert (asm / "solution.lean").exists() and json.loads((asm / "leaf.json").read_text())["selection"]
+    nxt = {"outcome": "assembly_failed", "detail": "x", "check_outcome": "failed", "next": {"repair": "t90-r"}}
+    res = TK.run_task(child(tmp_path, FakeStages(asm=nxt)), spec_of(v5={"role": "asm", "gen": 3}))
+    assert res["checks_passed"] is False and res["score"]["v5"]["repair"] == "t90-r"
+
+
+def test_pins_and_missing_stages(tmp_path: Path) -> None:
+    with pytest.raises(TK.GiveBack, match="pins not met"):
+        TK.run_task(child(tmp_path, FakeStages()), spec_of(pins={**PINS, "kind": "p2m-v9"}))
+    with pytest.raises(TK.GiveBack, match="none here"):
+        TK.run_task(child(tmp_path, FakeStages()), spec_of(pins={**PINS, "statement_index": "abc"}))
+    with pytest.raises(TK.GiveBack, match="this runner has"):
+        TK.run_task(child(tmp_path, FakeStages(index_commit="def0")), spec_of(pins={**PINS, "statement_index": "abc"}))
+    with pytest.raises(TK.StageMissing, match="no leaf stage"):
+        TK.run_task(child(tmp_path, TK.NoStages()), spec_of())
+    with pytest.raises(TK.StageMissing, match="no check stage"):
+        TK.run_task(child(tmp_path, TK.NoStages()), spec_of(role="submit"))
+    res = TK.run_task(child(tmp_path, TK.NoStages()), spec_of(role="submit"), submit=lambda s: {"outcome": "x"})
+    assert res["score"]["provenance"]["research"]
+    ns = TK.NoStages()
+    assert ns.index_commit() is None and ns.warm(NOLOG) is None and ns.outline_cost(tmp_path) is None
+    for call in (
+        lambda: ns.relink(tmp_path),
+        lambda: ns.pii_hits({}, {}),
+        lambda: ns.closed_hole({}, None, NOLOG),
+        lambda: ns.index_leaf({}, {}, tmp_path, "", NOLOG),
+        lambda: ns.leaf_imports({}, tmp_path),
+        lambda: ns.wait_for_gateway(TK.Endpoint("u", tmp_path, "m")),
+        lambda: ns.run_rounds({}, {}, tmp_path, TK.Endpoint("u", tmp_path, "m"), lambda: None, NOLOG),
+        lambda: ns.after_run({}, {}, tmp_path, {}, None, TK.Endpoint("u", tmp_path, "m"), NOLOG),
+        lambda: ns.leaf_row({}, {}, tmp_path, {}),
+        lambda: ns.assemble({}, {}, tmp_path, None, NOLOG),
+        lambda: ns.drop_sandbox({}, {}),
+        lambda: ns.stop_sandbox({}, {}),
+        lambda: ns.recheck({}, tmp_path, tmp_path),
+    ):
+        with pytest.raises(HW.GiveBack):
+            call()
+    (tmp_path / "gone").mkdir()
+    ns.remove(tmp_path / "gone")
+    assert not (tmp_path / "gone").exists()
+
+
+def test_role_of() -> None:
+    assert TK.role_of({"v5": {"role": "hole"}}) == "hole"
+    assert TK.role_of({"v5": {"role": "other"}}) is None
+    assert TK.role_of({}) is None
+
+
+def test_restore_failure_gives_back(tmp_path: Path) -> None:
+    class Broken(K.DirStore):
+        def get(self, key: str) -> bytes:
+            raise K.StoreError("broken")
+
+        def list(self, prefix: str) -> list[str]:
+            raise K.StoreError("broken")
+
+    c = TK.Child(ENV, tmp_path / "work", Broken(tmp_path / "s"), FakeStages(), log=NOLOG)
+    with pytest.raises(TK.GiveBack, match="restore"):
+        TK.restore_task(c, spec_of())
+    logs: list[str] = []
+    c.log = logs.append
+    TK.save_task(c, spec_of(), "round")  # never raises
+
+
+def test_cleanup_and_checkpoint(tmp_path: Path) -> None:
+    stages = FakeStages()
+    c = child(tmp_path, stages)
+    s = spec_of()
+    p = c.paths(s)
+    for d in (p.raw, p.tree, p.run / "home", p.run / "state", tmp_path / "work" / "checks" / f"{s['task']}-asm"):
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "f").write_text("x")
+    assert TK.checkpoint_task(c, {**s, "why": "stop"}) == 0
+    assert stages.calls == ["leaf", "stop_sandbox"]
+    TK.cleanup_task(c, s)
+    assert not p.run.exists() and not p.tree.exists() and p.raw.exists()
+    assert "drop_sandbox" in stages.calls and "remove" in stages.calls
+    # nothing to checkpoint; a stop that fails is logged; a submit task syncs its folder; no store
+    stages = FakeStages(stop_sandbox=RuntimeError("busy"))
+    assert TK.checkpoint_task(child(tmp_path / "b", stages), s) == 0
+    sub = {**s, "role": "submit", "task": "t90-x-submit-1"}
+    cs = child(tmp_path, FakeStages())
+    cs.paths(sub).raw.mkdir(parents=True)
+    (cs.paths(sub).raw / "submit.json").write_text("{}")
+    assert TK.checkpoint_task(cs, sub) == 0
+    TK.cleanup_task(cs, sub)
+    assert TK.checkpoint_task(child(tmp_path, FakeStages(), store=False), s) == 0
+
+
+def test_child_main_runs_and_names_where_it_failed(tmp_path: Path) -> None:
+    stages = FakeStages(pii_hits=ValueError("screen broke"))
+    c = child(tmp_path, stages)
+    sf, out, err = tmp_path / "spec.json", tmp_path / "out.json", tmp_path / "err.json"
+    sf.write_text(json.dumps(spec_of()))
+    rc = TK.child_main(["run-task", str(sf), str(out), str(err)], c, None)
+    assert rc == HW.CRASH
+    e = json.loads(err.read_text())["error"]
+    assert "screen broke" in e and "(at runtime/task.py:" in e
+    stages.a["pii_hits"] = 0
+    assert TK.child_main(["run-task", str(sf), str(out), str(err)], c, None) == 0
+    assert json.loads(out.read_text())["outcome"] == "proved"
+    assert TK.child_main(["cleanup-task", str(sf)], c, None) == 0
+
+
+def test_lock_and_errors(tmp_path: Path) -> None:
+    lk = TK.task_lock(tmp_path, "t1", 0)
+    assert lk is not None
+    assert TK.task_lock(tmp_path, "t1", 0.01, sleep=lambda _s: None) is None
+    with lk:
+        pass
+    assert TK.task_lock(tmp_path, "t1", 0) is not None
+    errf = tmp_path / "err.json"
+    errf.write_text(json.dumps({"error": "x" * 1000}))
+    TK.at_error(errf, "runtime/task.py:1 f")
+    msg = json.loads(errf.read_text())["error"]
+    assert len(msg.encode()) <= TK.FAIL_REASON_BYTES and msg.endswith("(at runtime/task.py:1 f)")
+    TK.at_error(errf, "")
+    TK.at_error(tmp_path / "missing.json", "x")
+    assert TK.raised_at(None) == ""
+
+
+def test_child_of_config(tmp_path: Path) -> None:
+    env = {
+        **ENV,
+        "P2M_WORK": str(tmp_path),
+        "P2M_IMAGE": "img:1",
+        "P2M_ELAN_HOME": "/e",
+        "P2M_STATEMENT_INDEX": "/i/x/index.sqlite",
+        "P2M_LANE_TABLE": "/l.json",
+        "P2M_S3_DIR": str(tmp_path / "s3"),
+    }
+    c = TK.child(env, log=NOLOG)
+    assert isinstance(c.store, K.DirStore) and c.queue is not None and isinstance(c.stages, TK.NoStages)
+    assert c.endpoint() == TK.Endpoint("https://gateway.invalid/v1", Path("/nonexistent/model.key"), "deep")
+    assert callable(TK.submit_runner(c, tmp_path / "PROJECT.md", "https://p2m.invalid/api/v1", lambda: "k"))
+    c.queue = None
+    with pytest.raises(ValueError, match="needs the queue"):
+        TK.submit_runner(c, tmp_path / "PROJECT.md", "https://p2m.invalid/api/v1", lambda: "k")
