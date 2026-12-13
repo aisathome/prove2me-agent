@@ -82,6 +82,9 @@ strict = [
     "tests/runtime_corpus.py",
     "tests/regression/test_runtime_v22.py",
     "tests/unit/test_runtime_units.py",
+    "tests/runtime_replay.py",
+    "tests/regression/test_runtime_session.py",
+    "tests/unit/test_runtime_watches.py",
 ]
 # a `match` over an enum or a Literal must name every member (or end in `case _: assert_never(x)`)
 reportMatchNotExhaustive = "error"

@@ -207,6 +207,9 @@ src/prove2me_agent/runtime/
   scaffold.py   the scaffold declaration (data/scaffolds/v22.json, data/scaffold.schema.json)
   templates.py  message kinds, the pinned text loader, strict fill
   prompts.py    every message: first prompts, fix rounds, nudges, resume (data/prompts/)
+  session.py    a task's model session: the harness's settings, the round-1 watch, the segment's watches
+  watches.py    the watches: first edit, progress, context drop, plan and outline, false claim, re-read
+  rounds.py     a round's record and verdict, the fix message or the stop, the task's final adjustments
   lean_text.py  Lean text helpers: comment and literal masking, namespaces, the target's name
   cli.py        p2m-runtime
 ```

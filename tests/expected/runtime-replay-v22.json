@@ -1,0 +1,29 @@
+{
+ "scaffold": "v22",
+ "sessions": {
+  "tasks": {"hole": 51, "outline": 40, "rest": 9},
+  "calls": 211832,
+  "polls": 24141,
+  "segments": 250,
+  "sessions": 126,
+  "prompts_read": 133,
+  "host_calls": 26032,
+  "fires": {
+   "churn": 4,
+   "context_drop": 20,
+   "false_exit": 2,
+   "first_edit": 55,
+   "no_progress": 19,
+   "outline_green": 35,
+   "plan": 9,
+   "write_again": 6
+  }
+ },
+ "rounds": {
+  "tasks": 100,
+  "rounds": 117,
+  "fix_messages": 22,
+  "stops": 95,
+  "unscored": {"None": 117}
+ }
+}

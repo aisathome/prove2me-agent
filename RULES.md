@@ -120,8 +120,9 @@ lemma becomes a *hole* task, the gaps that cannot be cut out go to one *in-place
 the proved parts together. Round 1 is a task's main model session; a *fix round* is a short session after it, started
 from our check's verdict.
 
-The texts and the contract are in this package now (`templates.py`, `prompts.py`, `scaffold.py`, `spec.py`); the
-session, the check and the leaf's decisions are named here by the module that will hold them.
+The texts, the contract, the session, its watches and the rounds are in this package now (`templates.py`,
+`prompts.py`, `scaffold.py`, `spec.py`, `session.py`, `watches.py`, `rounds.py`); the check and the leaf's decisions
+are named here by the module that will hold them.
 
 ## The contract (`spec.py`, `scaffold.py`, `templates.py`)
 
@@ -136,7 +137,7 @@ session, the check and the leaf's decisions are named here by the module that wi
 | `data/prompts/` holds only files a shipped scaffold pins: when a scaffold retires, the files no remaining scaffold pins are deleted (a test fails on an unpinned file) | the folder is what the live scaffolds send, not an archive; history is in git and in the research runtime's records |
 | the outline gate's least number of steps is the spec's `outline_min_holes` | the plan decides how far a leaf is split; the runtime keeps no second value that could disagree |
 
-## Every model session (`session.py`, to come)
+## Every model session (`session.py`, `watches.py`)
 
 | rule | reason |
 |---|---|
@@ -152,7 +153,7 @@ session, the check and the leaf's decisions are named here by the module that wi
 | a preempted model request is a pause, up to `preempt_pause.wait_cap_min` (120) minutes per round; then the task is checkpointed and given back | a shared gateway preempts requests under load; that is not the model failing, and the task can resume elsewhere |
 | a resumed session gets the resume text, which says whether a machine stop or a model-gateway error interrupted it | the model must know its work is still in the files and why it stopped |
 
-## The outline task (`watches.py`, `check/outline.py`, to come)
+## The outline task (`watches.py`, `session.py`; `check/outline.py`, to come)
 
 | rule | reason |
 |---|---|
@@ -160,12 +161,13 @@ session, the check and the leaf's decisions are named here by the module that wi
 | until the solution file is first written, the write nudge again every `write_nudge.every` (4) steps | most outline time went into reading before the first write; a file that compiles is what the task is for |
 | `write_nudge.churn.turns` (2) turns in a row of at least `write_nudge.churn.tokens` (8,000) completion tokens that only read: a firm write-now message, at most `write_nudge.churn.max` (4) times | long thinking turns that change nothing are the most expensive way to not write; messages only, nothing is cut |
 | round 1 ends at the first `p2m-check` that passes as an outline (builds, refused only for `sorry`, within the limits) | once the outline is valid, more outline time proves nothing; the steps are other tasks' work |
+| when round 1 ends there and the model wrote no `NOTES.md`, the scaffold writes a short report (never over the model's own) | the next tasks and the summaries read the report; the model had no turn left to write it |
 | `solution` at most `outline.main_max_lines` (60) lines, a helper at most `outline.helper_max_lines` (3), the file at most `outline.max_lines` (300), at most `outline.max_holes` (12) holes | an outline is a plan, not a proof: long bodies are proofs in disguise, and too many holes cost more tasks than the leaf is worth |
 | an outline that does not compile has its failing proofs replaced by `sorry`, up to `outline.salvage_tries` (3) times | a nearly right outline is worth keeping; the replaced proofs become holes |
 | refused: an outline whose salvage replaced `solution`'s whole proof, whose step restates the theorem, with `sorry` in a definition, or that re-proposes a step shown false | each is an outline that cannot lead to a proof, and refusing it in its round is cheaper than failing after its holes ran |
 | an outline proved outright (no `sorry`) ends the leaf | there is nothing left to split |
 
-## Hole and in-place tasks (`watches.py`, `rounds.py`, to come)
+## Hole and in-place tasks (`watches.py`, `rounds.py`)
 
 | rule | reason |
 |---|---|
@@ -176,7 +178,7 @@ session, the check and the leaf's decisions are named here by the module that wi
 | a hole try refused with `sorry` left gets a short disproof attempt of `disproof_after_refusal.steps` (40) and `.minutes` (40) before a second try | refused holes are often false; finding that after a second full try costs a whole round |
 | a hole statement with universe variables gets the `ULift` hint | a counterexample in `Type` must be lifted, and a new type in the negation file is refused by our check |
 
-## Rounds (`rounds.py`, to come)
+## Rounds (`rounds.py`)
 
 | rule | reason |
 |---|---|
@@ -184,6 +186,7 @@ session, the check and the leaf's decisions are named here by the module that wi
 | a hole or in-place task gets up to `fix_while_falling.extra` (2) fix rounds more while Lean's errors plus `sorry`s fall | a file that is getting better is worth a few more minutes |
 | no fix round after one that left the holes unchanged | the model is stuck on the same gaps |
 | a round that ended far below its caps (under `short_round_unscored.frac`, a third) with at least `short_round_unscored.errors` (2) gateway errors is unscored and run again | the gateway ended it, not the model |
+| round 1 that ended on the endpoint's context-overflow error is unscored and starts again from its file | the endpoint ended it, not the model |
 | a compile error in every round ends the hole try, after a last fix round that did not lower the errors | the leaf goes to a new or repaired outline sooner; retries after a stalled compile error did not prove |
 
 ## The leaf's decisions (`holes/decide.py`, `holes/precheck.py`, `holes/assemble.py`, to come)

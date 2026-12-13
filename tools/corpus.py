@@ -7,7 +7,8 @@
     uv run python tools/corpus.py update-expected      # replay the corpus, rewrite the summaries in tests/expected/
 
 `build`, `publish` and `check` read the private recordings (`--from`, default work/recordings/: the selection's
-trials as the research code exported them, one folder each, and `runtime/`, research v22's rendered messages). They
+trials as the research code exported them, one folder each, and `runtime/`, research v22's rendered messages and,
+from v4, the session and rounds traces of the research replay with this package's runtime). They
 are the only steps that see the creators' real names, and nothing they write into the repository holds one.
 """
 
@@ -35,6 +36,7 @@ sys.path.insert(0, str(TESTS))
 
 import recordings as R  # noqa: E402
 import runtime_corpus as RC  # noqa: E402
+import runtime_replay as RT  # noqa: E402
 
 from prove2me_agent.selection import lean, pii, screens  # noqa: E402
 from prove2me_agent.selection.checks import ns_key  # noqa: E402
@@ -58,6 +60,8 @@ SELECTION_TESTS = ["tests/regression/test_replay.py", "tests/regression/test_hea
 REGRESSION_TESTS = ["tests/regression"]
 # the runtime's private export, in `--from`/runtime/: the recorded tasks and the perturbed inputs, with research's texts
 RUNTIME_SOURCE = ("recorded.json", "synthetic.json")
+# the runtime's session and rounds traces (from corpus v4): the private export's file -> the corpus's
+RUNTIME_TRACES = {"sessions.json": RT.SESSIONS, "rounds.json": RT.ROUNDS}
 
 
 # ----------------------------------------------------------------------------- files
@@ -572,6 +576,35 @@ def runtime_doc(src: Path) -> dict[str, Any]:
     return relink({"scaffold": "v22", "recorded": recorded, "perturbed": perturbed})
 
 
+def runtime_traces(src: Path) -> dict[str, Any]:
+    """The runtime's traces from the private export in `src`/runtime/ (both or neither): {path in the corpus: doc},
+    without the export's task ids and replay statistics (the cases are already named `<role>-NN`)."""
+    have = [f for f in RUNTIME_TRACES if (src / "runtime" / f).exists()]
+    if not have:
+        return {}
+    if len(have) != len(RUNTIME_TRACES):
+        raise SystemExit(f"{src / 'runtime'}: {', '.join(have)} without the other trace")
+    out: dict[str, Any] = {}
+    for f, path in RUNTIME_TRACES.items():
+        doc = read(src / "runtime" / f)
+        for c in doc["cases"]:
+            c.pop("task", None)
+            c.pop("stats", None)
+        out[path] = relink(doc)
+    return out
+
+
+def write_replay_expected(traces: dict[str, Any], folder: Path) -> dict[str, Any]:
+    summary = {
+        "scaffold": "v22",
+        "sessions": RT.session_counts(traces[RT.SESSIONS]),
+        "rounds": RT.rounds_counts(traces[RT.ROUNDS]),
+    }
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / RT.SUMMARY).write_text(R.dump(summary))
+    return summary
+
+
 SUBMISSION = re.compile(r"(?<=prove2\.me/submissions/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
@@ -651,6 +684,8 @@ def update_expected(args) -> None:
         for which in RC.SETS:
             print(RC.explain(doc, which, old))
     write_runtime_expected(doc, R.EXPECTED)
+    if all((corpus / p).exists() for p in RUNTIME_TRACES.values()):
+        write_replay_expected({p: read(corpus / p) for p in RUNTIME_TRACES.values()}, R.EXPECTED)
     print(
         f"rewrote the summaries in {R.EXPECTED}/ from the corpus in {corpus}; "
         f"the selection's full decisions are in {to}/"
@@ -693,6 +728,12 @@ def build(src: Path, out: Path, expected: Path) -> dict:
     doc = scrub(runtime_doc(src), code, ids)
     write(out / RC.FILE, doc)
     runtime = write_runtime_expected(doc, expected)
+    traces = {p: scrub(d, code, ids) for p, d in runtime_traces(src).items()}
+    for p, d in traces.items():
+        write(out / p, d)
+    if traces:
+        replay = write_replay_expected(traces, expected)
+        print(f"runtime traces: {replay['sessions']['tasks']} sessions, {replay['rounds']['rounds']} rounds")
     sizes["runtime"] = size(out / "runtime")
     hits = check([out, expected], src)
     if hits:
