@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What followed each recorded task, decided again from the test corpus: the research runtime's v22 decisions.
+
+Each case is a recorded outline, hole, in-place or assembly task (tests/runtime_after_corpus.py): the package's holes
+end the task again from its files, the ledger as it was, the gateway's live tasks and the recorded pre-check answer,
+with an assembly's Lean answered from the run's own answers in order. The ledger objects it writes and the tasks it
+creates must be what the run left. Git holds the summary, `tests/expected/runtime-after-v22.json`.
+
+The part is in the corpus from corpus-v5 on; with an older locked corpus these tests skip and say so.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import runtime_after_corpus as RAC
+
+
+@pytest.fixture(scope="module")
+def doc() -> RAC.Json:
+    return RAC.load()
+
+
+def test_every_recorded_task_is_decided_as_research_v22_decided_it(doc: RAC.Json, tmp_path: Path) -> None:
+    res = RAC.results(doc, tmp_path)
+    got = RAC.summary(doc, res)
+    if got != RAC.expected():
+        pytest.fail(RAC.explain(res) + f"\nsummary: {got}\nexpected: {RAC.expected()}")
+
+
+def test_the_cases_cover_each_role(doc: RAC.Json) -> None:
+    assert {str(c["role"]) for c in doc["cases"]} == {"skeleton", "hole", "rest", "asm"}
+
+
+def test_the_summary_says_every_case_is_research_v22s() -> None:
+    """The summary alone (it runs without the corpus)."""
+    want = RAC.expected()
+    assert want["scaffold"] == "v22" and want["same_as_research"] == want["counts"]["cases"]
+    assert sum(want["counts"]["roles"].values()) == want["counts"]["cases"]

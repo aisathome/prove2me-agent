@@ -160,6 +160,25 @@ The part is built from a private export the research repo makes with its v21 rep
 keeps a case only when the package's replay already equals research's. Cases are renamed `<role>-NN`; any other
 research task id in a text (a ledger entry's source) becomes `task-NNN`, and a trial's name `trial-NN`.
 
+
+## What followed each task
+
+`runtime/after-v22.json` (from corpus-v5) holds the end of every recorded outline, hole, in-place and assembly task
+of the recorded runs (114: 40, 51, 9 and 14): per case the task's spec, its leaf, the ledger objects its end read
+(the ledger as it was before), the leaf's live tasks on the gateway, the model capacity its decision met, the step
+pre-check's answer, the run's files the end reads, and for an assembly a tape of its Lean runs and its workspaces.
+`expected` is what the run left: the ledger objects the task wrote and the tasks of the leaf its decision created
+(ids, roles and caps), from the run's evidence and ledger alone.
+
+`tests/regression/test_runtime_after.py` ends each task again with the package's holes (`holes.after`), a fake
+gateway and the clock frozen. `tests/expected/runtime-after-v22.json` holds the counts and a sha256 of the results.
+A proved assembly's submit task is the worker's, not the holes', and is left out. With a locked corpus before v5 the
+tests skip and say so.
+
+The part is built from a private export (`after.json` in `--from`/runtime/) the same way as the check's, except that
+task ids keep their shape: the holes derive a child's id from its parent's, so a leaf id becomes a counter of the same
+length (`p2m-000001`) and a trial `trial-NN`, in every text and key.
+
 ## People and ids
 
 Every creator name and account in the recordings becomes a code `creator-NNN`. So does every person a text names: an
