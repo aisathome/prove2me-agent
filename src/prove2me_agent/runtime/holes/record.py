@@ -146,6 +146,26 @@ def stall_fields(rounds: list[Json]) -> Json:
     return {"errors_by_round": errs, "stalled": bool(stalled)}
 
 
+def hole_keep(spec: Spec, outcome: object, text: str | None, notes: str | None) -> Json:
+    """v23 (`second_try: ab`): what a hole try that did not prove its step keeps for the second try's arm B: its last
+    file (`last_text`) and its NOTES.md (`notes`). {} for a proved or disproved try."""
+    if outcome in ("proved", "disproved"):
+        return {}
+    out: Json = {}
+    if text:
+        out["last_text"] = text[:LAST_TEXT_MAX]
+    if notes and notes.strip():
+        out["notes"] = notes.strip()[: ST.SAID_MAX]
+    if ST.obj(spec.get("v5")).get("arm"):
+        out["arm"] = ST.obj(spec.get("v5"))["arm"]
+    return out
+
+
+def minutes(rounds: list[Json]) -> float:
+    """The rounds' model minutes."""
+    return _minutes(rounds)
+
+
 def record_hole(
     led: Ledger,
     spec: Spec,

@@ -159,12 +159,17 @@ def next_tasks(
             extra: Json = {"mode": "disproof"} if probe else {}
             if ST.claimed_attempt(led, r):  # the claimed-false exit once per statement
                 extra["claim_exit"] = False
+            arm = ST.obj(ST.obj(d.get("ab")).get(str(idx))).get("arm")
+            if arm == "B" and not probe:  # v23: the second try's arm B starts from the first try's file and notes
+                extra.update(arm="B", seed_last=True)
             cs = child_spec(spec, "hole", tid, gen=gen, index=idx, attempt=att, key=key, parent=skel, **extra)
             if probe:  # its own small caps, no fix round; its children get the leaf's
                 cs.update(
                     leaf_caps=cs.get("leaf_caps") or cs["caps"],
                     caps={**ST.obj(cs["caps"]), "steps": probe["steps"], "minutes": probe["minutes"], "fix_rounds": 0},
                 )
+            elif arm == "B":
+                ab_caps(spec, cs)
             if len(json.dumps(r["leaf"], ensure_ascii=False).encode()) < SPEC_LEAF_MAX:
                 cs["hole_leaf"] = r["leaf"]  # else the worker reads it from the ledger's statement.json
             prev = ST.hole_task_id(skel, idx, att - 1) if att > 1 else None
@@ -221,6 +226,17 @@ def next_tasks(
     return with_hole_states(out, spec, m)
 
 
+def ab_caps(spec: Spec, cs: Json) -> None:
+    """v23: a second try's task (either arm) gets `second_try.minutes` in one round, no fix round; its children start
+    from the leaf's caps again (`leaf_caps`)."""
+    minutes = ST.scaffold_of(spec).second_try.minutes
+    assert minutes is not None
+    cs.update(
+        leaf_caps=cs.get("leaf_caps") or cs["caps"],
+        caps={**ST.obj(cs["caps"]), "minutes": int(minutes), "fix_rounds": 0},
+    )
+
+
 def failed_steps(spec: Spec, m: Mapping[str, Any], d: Mapping[str, Any], led: Ledger) -> list[Json]:
     """The steps a new outline is told about: each blocking step's statement and goal, why it blocks (failed,
     refused with what its task said, claimed false with the claim, restate, false with its evidence)."""
@@ -247,6 +263,15 @@ def failed_steps(spec: Spec, m: Mapping[str, Any], d: Mapping[str, Any], led: Le
         if ca and f["why"] in ("failed", "refused"):
             cf = ST.obj(ca.get("claimed_false"))
             f.update(why="claimed_false", claim=cf.get("claim"), counterexample=cf.get("counterexample"))
+    pc = ST.obj(d.get("precheck"))
+    for f in failed:  # v23: a step the pre-check flagged, with its reason (`precheck_patch`)
+        flag = ST.obj(pc.get(str(f["index"])))
+        if flag:
+            f.update(why=f"precheck_{flag['verdict']}", said=flag["why"])
+    for f in failed:  # v23: the step the second try's arm A cuts into smaller lemmas, with its try's notes
+        if int(f["index"]) in set(ST.ints(ST.obj(d.get("repair")).get("split"))):
+            notes = ST.last_notes(led, by_index[int(f["index"])])
+            f.update(why="split", **({"said": notes} if notes else {}))
     rs = ST.obj(d.get("restate"))
     if rs:  # a proved step whose statement must change (the assembly repair said so)
         for f in failed:
@@ -280,6 +305,8 @@ def reskeleton_task(
     else:
         sp, extra = {**spec, "repair_depth": 0}, {}
     cs = child_spec(sp, "skeleton", tid, gen=g, parent=m["task"], failed=failed, **extra)
+    if repair.get("split"):  # v23: the second try's arm A, capped as arm B is
+        ab_caps(spec, cs)
     title = f"prove2me {spec['trial']} {m['leaf']} {'repair' if extra else 'skeleton'} {g}"
     return rec(cs, tid, title, order, "skeleton", gen=g, replaces=str(m["task"]))
 
@@ -378,12 +405,13 @@ def _arg(s: object) -> str | None:
     return t if _ARG_OK.match(t) and not _ARG_BAD.search(t) else None
 
 
-def hole_states(m: Mapping[str, Any]) -> str | None:
+def hole_states(m: Mapping[str, Any], beside: bool = False) -> str | None:
     """The outline's steps in one public label, `<step>=<state>` from the manifest alone (so every task of the outline
     carries the same value and a create stays idempotent): task, wait:<k> (held back behind step k, the riskiest;
     wait:inplace behind the in-place task), busy (an earlier outline's task works on the same statement),
     prepass:<tactic>, known:<name> (an imported Formalpedia theorem), reused, false, inplace. Only names and short
-    words; a name that is not a plain identifier is left out, and None when it does not fit in a label."""
+    words; a name that is not a plain identifier is left out, and None when it does not fit in a label. `beside`
+    (`lemmas_beside_inplace`, v23): no step waits behind the in-place task."""
     rows = sorted(ST.rows_of(m), key=lambda r: int(r.get("index") or 0))
     if not rows:
         return None
@@ -391,7 +419,7 @@ def hole_states(m: Mapping[str, Any]) -> str | None:
     open_ = [int(r["index"]) for r in rows if r.get("kind") == "lemma" and r.get("status") == "open"]
     kept = set(ST.items(m.get("kept_running")))
     wait = None
-    if rk and rk[0] == "rest" and open_:  # dispatch: ok (no riskiest step, or none held back: nothing waits)
+    if rk and rk[0] == "rest" and open_ and not beside:  # dispatch: ok (no riskiest step, or none held: none waits)
         wait = "inplace"
     elif rk and rk[0] == "hole" and rk[1] in open_ and len(open_) > 1:
         wait = str(int(rk[1] or 0) + 1)
@@ -439,7 +467,7 @@ def with_hole_states(tasks: list[Json], spec: Spec, m: Mapping[str, Any]) -> lis
             continue
         if labels.get("outline") != str(int(m["gen"])) or len(labels) >= LABELS_MAX:
             continue
-        v = v or hole_states(m)
+        v = v or hole_states(m, ST.scaffold_of(spec).lemmas_beside_inplace)
         if not v:
             return tasks
         labels[HOLE_STATES] = v

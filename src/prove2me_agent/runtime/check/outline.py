@@ -573,6 +573,8 @@ def outline_gate(rd: Round, text: str) -> Json | None:
         task=rd.task,
         min_holes=rd.min_holes,
         clock=rd.ck.clock,
+        source=rd.limits.source_extract,
+        hyp_carry=rd.limits.hyp_carry,
     )
     rejected: Json | None = X.outline(o, text).get("rejected")
     return rejected

@@ -1,0 +1,16 @@
+# prompt (p2m/prompt/v23), v23, as a diff from the same leaf without it
+
+--- v22
++++ ab-arm-b
+@@ -134,2 +134,11 @@
+ 
++## An earlier task on this step did not finish
++
++`Solutions/Sol_Toy_halves_add_h1c0ffee.lean` is its last file, not the bare statement: continue from it, and run `p2m-check` first. Keep what works, and
++split what is left into helper lemmas. Its notes (`NOTES.md`):
++
++```
++Reduced it to `Nat.div_add_mod`; one case left.
++```
++
+ ## A recursive helper definition

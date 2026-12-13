@@ -27,6 +27,7 @@ import functools
 from collections.abc import Callable, Iterator
 
 import pytest
+import runtime_cases as rc
 from runtime_cases import BASES, FIXES, PROMPTS, Json
 from syrupy.assertion import SnapshotAssertion
 from syrupy.extensions.single_file import SingleFileSnapshotExtension, WriteMode
@@ -150,3 +151,73 @@ def test_every_template_file_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
     for render in all_messages():
         render()
     assert set(sc().texts.by_name) - used == set()
+
+
+# ----------------------------------------------------------------------------- v23: what it adds to v22's prompts
+
+
+@functools.cache
+def sc23() -> scaffold.Scaffold:
+    return scaffold.load("v23")
+
+
+def first23(leaf: Json) -> prompts.Message:
+    return prompts.first_prompt(sc23(), prompts.leaf_from_json(leaf), 110, 90)
+
+
+V23_REPAIR = {"from_task": "t1-p2m-abc123-s1", "from_gen": 1, "holes": [0, 1], "false": []}
+PRE_FALSE = rc.failed(0, "(n : ℕ) : half n ≤ n", "precheck_false", said="false for n = 0 without `0 < n`")
+PRE_DOUBT = rc.failed(1, "(n : ℕ) : half (n + 2) = half n + 1", "precheck_doubtful", said="needs `n` even")
+SPLIT = rc.failed(1, "(n : ℕ) : half (n + 2) = half n + 1", "split", said="Stuck on the odd case.")
+
+
+def repair_leaf(holes: list[int], *steps: Json) -> Json:
+    return rc.leaf(rc.outline_task(repair={**V23_REPAIR, "holes": holes}, seeded_from_outline=True, failed=list(steps)))
+
+
+def plain(f: Json) -> Json:
+    """The same failed step as v22 knows it (no v23 reason)."""
+    return {**f, "why": "failed", "said": None}
+
+
+# (the v23 leaf, the same leaf without the v23 part)
+V23_CASES: dict[str, tuple[Json, Json]] = {
+    # the pre-check's patch round: a repair told each flagged step's verdict and reason
+    "precheck-patch": (
+        repair_leaf([0, 1], PRE_FALSE, PRE_DOUBT),
+        repair_leaf([0, 1], plain(PRE_FALSE), plain(PRE_DOUBT)),
+    ),
+    # the second try's arm A: a short repair that cuts the step, with its first try's notes
+    "ab-arm-a": (repair_leaf([1], SPLIT), repair_leaf([1], plain(SPLIT))),
+    # the second try's arm B: a fresh session that starts from the first try's file, with its notes
+    "ab-arm-b": (
+        rc.leaf(rc.hole_task(continued={"notes": "Reduced it to `Nat.div_add_mod`; one case left."})),
+        rc.leaf(rc.hole_task()),
+    ),
+    "ab-arm-b-no-notes": (rc.leaf(rc.hole_task(continued={"notes": None})), rc.leaf(rc.hole_task())),
+}
+
+
+@pytest.mark.parametrize("case", list(V23_CASES))
+def test_v23_first_prompt(case: str, snap: SnapshotAssertion) -> None:
+    """A v23 prompt as a diff from the same leaf without its v23 part, both rendered by v23."""
+    leaf23, base_leaf = V23_CASES[case]
+    m, base = first23(leaf23), first23(base_leaf)
+    diff = "".join(difflib.unified_diff(shown(base).splitlines(True), shown(m).splitlines(True), "v22", case, n=1))
+    assert diff
+    assert f"# {m.kind} ({m.template}), v23, as a diff from the same leaf without it\n\n{diff}" == snap
+
+
+def test_v23_renders_v22s_prompts_with_its_own_message_id() -> None:
+    """v23 changes no text v22 pins: every v22 case renders the same under v23 (only the prompt's id differs)."""
+    for leaf in BASES.values():
+        a, b = first(leaf), first23(leaf)
+        assert a.text == b.text and (a.template, b.template) == ("p2m/prompt/v21", "p2m/prompt/v23")
+    v22 = set(sc().texts.by_name)
+    assert all(sc23().texts.by_name[n] == sc().texts.by_name[n] for n in v22)
+    assert set(sc23().texts.by_name) - v22 == {
+        "prompt/precheck-step",
+        "prompt/split-step",
+        "prompt/continue",
+        "prompt/continue-notes",
+    }

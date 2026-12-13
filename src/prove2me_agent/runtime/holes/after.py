@@ -37,6 +37,7 @@ from prove2me_agent.runtime.holes import explain as X
 from prove2me_agent.runtime.holes import extract as E
 from prove2me_agent.runtime.holes import precheck as P
 from prove2me_agent.runtime.holes import record as RC
+from prove2me_agent.runtime.holes import rules as RL
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes import tasks as TK
 from prove2me_agent.runtime.holes.ledger import Ledger
@@ -365,6 +366,77 @@ def decision_fields(d: Mapping[str, Any] | None) -> Json:
     return out
 
 
+def _note_end(spec: Spec, d: Mapping[str, Any] | None, out: Json) -> None:
+    """v23 (`rule_log`): a decision that ends the leaf leaves its outcome for the leaf's stop line."""
+    x = ST.obj(d)
+    if x.get("next") == "done" and RL.on(spec):
+        out["leaf_outcome"] = x.get("outcome")
+
+
+def leaf_stop(w: World, spec: Spec, out: Mapping[str, Any]) -> Json | None:
+    """v23 (`rule_log`): the leaf's stop line (`leaf_stop`): why it stopped, with the rules that fired on it (the
+    extension used, the second tries' arms and how they ended, the rounds the awake ceiling cut)."""
+    if out.get("next") != "done" or not RL.on(spec):
+        return None
+    outcome = out.get("result") or out.get("end") or out.get("leaf_outcome") or out.get("rejected")
+    why = RL.stop_why({"outcome": outcome, "cap": out.get("cap")})
+    lines = RL.lines(w.led, str(spec["trial"]), ST.ledger_leaf(spec))
+    fired = [ln for ln in lines if ln.get("rule") != "leaf_stop"]
+    return RL.write(
+        w.led,
+        spec,
+        "leaf_stop",
+        task="leaf",
+        inputs={
+            "by_task": spec.get("task"),
+            "outcome": outcome,
+            "cap": out.get("cap"),
+            "budget": out.get("budget"),
+            "extension_used": any(ln.get("rule") == "extension" for ln in fired),
+            "ab": [
+                {"hole": ln.get("hole"), "arm": ST.obj(ln.get("outcome")).get("arm")}
+                for ln in fired
+                if ln.get("rule") == "ab_arm"
+            ],
+            "ab_results": [
+                {"hole": ln.get("hole"), **ST.obj(ln.get("outcome"))} for ln in fired if ln.get("rule") == "ab_result"
+            ],
+            "wall_clock_cut": sum(1 for ln in fired if ln.get("rule") == "active_ceiling"),
+            "rules": sorted({str(ln.get("rule")) for ln in fired}),
+        },
+        outcome={"why": why},
+    )
+
+
+def ceiling_lines(led: Ledger, spec: Spec, rounds: list[Json]) -> int:
+    """v23 (`rule_log`): one `active_ceiling` line per round the awake ceiling cut (under `exclude_queue`, the raw
+    backstop), with its model and awake minutes. Returns the lines written."""
+    if not RL.on(spec):
+        return 0
+    n = 0
+    for i, r in enumerate(rounds):
+        if r.get("cap") != "awake ceiling":
+            continue
+        c = ST.scaffold_of(spec).active_ceiling
+        RL.write(
+            led,
+            spec,
+            "active_ceiling",
+            hole=f"round{int(r.get('round') or i + 1)}",
+            inputs={"model_min": r.get("model_min"), "awake_min": r.get("awake_min"), "exclude_queue": c.exclude_queue},
+            outcome={"cut": True, "backstop": c.backstop if c.exclude_queue else None},
+        )
+        n += 1
+    return n
+
+
+def _decided_stop(w: World, spec: Spec, d: Mapping[str, Any] | None) -> None:
+    """v23: the stop line of a leaf a decision outside a model task's end stopped (an assembly, a closed step)."""
+    x = ST.obj(d)
+    if x.get("next") == "done":
+        leaf_stop(w, spec, {"next": "done", "leaf_outcome": x.get("outcome"), **decision_fields(x)})
+
+
 def _cancel_after(w: World, spec: Spec, d: Mapping[str, Any] | None, out: Json) -> None:
     x = ST.obj(d)
     if x.get("next") in ("reskeleton", "done") and not x.get("repair"):  # a repair keeps them
@@ -392,6 +464,41 @@ def outline_precheck(
         f"{[i + 1 for i in rec['order']]}" + (f" ({rec['error']})" if rec.get("error") else "")
     )
     return {**m, "precheck": rec}, rec
+
+
+def _outline_rules(w: World, spec: Spec, m: Mapping[str, Any], raw: Path) -> None:
+    """v23 (`rule_log`): the accepted outline's rule lines: each step cut out by its source text (`source_extract`)
+    and, for a first outline, the depth gate (`depth_gate`: done in under its minutes with at most its lemmas)."""
+    if not RL.on(spec):
+        return
+    for r in ST.rows_of(m):
+        src = ST.obj(r.get("source"))
+        if src:
+            RL.write(
+                w.led,
+                spec,
+                "source_extract",
+                hole=str(r.get("key") or "") or None,
+                inputs={"gen": m["gen"], "index": r["index"], "why": src.get("why")},
+                outcome={"ok": bool(src.get("ok")), "kind": r.get("kind"), "outcome": src.get("outcome")},
+            )
+    dg = ST.scaffold_of(spec).depth_gate
+    v5 = ST.obj(spec.get("v5"))
+    if dg is None or int(v5.get("gen") or 1) != 1 or v5.get("repair"):
+        return
+    runs = w.led.outline_runs(str(spec["trial"]), ST.ledger_leaf(spec))
+    none: Json = {}
+    run = next((r for r in runs if r.get("task") == spec.get("task")), none)
+    minutes = float(run.get("model_min") or 0)
+    lemmas = int(m.get("lemmas") or 0)
+    if minutes < dg.minutes and lemmas <= dg.max_lemmas:
+        RL.write(
+            w.led,
+            spec,
+            "depth_gate",
+            inputs={"model_min": round(minutes, 1), "lemmas": lemmas, "steps": m.get("n")},
+            outcome={"logged": True, "limits": {"minutes": dg.minutes, "max_lemmas": dg.max_lemmas}},
+        )
 
 
 def _accepted_outline(
@@ -432,6 +539,21 @@ def _accepted_outline(
     if res:  # another task proved (or disproved) the leaf while this outline ran: nothing more to start
         out.update(next="done", end=res.get("outcome"), by=res.get("task"))
         return []
+    if not probe:
+        _outline_rules(w, spec, m, raw)
+        patch = D.precheck_patch(dspec, m, w.led)
+        if patch is not None:
+            g = D.gates(dspec, m, w.led, ST.ledger_leaf(spec), patch)
+            RL.write(
+                w.led,
+                spec,
+                "precheck_patch",
+                inputs={"gen": m["gen"], "flagged": patch["precheck"]},
+                outcome={"patched": g["next"] == "reskeleton", "holes": patch["holes"], "stopped": g.get("outcome")},
+            )
+            if g["next"] == "reskeleton":
+                out.update(next="reskeleton", precheck_patch=patch["holes"])
+                return TK.next_tasks(dspec, m, g, w.led, order, w.record)
     cap = None if probe else w.capacity(spec)
     tasks = [] if probe else D.first_tasks(dspec, m, w.led, order, w.record, busy=busy, capacity=cap)
     if cap is not None:
@@ -512,6 +634,18 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
     probe = bool(spec.get("probe"))
     if role == "skeleton" and not probe:
         RC.record_outline_run(led, spec, final, rounds)
+        split = ST.ints(ST.obj(v5.get("repair")).get("split"))
+        for i in split:  # v23: how the second try's arm A (a repair that cuts the step) ended
+            RL.write(
+                led,
+                spec,
+                "ab_result",
+                hole=f"step{i + 1}",
+                inputs={"arm": "A", "index": i, "gen": v5.get("gen"), "model_min": RC.minutes(rounds)},
+                outcome={"arm": "A", "outcome": outcome, "accepted": outcome == "outline"},
+            )
+    if not probe:
+        ceiling_lines(led, spec, rounds)
     dspec: Json = dict(spec)  # the spec the leaf's decisions read
     if not probe:  # the leaf's running tasks' live model minutes count in the budgets
         fl = B.inflight_minutes(w.queue, spec, w.log)
@@ -533,6 +667,7 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
             files = round_files(raw) if outcome == "check_error" else None
             rec = RC.record_asm_repair(led, spec, str(outcome or "not run"), rounds, notes_head(raw), ck, files)
             d, tasks = D.advance(dspec, led, order, w.record)
+            _note_end(spec, d, out)
             out.update(next=ST.obj(d).get("next"), asm_repair=v5["asm_repair"], **decision_fields(d))
             if rec.get("restate") is not None:
                 out["restate"] = int(rec["restate"]) + 1
@@ -550,6 +685,7 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
         if frec.get("stranded"):
             out.update(next="done", end="case_cap", cap={"rule": "reserve", "cap": spec.get("case_cap")})
     out.update(created_fields(w, tasks))
+    leaf_stop(w, spec, out)
     return out
 
 
@@ -607,6 +743,9 @@ def _hole_end(
     proof = sol.read_text() if outcome == "proved" and sol.exists() else None
     claim = next((ST.obj(r["false_exit"]) for r in reversed(rounds) if r.get("false_exit")), None)
     notes = notes_head(raw) if outcome == "refused" or claim else None
+    extra: Json = {"release": w.release} if spec.get("v") == SPEC_V2 else {}
+    if ST.scaffold_of(spec).second_try.mode == "ab":  # v23: a try keeps its file and notes for arm B
+        extra.update(RC.hole_keep(spec, outcome, sol.read_text() if sol.exists() else None, notes_head(raw)))
     rec = RC.record_hole(
         w.led,
         spec,
@@ -614,7 +753,7 @@ def _hole_end(
         proof,
         ck,
         rounds,
-        extra={"release": w.release} if spec.get("v") == SPEC_V2 else None,
+        extra=extra or None,
         disproof_text=neg.read_text() if outcome == "disproved" and neg.exists() else None,
         files=round_files(raw) if outcome == "check_error" else None,
         notes_text=notes,
@@ -622,7 +761,17 @@ def _hole_end(
         session_text=said_from_events(raw) if outcome == "refused" and notes_head(raw) is None else None,
     )
     out.update(key=str(v5["key"])[:12], failure=rec["failure"])
+    if v5.get("arm"):  # v23: how the second try's arm B ended
+        RL.write(
+            w.led,
+            spec,
+            "ab_result",
+            hole=str(v5["key"]),
+            inputs={"arm": v5["arm"], "attempt": v5.get("attempt"), "model_min": rec.get("model_min")},
+            outcome={"arm": v5["arm"], "outcome": outcome, "proved": outcome == "proved"},
+        )
     d, tasks = D.advance(dspec, w.led, order, w.record)
+    _note_end(spec, d, out)
     out["next"] = ST.obj(d).get("next")
     out.update(decision_fields(d))
     _cancel_after(w, spec, d, out)
@@ -651,6 +800,7 @@ def _rest_end(
         errors=errors,
     )
     d, tasks = D.advance(dspec, w.led, order, w.record)
+    _note_end(spec, d, out)
     out["next"] = ST.obj(d).get("next")
     out.update(decision_fields(d))
     if rec.get("free_retry") and ST.obj(d).get("next") != "done":  # our check failed: the in-place task runs again
@@ -693,6 +843,7 @@ def assemble(spec: Spec, lf: Json, raw: Path, w: World) -> Json:
     if r["outcome"] == "assembly_failed":
         dspec, rstate = with_reserve(w, spec)
         d, tasks = D.advance(dspec, w.led, int(spec.get("order") or 0), w.record)
+        _decided_stop(w, spec, d)
         tasks, frec = fund(w, dspec, rstate, tasks)
         nxt = {
             "next": ST.obj(d).get("next"),
@@ -775,6 +926,7 @@ def closed_hole(spec: Spec, raw: Path, raw_ref: str, w: World) -> Json | None:
     v5 = ST.obj(spec.get("v5"))
     dspec, rstate = with_reserve(w, spec)
     d, tasks = D.advance(dspec, w.led, int(spec.get("order") or 0), w.record)
+    _decided_stop(w, spec, d)
     tasks, frec = fund(w, dspec, rstate, tasks)
     made = created_fields(w, tasks)
     raw.mkdir(parents=True, exist_ok=True)

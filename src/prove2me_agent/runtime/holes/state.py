@@ -335,6 +335,16 @@ def model_proved(led: Ledger, row: Mapping[str, Any]) -> bool:
 # ----------------------------------------------------------------------------- the step pre-check's order
 
 
+def last_notes(led: Ledger, row: Mapping[str, Any]) -> str | None:
+    """What the step's newest try wrote down: its NOTES.md (`notes`, v23 records it on every try that did not end the
+    step proved), else what it said when it refused; None when nothing."""
+    for a in reversed(by_time(led.attempts(str(row.get("key") or "")))):
+        said = a.get("notes") or a.get("said")
+        if said:
+            return str(said)[:SAID_MAX]
+    return None
+
+
 def flagged(m: Mapping[str, Any]) -> list[int]:
     """The steps the outline's pre-check flagged (false, then doubtful; outline order within each)."""
     pc = obj(obj(m.get("precheck")).get("steps"))

@@ -128,9 +128,9 @@ The texts, the contract, the session, its watches, the rounds and the check are 
 
 | rule | reason |
 |---|---|
-| a task spec must validate against `data/task-spec.schema.json` (version 2, scaffold v22) or the task is refused before any work | a runner that guesses a missing field runs a different experiment than the one posted |
+| a task spec must validate against `data/task-spec.schema.json` (version 2, scaffold v22 or v23) or the task is refused before any work | a runner that guesses a missing field runs a different experiment than the one posted |
 | the spec's `pins` (harness, claim kind, scaffold, spec version, statement index) must match the runner, or the task is given back | a task run with another harness or index is not comparable, and another runner may have the right one |
-| one scaffold, v22; the declaration is validated against `data/scaffold.schema.json` at load | a default or an inherited setting is how a run silently used another version's texts |
+| two scaffolds, v22 and v23 (v22 with the features below on); each declares every feature, on or off, and the declaration is validated against `data/scaffold.schema.json` at load | a default or an inherited setting is how a run silently used another version's texts |
 | every text a scaffold's messages are rendered from is pinned in its declaration by file and sha256 (`texts`); loading fails when a pinned file is missing, is not named `<name>.md` or `<name>.vN.md`, or has another sha256, and rendering fails for a name the scaffold does not pin | a text edited under a scaffold that shipped with it would run another experiment under the same name |
 | a template is a file under `data/prompts/`; a missing field or an extra field raises | a message with a hole in it, or with another task's text, must stop the run, not reach the model |
 | a later scaffold that changes a text adds a sibling file (`outline-first-edit.v23.md`) and its own declaration pointing at it, with a new id for that message in `messages`; the old file stays as long as a shipped scaffold pins it | a shipped scaffold keeps sending the words it was measured with, and a run's record still says which text was read |
@@ -235,6 +235,24 @@ The texts, the contract, the session, its watches, the rounds and the check are 
 | an outline's manifest is written once; a resumed outline task whose manifest is there already starts its first tasks from that one (research v22 used the one it had just made: an intended difference) | every decision of the leaf must read the same outline and pre-check order |
 | a task a decision makes is created with a fixed id; a create the gateway cannot take now (unreachable, 429, 5xx) is tried again for about 6.5 minutes, and one that never lands is named in the task's record (`create_failed`) (research v22 tried once: an intended difference) | the task may be the leaf's only next step, and no later decision would make it |
 | a statement's pinned platform imports (`platform_imports`) travel with its holes and are never dropped from an assembly | the statement needs them; the index's imports may be pruned, the statement's may not |
+
+## Scaffold v23 (declared features; v22 declares each one off)
+
+Each rule below is a key of the scaffold declaration, so a v22 task runs exactly as before. Every rule that fires
+writes one JSON line under `holes/leaves/<trial>/<leaf>/rules/` (`rule_log`, `holes/rules.py`): rule, task, step,
+inputs, outcome; each leaf's end writes a `leaf_stop` line with why it stopped.
+
+| rule | reason |
+|---|---|
+| a step whose printed statement does not compile alone, or whose lemma application fails in the dry assembly, is cut out by its source text: the outline's own binders (with the `variable`s it uses) and type, `private` dropped from the copied context (`source_extract`) | the printer loses casts, set-builder notation and outline-local names; a step that falls back in place waits for the slowest task of the outline |
+| lemma steps start beside the in-place task instead of behind it (`lemmas_beside_inplace`) | a lemma never needs the in-place task's result to start |
+| each lemma must restate every leaf hypothesis on its variables, and every `set ... with` equation it depends on; one that drops one sends the outline back for one fix round naming them (`hyp_carry`, once per outline task) | most false steps were true lemmas with a hypothesis dropped; a fix round costs minutes, a false step costs a task |
+| a step the pre-check rates `false` or `doubtful` goes back to the outline as a patch round with the pre-check's reason, once (`precheck_patch`) | the pre-check finds false steps; reordering them only lets them fail first |
+| a hole task's `FALSE:` claim is read anywhere in NOTES.md (a `Verdict: FALSE` line, a bold `**FALSE**`), not only on its first line (`false_claim_notes`) | a compaction rewrites the notes and buries the first-line claim; the false-exit then never fires |
+| the harness's raw wall-clock ceiling becomes a hang guard (`active_ceiling.backstop`, 8 x the round's cap); the time cap counts the session's step time (model and tools), so queue wait never ends a round (`active_ceiling`) | most of a task's wall time is the model queue at trial load; rounds were cut with most of their minutes unused |
+| past the leaf's case cap, up to `extension.total_gpu_h` (3.5) in all for the newest outline's open steps only, when exactly one step is open, at least `proved_frac` of the steps are proved, or the riskiest step is proved; never for a new outline (`extension`) | a leaf that close is the cheapest to finish; a blanket cap raise funds leaves that are not moving |
+| a step's second try is chosen by a seeded coin per step (`second_try`): arm A, a short repair outline that cuts the step into smaller lemmas with the first try's notes; arm B, a fresh task that starts from the first try's last file and notes; both capped at `second_try.minutes` (15); a forced arm (no room for a repair) is recorded | a blank second try repeats the first; the coin makes the two arms comparable across trials |
+| a first outline that took under `depth_gate.minutes` (13) with at most `max_lemmas` (2) lemmas is logged (`depth_gate`, measurement only) | shallow outlines may predict failure; measured before any rule acts on it |
 
 ## Messages (`prompts.py`, `data/prompts/`)
 

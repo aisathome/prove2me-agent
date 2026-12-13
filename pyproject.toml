@@ -102,6 +102,7 @@ strict = [
     "tests/unit/test_runtime_index.py",
     "tests/unit/test_runtime_stages.py",
     "tests/index_build.py",
+    "tests/unit/test_runtime_v23.py",
 ]
 # a `match` over an enum or a Literal must name every member (or end in `case _: assert_never(x)`)
 reportMatchNotExhaustive = "error"

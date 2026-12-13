@@ -8,7 +8,8 @@ fields to set):
 - an in-place task (`rest_fields`): the outline's base file with the lemma blocks it must keep and the lines of its
   own `sorry`s; an assembly repair starts from the assembled file and Lean's errors instead; the in-place task's one
   more try (`seed_last`) from its last file, when that file kept the lemma blocks;
-- a hole task (`hole_pins`): its base leaf's pinned platform imports, for a hole the ledger made before the field.
+- a hole task (`hole_pins`): its base leaf's pinned platform imports, for a hole the ledger made before the field;
+  v23's arm B (`hole_fields`): the step's last try's file and notes.
 
 A missing manifest or seed is `SeedMissing`: the task goes back to the queue.
 """
@@ -82,6 +83,20 @@ def rest_fields(spec: Spec, led: Ledger) -> Json:
         if last and A.blocks_intact(base, last, blocks):
             out.update(seed_text=last, v13_seed_last=True, v5_lines=_own_lines(last, blocks))
     return out
+
+
+def hole_fields(spec: Spec, led: Ledger) -> Json:
+    """v23, the second try's arm B (`seed_last` in a hole task's spec): the leaf starts from the step's newest try's
+    last file (`seed_text`) and is told that try's notes (`v23_continue`: the first prompt's `continued`). {} for any
+    other hole task; `SeedMissing` when no try kept a file."""
+    v5 = ST.obj(spec.get("v5"))
+    if not v5.get("seed_last"):
+        return {}
+    tries = ST.by_time([a for a in led.attempts(str(v5["key"])) if a.get("last_text")])
+    if not tries:
+        raise SeedMissing(f"no last file of {v5['key'][:12]} in the ledger for {v5.get('task')}")
+    last = tries[-1]
+    return {"seed_text": str(last["last_text"]), "v23_continue": {"notes": last.get("notes"), "from": last.get("task")}}
 
 
 def hole_pins(hl: Mapping[str, Any], base: Mapping[str, Any]) -> Json:

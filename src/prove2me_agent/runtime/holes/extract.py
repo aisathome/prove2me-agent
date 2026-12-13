@@ -42,6 +42,7 @@ from prove2me_agent.runtime.holes import assemble as A
 from prove2me_agent.runtime.holes import text as H
 from prove2me_agent.runtime.holes.ledger import Ledger
 from prove2me_agent.runtime.index import Tactic, tactic_name
+from prove2me_agent.runtime.scaffold import HypCarry, SourceExtract
 
 Json = dict[str, Any]
 BLOCK = "P2MHole"
@@ -137,15 +138,27 @@ class Ops:
 
 
 def hole_leaf(
-    lf: Json, text: str, cmd: int, h: H.Hole, cmds: list[H.Command], n: int, env: str, d12: bool = True
+    lf: Json,
+    text: str,
+    cmd: int,
+    h: H.Hole,
+    cmds: list[H.Command],
+    n: int,
+    env: str,
+    d12: bool = True,
+    statement: H.Statement | None = None,
+    public: bool = False,
 ) -> Json:
     """The hole as a leaf of its own: the outline's imports, scope lines and universes; its definitions before the
-    hole as a module of their own (`extra_defs`); `theorem p2m_hole <sig>`."""
-    assert h.statement is not None
+    hole as a module of their own (`extra_defs`); `theorem p2m_hole <sig>`. `statement`: the hole's statement by its
+    source text instead of the extracted one; `public`: its context module drops `private` (both v23)."""
+    st = statement or h.statement
+    assert st is not None
     imports = H.imports_of(text)
     scope = H.scope_lines(text, cmd, cmds)
     ctx = H.context_text(text, cmd, cmds)
-    st = h.statement
+    if ctx and public:
+        ctx = H.public_context(ctx)
     declared = {u for line in scope if line.startswith("universe ") for u in line.split()[1:]}
     levels = [u for u in st["levels"] if u not in declared]
     scope = scope + ([f"universe {' '.join(levels)}"] if levels else [])
@@ -661,6 +674,135 @@ def gate(formal_statement: str, rows: list[Json], min_holes: int) -> Json | None
     return None
 
 
+# ----------------------------------------------------------------------------- the hypothesis carry (v23)
+
+HYP_TEXT = (
+    "A step must restate every hypothesis of the theorem on the variables it uses (and the equation of each local "
+    "`set ... with` it uses): a step that drops one may be false even when the theorem is true. Missing: {missing}. "
+    "Add each one to that lemma's binders, as the theorem states it, and change nothing else."
+)
+_SET_WITH = re.compile(
+    r"(?<![\w'.])set\s+([^\W\d][\w'₀-₉]*)\s*(?::[^:=]*)?:=\s*(.+?)\s+with\s+←?\s*([^\W\d][\w'₀-₉]*)\s*$"
+)
+_HEAD_TOKEN = re.compile(r"^[(\s]*([^\s()]+)")
+
+
+def _toks(s: str) -> set[str]:
+    out: set[str] = set()
+    for t in re.findall(r"(?<![\w'.])[^\W\d][\w'₀-₉]*(?:\.[\w'₀-₉]+)*", s):
+        out |= {t, t.split(".")[0]}
+    return out
+
+
+def _groups(groups: list[str], ns: list[str]) -> list[tuple[str, str]]:
+    """(name, normalised type) of each named binder (instance binders aside)."""
+    out: list[tuple[str, str]] = []
+    for g in groups:
+        if g[0] == "[":
+            continue
+        inner = g[1:-1]
+        parts = _depth_split(inner, " : ") if " : " in inner else [inner]
+        if len(parts) < 2:
+            continue
+        ty = _norm_expr(" : ".join(parts[1:]), ns)
+        out += [(n, ty) for n in parts[0].split()]
+    return out
+
+
+def leaf_hypotheses(formal_statement: str) -> tuple[list[tuple[str, str, set[str]]], list[str]]:
+    """The theorem's hypotheses as (name, normalised type, the variables it is on), and its namespaces. A hypothesis is
+    a binder whose type is a proposition (a relation, a connective, a quantifier), or one named `h...` whose type
+    applies something to the theorem's variables."""
+    code = H.blank(formal_statement or "")
+    ns = re.findall(r"(?m)^\s*namespace\s+(\S+)", code)
+    m = re.search(r"\btheorem\s+[^\s(:{\[⦃]+", code)
+    if not m:
+        return [], ns
+    rest = code[m.end() :]
+    k = rest.rfind(":=")
+    groups, _ = H.split_signature(rest[:k] if k > 0 else rest)
+    named = _groups(groups, ns)
+    hyps: list[tuple[str, str]] = []
+    var_names: set[str] = set()
+    for n, ty in named:
+        hm = _HEAD_TOKEN.match(ty)
+        head = hm.group(1) if hm else ""
+        if _PROP.search(ty) or (n.startswith("h") and head not in var_names and _toks(ty) & var_names):
+            hyps.append((n, ty))
+        else:
+            var_names.add(n)
+    return [(n, ty, _toks(ty) & var_names) for n, ty in hyps], ns
+
+
+def set_equations(text: str) -> list[tuple[str, str, set[str]]]:
+    """The outline's `set x := e with hx` lines as hypotheses (hx, `x = e`, {x})."""
+    lines = H.blank(text).splitlines()
+    out: list[tuple[str, str, set[str]]] = []
+    for i, ln in enumerate(lines):
+        if not re.match(r"\s*(?:·\s*)?set\s", ln):
+            continue
+        ind = len(ln) - len(ln.lstrip())
+        cmd = [ln]
+        for nxt in lines[i + 1 :]:  # its continuation lines: indented deeper
+            if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= ind:
+                break
+            cmd.append(nxt)
+        m = _SET_WITH.search(" ".join(x.strip() for x in cmd))
+        if m:
+            x, e, hx = m.groups()
+            out.append((hx, H.normalise(f"{x} = {e}"), {x}))
+    return out
+
+
+def hyp_missing(hyps: list[tuple[str, str, set[str]]], sig: str, ns: list[str]) -> list[tuple[str, str]]:
+    """The hypotheses a lemma statement `sig` drops: on variables it binds (by name), and neither restated (the same
+    type, each `∧` part of it, or a binder of the same name) nor assumed after its colon."""
+    groups, concl = H.split_signature(sig)
+    own = _groups(groups, ns)
+    names = {n for n, _ in own}
+    types = {ty for _, ty in own}
+    concl_n = _norm_expr(concl, ns) if concl else ""
+    out: list[tuple[str, str]] = []
+    for n, ty, on in hyps:
+        if not on or not on <= names or n in names:
+            continue
+        t = _norm_expr(ty, ns)
+        parts = [_outer_parens(x) for x in _depth_split(t, " ∧ ")]
+        if t in types or all(p in types for p in parts) or (t and t in concl_n):
+            continue
+        out.append((n, ty))
+    return out
+
+
+def hyp_carry(cfg: HypCarry, formal_statement: str, text: str, rows: list[Json], seen: list[str]) -> Json | None:
+    """Why the outline goes back for a fix round (`hyp_carry`), or None: an open lemma step drops a hypothesis of the
+    theorem (or of a `set ... with`) on its variables. `seen`: the outline texts this task was already sent back for;
+    a new text is sent back only while fewer than `cfg.texts` were (so the check never ends a task by itself)."""
+    hyps, ns = leaf_hypotheses(formal_statement)
+    hyps += set_equations(text)
+    if not hyps:
+        return None
+    bad: list[tuple[int, str, str]] = []
+    for r in rows:
+        if r.get("kind") != "lemma" or r.get("status") != "open" or not r.get("sig"):
+            continue
+        bad += [(int(r["index"]), n, ty) for n, ty in hyp_missing(hyps, str(r["sig"]), ns)]
+    if not bad:
+        return None
+    sha = hashlib.sha256(text.encode()).hexdigest()
+    if sha not in seen and len(seen) >= cfg.texts:
+        return None
+    shown = "; ".join(f"step {i + 1}: `{n} : {ty}`" for i, n, ty in bad[: cfg.shown])
+    more = f" (and {len(bad) - cfg.shown} more)" if len(bad) > cfg.shown else ""
+    return {
+        "rule": "hyp_carry",
+        "holes": sorted({i for i, _, _ in bad}),
+        "missing": [{"index": i, "name": n, "type": ty} for i, n, ty in bad],
+        "text": HYP_TEXT.format(missing=shown + more),
+        "text_sha256": sha,
+    }
+
+
 def known_false(led: Ledger, rows: list[Json], task: str) -> Json | None:
     """Why an outline is refused when one of its lemma steps is a statement shown false before (an accepted disproof
     or plausible's counterexample) or claimed false by a hole task's exit, or None. This outline's own plausible run
@@ -830,6 +972,106 @@ class Outline:
     task: str
     min_holes: int
     clock: Callable[[], float]
+    source: SourceExtract | None = None  # v23: a hole that does not round-trip is cut out by its source text
+    hyp_carry: HypCarry | None = None  # v23: each lemma restates the leaf's hypotheses on its variables
+
+
+def verify_alone(o: Outline, hl: Json, lf: Json, row: Json, tag: str) -> tuple[Json, str | None, Json]:
+    """The hole leaf with the index's imports, its skeleton, and our compile of it alone (without the imports when
+    they broke it): (leaf, skeleton, verdict)."""
+    hl = o.index.enrich_hole(hl, lf, own_paper=True, plain_only=True)
+    row["formalpedia"] = PI.hole_stats(hl.get("fp"))
+    sk = o.ops.skeleton(hl)
+    v: Json = o.ops.verify(hl, sk, o.out / tag) if sk else {"ok": False, "outcome": "no skeleton"}
+    if not v["ok"] and (R.obj(hl, "fp")).get("imports"):
+        hl = PI.without_fp(hl, f"the statement with its imports did not compile ({v['outcome']})")
+        row["formalpedia"] = PI.hole_stats(hl["fp"])
+        sk = o.ops.skeleton(hl)
+        v = o.ops.verify(hl, sk, o.out / f"{tag}-noimports") if sk else {"ok": False, "outcome": "no skeleton"}
+    return hl, sk, v
+
+
+def source_leaf(
+    o: Outline, text: str, i: int, h: H.Hole, cmds: list[H.Command], n: int, row: Json, why: str
+) -> tuple[Json, str, Json] | None:
+    """v23: the hole cut out by its source text (`text.source_signature`), its context made public, when the
+    extracted statement failed (`why`): (leaf, skeleton, verdict) when it compiles alone, else None. The row records
+    the try (`source`)."""
+    if o.source is None:
+        return None
+    src = H.source_signature(text, cmds, i, h.offset)
+    if src is None or (row.get("sig") and H.normalise(src) == H.normalise(str(row["sig"]))):
+        return None
+    st: H.Statement = {"cmd": "theorem", "levels": [], "sig": src}
+    hl = hole_leaf(o.lf, text, i, h, cmds, n, o.led.env, statement=st, public=o.source.strip_private)
+    hl, sk, v = verify_alone(o, hl, o.lf, row, f"hole{h.index + 1:02d}-source")
+    row["source"] = {"why": why, "sig": src, "ok": bool(v["ok"] and sk is not None), "outcome": v.get("outcome")}
+    if not v["ok"] or sk is None:
+        return None
+    return hl, sk, v
+
+
+def _lemma_row(o: Outline, row: Json, hl: Json, h: H.Hole) -> None:
+    """The row as a lemma step of `hl`, its statement in the ledger."""
+    hk = hl["hole"]
+    row.update(
+        kind="lemma",
+        leaf=hl,
+        key=hk["key"],
+        sig=hk["sig"],
+        levels=hk["levels"],
+        block=f"{BLOCK}{h.index + 1:02d}_{hk['key'][:8]}",
+    )
+    o.led.put_statement(
+        hk["key"],
+        {
+            "key": hk["key"],
+            "sig_key": hk["sig_key"],
+            "sig": hk["sig"],
+            "env": o.led.env,
+            "leaf": hl,
+            "first_seen": {"trial": o.trial, "task": o.task, "gen": o.gen},
+            "at": now(),
+            "key_v": "d12",
+        },
+    )
+
+
+def source_switch(
+    o: Outline, text: str, cmds: list[H.Command], found: list[H.Hole], n: int, row: Json, why: str
+) -> bool:
+    """v23: a lemma step whose application does not elaborate becomes the step by its source text (never tried for
+    it yet) when that compiles alone: its row a lemma of the new statement, open (a proof of the old statement proved
+    another claim, kept apart as `unfaithful`). False: it goes in place."""
+    if o.source is None or row.get("source"):
+        return False
+    h = next(x for x in found if x.index == row["index"])
+    i = H.enclosing(cmds, h.offset)
+    if i is None:
+        return False
+    alt = source_leaf(o, text, i, h, cmds, n, row, why)
+    if alt is None:
+        return False
+    unfaithful(row)
+    _lemma_row(o, row, alt[0], h)
+    row.update(kind="lemma", status="open", why=None)
+    if pf := o.led.proof(row["key"]):
+        row.update(status="proved", reused="ledger", **({"by": pf["by"]} if pf.get("by") else {}))
+    return True
+
+
+def hyp_round(o: Outline, text: str, rows: list[Json]) -> Json | None:
+    """The hypothesis carry with the task's own record of the texts it sent back (out/hyp_carry.json)."""
+    assert o.hyp_carry is not None
+    f = o.out / "hyp_carry.json"
+    try:
+        seen = [str(x) for x in R.arr(json.loads(f.read_text()), "texts")] if f.exists() else []
+    except (OSError, ValueError):
+        seen = []
+    rej = hyp_carry(o.hyp_carry, str(o.lf.get("formal_statement") or ""), text, rows, seen)
+    if rej and rej["text_sha256"] not in seen:
+        f.write_text(json.dumps({"texts": [*seen, rej["text_sha256"]]}) + "\n")
+    return rej
 
 
 def outline(o: Outline, text: str) -> Json:
@@ -857,36 +1099,76 @@ def outline(o: Outline, text: str) -> Json:
             "status": "open",
         }
         rows.append(row)
+        alt: tuple[Json, str, Json] | None = None
+        hl: Json = {}
+        sk: str | None = None
+        v: Json = {}
         if not h.extracted:
-            continue
+            # v23: a hole reached once whose goal gave no usable statement may still be cut out by its source text
+            i = H.enclosing(cmds, h.offset) if o.source is not None and h.position is not None else None
+            if i is None or cmds[i].kind != "theorem":
+                continue
+            alt = source_leaf(o, text, i, h, cmds, n, row, str(h.why))
+            if alt is None:
+                continue
         i = H.enclosing(cmds, h.offset)
         if i is None or cmds[i].kind not in ("theorem", "example"):
             row["why"] = "in a definition, not a theorem"
             continue
-        hl = hole_leaf(lf, text, i, h, cmds, n, led.env)
-        hk = hl["hole"]
-        row.update(key=hk["key"], sig=hk["sig"], levels=hk["levels"], block=f"{BLOCK}{h.index + 1:02d}_{hk['key'][:8]}")
-        if pf := led.proof(hk["key"]):
+        if alt is None:
+            hl = hole_leaf(lf, text, i, h, cmds, n, led.env)
+            hk = hl["hole"]
             row.update(
-                kind="lemma", status="proved", leaf=hl, reused="ledger", **({"by": pf["by"]} if pf.get("by") else {})
+                key=hk["key"], sig=hk["sig"], levels=hk["levels"], block=f"{BLOCK}{h.index + 1:02d}_{hk['key'][:8]}"
             )
-            continue
-        hl = o.index.enrich_hole(hl, lf, own_paper=True, plain_only=True)
-        row["formalpedia"] = PI.hole_stats(hl.get("fp"))
-        sk = ops.skeleton(hl)
-        v: Json = ops.verify(hl, sk, out / f"hole{h.index + 1:02d}") if sk else {"ok": False, "outcome": "no skeleton"}
-        if not v["ok"] and (R.obj(hl, "fp")).get("imports"):
-            hl = PI.without_fp(hl, f"the statement with its imports did not compile ({v['outcome']})")
-            row["formalpedia"] = PI.hole_stats(hl["fp"])
+            if pf := led.proof(hk["key"]):
+                row.update(
+                    kind="lemma",
+                    status="proved",
+                    leaf=hl,
+                    reused="ledger",
+                    **({"by": pf["by"]} if pf.get("by") else {}),
+                )
+                continue
+            hl = o.index.enrich_hole(hl, lf, own_paper=True, plain_only=True)
+            row["formalpedia"] = PI.hole_stats(hl.get("fp"))
             sk = ops.skeleton(hl)
-            v = (
-                ops.verify(hl, sk, out / f"hole{h.index + 1:02d}-noimports")
-                if sk
-                else {"ok": False, "outcome": "no skeleton"}
+            v = ops.verify(hl, sk, out / f"hole{h.index + 1:02d}") if sk else {"ok": False, "outcome": "no skeleton"}
+            if not v["ok"] and (R.obj(hl, "fp")).get("imports"):
+                hl = PI.without_fp(hl, f"the statement with its imports did not compile ({v['outcome']})")
+                row["formalpedia"] = PI.hole_stats(hl["fp"])
+                sk = ops.skeleton(hl)
+                v = (
+                    ops.verify(hl, sk, out / f"hole{h.index + 1:02d}-noimports")
+                    if sk
+                    else {"ok": False, "outcome": "no skeleton"}
+                )
+            if not v["ok"] or sk is None:
+                row["why"] = f"the statement does not compile alone ({v['outcome']})"
+                alt = source_leaf(o, text, i, h, cmds, n, row, row["why"])
+                if alt is None:
+                    continue
+        if alt is not None:  # v23: the step by its source text
+            hl, sk, v = alt
+            hk = hl["hole"]
+            row.update(
+                why=None,
+                key=hk["key"],
+                sig=hk["sig"],
+                levels=hk["levels"],
+                block=f"{BLOCK}{h.index + 1:02d}_{hk['key'][:8]}",
             )
-        if not v["ok"] or sk is None:
-            row["why"] = f"the statement does not compile alone ({v['outcome']})"
-            continue
+            if pf := led.proof(hk["key"]):
+                row.update(
+                    kind="lemma",
+                    status="proved",
+                    leaf=hl,
+                    reused="ledger",
+                    **({"by": pf["by"]} if pf.get("by") else {}),
+                )
+                continue
+        assert sk is not None
+        hk = hl["hole"]
         row.update(kind="lemma", leaf=hl)
         led.put_statement(
             hk["key"],
@@ -943,7 +1225,7 @@ def outline(o: Outline, text: str) -> Json:
             row.update(status="proved", reused=by_of(pp["by"]))
     lemmas = [r for r in rows if r["kind"] == "lemma"]
     base = text
-    for k in range(DRY_TRIES):
+    for k in range(DRY_TRIES + (1 if o.source is not None else 0)):  # v23: one more for the switched steps
         if not lemmas:
             break
         holes: list[H.DryHole] = [
@@ -966,7 +1248,10 @@ def outline(o: Outline, text: str) -> Json:
             bad = {r["block"] for r in lemmas}
         for r in lemmas:
             if r["block"] in bad:
-                r.update(kind="inplace", why=f"its application does not elaborate in the outline ({v['outcome']})")
+                why = f"its application does not elaborate in the outline ({v['outcome']})"
+                if source_switch(o, text, cmds, found, n, r, why):  # v23: tried again by its source text
+                    continue
+                r.update(kind="inplace", why=why)
                 unfaithful(r)
         lemmas = [r for r in lemmas if r["kind"] == "lemma"]
     else:
@@ -1020,5 +1305,7 @@ def outline(o: Outline, text: str) -> Json:
             m["rejected"], m["all_closed"] = closed_outline(lf, m, led, ops, out / "assembly")
     if not m.get("rejected"):  # a statement shown or claimed false before
         m["rejected"] = known_false(led, rows, o.task)
+    if not m.get("rejected") and o.hyp_carry is not None:  # v23: a lemma that drops a leaf hypothesis
+        m["rejected"] = hyp_round(o, text, rows)
     (out / "outline.json").write_text(json.dumps(m, ensure_ascii=False, indent=1) + "\n")
     return m

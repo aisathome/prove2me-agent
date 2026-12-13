@@ -180,5 +180,15 @@
   "asm_repair": {"steps": 30, "minutes": 30, "tries": 2},
   "preempt_pause": {"wait_cap_min": 120},
   "step_precheck": {"max_tokens": 6144, "thinking": 3072, "timeout_s": 600, "max_steps": 12},
-  "reserve_caps": {"min_task_min": 15}
+  "reserve_caps": {"min_task_min": 15},
+  "source_extract": null,
+  "lemmas_beside_inplace": false,
+  "hyp_carry": null,
+  "precheck_patch": null,
+  "false_claim_notes": "first_line",
+  "active_ceiling": {"factor": 3, "plus_min": 0, "exclude_queue": false, "backstop": 3},
+  "extension": null,
+  "second_try": {"mode": "blank"},
+  "rule_log": false,
+  "depth_gate": null
 }
