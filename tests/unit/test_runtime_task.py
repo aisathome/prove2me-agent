@@ -16,6 +16,7 @@ if os.environ.get("P2M_HARNESS_REQUIRED") != "1":
 
 from aisathome_harness import checkpoint as K
 from aisathome_harness import worker as HW
+from aisathome_harness.project import ProjectStatus, Status
 
 from prove2me_agent.runtime import release as R
 from prove2me_agent.runtime import task as TK
@@ -375,7 +376,8 @@ def test_child_of_config(tmp_path: Path) -> None:
     c = TK.child(env, log=NOLOG)
     assert isinstance(c.store, K.DirStore) and c.queue is not None and isinstance(c.stages, TK.NoStages)
     assert c.endpoint() == TK.Endpoint("https://gateway.invalid/v1", Path("/nonexistent/model.key"), "deep")
-    assert callable(TK.submit_runner(c, tmp_path / "PROJECT.md", "https://p2m.invalid/api/v1", lambda: "k"))
+    active = lambda: ProjectStatus(Status.ACTIVE, agreement="on file")  # noqa: E731
+    assert callable(TK.submit_runner(c, active, "https://p2m.invalid/api/v1", lambda: "k"))
     c.queue = None
     with pytest.raises(ValueError, match="needs the queue"):
-        TK.submit_runner(c, tmp_path / "PROJECT.md", "https://p2m.invalid/api/v1", lambda: "k")
+        TK.submit_runner(c, active, "https://p2m.invalid/api/v1", lambda: "k")

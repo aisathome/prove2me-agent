@@ -5,14 +5,19 @@ RELEASE.json has the research runtime's schema (format 1), so the runner's boots
 do: the commit and its date, the kinds the release claims (`p2m-v17`, the claim kind of scaffolds v22 and v23, and
 `p2m-v18`, the canary kind a trial may queue either scaffold's tasks under so that only the runners whose lane names it
 take them; both opt-in; and `p2m-submit`), its scaffolds, the task spec versions it reads, the minimum harness, the
-features (`lane_table`: a model worker reads the runner's lane table), and `eligibility`, the worker's own claim rules
+features (below), and `eligibility`, the worker's own claim rules
 as data for whoever cannot import them. `claims` is what a model worker claims with a lane's P2M_CLAIM_KINDS
 (`claim_rule`).
 
 `package` makes the runner package of a commit's tree (as `git archive` gives it, never a checkout): the tree's `src/`
 and its licence and rule files, DEPLOYED (the commit), RELEASE-FILES (`sha256  path` per file) and RELEASE.json with
-`layout: package`, the Lean environment's key (`env_key`, the harness's pkgsets.key of the environment's
-lake-manifest.json) and the file list's hash.
+`layout: package`, the Lean environment's key (`env_key`, the harness's pkgsets.key of the tree's own
+`data/lean-env/lake-manifest.json`, the environment its code uses) and the file list's hash. A lake manifest given
+from outside must give the same key: the runner fetches the environment RELEASE.json names and its code looks for its
+own.
+
+Features (RELEASE.json `features`): `lane_table` (a model worker reads the runner's lane table) and `submit_switch`
+(the submit lock reads the operator's switch, submit.py `ssm_switch`, at each submission; no project file).
 
 Every run record carries `provenance()`: the release (RELEASE.json beside the code, else the git checkout's commit),
 the harness (version and, from an archive, its commit), the engine build the node reported, and the worker settings
@@ -42,7 +47,7 @@ FORMAT = 1
 PACKAGE_FORMAT = 1
 LAYOUT = "package"
 SPEC_VERSIONS = (2,)
-FEATURES = ("lane_table",)
+FEATURES = ("lane_table", "submit_switch")
 SCAFFOLDS: tuple[SC.ScaffoldName, ...] = SC.SCAFFOLDS  # the scaffolds a task may name (its spec and its pins)
 SUBMIT_KIND = "p2m-submit"
 CANARY_KIND = "p2m-v18"  # a model kind of every scaffold: a task queued under it goes to the canary lanes only
@@ -57,6 +62,7 @@ SHIPS_TOP = ("LICENSE", "NOTICE", "README.md", "RULES.md", "pyproject.toml")
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 CODE_ROOT = Path(__file__).resolve().parents[3]  # <code>/src/prove2me_agent/runtime/release.py -> <code>
+ENV_MANIFEST = "src/prove2me_agent/runtime/data/lean-env/lake-manifest.json"  # in a tree: the environment its code uses
 
 Json = dict[str, Any]
 
@@ -249,7 +255,7 @@ def package(
     tree: Path,
     out: Path,
     commit: str,
-    lake_manifest: Path,
+    lake_manifest: Path | None = None,
     ref: str | None = None,
     date: str | None = None,
     checkout: Callable[[Path], str | None] = in_checkout,
@@ -274,7 +280,14 @@ def package(
                 files.append(rel)
     if not any(f.startswith("src/prove2me_agent/runtime/") for f in files):
         raise ValueError(f"package: {tree} has no src/prove2me_agent/runtime")
-    key = env_key(lake_manifest)
+    if ENV_MANIFEST not in files:
+        raise ValueError(f"package: {tree} has no {ENV_MANIFEST} (the Lean environment its code uses)")
+    key = env_key(tree / ENV_MANIFEST)
+    if lake_manifest is not None and (given := env_key(lake_manifest)) != key:
+        raise ValueError(
+            f"package: the given lake manifest's environment {given} is not the tree's own {key} ({ENV_MANIFEST}): "
+            "a runner would fetch an environment its code does not use"
+        )
     out.mkdir(parents=True, exist_ok=True)
     lines: list[str] = []
     for rel in sorted(files):

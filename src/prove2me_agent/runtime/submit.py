@@ -15,8 +15,9 @@ Two halves, both in a worker's child (task.py):
    gets the proof's leaf.json, solution.lean, explanation.md and check.json from the proof task's evidence (this
    host's copy, else the store), checked against the task's sha256 and our check's record (check.json: proved, by the
    kernel replay), then our check runs again on that very file (`Recheck`, the Lean check's) before anything is
-   posted. Then the submit lock (`SubmitProject`, the harness's: the project file must say `active` with an
-   agreement, else SubmitRefused) runs `submit_proof`: the theorem still Open in our environment with our statement,
+   posted. Then the submit lock (`SubmitProject`, the harness's: the status must be `active` with an agreement, else
+   SubmitRefused; the status is the operator's switch, read at this submission: `ssm_switch`) runs `submit_proof`:
+   the theorem still Open in our environment with our statement,
    each platform import Proved and credited, an explanation, never `sorry` and never the Codex control, before the one
    POST; then the verdict. The result goes to the gateway (results.after_submit) and the task completes with outcome
    accepted | rejected | pending | refused | error | closed_elsewhere and the reason in its score.
@@ -32,7 +33,10 @@ with prove2me's submission id; a second run polls that submission, and one that 
 `error` without posting.
 
 The prove2me key is an SSM SecureString (config part "submit": P2M_SUBMIT_KEY_SSM, in P2M_S3_REGION), read by this
-child only when it submits, kept in memory (`ssm_key`); the model's sandbox never runs in this process.
+child only when it submits, kept in memory (`ssm_key`); the model's sandbox never runs in this process. The submit
+switch is two SSM parameters beside it (P2M_SUBMIT_STATUS_SSM, P2M_SUBMIT_AGREEMENT_SSM), read at each submission
+(`ssm_switch`): pausing takes effect at the next one, without a release or a restart. It fails closed: a missing
+parameter, an SSM error, a status other than `active` or an empty agreement ends the task `refused`.
 """
 
 from __future__ import annotations
@@ -42,6 +46,7 @@ import datetime as dt
 import hashlib
 import hmac
 import json
+import os
 import re
 import shutil
 import socket
@@ -59,7 +64,7 @@ from aisathome_harness import aws as HA
 from aisathome_harness import queue as HQ
 from aisathome_harness import worker as HW
 from aisathome_harness.lean import axioms as AX
-from aisathome_harness.project import Project, SubmitRefused, Task, Workspace
+from aisathome_harness.project import Project, ProjectStatus, Status, SubmitRefused, Task, Workspace
 
 from prove2me_agent.common.prove2me import SUBMIT, Prove2meClient, Transient, no_redirect_transport, redact
 from prove2me_agent.runtime import results as R
@@ -241,6 +246,75 @@ def after_proved(
 # ----------------------------------------------------------------------------- the prove2me key
 
 
+class SsmMissing(RuntimeError):
+    """The SSM parameter does not exist (ParameterNotFound)."""
+
+
+def ssm_get(
+    name: str,
+    region: str,
+    creds: HA.Credentials | None = None,
+    opener: Callable[[urllib.request.Request], bytes] | None = None,
+    clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
+    decrypt: bool = True,
+) -> str:
+    """The SSM parameter `name`'s value, stripped (SigV4, the instance role's credentials). Raises SsmMissing for a
+    parameter that does not exist and RuntimeError for any other failure, naming the parameter, never its value."""
+    ak, sk, tok = (creds or HA.Credentials()).get()
+    body = json.dumps({"Name": name, "WithDecryption": decrypt}).encode()
+    host = f"ssm.{region}.amazonaws.com"
+    now = clock()
+    amz, day = now.strftime("%Y%m%dT%H%M%SZ"), now.strftime("%Y%m%d")
+    h = {
+        "content-type": "application/x-amz-json-1.1",
+        "host": host,
+        "x-amz-date": amz,
+        "x-amz-target": "AmazonSSM.GetParameter",
+    }
+    if tok:
+        h["x-amz-security-token"] = tok
+    names = sorted(h)
+    canon = "\n".join(
+        [
+            "POST",
+            "/",
+            "",
+            "".join(f"{k}:{h[k]}\n" for k in names),
+            ";".join(names),
+            hashlib.sha256(body).hexdigest(),
+        ]
+    )
+    scope = f"{day}/{region}/ssm/aws4_request"
+    sts = "\n".join(["AWS4-HMAC-SHA256", amz, scope, hashlib.sha256(canon.encode()).hexdigest()])
+    k = ("AWS4" + sk).encode()
+    for part in (day, region, "ssm", "aws4_request"):
+        k = hmac.new(k, part.encode(), hashlib.sha256).digest()
+    sig = hmac.new(k, sts.encode(), hashlib.sha256).hexdigest()
+    h["authorization"] = f"AWS4-HMAC-SHA256 Credential={ak}/{scope}, SignedHeaders={';'.join(names)}, Signature={sig}"
+    req = urllib.request.Request(
+        f"https://{host}/", data=body, method="POST", headers={k: v for k, v in h.items() if k != "host"}
+    )
+    try:
+        raw = opener(req) if opener is not None else _ssm_open(req)
+        return str(json.loads(raw)["Parameter"]["Value"]).strip()
+    except urllib.error.HTTPError as e:
+        if e.code == 400 and _aws_error_type(e) == "ParameterNotFound":
+            raise SsmMissing(f"SSM GetParameter {name}: HTTP 400 ParameterNotFound") from None
+        raise RuntimeError(f"SSM GetParameter {name}: HTTP {e.code}") from None
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise RuntimeError(f"SSM GetParameter {name}: {type(e).__name__}") from None
+
+
+def _aws_error_type(e: urllib.error.HTTPError) -> str:
+    """The `__type` of an AWS JSON error body (`ParameterNotFound`), or ''."""
+    try:
+        doc: Any = json.loads(e.read() or b"{}")
+    except (OSError, ValueError):
+        return ""
+    t = cast(Json, doc).get("__type") if isinstance(doc, dict) else None
+    return str(t).rsplit("#", 1)[-1] if t else ""
+
+
 def ssm_key(
     name: str,
     region: str,
@@ -252,51 +326,53 @@ def ssm_key(
     token is first needed; kept in memory only. Raises RuntimeError naming the parameter, never its value."""
 
     def get() -> str:
-        ak, sk, tok = (creds or HA.Credentials()).get()
-        body = json.dumps({"Name": name, "WithDecryption": True}).encode()
-        host = f"ssm.{region}.amazonaws.com"
-        now = clock()
-        amz, day = now.strftime("%Y%m%dT%H%M%SZ"), now.strftime("%Y%m%d")
-        h = {
-            "content-type": "application/x-amz-json-1.1",
-            "host": host,
-            "x-amz-date": amz,
-            "x-amz-target": "AmazonSSM.GetParameter",
-        }
-        if tok:
-            h["x-amz-security-token"] = tok
-        names = sorted(h)
-        canon = "\n".join(
-            [
-                "POST",
-                "/",
-                "",
-                "".join(f"{k}:{h[k]}\n" for k in names),
-                ";".join(names),
-                hashlib.sha256(body).hexdigest(),
-            ]
-        )
-        scope = f"{day}/{region}/ssm/aws4_request"
-        sts = "\n".join(["AWS4-HMAC-SHA256", amz, scope, hashlib.sha256(canon.encode()).hexdigest()])
-        k = ("AWS4" + sk).encode()
-        for part in (day, region, "ssm", "aws4_request"):
-            k = hmac.new(k, part.encode(), hashlib.sha256).digest()
-        sig = hmac.new(k, sts.encode(), hashlib.sha256).hexdigest()
-        h["authorization"] = (
-            f"AWS4-HMAC-SHA256 Credential={ak}/{scope}, SignedHeaders={';'.join(names)}, Signature={sig}"
-        )
-        req = urllib.request.Request(
-            f"https://{host}/", data=body, method="POST", headers={k: v for k, v in h.items() if k != "host"}
-        )
-        try:
-            raw = opener(req) if opener is not None else _ssm_open(req)
-            return str(json.loads(raw)["Parameter"]["Value"]).strip()
-        except urllib.error.HTTPError as e:
-            raise RuntimeError(f"SSM GetParameter {name}: HTTP {e.code}") from None
-        except (OSError, ValueError, KeyError, TypeError) as e:
-            raise RuntimeError(f"SSM GetParameter {name}: {type(e).__name__}") from None
+        return ssm_get(name, region, creds, opener, clock)
 
     return get
+
+
+# ----------------------------------------------------------------------------- the submit switch
+
+Switch = Callable[[], ProjectStatus]
+STATUSES = {s.value: s for s in Status}
+NO_AGREEMENT = frozenset({"none", "no", "-", "n/a"})  # the harness's words for no agreement (project.py)
+
+
+def ssm_switch(
+    status_name: str,
+    agreement_name: str,
+    region: str,
+    creds: HA.Credentials | None = None,
+    opener: Callable[[urllib.request.Request], bytes] | None = None,
+    clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
+) -> Switch:
+    """The operator's submit switch: the status (`active`, `paused`, `local-only`, `ended`) and the recorded agreement,
+    two SSM parameters read on every call (each submission). Fails closed: a missing parameter, an SSM error, an unknown
+    status or an empty agreement raise SubmitRefused, naming the parameter."""
+
+    def read(name: str) -> str:
+        try:
+            return ssm_get(name, region, creds, opener, clock)
+        except SsmMissing:
+            raise SubmitRefused(f"the submit switch {name} is not set (SSM)") from None
+        # the instance role's credentials can fail in more ways than ssm_get's own (the metadata service, the CLI)
+        except Exception as e:  # noqa: BLE001 - any failure to read the switch is a refusal, never a post
+            raise SubmitRefused(f"the submit switch {name} could not be read: {str(e)[:200]}") from None
+
+    def switch() -> ProjectStatus:
+        raw = read(status_name)
+        st = STATUSES.get(raw.lower())
+        if st is None:
+            raise SubmitRefused(f"the submit switch {status_name} is {raw[:40]!r}, not one of {', '.join(STATUSES)}")
+        if st is not Status.ACTIVE:
+            return ProjectStatus(st)
+        agreement = read(agreement_name)
+        first = (agreement.split() or [""])[0].lower().strip("(),;:.")
+        if not agreement or agreement.lower() in NO_AGREEMENT or first in NO_AGREEMENT:
+            raise SubmitRefused(f"no maintainers' agreement is recorded in {agreement_name} (SSM)")
+        return ProjectStatus(st, agreement=agreement)
+
+    return switch
 
 
 def _ssm_open(req: urllib.request.Request) -> bytes:  # pragma: no cover - the network
@@ -670,12 +746,18 @@ def submit_proof(
 
 
 class SubmitProject(Project):
-    """The project's submit lock (the harness's `Project.submit`: the project file must say `active` with an
-    agreement, else SubmitRefused) around `submit_proof`."""
+    """The project's submit lock (the harness's `Project.submit`: the status must be `active` with an agreement, else
+    SubmitRefused) around `submit_proof`. The status is `switch`'s (`ssm_switch` on a runner), read at each
+    submission; the harness's project file is not read."""
 
-    def __init__(self, project_md: Path) -> None:
-        super().__init__(project_md)
+    def __init__(self, switch: Switch) -> None:
+        super().__init__(Path(os.devnull))  # the harness's PROJECT.md path: unused, `status` is the switch's
+        self.switch = switch
         self.submit_opts: Json = {}
+
+    @property
+    def status(self) -> ProjectStatus:
+        return self.switch()
 
     def _submit(self, task: Task, ws: Workspace) -> Json:
         return submit_proof(ws.raw, **self.submit_opts)

@@ -175,8 +175,9 @@ def cmd_child(a: argparse.Namespace) -> int:
     submit = None
     if a.spec_role_submit:
         sc = config.submit(env)
-        key = SU.ssm_key(sc.submit_key_ssm, config.store(env).region)
-        submit = task.submit_runner(c, sc.project_md, sc.api_base, key)
+        region = config.store(env).region
+        key = SU.ssm_key(sc.submit_key_ssm, region)
+        submit = task.submit_runner(c, SU.ssm_switch(sc.status_ssm, sc.agreement_ssm, region), sc.api_base, key)
     return task.child_main([a.command, *a.args], c, submit)
 
 
@@ -218,11 +219,12 @@ def cmd_release(a: argparse.Namespace) -> int:
             print(json.dumps({k: r[k] for k in ("commit", "harness_min", "kinds")}))
             return 0
         case "package":
-            if not (a.tree and a.out and a.lake_manifest):
-                print("release package TREE OUT --commit C --lake-manifest FILE", file=sys.stderr)
+            if not (a.tree and a.out):
+                print("release package --tree T --out O --commit C [--lake-manifest FILE]", file=sys.stderr)
                 return 2
+            manifest = Path(a.lake_manifest) if a.lake_manifest else None
             try:
-                r = release.package(Path(a.tree), Path(a.out), a.commit or "", Path(a.lake_manifest), a.ref, a.date)
+                r = release.package(Path(a.tree), Path(a.out), a.commit or "", manifest, a.ref, a.date)
             except (ValueError, OSError) as e:
                 print(e, file=sys.stderr)
                 return 1
@@ -285,7 +287,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--claim-kinds", default="", help="claims: a lane's P2M_CLAIM_KINDS")
     p.add_argument("--tree", help="package: the commit's tree (git archive)")
     p.add_argument("--out", help="package: the empty output folder")
-    p.add_argument("--lake-manifest", help="package: the Lean environment's lake-manifest.json")
+    p.add_argument(
+        "--lake-manifest",
+        help="package: a lake-manifest.json that must give the tree's own environment key (default: the tree's own)",
+    )
     p.set_defaults(fn=cmd_release)
     a = ap.parse_args(argv)
     if a.fn is cmd_child:

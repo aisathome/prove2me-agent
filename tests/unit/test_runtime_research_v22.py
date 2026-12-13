@@ -7,9 +7,11 @@ package answers differently on purpose is named in `DIFFERS` with the reason.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
+import urllib.error
 from pathlib import Path
 from typing import Any, cast
 
@@ -311,7 +313,7 @@ def test_submit_run(case: dict[str, Any], tmp_path: Path) -> None:
             spec,
             work=work,
             st=st,
-            project=SB.SubmitProject(pmd),
+            project=SB.SubmitProject(T.file_switch(pmd)),
             client_factory=lambda: client_over(server),
             gw=cast(Any, gw),
             queue=cast(Any, queue),
@@ -339,6 +341,63 @@ def test_submit_run(case: dict[str, Any], tmp_path: Path) -> None:
     assert (re.sub(r"/theorems/[0-9a-f-]+", "/theorems", crash) if crash else None) == case["crash"]
     keys = sorted(k for k in st.list("") if not k.startswith(f"evidence/{T.PROOF_TASK}/"))
     assert keys == case["store_keys"]
+
+
+@pytest.mark.parametrize(
+    ("params", "outcome"),
+    [
+        ({"/s/status": "active", "/s/agreement": "on file"}, "accepted"),
+        ({"/s/status": "paused", "/s/agreement": "on file"}, "refused"),
+        ({"/s/agreement": "on file"}, "refused"),
+        ({"/s/status": 500, "/s/agreement": "on file"}, "refused"),
+        ({"/s/status": "active", "/s/agreement": ""}, "refused"),
+    ],
+    ids=["active", "paused", "missing", "ssm-error", "empty-agreement"],
+)
+def test_submit_run_behind_the_ssm_switch(params: dict[str, Any], outcome: str, tmp_path: Path) -> None:
+    """The recorded `accepted` case with the runner's switch (SSM) in place of the project file: only `active` with an
+    agreement posts; anything else ends the task `refused`, nothing posted to prove2me or the gateway."""
+
+    def ssm(req: Any) -> bytes:
+        v = params.get(json.loads(req.data)["Name"], 400)
+        if isinstance(v, int):
+            body = json.dumps({"__type": "ParameterNotFound"} if v == 400 else {}).encode()
+            raise urllib.error.HTTPError(req.full_url, v, "e", None, io.BytesIO(body))  # type: ignore[arg-type]
+        return json.dumps({"Parameter": {"Value": v}}).encode()
+
+    class Creds:
+        def get(self) -> tuple[str, str, str | None]:
+            return "AKID", "sk", None
+
+    def recheck(leaf: Any, solution: Path, out: Path) -> dict[str, Any]:
+        return T.CHECK
+
+    g = T.load("submit_run")
+    case = next(c for c in g["cases"] if c["scenario"]["name"] == "accepted")
+    sc = case["scenario"]
+    work, _raw, st, _pmd = T.setup_run(sc, tmp_path / "w", g["spec"]["task"])
+    server = T.Server({**sc, "theorem": sc.get("theorem", T.THM)})
+    gw, queue = T.FakeGw(sc.get("gw")), T.FakeQueue(sc.get("queue"))
+    switch = SB.ssm_switch("/s/status", "/s/agreement", "xx-north-1", Creds(), ssm)  # pyright: ignore[reportArgumentType]
+    res = SB.run(
+        g["spec"],
+        work=work,
+        st=st,
+        project=SB.SubmitProject(switch),
+        client_factory=lambda: client_over(server),
+        gw=cast(Any, gw),
+        queue=cast(Any, queue),
+        recheck=recheck,
+        log=NOLOG,
+        sleep=lambda _s: None,
+        poll_s=15,
+        clock=lambda: T.FIXED_CLOCK,
+    )
+    assert res["outcome"] == outcome
+    posted = ["POST", "/verify"] in server.log
+    assert posted == (outcome == "accepted") and bool(gw.posted) == (outcome == "accepted")
+    if outcome == "refused":
+        assert any(w in res["score"]["reason"] for w in ("submit switch", "status is paused", "agreement"))
 
 
 # ----------------------------------------------------------------------------- results on the gateway
@@ -508,7 +567,7 @@ def run_submit(sc: dict[str, Any], root: Path, spec: dict[str, Any] | None = Non
         spec,
         work=work,
         st=st,
-        project=SB.SubmitProject(pmd),
+        project=SB.SubmitProject(T.file_switch(pmd)),
         client_factory=lambda: client_over(server),
         gw=cast(Any, T.FakeGw()),
         queue=cast(Any, T.FakeQueue()),
@@ -567,7 +626,7 @@ def test_fixed_a_proof_folder_linked_out_of_the_evidence_is_not_read(tmp_path: P
         {**g["spec"], **spec},
         work=work,
         st=st,
-        project=SB.SubmitProject(pmd),
+        project=SB.SubmitProject(T.file_switch(pmd)),
         client_factory=lambda: client_over(T.Server({})),
         gw=cast(Any, T.FakeGw()),
         queue=cast(Any, T.FakeQueue()),

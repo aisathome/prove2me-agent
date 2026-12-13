@@ -236,6 +236,8 @@ def test_task_dates_slots_and_warm(tmp_path: Path) -> None:
     assert len(n) == 2 and "cold" in logs[0]
 
 
+# the submit part of the configuration (the key's and the submit switch's SSM names)
+SWITCH = {"P2M_SUBMIT_KEY_SSM": "/k", "P2M_SUBMIT_STATUS_SSM": "/s/status", "P2M_SUBMIT_AGREEMENT_SSM": "/s/agreement"}
 ENV_BASE = {
     "P2M_GATEWAY": "https://gateway.invalid",
     "P2M_QUEUE_PROJECT": "prove2me",
@@ -266,11 +268,11 @@ def test_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert w.reconcile_cmd is not None and w.reconcile_cmd[-1] == "reconcile"
     with pytest.raises(config.ConfigError, match="submit configuration"):
         W.build(env, submit=True, log=NOLOG)
-    ws = W.build({**env, "P2M_SUBMIT_KEY_SSM": "/k", "P2M_PROJECT_MD": "/p.md"}, submit=True, log=NOLOG)
+    ws = W.build({**env, **SWITCH}, submit=True, log=NOLOG)
     assert ws.kinds == ["p2m-submit"] and ws.gate is None
     # the submit worker starts without the model worker's lanes (no lane table, no statement index)
     bare = {k: v for k, v in env.items() if k not in ("P2M_LANE_TABLE", "P2M_STATEMENT_INDEX")}
-    wb = W.build({**bare, "P2M_SUBMIT_KEY_SSM": "/k", "P2M_PROJECT_MD": "/p.md"}, submit=True, log=NOLOG)
+    wb = W.build({**bare, **SWITCH}, submit=True, log=NOLOG)
     assert wb.kinds == ["p2m-submit"] and wb.lanes is None
     with pytest.raises(config.ConfigError, match="P2M_STATEMENT_INDEX, P2M_LANE_TABLE"):
         W.build(bare, submit=False, log=NOLOG)
@@ -324,11 +326,13 @@ def test_release_record_and_package(tmp_path: Path) -> None:
     ):
         (tree / rel_path).parent.mkdir(parents=True, exist_ok=True)
         (tree / rel_path).write_text("x\n")
-    manifest = tmp_path / "lake-manifest.json"
+    # the tree's own Lean environment (its code uses it): the key comes from it, a manifest given must agree
+    manifest = tree / R.ENV_MANIFEST
+    manifest.parent.mkdir(parents=True)
     manifest.write_text(json.dumps({"version": 7, "packages": [{"name": "mathlib", "rev": "0" * 40}]}))
     out = tmp_path / "out"
     no_git = lambda _t: None  # noqa: E731
-    got = R.package(tree, out, "b" * 40, manifest, ref="v1", date="2030-01-01", checkout=no_git)
+    got = R.package(tree, out, "b" * 40, ref="v1", date="2030-01-01", checkout=no_git)
     shipped = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
     assert shipped == [
         "DEPLOYED",
@@ -336,12 +340,22 @@ def test_release_record_and_package(tmp_path: Path) -> None:
         "README.md",
         "RELEASE-FILES",
         "RELEASE.json",
+        R.ENV_MANIFEST,
         "src/prove2me_agent/runtime/worker.py",
     ]
     assert not any("__pycache__" in x or x.startswith("tests/") or x == "notes.txt" for x in shipped)
     rj = json.loads((out / "RELEASE.json").read_text())
     assert rj["commit"] == "b" * 40 and rj["layout"] == "package" and rj["env_key"] == R.env_key(manifest)
-    assert got["files"]["count"] == 4
+    assert "submit_switch" in rj["features"] and "lane_table" in rj["features"]
+    assert got["files"]["count"] == 5
+    same = tmp_path / "same-manifest.json"
+    same.write_bytes(manifest.read_bytes())
+    assert R.package(tree, tmp_path / "o-same", "b" * 40, same, checkout=no_git)["env_key"] == rj["env_key"]
+    other = tmp_path / "other-manifest.json"
+    other.write_text(json.dumps({"version": 7, "packages": [{"name": "mathlib", "rev": "1" * 40}]}))
+    with pytest.raises(ValueError, match="not the tree's own"):
+        R.package(tree, tmp_path / "o-other", "b" * 40, other, checkout=no_git)
+    assert not (tmp_path / "o-other").exists()  # refused before anything is written
     for bad, why in (("x", "40 hex"),):
         with pytest.raises(ValueError, match=why):
             R.package(tree, tmp_path / "o2", bad, manifest, checkout=no_git)
@@ -352,6 +366,10 @@ def test_release_record_and_package(tmp_path: Path) -> None:
     (tree / "src" / "link").symlink_to(tree / "LICENSE")
     with pytest.raises(ValueError, match="symlink"):
         R.package(tree, tmp_path / "o4", "b" * 40, manifest, checkout=no_git)
+    (tree / "src" / "link").unlink()
+    manifest.unlink()
+    with pytest.raises(ValueError, match=r"no src/prove2me_agent/runtime/data/lean-env/lake-manifest\.json"):
+        R.package(tree, tmp_path / "o5", "b" * 40, checkout=no_git)
     assert R.in_checkout(tmp_path / "tree") is None  # pytest's tmp folder is in no repository
     assert "is in a git checkout" in str(R.in_checkout(R.CODE_ROOT))
     assert R.release(out)["source"] == "RELEASE.json"
