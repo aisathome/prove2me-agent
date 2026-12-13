@@ -455,3 +455,24 @@ def test_a_stopped_prepare_ends_unscored(world: World, monkeypatch: pytest.Monke
     monkeypatch.setattr(prepare, "prepare", stop)
     res = world.run(outline_spec())
     assert res["score"]["outcome"] == "check_error" and not res["score"]["scored"]
+
+
+def test_the_worker_warms_through_its_stages(monkeypatch: pytest.MonkeyPatch) -> None:
+    from prove2me_agent.runtime import cli
+
+    built: list[int] = []
+    warmed: list[object] = []
+
+    class Warm:
+        def warm(self, log: object) -> None:
+            warmed.append(log)
+
+    def make() -> Warm:
+        built.append(1)
+        return Warm()
+
+    monkeypatch.setattr(cli, "stages", make)
+    warm = cli.warmer()
+    warm()
+    warm()
+    assert len(built) == 1 and len(warmed) == 2

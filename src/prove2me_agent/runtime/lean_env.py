@@ -266,7 +266,13 @@ class LeanHost:
             raise RuntimeError(f"cannot remove {d}: root-owned files that a container as root could not remove either")
 
     def relink(self, tree: Path) -> None:
-        """The tree's .lake/packages as a hard-link farm of this host's environment (again, after a restore)."""
+        """The tree's .lake/packages as a hard-link farm of this host's environment (again, after a restore). A
+        restored tree is the model's: a symlink at `.lake`, `.lake/packages` or `.lake/pkgset` goes first, so the
+        farm and its mark are never written through one to a path outside the tree."""
+        lake = tree / ".lake"
+        for p in (lake, lake / "packages", lake / "pkgset"):
+            if p.is_symlink():
+                p.unlink()
         pkgsets.link_packages(self.env_dir, tree)
 
     # ------------------------------------------------------------------------- workspaces
