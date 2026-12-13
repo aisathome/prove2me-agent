@@ -132,6 +132,11 @@ def check(doc: object) -> Spec:
             )
         case _:
             assert_never(role)
+    pinned = cast(dict[str, object], d.get("pins") or {}).get(
+        "scaffold", d["scaffold"]
+    )  # dispatch: ok (a submit spec has no pins)
+    if pinned != d["scaffold"]:  # the schema allows each value; a worker gives back a spec whose two disagree
+        raise SpecError(f"pins.scaffold: {pinned!r} is not the spec's scaffold {d['scaffold']!r}")
     return Spec(
         role=role,
         trial=d["trial"],

@@ -16,11 +16,11 @@
 +
 +A check of the outline's steps, made before they were sent out, rated this step false: false for n = 0 without `0 < n`
 +Fix that lemma's statement: add the hypothesis it needs (a hypothesis of the theorem it dropped, or a fact the outline
-+knows at that point), or change the route there. Leave every other lemma exactly as it is.
++knows at that point), or change the route there. Leave every lemma that is not a blocking step exactly as it is.
 +
 +### Step 2 was flagged before any task tried it
 +
 +A check of the outline's steps, made before they were sent out, rated this step doubtful: needs `n` even
 +Fix that lemma's statement: add the hypothesis it needs (a hypothesis of the theorem it dropped, or a fact the outline
-+knows at that point), or change the route there. Leave every other lemma exactly as it is.
++knows at that point), or change the route there. Leave every lemma that is not a blocking step exactly as it is.
  

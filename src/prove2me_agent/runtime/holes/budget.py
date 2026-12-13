@@ -319,8 +319,9 @@ def fix_total(spec: Spec) -> int:
 
 
 def precheck_min(spec: Spec) -> float:
-    """An outline task's step pre-check (run in its after stage) at most: its timeout."""
-    if ST.obj(spec.get("v5")).get("role") != "skeleton":
+    """An outline task's step pre-check (run in its after stage) at most: its timeout (none for v23's split repair)."""
+    v5 = ST.obj(spec.get("v5"))
+    if v5.get("role") != "skeleton" or ST.obj(v5.get("repair")).get("split"):
         return 0.0
     return float(ST.scaffold_of(spec).step_precheck.timeout_s) / 60
 

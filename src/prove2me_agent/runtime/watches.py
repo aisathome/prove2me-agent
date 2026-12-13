@@ -916,15 +916,34 @@ _VERDICT_FALSE = re.compile(
 )
 
 
+_VERDICT_ANY = re.compile(r"(?i)^(.*?)\bverdict\b([^:\n]{0,40}):\s*(?:\*\*|__)?\s*([A-Za-z]+)")
+# a verdict line about an earlier verdict, not the note's current one
+_STALE_VERDICT = re.compile(r"(?i)\b(?:previous|earlier|old|former|initial|first|was|withdrawn|retracted|superseded)\b")
+
+
+def _current_verdict(lines: list[str]) -> tuple[int, str] | None:
+    """(line, word upper-cased) of the note's last verdict line that is not about an earlier verdict, or None."""
+    out: tuple[int, str] | None = None
+    for i, ln in enumerate(lines):
+        v = _VERDICT_ANY.search(ln)
+        if v and not _STALE_VERDICT.search(v.group(1) + v.group(2)):
+            out = (i, v.group(3).upper())
+    return out
+
+
 def parse_claim_anywhere(notes: str | None) -> dict[str, str] | None:
     """v23 (`false_claim_notes: anywhere`): {"claim", "counterexample"} when any line of the note is `FALSE: <why>` (at
     least CLAIM_MIN characters, markdown bold allowed) or a verdict line `Verdict: FALSE ...`, so a claim survives a
     note rewritten after a compaction (a heading or a summary above it). The counterexample is the first
     `COUNTEREXAMPLE:` line anywhere, or empty (the watch needs the negation file in the tree anyway). The structured
-    claim first, then the verdict line."""
+    claim first, then the verdict line. A note whose current verdict line (the last one not about an earlier
+    verdict: "Previous verdict: ...") says anything but FALSE claims nothing: the model withdrew it."""
     if not notes:
         return None
     lines = notes.splitlines()
+    cur = _current_verdict(lines)
+    if cur is not None and cur[1] != "FALSE":
+        return None
     cex = ""
     for ln in lines:
         c = _CEX_LINE.match(ln)
@@ -937,7 +956,7 @@ def parse_claim_anywhere(notes: str | None) -> dict[str, str] | None:
             return {"claim": m.group(1)[:CLAIM_MAX], "counterexample": cex}
     for i, ln in enumerate(lines):
         v = _VERDICT_FALSE.search(ln)
-        if v:
+        if v and cur is not None and i == cur[0]:
             rest = v.group(1) or next((x.strip() for x in lines[i + 1 : i + 4] if x.strip()), "")
             return {"claim": ("FALSE. " + rest).strip()[:CLAIM_MAX], "counterexample": cex}
     return None

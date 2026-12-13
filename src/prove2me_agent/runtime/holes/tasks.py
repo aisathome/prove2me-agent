@@ -159,9 +159,10 @@ def next_tasks(
             extra: Json = {"mode": "disproof"} if probe else {}
             if ST.claimed_attempt(led, r):  # the claimed-false exit once per statement
                 extra["claim_exit"] = False
-            arm = ST.obj(ST.obj(d.get("ab")).get(str(idx))).get("arm")
+            ab = ST.obj(ST.obj(d.get("ab")).get(str(idx)))
+            arm = ab.get("arm")
             if arm == "B" and not probe:  # v23: the second try's arm B starts from the first try's file and notes
-                extra.update(arm="B", seed_last=True)
+                extra.update(arm="B", seed_last=True, **({"seed_from": ab["from"]} if ab.get("from") else {}))
             cs = child_spec(spec, "hole", tid, gen=gen, index=idx, attempt=att, key=key, parent=skel, **extra)
             if probe:  # its own small caps, no fix round; its children get the leaf's
                 cs.update(
