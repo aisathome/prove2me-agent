@@ -267,9 +267,11 @@ def test_a_refused_scratch_file_is_not_checked_again(env: Env) -> None:
     res = O.check_round(env.round(None))
     assert res["outcome"] == "refused"
     assert (env.raw / "scratch-rescue" / "Scratch" / "tried.sha").exists()
-    n = len(env.lean.calls)
+    scratch_ws = env.ck.ws(f"{LEAF['id']}-scratch")  # a scratch file is compiled as the solution, in this workspace
+    assert scratch_ws in env.lean.workspaces
+    n = len(env.lean.workspaces)
     O.check_round(env.round(None))
-    assert not any("Scratch" in c for c in env.lean.calls[n:])
+    assert scratch_ws not in env.lean.workspaces[n:]
     assert V.scratch_rescue(env.ck, leaf(), env.tree, env.raw, {"outcome": "proved"}) == {"outcome": "proved"}
     assert V.scratch_files(env.tmp / "missing") == []
 
@@ -476,7 +478,8 @@ def test_the_in_place_round(env: Env) -> None:
         res["outcome"] == "refused" and res["detail"] == "the lemma blocks changed, or a `sorry` is left outside them"
     )
     env.write("Solutions/Sol_ex.lean", SEED.replace("  sorry\n", "  exact WRONG\n"))
-    assert O.check_round(env.round("rest", leaf=lf))["outcome"] == "proved" or True
+    res = O.check_round(env.round("rest", leaf=lf))
+    assert res["outcome"] == "type_mismatch" and res["detail"] == "solution : False"
     env.write("Solutions/Sol_ex.lean", SEED.replace("  sorry\n", "  exact BAD\n"))
     assert O.check_round(env.round("rest", leaf=lf))["outcome"] == "compile_error"
 

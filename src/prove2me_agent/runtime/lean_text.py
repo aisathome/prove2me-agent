@@ -15,10 +15,11 @@ _RAW_STR = re.compile(r'r(#*)"')
 _CHAR = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|.)|[^\\'\n])'")
 _INTERP = re.compile(r"(?<![\w.'])[smf]!\s*$")  # s!, m!, f! and whitespace before the quote
 
-# a theorem or lemma declaration: group 1 its head (attributes, modifiers, keyword), group 2 its name
+# a theorem or lemma declaration: group 1 its head (attributes, modifiers, keyword), group 2 its name (without the
+# `.{u}` of explicit universes, which stays after it)
 DECL_RE = re.compile(
     r"^([ \t]*(?:@\[[^\]\n]*\][ \t\n]*)?(?:(?:private|protected|noncomputable|nonrec)[ \t]+)*"
-    r"(?:theorem|lemma)[ \t]+)([^\s(:{\[⦃]+)",
+    r"(?:theorem|lemma)[ \t]+)([^\s(:{\[⦃]+?)(?=\.\{|[\s(:{\[⦃]|$)",
     re.M,
 )
 # any import form (`public import` of the module system too)

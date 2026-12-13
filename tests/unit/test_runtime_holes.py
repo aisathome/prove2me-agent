@@ -55,6 +55,18 @@ def test_the_target_and_skeleton_helpers() -> None:
     assert lean_text.code_of("theorem a : 1 = 1 := rfl -- c\n") == lean_text.code_of("theorem a : 1 = 1 := rfl\n")
 
 
+def test_explicit_universes_stay_after_the_renamed_target() -> None:
+    stmt = "namespace N\ntheorem t.{u} (α : Type u) : α = α := by\n  sorry\nend N\n"
+    renamed, full, target = lean_text.rename_target("", stmt)
+    assert "theorem p2m_check_target.{u} (α : Type u)" in renamed
+    assert (full, target) == ("N.t", "N.p2m_check_target")
+    assert lean_text.target_name("", stmt) == "N.t"
+    renamed, full, target = lean_text.rename_target("", "theorem A.t.{u, v} : True := by\n  sorry\n")
+    assert renamed.startswith("theorem A.p2m_check_target.{u, v} : True") and full == "A.t"
+    sk = lean_text.skeleton("", "theorem t.{u} (α : Type u) : α = α := by\n  sorry\n", "root")
+    assert sk is not None and "theorem _root_.solution.{u} (α : Type u) : α = α := by\n  sorry" in sk
+
+
 # ----------------------------------------------------------------------------- the scan
 
 
