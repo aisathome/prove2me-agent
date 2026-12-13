@@ -12,8 +12,8 @@ p2m-runtime render fix FIX.json           a fix-round message
 p2m-runtime render nudge KIND [--slug S]  a nudge or the resume text, with sample values
 p2m-runtime env                           which configuration variables are set (never their values)
 
-A model task needs the Lean check, the session and the holes; until those stages are in this package its child gives
-the task back (exit 4) and nothing runs.
+A model task runs through stages.RunnerStages: the leaf, the Lean check in this host's jail, the harness's session in
+its sandbox, and the holes.
 """
 
 from __future__ import annotations
@@ -130,10 +130,11 @@ def cmd_env(_a: argparse.Namespace) -> int:
 
 
 def stages() -> task.Stages:
-    """The stages the child runs (the Lean check, the session, the holes, the leaf): none in this build yet."""
-    from prove2me_agent.runtime import task
+    """The stages the child runs (the leaf, the Lean check, the session, the holes): this runner's
+    (stages.RunnerStages, from the configuration)."""
+    from prove2me_agent.runtime import stages as STG
 
-    return task.NoStages()
+    return STG.RunnerStages.from_env(os.environ)
 
 
 def cmd_worker(a: argparse.Namespace) -> int:

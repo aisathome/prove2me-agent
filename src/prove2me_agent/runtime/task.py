@@ -423,7 +423,9 @@ def run_task(c: Child, spec: Json, submit: Callable[[Json], Json] | None = None)
     if role == "hole":
         closed = c.stages.closed_hole(spec, c.queue, c.log)
         if closed:
-            return stamp(closed, prov, c.paths(spec).raw)
+            res = stamp(closed, prov, c.paths(spec).raw)
+            sync_evidence(c, spec, "closed")  # the evidence the result's raw_ref names
+            return res
     restore_task(c, spec)
     lf = c.stages.leaf(spec, True)
     raw = c.paths(spec).raw
@@ -437,7 +439,9 @@ def run_task(c: Child, spec: Json, submit: Callable[[Json], Json] | None = None)
         write_provenance(raw, prov)  # before the index's evidence sync
         gated, lf = c.stages.index_leaf(spec, lf, raw, raw_ref, c.log)
         if gated:
-            return stamp(gated, prov, raw)
+            res = stamp(gated, prov, raw)
+            sync_evidence(c, spec, "index")  # the evidence the result's raw_ref names
+            return res
     lf = c.stages.leaf_imports(lf, raw)
     ep = c.endpoint()
     c.stages.wait_for_gateway(ep)
