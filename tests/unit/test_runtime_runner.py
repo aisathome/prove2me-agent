@@ -21,6 +21,7 @@ from aisathome_harness.lean.toolchain import LeanToolchain
 from aisathome_harness.sandbox import container
 
 from prove2me_agent.runtime import prepare, prompts, rounds, runner, scaffold, session, watches
+from prove2me_agent.runtime.holes import extract as X
 from prove2me_agent.runtime.prompts import Message, Role
 
 Json = dict[str, Any]
@@ -72,6 +73,7 @@ class Fake:
         self.calls: list[tuple[str, Json, Any]] = []
         self.prepared = 0
         self.checked = 0
+        self.ats: list[tuple[int | None, bool]] = []
         self.logs: list[str] = []
         self.rooms = 0
         self.env_stopped: list[str] = []
@@ -124,8 +126,9 @@ class Fake:
         if self.prepare_raises is not None:
             raise self.prepare_raises
 
-    def check(self) -> Json:
+    def check(self, at: X.RoundAt) -> Json:
         self.checked += 1
+        self.ats.append((at.round, at.last))
         o = self.outcomes.pop(0)
         (self.raw / "solution.lean").write_text(self.texts.get(o, SOL_SORRY))
         rec: Json = {"outcome": o, "detail": f"the check said {o}", "proved": o == "proved", "build_s": 1.0}
@@ -241,6 +244,8 @@ def test_refused_then_fixed(fake: Callable[..., Fake]) -> None:
     f = fake([("start", {}), ("followup", ROUND2)], ["refused", "proved"])
     st = runner.run_rounds(f.run())
     assert st["final"]["outcome"] == "proved" and st["final"]["rounds"] == 2
+    # each round's check knows its number and whether it is the plan's last (2 + the rounds while errors fall)
+    assert f.ats == [(1, False), (2, False)]
     kind, args, _ = f.calls[1]
     assert kind == "followup" and (args["wall_min"], args["steps"]) == (20, 20)
     assert "refused" in args["followup"] and SOL in args["followup"]
@@ -357,6 +362,7 @@ def test_reserve_fitted_rounds_run_no_more(fake: Callable[..., Fake]) -> None:
     f = fake([("start", {}), ("followup", ROUND2)], ["refused", "compile_error"])
     st = runner.run_rounds(f.run(spec=spec(reserve_min=55)))
     assert st["final"]["outcome"] == "compile_error" and st["final"]["rounds"] == 2
+    assert f.ats == [(1, False), (2, True)]  # the reserve fits one fix round: the second round is the last
     assert json.loads((f.raw / "trial.json").read_text())["infra_retry"] is False
 
 
@@ -442,7 +448,7 @@ def _session_dirs(f: Fake) -> None:
 def test_live_prompts_follow_the_task_session(fake: Callable[..., Fake]) -> None:
     f = fake([], [])
     t = f.run()
-    s = runner.loop_session(t, runner.session_plan(t), FakeSandbox())
+    s = runner.loop_session(t, runner.session_plan(t), FakeSandbox(), 60)
     lp = s.prompts
     ts = s.task
     assert lp.first_edit == ts.plan.first_edit.text and lp.resume == ts.plan.resume.text
@@ -461,7 +467,7 @@ def test_harness_sends_the_swapped_first_edit(fake: Callable[..., Fake]) -> None
     _session_dirs(f)
     t = f.run()
     sb = FakeSandbox()
-    s = runner.loop_session(t, runner.session_plan(t), sb)
+    s = runner.loop_session(t, runner.session_plan(t), sb, 60)
     s.context = lambda base_url, key_file, model: (131072, "test")  # the endpoint's context window, not asked
     calls: list[Json] = []
 
@@ -494,7 +500,7 @@ def test_segment_defaults_to_the_harness_run_segment(
         return {"exit": 0}
 
     monkeypatch.setattr(loop, "run_segment", run_segment)
-    s = runner.loop_session(t, runner.session_plan(t), FakeSandbox())
+    s = runner.loop_session(t, runner.session_plan(t), FakeSandbox(), 60)
     assert s.segment is not None
     assert s.segment(["x"], t.raw, 10.0) == {"exit": 0}
     assert seen[0]["timing"] is s.timing and seen[0]["log"] == s.say
@@ -503,11 +509,11 @@ def test_segment_defaults_to_the_harness_run_segment(
 def test_first_edit_watcher_is_the_task_sessions(fake: Callable[..., Fake]) -> None:
     f = fake([], [], role="outline")
     t = f.run()
-    s = runner.loop_session(t, runner.session_plan(t), FakeSandbox())
+    s = runner.loop_session(t, runner.session_plan(t), FakeSandbox(), 60)
     w = s.first_edit_watcher(t.raw / "events.jsonl", 8)
     assert isinstance(w, watches.OutlineWatch)
     f2 = replace(t, role="hole", lf=leaf())
-    s2 = runner.loop_session(f2, runner.session_plan(f2), FakeSandbox())
+    s2 = runner.loop_session(f2, runner.session_plan(f2), FakeSandbox(), 60)
     assert isinstance(s2.first_edit_watcher(t.raw / "events.jsonl", 8), watches.DropWatch)
     s.say("hello")
     assert f.logs[-1] == "[p2m-h1] hello"

@@ -200,7 +200,8 @@ def test_every_part_reads_from_the_environment() -> None:
     assert g.queue_key_file == Path("/keys/queue")
     assert config.store(FULL_ENV).bucket == "bucket"
     assert config.submit(FULL_ENV).api_base == config.DEFAULT_API_BASE
-    assert config.host(FULL_ENV).lane_table == Path("/lanes.json")
+    assert config.host(FULL_ENV).elan_home == Path("/elan")
+    assert config.lanes(FULL_ENV).lane_table == Path("/lanes.json")
 
 
 def test_a_missing_variable_is_named_and_nothing_falls_back() -> None:
@@ -210,6 +211,11 @@ def test_a_missing_variable_is_named_and_nothing_falls_back() -> None:
         config.store({"P2M_S3_REGION": "r", "P2M_S3_BUCKET": "  "})
     with pytest.raises(config.ConfigError, match="P2M_WORK"):
         config.host({})
+    # the host part never needs the lanes (the submit worker has none)
+    no_lanes = {k: v for k, v in FULL_ENV.items() if k not in ("P2M_STATEMENT_INDEX", "P2M_LANE_TABLE")}
+    assert config.host(no_lanes).work == config.host(FULL_ENV).work
+    with pytest.raises(config.ConfigError, match="P2M_STATEMENT_INDEX, P2M_LANE_TABLE"):
+        config.lanes(no_lanes)
 
 
 def test_an_address_must_be_a_url() -> None:

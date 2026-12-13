@@ -110,8 +110,8 @@ what it returns.
 
 Runs one prove2me task from the queue: an outline, a hole, the in-place steps, an assembly or a submit. Its scaffolds
 are declared in full in `src/prove2me_agent/runtime/data/scaffolds/`: v22, and v23, which is v22 with the features of
-[RULES.md, Scaffold v23](RULES.md#scaffold-v23-declared-features-v22-declares-each-one-off) turned on (the worker
-still runs v22 only); every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
+[RULES.md, Scaffold v23](RULES.md#scaffold-v23-declared-features-v22-declares-each-one-off) turned on; a task runs
+the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
 
 - the **task spec** contract, `data/task-spec.schema.json` (version 2): a poster checks a spec with it before posting,
   and the runtime refuses one that does not validate;
@@ -172,7 +172,7 @@ p2m-runtime render nudge resume-gateway   # a nudge, with sample values
 p2m-runtime env                           # which variables are set (never their values)
 p2m-runtime worker [--submit] [--once]    # the queue worker (runner)
 p2m-runtime reconcile [--since DAY]       # the submit tasks' results against the gateway's
-p2m-runtime release claims --claim-kinds p2m-v17
+p2m-runtime release claims --claim-kinds p2m-v17   # or p2m-v18, the canary kind
 p2m-runtime release package --tree T --out O --commit C --lake-manifest F
 ```
 
@@ -191,7 +191,8 @@ is read where it is needed and fails with every missing variable named.
 | gateway | `P2M_GATEWAY`, `P2M_QUEUE_PROJECT`, `P2M_QUEUE_KEY` (key file), `P2M_MODEL_KEY` (key file), `P2M_BASE_URL`, `P2M_MODEL` |
 | store | `P2M_S3_BUCKET`, `P2M_S3_REGION` |
 | submit | `P2M_API_BASE` (default `https://prove2.me/api/v1`), `P2M_SUBMIT_KEY_SSM`, `P2M_PROJECT_MD` |
-| host | `P2M_WORK`, `P2M_IMAGE`, `P2M_ELAN_HOME`, `P2M_STATEMENT_INDEX`, `P2M_LANE_TABLE` |
+| host | `P2M_WORK`, `P2M_IMAGE`, `P2M_ELAN_HOME` |
+| lanes | `P2M_STATEMENT_INDEX`, `P2M_LANE_TABLE` (a model worker and its children only; the submit worker starts without them) |
 
 The worker's and the Lean host's tuning have defaults and are checked when they are read (a malformed value is named,
 never ignored):

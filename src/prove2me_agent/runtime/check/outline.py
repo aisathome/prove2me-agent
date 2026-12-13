@@ -462,7 +462,8 @@ def plan_record(tree: Path) -> tuple[Json, str | None]:
 @dataclass(frozen=True, kw_only=True)
 class Round:
     """One round's check: the checker, the leaf, the model's tree, the round's folder (`raw`), the scaffold's outline
-    limits, the task's gate minimum, and what extraction needs (the ledger, the index, the task's names)."""
+    limits, the task's gate minimum, what extraction needs (the ledger, the index, the task's names), and the round
+    (`at`: its number, and whether it is the task's last)."""
 
     ck: Checker
     lf: Leaf
@@ -475,6 +476,7 @@ class Round:
     trial: str
     task: str
     gen: int
+    at: X.RoundAt
 
     @property
     def rel(self) -> str:
@@ -575,6 +577,7 @@ def outline_gate(rd: Round, text: str) -> Json | None:
         clock=rd.ck.clock,
         source=rd.limits.source_extract,
         hyp_carry=rd.limits.hyp_carry,
+        round_at=rd.at,
     )
     rejected: Json | None = X.outline(o, text).get("rejected")
     return rejected

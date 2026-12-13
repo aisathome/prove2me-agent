@@ -431,25 +431,41 @@ def ceiling_lines(led: Ledger, spec: Spec, rounds: list[Json]) -> int:
 
 
 def hyp_lines(led: Ledger, spec: Spec, raw: Path) -> int:
-    """v23 (`rule_log`): one `hyp_carry` line per outline text the hypothesis carry sent back (the outline gate's
-    record, raw/outline/hyp_carry.json). Returns the lines written."""
+    """v23 (`rule_log`): one `hyp_carry` line per outline text the hypothesis carry sent back, and one per text it
+    accepted instead (resubmitted unchanged, or in the task's last round) (the outline gate's record,
+    raw/outline/hyp_carry.json). Returns the lines written."""
     f = raw / "outline" / "hyp_carry.json"
     if not RL.on(spec) or not f.exists():
         return 0
     try:
-        sent = ST.items(ST.obj(json.loads(f.read_text())).get("sent"))
+        rec = ST.obj(json.loads(f.read_text()))
     except (OSError, ValueError):
         return 0
+    sent, accepted = ST.items(rec.get("sent")), ST.items(rec.get("accepted"))
     for n, x in enumerate(sent, 1):
         RL.write(
             led,
             spec,
             "hyp_carry",
             hole=f"text{n}",
-            inputs={"text_sha256": x.get("text_sha256"), "missing": x.get("missing")},
+            inputs={"text_sha256": x.get("text_sha256"), "missing": x.get("missing"), "round": x.get("round")},
             outcome={"sent_back": True, "holes": x.get("holes")},
         )
-    return len(sent)
+    for n, x in enumerate(accepted, 1):
+        RL.write(
+            led,
+            spec,
+            "hyp_carry",
+            hole=f"accepted{n}",
+            inputs={"text_sha256": x.get("text_sha256"), "missing": x.get("missing"), "round": x.get("round")},
+            outcome={
+                "sent_back": False,
+                "accepted": "resubmitted" if x.get("resubmitted") else "last_round",
+                "last_round": bool(x.get("last")),
+                "holes": x.get("holes"),
+            },
+        )
+    return len(sent) + len(accepted)
 
 
 def _decided_stop(w: World, spec: Spec, d: Mapping[str, Any] | None) -> None:
@@ -542,7 +558,9 @@ def _accepted_outline(
         busy, out["cancelled"] = siblings_kept(w, spec, m)
         if pre_on and ask is not None:
             m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
-        m = RC.commit_outline(w.led, {**m, **plan, "kept_running": sorted(busy)}, spec)
+        rep = ST.obj(v5.get("repair"))
+        split: Json = {"split": {"from_gen": rep.get("from_gen"), "steps": rep["split"]}} if rep.get("split") else {}
+        m = RC.commit_outline(w.led, {**m, **plan, "kept_running": sorted(busy), **split}, spec)
     elif m:
         if pre_on and ask is not None:
             m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
@@ -657,7 +675,6 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
     probe = bool(spec.get("probe"))
     if role == "skeleton" and not probe:
         RC.record_outline_run(led, spec, final, rounds)
-        hyp_lines(led, spec, raw)
         split = ST.ints(ST.obj(v5.get("repair")).get("split"))
         for i in split:  # v23: how the second try's arm A (a repair that cuts the step) ended
             RL.write(
@@ -703,6 +720,8 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
             pass
         case _:
             assert_never(role)
+    if role == "skeleton" and not probe:  # after the outline's end: its extraction there may accept a text too
+        hyp_lines(led, spec, raw)
     tasks, frec = fund(w, dspec, rstate, tasks, ST.strs(out.get("cancelled")))
     if frec:
         out["reserve"] = {**ST.obj(out.get("reserve")), **{k: v for k, v in frec.items() if k != "stranded"}}

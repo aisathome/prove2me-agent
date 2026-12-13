@@ -26,6 +26,9 @@ The host (written by the runner's bootstrap):
 P2M_WORK               the work folder (workspaces, checks, the task's files)
 P2M_IMAGE              the sandbox image
 P2M_ELAN_HOME          the Lean toolchain folder
+
+The model worker's lanes (written by the runner's bootstrap; a model worker and its children only, so the submit
+worker, whose check before a POST reads no index, starts without them):
 P2M_STATEMENT_INDEX    the statement index export
 P2M_LANE_TABLE         the lane table file
 
@@ -43,8 +46,8 @@ from typing import Literal, assert_never
 
 DEFAULT_API_BASE = "https://prove2.me/api/v1"
 
-Part = Literal["gateway", "store", "submit", "host"]
-PARTS: tuple[Part, ...] = ("gateway", "store", "submit", "host")
+Part = Literal["gateway", "store", "submit", "host", "lanes"]
+PARTS: tuple[Part, ...] = ("gateway", "store", "submit", "host", "lanes")
 
 
 class ConfigError(RuntimeError):
@@ -79,6 +82,10 @@ class HostConfig:
     work: Path
     image: str
     elan_home: Path
+
+
+@dataclass(frozen=True, kw_only=True)
+class LanesConfig:
     statement_index: Path
     lane_table: Path
 
@@ -99,9 +106,8 @@ VARIABLES: dict[Part, dict[str, str]] = {
         "work": "P2M_WORK",
         "image": "P2M_IMAGE",
         "elan_home": "P2M_ELAN_HOME",
-        "statement_index": "P2M_STATEMENT_INDEX",
-        "lane_table": "P2M_LANE_TABLE",
     },
+    "lanes": {"statement_index": "P2M_STATEMENT_INDEX", "lane_table": "P2M_LANE_TABLE"},
 }
 # the variables with a default, and the default (one place; the module docstring and the README list it)
 DEFAULTS: dict[str, str] = {"P2M_API_BASE": DEFAULT_API_BASE}
@@ -151,16 +157,15 @@ def submit(env: Mapping[str, str]) -> SubmitConfig:
 
 def host(env: Mapping[str, str]) -> HostConfig:
     v = _values("host", env)
-    return HostConfig(
-        work=Path(v["work"]),
-        image=v["image"],
-        elan_home=Path(v["elan_home"]),
-        statement_index=Path(v["statement_index"]),
-        lane_table=Path(v["lane_table"]),
-    )
+    return HostConfig(work=Path(v["work"]), image=v["image"], elan_home=Path(v["elan_home"]))
 
 
-def dataclass_of(part: Part) -> type[GatewayConfig | StoreConfig | SubmitConfig | HostConfig]:
+def lanes(env: Mapping[str, str]) -> LanesConfig:
+    v = _values("lanes", env)
+    return LanesConfig(statement_index=Path(v["statement_index"]), lane_table=Path(v["lane_table"]))
+
+
+def dataclass_of(part: Part) -> type[GatewayConfig | StoreConfig | SubmitConfig | HostConfig | LanesConfig]:
     match part:
         case "gateway":
             return GatewayConfig
@@ -170,6 +175,8 @@ def dataclass_of(part: Part) -> type[GatewayConfig | StoreConfig | SubmitConfig 
             return SubmitConfig
         case "host":
             return HostConfig
+        case "lanes":
+            return LanesConfig
         case _:
             assert_never(part)
 

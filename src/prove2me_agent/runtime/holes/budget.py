@@ -158,7 +158,9 @@ def extension(spec: Spec, led: Ledger, leaf: str) -> Json | None:
     """v23 (`extension`): the minutes past the plan's case cap (up to `total_gpu_h` in all) the newest outline's open
     steps may use, and why: {"min", "why", "gen", "left", "proved", "steps"}. It holds when no step is false, at least
     one is proved, and exactly one step is left (the in-place task counts as one: `last_step`), at least
-    `proved_frac` of the steps are proved (`proved_frac`), or the riskiest step is (`riskiest_proved`). Stateless:
+    `proved_frac` of the steps are proved (`proved_frac`), or the riskiest step is (`riskiest_proved`). The lemmas the
+    second try's arm A cut one step into (an outline with `split`: its lemmas not in the outline it repairs) count as
+    that one step, proved when all of them are, so the extension that funded the cut funds its lemmas too. Stateless:
     each decision reads it from the ledger again. None: no such extension."""
     cfg = ST.scaffold_of(spec).extension
     cap = ST.obj(spec.get("case_cap"))
@@ -174,8 +176,15 @@ def extension(spec: Spec, led: Ledger, leaf: str) -> Json | None:
     if any(x.get("status") == "false" for _, x in lem):
         return None
     inplace = bool(m.get("inplace"))
-    proved = sum(1 for _, x in lem if x.get("status") == "proved") + int(inplace and rest == "proved")
-    steps = len(lem) + int(inplace)
+    pieces = split_pieces(m, ms)
+    whole = [(r, x) for r, x in lem if int(r["index"]) not in pieces]
+    cut_proved = all(x.get("status") == "proved" for r, x in lem if int(r["index"]) in pieces)
+    proved = (
+        sum(1 for _, x in whole if x.get("status") == "proved")
+        + int(bool(pieces) and cut_proved)
+        + int(inplace and rest == "proved")
+    )
+    steps = len(whole) + int(bool(pieces)) + int(inplace)
     left = steps - proved
     if not proved or not left:
         return None
@@ -200,6 +209,17 @@ def extension(spec: Spec, led: Ledger, leaf: str) -> Json | None:
         return None
     extra = (cfg.total_gpu_h - float(cap["gpu_h"])) * 60
     return {"min": round(extra, 1), "why": why, "gen": m["gen"], "left": left, "proved": proved, "steps": steps}
+
+
+def split_pieces(m: Mapping[str, Any], ms: list[Json]) -> set[int]:
+    """v23: the lemma steps of an arm-A outline (`split`) that cut its step: those whose statement the outline it
+    repairs (`split.from_gen`) does not have. Empty for any other outline."""
+    sp = ST.obj(m.get("split"))
+    if not sp:
+        return set()
+    prev = next((x for x in ms if x.get("gen") == sp.get("from_gen")), None)
+    kept = {str(r.get("key")) for r in ST.rows_of(prev or {}) if r.get("kind") == "lemma"}
+    return {int(r["index"]) for r in ST.rows_of(m) if r.get("kind") == "lemma" and str(r.get("key")) not in kept}
 
 
 def extension_task(d: Mapping[str, Any]) -> bool:

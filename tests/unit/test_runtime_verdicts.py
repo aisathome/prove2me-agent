@@ -18,6 +18,7 @@ from lean_fake import FakeLean
 from prove2me_agent.runtime import scaffold
 from prove2me_agent.runtime.check import outline as O
 from prove2me_agent.runtime.check import verdict as V
+from prove2me_agent.runtime.holes import extract as X
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
 
 Json = dict[str, Any]
@@ -100,6 +101,7 @@ class Env:
             trial="t1",
             task=lf.id,
             gen=1,
+            at=X.RoundAt(round=1, last=False),
         )
 
 

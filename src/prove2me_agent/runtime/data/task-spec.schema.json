@@ -353,7 +353,8 @@
               "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
             },
             "kind": {
-              "const": "p2m-v17"
+              "enum": ["p2m-v17", "p2m-v18"],
+              "description": "the kind the task is claimed as: the scaffold's, or the canary kind (the canary lanes only)"
             },
             "scaffold": {
               "enum": ["v22", "v23"]

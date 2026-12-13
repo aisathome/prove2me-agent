@@ -118,3 +118,43 @@ def test_cli_worker_config_error(monkeypatch: pytest.MonkeyPatch, capsys: pytest
         monkeypatch.delenv(var, raising=False)
     assert cli.main(["worker", "--once"]) == 2
     assert "worker:" in capsys.readouterr().err
+
+
+def test_the_submit_child_builds_its_stages_without_the_lanes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A submit task's child reads the submit part and builds stages that need no lane (no statement index, no lane
+    table); a model task's child builds the full ones."""
+    from prove2me_agent.runtime import task as TK
+
+    built: list[bool] = []
+    ran: list[tuple[list[str], bool]] = []
+    monkeypatch.setattr(cli, "stages", lambda submit=False: built.append(submit) or TK.NoStages())
+
+    def child_main(argv: list[str], c: object, submit: object) -> int:
+        ran.append((argv, submit is not None))
+        return 0
+
+    monkeypatch.setattr(TK, "child_main", child_main)
+    for k, v in {
+        "P2M_WORK": str(tmp_path / "work"),
+        "P2M_IMAGE": "img:1",
+        "P2M_ELAN_HOME": str(tmp_path / "elan"),
+        "P2M_GATEWAY": "https://gateway.invalid",
+        "P2M_QUEUE_PROJECT": "prove2me",
+        "P2M_QUEUE_KEY": str(tmp_path / "key"),
+        "P2M_MODEL_KEY": str(tmp_path / "key"),
+        "P2M_BASE_URL": "https://endpoint.invalid/v1",
+        "P2M_MODEL": "m",
+        "P2M_SUBMIT_KEY_SSM": "/k",
+        "P2M_PROJECT_MD": str(tmp_path / "PROJECT.md"),
+        "P2M_S3_BUCKET": "b",
+        "P2M_S3_REGION": "r",
+    }.items():
+        monkeypatch.setenv(k, v)
+    for k in ("P2M_STATEMENT_INDEX", "P2M_LANE_TABLE", "P2M_S3_DIR"):
+        monkeypatch.delenv(k, raising=False)
+    sub, model = tmp_path / "submit.json", tmp_path / "model.json"
+    sub.write_text(json.dumps({"role": "submit"}))
+    model.write_text(json.dumps({"scaffold": "v23"}))
+    assert cli.main(["run-task", str(sub), "out", "err"]) == 0
+    assert cli.main(["run-task", str(model), "out", "err"]) == 0
+    assert built == [True, False] and [r[1] for r in ran] == [True, False]

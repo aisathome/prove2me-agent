@@ -31,11 +31,17 @@ from prove2me_agent.runtime import worker as W
 from prove2me_agent.runtime.holes import after as HA
 
 NOLOG = lambda _m: None  # noqa: E731
-# What the package answers differently on purpose: (golden, case) -> why. The package runs scaffold v22 only and ships
-# no research CLI.
+# What the package answers differently on purpose: (golden, case) -> why. The package runs scaffolds v22 and v23 only
+# and ships no research CLI.
 DIFFERS: dict[tuple[str, str], str] = {
-    ("runnable_label", "v21"): "research registers older scaffolds; this release runs v22 only",
-    ("lane_table", "kinds"): "the log names this release's kinds (v22's only), not research's list",
+    ("runnable_label", "v21"): "research registers older scaffolds; this release runs v22 and v23 only",
+    (
+        "lane_table",
+        "kinds",
+    ): "the log names this release's kinds (the scaffolds' and the canary's), not research's list",
+    ("release", "scaffolds"): "the release runs v23 too (research has no v23)",
+    ("release", "canary"): "both scaffolds may be claimed as the canary kind p2m-v18 (opt-in), research's v18 kind",
+    ("pin_misses", "canary"): "a pin miss names both kinds the scaffold may be claimed as",
     ("gateway", "IdError"): "research's IdError is a ValueError; the package raises ValueError",
     ("submit_proof", "no-explanation"): "the reason names no research CLI option (--explanation, v8)",
 }
@@ -100,12 +106,15 @@ def test_lane_table(i: int, tmp_path: Path) -> None:
         "scaffold": name(t.lane_of(None, {"scaffold": "v22"})),
         "none": name(t.lane_of(None, {})),
     } == case["lane_of"]
-    assert logs == [m.replace(RESEARCH_KINDS, "p2m-v17") for m in case["logs"]]  # DIFFERS lane_table kinds
+    assert logs == [m.replace(RESEARCH_KINDS, "p2m-v17, p2m-v18") for m in case["logs"]]  # DIFFERS lane_table kinds
 
 
 @pytest.mark.parametrize("case", T.load("pin_misses"), ids=lambda c: json.dumps(c["spec"])[:60])
 def test_pin_misses(case: dict[str, Any]) -> None:
-    assert W.pin_misses(case["spec"], case["harness"]) == case["misses"]
+    canary = [
+        m.replace("as 'p2m-v17'", "as 'p2m-v17' or 'p2m-v18'") for m in case["misses"]
+    ]  # DIFFERS pin_misses canary
+    assert W.pin_misses(case["spec"], case["harness"]) == canary
 
 
 @pytest.fixture
@@ -410,7 +419,13 @@ def test_reconcile(tmp_path: Path) -> None:
 
 def test_release_eligibility() -> None:
     g = T.load("release")
-    assert R.eligibility() == g["eligibility"]
+    kinds = ["p2m-v17", "p2m-v18"]  # DIFFERS release canary
+    assert R.eligibility() == {
+        **g["eligibility"],
+        "scaffolds": ["v22", "v23"],
+        "model_kinds": kinds,
+        "opt_in_kinds": kinds,
+    }
     assert sorted(R.eligibility()) == g["research_eligibility_keys"]
     assert set(g["research_make_keys"]) <= set(R.make("0" * 40))
     for c in g["eligible"]:

@@ -2,10 +2,12 @@
 """Releases and provenance: RELEASE.json (what a runner of this package claims), the runner package, a run's record.
 
 RELEASE.json has the research runtime's schema (format 1), so the runner's bootstrap and its scale-in read it as they
-do: the commit and its date, the kinds the release claims (`p2m-v17`, scaffold v22's claim kind and opt-in, and
-`p2m-submit`), its scaffold, the task spec versions it reads, the minimum harness, the features (`lane_table`: a model
-worker reads the runner's lane table), and `eligibility`, the worker's own claim rules as data for whoever cannot
-import them. `claims` is what a model worker claims with a lane's P2M_CLAIM_KINDS (`claim_rule`).
+do: the commit and its date, the kinds the release claims (`p2m-v17`, the claim kind of scaffolds v22 and v23, and
+`p2m-v18`, the canary kind a trial may queue either scaffold's tasks under so that only the runners whose lane names it
+take them; both opt-in; and `p2m-submit`), its scaffolds, the task spec versions it reads, the minimum harness, the
+features (`lane_table`: a model worker reads the runner's lane table), and `eligibility`, the worker's own claim rules
+as data for whoever cannot import them. `claims` is what a model worker claims with a lane's P2M_CLAIM_KINDS
+(`claim_rule`).
 
 `package` makes the runner package of a commit's tree (as `git archive` gives it, never a checkout): the tree's `src/`
 and its licence and rule files, DEPLOYED (the commit), RELEASE-FILES (`sha256  path` per file) and RELEASE.json with
@@ -41,9 +43,10 @@ PACKAGE_FORMAT = 1
 LAYOUT = "package"
 SPEC_VERSIONS = (2,)
 FEATURES = ("lane_table",)
-SCAFFOLD: SC.ScaffoldName = "v22"
+SCAFFOLDS: tuple[SC.ScaffoldName, ...] = SC.SCAFFOLDS  # the scaffolds a task may name (its spec and its pins)
 SUBMIT_KIND = "p2m-submit"
-OPT_IN_KINDS = ("p2m-v17",)  # claimed only by a runner whose lane names them
+CANARY_KIND = "p2m-v18"  # a model kind of every scaffold: a task queued under it goes to the canary lanes only
+OPT_IN_KINDS = ("p2m-v17", CANARY_KIND)  # claimed only by a runner whose lane names them
 NO_MODEL_ROLES = ("assembly",)  # the gateway roles whose task runs no model (eligibility; gateway.uses_model)
 RUNNER_HARNESS_MIN = "0.4.0"  # what the worker itself needs (the harness's slot gate), whatever the scaffold pins
 BUNDLE_FORMAT = 1
@@ -66,12 +69,27 @@ def version(v: object) -> tuple[int, int, int]:
 
 
 def harness_min() -> str:
-    sc = SC.load(SCAFFOLD)
-    return ".".join(map(str, max(version(RUNNER_HARNESS_MIN), version(sc.harness_min))))
+    pins = [version(SC.load(name).harness_min) for name in SCAFFOLDS]
+    return ".".join(map(str, max(version(RUNNER_HARNESS_MIN), *pins)))
+
+
+def scaffold_kind(name: SC.ScaffoldName) -> str:
+    """The kind a task of scaffold `name` is claimed as by default (its declaration's `claim_kind`)."""
+    return SC.load(name).claim_kind
+
+
+def scaffold_kinds(name: SC.ScaffoldName) -> list[str]:
+    """The kinds a task of scaffold `name` may be queued and claimed as: its claim kind, and the canary kind."""
+    return list(dict.fromkeys([scaffold_kind(name), CANARY_KIND]))
+
+
+def scaffold_of(name: object) -> SC.ScaffoldName | None:
+    """A task's scaffold name when this release runs it, else None."""
+    return next((s for s in SCAFFOLDS if s == name), None)
 
 
 def model_kinds() -> list[str]:
-    return [SC.load(SCAFFOLD).claim_kind]
+    return list(dict.fromkeys(k for name in SCAFFOLDS for k in scaffold_kinds(name)))
 
 
 def kinds() -> list[str]:
@@ -99,7 +117,7 @@ def eligibility() -> Json:
         "model_kinds": model_kinds(),
         "opt_in_kinds": sorted(OPT_IN_KINDS),
         "submit_kinds": [SUBMIT_KIND],
-        "scaffolds": [SCAFFOLD],
+        "scaffolds": list(SCAFFOLDS),
         "spec_versions": list(SPEC_VERSIONS),
         "no_model_roles": list(NO_MODEL_ROLES),
         "selections": [],
@@ -143,7 +161,6 @@ def eligible(
 
 
 def make(commit: str, ref: str | None = None, date: str | None = None, made_at: str | None = None) -> Json:
-    sc = SC.load(SCAFFOLD)
     return {
         "format": FORMAT,
         "project": "prove2me",
@@ -156,7 +173,9 @@ def make(commit: str, ref: str | None = None, date: str | None = None, made_at: 
         "spec_versions": list(SPEC_VERSIONS),
         "features": list(FEATURES),
         "scaffolds": {
-            SCAFFOLD: {"kind": sc.claim_kind, "frozen": True, "spec": SPEC_VERSIONS[-1], "harness_min": sc.harness_min}
+            name: {"kind": sc.claim_kind, "frozen": True, "spec": SPEC_VERSIONS[-1], "harness_min": sc.harness_min}
+            for name in SCAFFOLDS
+            for sc in (SC.load(name),)
         },
         "eligibility": eligibility(),
         "made_at": made_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

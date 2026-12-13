@@ -48,6 +48,7 @@ from prove2me_agent.runtime.check import lean as L
 from prove2me_agent.runtime.check import outline as O
 from prove2me_agent.runtime.check import scan as S
 from prove2me_agent.runtime.holes import budget
+from prove2me_agent.runtime.holes import extract as X
 from prove2me_agent.runtime.holes import record as HRec
 from prove2me_agent.runtime.prepare import env_check_error
 from prove2me_agent.runtime.prompts import Role
@@ -308,7 +309,8 @@ class TaskRun:
     first prompt (`prompt(steps, minutes)`), the scaffold and role, its folders (evidence `raw`, the model's `tree` and
     `home`, the host-only `state`, the check workspaces' `work`), the endpoint and the headers of every model request,
     the sandbox's image, Lean toolchain and host limits, and the task's stages: `prepare` (a fresh tree, HOME and
-    state; may raise prepare.EnvStop), `check` (our check of the tree as it is: check.outline.check_round), and
+    state; may raise prepare.EnvStop), `check(at)` (our check of the tree as it is in round `at`:
+    check.outline.check_round), and
     `env_stop(detail)` (the state of a task stopped before the model). `probe` says whether the endpoint answers, `room`
     runs before each fix round (the task's checkpoint)."""
 
@@ -330,7 +332,7 @@ class TaskRun:
     toolchain: LeanToolchain
     host: HarnessHost
     prepare: Callable[[], None]
-    check: Callable[[], Json]
+    check: Callable[[X.RoundAt], Json]
     env_stop: Callable[[str], Json]
     probe: Callable[[], bool] | None
     room: Callable[[], object] | None
@@ -414,8 +416,9 @@ def files_host(t: TaskRun) -> FilesHost:
     return FilesHost(tree=t.tree, home=t.home, state=t.state)
 
 
-def loop_session(t: TaskRun, plan: SessionPlan, sb: object) -> TaskLoopSession:
-    """The harness's session for one call, with a fresh task session (its state lives in the evidence folder)."""
+def loop_session(t: TaskRun, plan: SessionPlan, sb: object, minutes: int) -> TaskLoopSession:
+    """The harness's session for one call of `minutes` model minutes, with a fresh task session (its state lives in
+    the evidence folder). Its awake ceiling is the scaffold's for those minutes (`session.awake_ceiling`)."""
     ts = TaskSession(plan=plan, raw=t.raw, host=files_host(t), rules=CheckRules(limits=t.sc.outline), log=t.log)
     tid = task_id(t.lf)
     keep = plan.keep_tokens
@@ -437,7 +440,9 @@ def loop_session(t: TaskRun, plan: SessionPlan, sb: object) -> TaskLoopSession:
         state=t.state,
         prompt=t.prompt,
         sandbox=sb,
-        timing=loop.Timing(preempt_wait_cap_s=plan.preempt_wait_cap_s),
+        timing=loop.Timing(
+            preempt_wait_cap_s=plan.preempt_wait_cap_s, awake_ceiling=session.awake_ceiling(t.sc, minutes)
+        ),
         model_options=dict(plan.model_options),
         first_edit_step=plan.first_edit_step,
         first_edit_targets=list(plan.targets),
@@ -542,7 +547,7 @@ class Calls:
             require_opencode(sb)
             t.prepare()
             plan = session_plan(t)  # the seeded file is prepare's
-        loop.run_session(loop_session(t, plan, sb), t.base_url, str(t.key_file), t.model, minutes, steps, **kw)
+        loop.run_session(loop_session(t, plan, sb, minutes), t.base_url, str(t.key_file), t.model, minutes, steps, **kw)
 
     def start(self) -> None:
         caps = caps_of(self.t.spec)
@@ -562,7 +567,9 @@ class Calls:
     def check(self, rm: Json, n: int) -> Json:
         t = self.t
         # a round that waited for the endpoint as long as it may is not checked: the verdict gives it back first
-        res = {} if rm.get("preempt_wait_exhausted") else t.check()
+        # no fix round can follow the plan's last (an outline's plan is the spec's fix rounds, nothing beyond)
+        at = X.RoundAt(round=n, last=n >= 1 + self.rp.fix_rounds)
+        res = {} if rm.get("preempt_wait_exhausted") else t.check(at)
         try:
             v = rounds.verdict(t.raw, rm, res, n, t.sc, self.host)
         except rounds.Pause as e:
