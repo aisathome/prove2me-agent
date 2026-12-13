@@ -428,6 +428,7 @@ def test_prompt_leaf_hole_task(tmp_path: Path) -> None:
         disproof_try=True,
         claim_exit=True,
         restart=P.Restart(steps=41, notes="  tried induction on k\n" + "y" * 1600),
+        continued=None,
     )
     before = LF.prompt_leaf(RUN_LEAVES["hole-claimed-before"][0], tmp_path).task
     assert isinstance(before, P.HoleTask)

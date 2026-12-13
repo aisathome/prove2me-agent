@@ -254,7 +254,16 @@ def _hole_task(lf: Json) -> P.HoleTask:
         disproof_try=bool(lf.get("v9_disproof")),
         claim_exit=bool(lf["v15_claim_exit"]) if "v15_claim_exit" in lf else True,
         restart=_restart(lf.get("v13_restart")),
+        continued=_continued(lf.get("continued")),
     )
+
+
+def _continued(x: object) -> P.Continued | None:
+    """v23 arm B: the second try continues the first try's file with its notes."""
+    if x is None:
+        return None
+    notes = ST.obj(x).get("notes")
+    return P.Continued(notes=str(notes) if notes else None)
 
 
 def _rest_task(lf: Json) -> P.RestTask:
