@@ -16,6 +16,7 @@ data is one versioned corpus outside git (CONTRIBUTING.md, "Test data"):
 | `selection/t31/`, `selection/t32/` | each selection's recorded inputs (below) |
 | `selection/expected-detail/<trial>.json` | each replay's full decisions, for the diff on a mismatch |
 | `runtime/v22.json` | the runtime's recorded and perturbed inputs, with the texts research v22 rendered for them |
+| `runtime/sessions-v22.json`, `runtime/rounds-v22.json` | from v4: every recorded model task's session and rounds, call for call (below) |
 
 ## How the tests get it
 
@@ -116,6 +117,30 @@ and prints a diff of the first three.
 The part is built from a private export of the research code's renders. The export's case ids are derived from task
 ids, so the cases are renamed `<role>-NN` in order; a research task id that a repair prompt quotes becomes
 `outline-task-g<gen>` in the input and the text alike; only the fields the tests read are kept.
+
+## The runtime's sessions and rounds (from corpus v4)
+
+The research runtime's replay of the recorded v21 evidence (no model, no GPU) was run with this package's session,
+watches and rounds in place of research's, and its observations (every watch firing, every follow-up message, every
+round's verdict and fix message) are the same as research v22's on all 100 model tasks. Two traces of that run are
+kept:
+
+- `runtime/sessions-v22.json`, per task: the calls the harness made into the session (a session per call of the
+  harness's session, the round-1 watch, each segment, each poll and its answer, each snapshot the replay took or
+  restored while it searched the poll timing, the prompts it read) and the calls the session made to its host (the
+  model's files, the clock, the shell-edit test, the outline rules) with the answers, in order; the events as the
+  watches read them, each line reduced to the fields they read and padded to its length so every offset is the run's;
+  and the task's firings and final state files. The model's paths that the checks below refuse (`/home/`, `/tmp/`,
+  `~/x`, a GitHub link) are respelled at the same length, consistently in every file.
+- `runtime/rounds-v22.json`, per task: each round's inputs (the run record's fields, the round's events reduced to type,
+  stamp and the preemption and context-overflow markers, the round files, a check log replaced by its sha256) with the
+  host's answers, research's verdict and its fix message (or none) on the recorded round, and the task's final
+  adjustments.
+
+`tests/regression/test_runtime_session.py` drives the package through every task's calls with a scripted host
+(`tests/runtime_replay.py`): a call it makes that the trace does not hold there, or an answer or argument that differs,
+fails with the task and the call's index. `tests/expected/runtime-replay-v22.json` holds the counts. With a locked
+corpus older than v4 these tests skip with that reason.
 
 ## People and ids
 
