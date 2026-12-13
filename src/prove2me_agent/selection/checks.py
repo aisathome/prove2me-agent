@@ -8,7 +8,9 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from . import lean, pii, rubric, screens
+from prove2me_agent.common import pii
+
+from . import lean, rubric, screens
 from .facts import SUB_ACCEPTED, SubmissionsRule, detail_out, failed_note, out_value, subs_keep_out
 
 ORPHAN_FLAG = re.compile(r"^its mission's main theorem (.+) is proved without it$")

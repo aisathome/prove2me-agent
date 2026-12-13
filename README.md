@@ -187,7 +187,8 @@ is read where it is needed and fails with every missing variable named.
 | submit | `P2M_API_BASE` (default `https://prove2.me/api/v1`), `P2M_SUBMIT_KEY_SSM`, `P2M_PROJECT_MD` |
 | host | `P2M_WORK`, `P2M_IMAGE`, `P2M_ELAN_HOME`, `P2M_STATEMENT_INDEX`, `P2M_LANE_TABLE` |
 
-The worker's tuning has defaults and is checked when the worker starts (a malformed value is named, never ignored):
+The worker's and the Lean host's tuning have defaults and are checked when they are read (a malformed value is named,
+never ignored):
 
 | variable | default | |
 |---|---|---|
@@ -203,6 +204,11 @@ The worker's tuning has defaults and is checked when the worker starts (a malfor
 | `P2M_QUEUE_POLL_S` | 60 | an idle worker's wait before it asks again |
 | `P2M_BUILD_SLOTS` | unset | the host's Lean build slots (1-8) |
 | `P2M_WARM_EVERY_S` | 300 | the first model worker's Mathlib warm-up; 0: off |
+| `P2M_WARM` | 1 | the Mathlib warm-up (before a session, and the periodic one); 0: off |
+| `P2M_BUILD_MIN_FREE_GB` | the harness's | a Lean build waits for this much available memory |
+| `P2M_JAIL_IMAGE`, `P2M_JAIL_USER` | `P2M_IMAGE`, the harness's | the jail every Lean run on a model's text uses: its image, its uid:gid |
+| `P2M_JAIL_MEMORY_GB` | 3/4 of memory, at least 8 | the jail's memory limit |
+| `P2M_DEFS_CACHE` | 1 (in `P2M_WORK/defs-cache`) | the check workspaces' definitions cache: 1, 0 (off) or a folder |
 | `P2M_S3_ENDPOINT`, `P2M_S3_DIR` | the region's, none | an S3 endpoint; a folder that stands in for the bucket |
 
 ## Development
@@ -232,7 +238,6 @@ src/prove2me_agent/selection/
   config.py     configuration from the environment
   settings.py   a trial's settings (data/settings.schema.json)
   screens.py    static screens and the pre-rank
-  pii.py        the personal-data filter
   lean.py       Lean text helpers: imports, the definition closure
   facts.py      facts that put a theorem out (submissions, status, reductions)
   cache.py      the lookup cache
@@ -293,6 +298,7 @@ src/prove2me_agent/runtime/
 
 src/prove2me_agent/common/
   prove2me.py   the prove2me client the selection and the submit task share (two retry policies)
+  pii.py        the personal-data filter (the selection's texts, a task's prompt and definitions)
 ```
 
 ## License

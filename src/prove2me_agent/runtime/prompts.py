@@ -42,7 +42,7 @@ Fixable = Literal[
 MACHINE_STOP = "by a machine stop"
 GATEWAY_ERROR = "by a model-gateway error"
 
-NL_MAX = 3000  # characters of the informal statement in the first prompt
+PROMPT_NL_MAX = 3000  # characters of the informal statement in the first prompt
 FAILED_SHOWN = 12  # failed steps listed in an outline's prompt
 CLAIM_MAX = 1000  # characters of a claimed-false step's claim and counterexample
 RESTATE_MAX = 1000  # characters of the reason a step must change its statement
@@ -490,8 +490,8 @@ def first_prompt(sc: Scaffold, leaf: Leaf, steps: int, minutes: int) -> Message:
     ns = full.rsplit(".", 1)[0] if "." in full else None
     stmt = (st.preamble.rstrip() + "\n\n" + st.formal_statement.strip()).strip()
     nl = st.natural_language.strip()
-    if len(nl) > NL_MAX:
-        nl = nl[:NL_MAX] + " [...]"
+    if len(nl) > PROMPT_NL_MAX:
+        nl = nl[:PROMPT_NL_MAX] + " [...]"
     defs = ", ".join(f"`Definitions/Def_{s}.lean`" for s in st.closure) or "none"
     t, tx = leaf.task, sc.texts
     start = tx.render(_PROMPT + ("start-seeded" if leaf.seeded else "start-unseeded"), sol=sol)

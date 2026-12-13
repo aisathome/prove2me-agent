@@ -10,7 +10,9 @@ import datetime as dt
 import re
 from functools import lru_cache
 
-from . import lean, pii
+from prove2me_agent.common import pii
+
+from . import lean
 
 MAX_STMT = 400  # characters of the statement proper
 MAX_DIRECT_DEFS = 2  # definition modules the preamble imports directly

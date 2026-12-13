@@ -9,7 +9,8 @@ import json
 import pytest
 from fakes import FakeClient
 
-from prove2me_agent.selection import api, choose, facts, lean, pii, proposal, ranking, readers, rubric, screens
+from prove2me_agent.common import pii
+from prove2me_agent.selection import api, choose, facts, lean, proposal, ranking, readers, rubric, screens
 from prove2me_agent.selection.cache import Cache
 from prove2me_agent.selection.lookups import Lookups, empty_snapshot
 from prove2me_agent.selection.settings import Settings, SettingsError

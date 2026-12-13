@@ -28,10 +28,14 @@ P2M_IMAGE              the sandbox image
 P2M_ELAN_HOME          the Lean toolchain folder
 P2M_STATEMENT_INDEX    the statement index export
 P2M_LANE_TABLE         the lane table file
+
+The worker's and the Lean host's tuning (`TUNING`: build slots, the jail Lean runs in, the definitions cache, the
+Mathlib warm-up, ...) is optional: each variable has its default there, and the README lists them.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -201,7 +205,13 @@ TUNING: dict[str, str] = {
     "P2M_SPOT_EVERY_S": "5",  # how often the spot notice is polled
     "P2M_QUEUE_POLL_S": "60",  # how long an idle worker waits before it asks again
     "P2M_BUILD_SLOTS": "",  # the host's Lean build slots (1-8); slot files above it are removed at start
+    "P2M_BUILD_MIN_FREE_GB": "",  # a Lean build waits for this much available memory; unset: the harness's
     "P2M_WARM_EVERY_S": "300",  # the first model worker's periodic Mathlib warm-up; 0: off
+    "P2M_WARM": "1",  # the Mathlib warm-up (before a session, and the periodic one): 1 or 0
+    "P2M_JAIL_IMAGE": "",  # the image of the jail every Lean run on a model's text uses; unset: P2M_IMAGE
+    "P2M_JAIL_USER": "",  # the jail's uid:gid (never root, never the worker's); unset: the harness's
+    "P2M_JAIL_MEMORY_GB": "",  # the jail's memory limit; unset or 0: 3/4 of the machine's memory, at least 8
+    "P2M_DEFS_CACHE": "1",  # the check workspaces' definitions cache: 1 (in P2M_WORK/defs-cache), 0 (off) or a folder
     "P2M_S3_ENDPOINT": "",  # the S3 endpoint; unset: the region's
     "P2M_S3_DIR": "",  # a directory that stands in for the bucket (dry runs); wins over P2M_S3_BUCKET
 }
@@ -235,6 +245,24 @@ def tuning(env: Mapping[str, str], var: str) -> str:
     return env.get(var, "").strip() or TUNING[var]
 
 
+def _number(
+    env: Mapping[str, str], bad: list[str], var: str, lo: float, whole: bool = False, hi: float | None = None
+) -> float | None:
+    """A numeric tuning variable, None when unset; a malformed or out-of-range value is added to `bad`."""
+    raw = tuning(env, var)
+    if not raw:
+        return None
+    try:
+        x = int(raw) if whole else float(raw)
+    except ValueError:
+        bad.append(f"{var} is not a {'whole ' if whole else ''}number")
+        return None
+    if not x >= lo or (hi is not None and x > hi):
+        bad.append(f"{var} must be {lo:g}{f' to {hi:g}' if hi is not None else ' or more'}")
+        return None
+    return x
+
+
 def worker(env: Mapping[str, str], hostname: str, *, submit: bool = False) -> WorkerConfig:
     """The worker's tuning, checked: ConfigError naming every malformed value. `submit`: the worker was asked to be
     the submit worker (`worker --submit`) whatever its instance; without P2M_WORKER it is named <host>-submit then, so
@@ -242,18 +270,7 @@ def worker(env: Mapping[str, str], hostname: str, *, submit: bool = False) -> Wo
     bad: list[str] = []
 
     def num(var: str, lo: float, whole: bool = False, hi: float | None = None) -> float | None:
-        raw = tuning(env, var)
-        if not raw:
-            return None
-        try:
-            x = int(raw) if whole else float(raw)
-        except ValueError:
-            bad.append(f"{var} is not a {'whole ' if whole else ''}number")
-            return None
-        if not x >= lo or (hi is not None and x > hi):
-            bad.append(f"{var} must be {lo:g}{f' to {hi:g}' if hi is not None else ' or more'}")
-            return None
-        return x
+        return _number(env, bad, var, lo, whole, hi)
 
     def must(x: float | None) -> float:
         return 0.0 if x is None else x
@@ -303,4 +320,52 @@ def worker(env: Mapping[str, str], hostname: str, *, submit: bool = False) -> Wo
         warm_every_s=warm_every_s,
         s3_endpoint=endpoint.rstrip("/") or None,
         s3_dir=Path(s3_dir) if s3_dir else None,
+    )
+
+
+# ----------------------------------------------------------------------------- the Lean host's tuning
+
+ON = ("1", "on", "true", "yes")
+OFF = ("0", "off", "false", "no")
+_JAIL_USER = re.compile(r"[0-9]+(:[0-9]+)?")
+
+
+@dataclass(frozen=True, kw_only=True)
+class LeanConfig:
+    """The Lean host's tuning (lean_env.LeanHost.from_env completes it with the harness's defaults)."""
+
+    jail_image: str | None  # None: the host's image (P2M_IMAGE)
+    jail_user: str | None  # None: the harness's jail user
+    jail_memory_gb: float | None  # None: 3/4 of the machine's memory, at least 8
+    build_slots: int | None  # None: the harness's
+    build_min_free_gb: float | None  # None: the harness's
+    defs_cache: Path | None  # the definitions cache's folder; None: off
+    warm: bool
+
+
+def lean(env: Mapping[str, str], work: Path) -> LeanConfig:
+    """The Lean host's tuning, checked: ConfigError naming every malformed value. `work`: P2M_WORK (the definitions
+    cache's default folder is under it)."""
+    bad: list[str] = []
+    slots = _number(env, bad, "P2M_BUILD_SLOTS", 1, True, 8)
+    min_free = _number(env, bad, "P2M_BUILD_MIN_FREE_GB", 0)
+    memory = _number(env, bad, "P2M_JAIL_MEMORY_GB", 0)
+    user = tuning(env, "P2M_JAIL_USER")
+    if user and (not _JAIL_USER.fullmatch(user) or int(user.split(":")[0]) == 0):
+        bad.append("P2M_JAIL_USER must be a numeric uid or uid:gid other than root")
+    warm = tuning(env, "P2M_WARM").lower()
+    if warm not in ON + OFF:
+        bad.append("P2M_WARM must be 1 or 0")
+    cache = tuning(env, "P2M_DEFS_CACHE")
+    if bad:
+        raise ConfigError("Lean configuration: " + "; ".join(bad))
+    defs_cache = None if cache.lower() in OFF else work / "defs-cache" if cache.lower() in ON else Path(cache)
+    return LeanConfig(
+        jail_image=tuning(env, "P2M_JAIL_IMAGE") or None,
+        jail_user=user or None,
+        jail_memory_gb=memory or None,
+        build_slots=None if slots is None else int(slots),
+        build_min_free_gb=min_free,
+        defs_cache=defs_cache,
+        warm=warm in ON,
     )

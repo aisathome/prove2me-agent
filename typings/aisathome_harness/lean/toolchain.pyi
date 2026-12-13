@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from ..sandbox.jail import Jail
+
+JAIL_ELAN: str
+JAIL_WS: str
+
+class LeanToolchain:
+    elan_home: Path
+    cache_dir: Path | None
+    artifact_cache: bool
+    threads: int
+    def __init__(
+        self, elan_home: Path, cache_dir: Path | None = None, artifact_cache: bool = False, threads: int = 8
+    ) -> None: ...
+    def env(self) -> dict[str, str]: ...
+    def host_env(self, base: dict[str, str] | None = None, **extra: str) -> dict[str, str]: ...
+    def recipe_parts(self, tree: Path) -> dict[str, Any]: ...
+    def jail_env(self) -> dict[str, str]: ...
+    def jail(self, image: str, ws: Path, writable: bool = True, mounts: Sequence[Any] = (), **limits: Any) -> Jail: ...
+
+def packages_dir(ws: Path) -> Path | None: ...
+def open_build_dirs(ws: Path) -> None: ...

@@ -29,7 +29,7 @@ Ask = Callable[[str], Json]
 Opener = Callable[..., IO[bytes]]
 
 OUTLINE_MAX = 12000  # characters of the outline in the prompt
-NL_MAX = 1500  # characters of the informal statement
+PRECHECK_NL_MAX = 1500  # characters of the informal statement
 SIG_MAX = 1200  # characters of each step's statement
 WHY_MAX = 400  # characters of each verdict's reason kept
 TEMPERATURE = 0.6  # the pre-check's sampling (a judgement, not a proof search)
@@ -60,7 +60,7 @@ def prompt(sc: Scaffold, lf: Mapping[str, Any], m: Mapping[str, Any], rows: list
     return sc.texts.render(
         "precheck",
         theorem=str(lf.get("theorem_name") or "?"),
-        nl=("Informal statement: " + nl[:NL_MAX]) if nl else "",
+        nl=("Informal statement: " + nl[:PRECHECK_NL_MAX]) if nl else "",
         outline=outline.strip(),
         steps=body,
     )

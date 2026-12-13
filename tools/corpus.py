@@ -41,7 +41,8 @@ import runtime_check_corpus as RCC  # noqa: E402
 import runtime_corpus as RC  # noqa: E402
 import runtime_replay as RT  # noqa: E402
 
-from prove2me_agent.selection import lean, pii, screens  # noqa: E402
+from prove2me_agent.common import pii  # noqa: E402
+from prove2me_agent.selection import lean, screens  # noqa: E402
 from prove2me_agent.selection.checks import ns_key  # noqa: E402
 from prove2me_agent.selection.settings import Settings  # noqa: E402
 from prove2me_agent.selection.state import State  # noqa: E402

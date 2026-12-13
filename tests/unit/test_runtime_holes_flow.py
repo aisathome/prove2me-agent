@@ -235,7 +235,7 @@ def test_the_plain_decision(led: Ledger) -> None:
 
 
 def test_ids_limits_and_the_ledger_layout(led: Ledger) -> None:
-    assert ST.skel_id(spec(), 2) == f"{TRIAL}-{LEAF}-s2" and ST.hole_id(SKEL1, 0, 2) == f"{SKEL1}-h01-a2"
+    assert ST.skel_id(spec(), 2) == f"{TRIAL}-{LEAF}-s2" and ST.hole_task_id(SKEL1, 0, 2) == f"{SKEL1}-h01-a2"
     with pytest.raises(ValueError, match="leaf id"):
         ST.skel_id({**spec(), "leaf_id": "N01"}, 1)
     with pytest.raises(ValueError, match="count from 1"):
@@ -310,7 +310,7 @@ def test_an_outline_whose_steps_are_closed_goes_to_the_assembly(led: Ledger) -> 
 
 
 def hole_spec(i: int, gen: int = 1, att: int = 1, **kw: Any) -> Json:
-    tid = ST.hole_id(f"{TRIAL}-{LEAF}-s{gen}", i, att)
+    tid = ST.hole_task_id(f"{TRIAL}-{LEAF}-s{gen}", i, att)
     return spec("hole", gen, tid, v5={"index": i, "attempt": att, "key": row(gen, i)["key"]}, **kw)
 
 
