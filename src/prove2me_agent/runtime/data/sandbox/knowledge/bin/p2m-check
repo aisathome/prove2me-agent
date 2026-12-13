@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# p2m-check: build your solution file the way our check does and say what our check would say.
+#
+#   p2m-check                              Solutions/Sol_<slug>.lean (the one Sol_ file in Solutions/)
+#   p2m-check Solutions/Neg_<slug>.lean    a disproof (theorem solution_neg : ¬ (the statement))
+#   p2m-check --scan FILE                  only the refusal scan (no build)
+#
+# Run it from the project (or below it) after every write to the file. It runs our refusal scan (sorry,
+# admit, native_decide, axiom, meta-programming, Theorems.* imports other than the task's proved Formalpedia
+# imports listed in Theorems/P2M_ALLOWED), `lake build` of the file's module
+# (at most P2M_CHECK_LIMIT s, default 870), prints the first 30 lines of Lean's errors and the lines with
+# `sorry`, then `#print axioms` when the file is clean, and ends with one line:
+#   would be: proved-candidate | disproved-candidate | refused (sorry ×2) | compile_error | axioms | timeout
+#             | not_allowed (<reason>) | unknown (<why the kernel rule was not checked>)
+#             | still building (run p2m-check again)
+# knowledge-v16: after a clean build (with `sorry` too) it runs our kernel replay's declaration rule on the compiled
+# module (bin/p2m-safety.lean: only theorems and safe definitions); a file our check would refuse for it ends
+# `would be: not_allowed (...)`, never `refused (sorry ×N)` (seen: `dm_negLayer._unsafe_rec`).
+# knowledge-v17: before the build it checks the file's imports against our kernel replay's import roots (harness
+# lean/replay.IMPORT_ROOTS); a file importing anything else ends `would be: not_allowed (the proof imports X)` at once,
+# without a build (seen: `import Lean.Elab.Tactic.Omega`, refused by our check after two rounds).
+# Our real check also compiles the file alone with our own copy of the definitions and compares the type of
+# `solution` (or `solution_neg`) with the statement, so "candidate" is not yet "proved".
+#
+# Builds take minutes: call the shell tool with timeout 900000 (ms). One call waits at most
+# P2M_CHECK_WAIT s (default 600) for the build, so that it ends before the shell tool's limit. If the build
+# is still running then, or a call is cut anyway, the build goes on in the background: run p2m-check again
+# (same file, unchanged) and it waits for that build.
+# Logs are kept in .lake/p2m-check/ in the project (/tmp is read-only here).
+set -u
+LIMIT=${P2M_CHECK_LIMIT:-870}
+WAIT=${P2M_CHECK_WAIT:-600}
+AXLIMIT=${P2M_CHECK_AXIOMS_LIMIT:-240}
+POLL=${P2M_CHECK_POLL:-2}          # seconds between looks at the build (tests use fractions)
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+scan() { LC_ALL=C awk -f "$here/p2m-scan.awk" "$1"; }
+
+if [ "${1:-}" = "--scan" ]; then
+    [ -f "${2:-}" ] || { echo "p2m-check --scan: no file ${2:-}"; exit 2; }
+    scan "$2"; exit 0
+fi
+
+root=$PWD
+while [ ! -f "$root/lakefile.lean" ] && [ "$root" != / ]; do root=$(dirname "$root"); done
+[ -f "$root/lakefile.lean" ] || { echo "p2m-check: no lakefile.lean in $PWD or above it; run it in the project"; exit 2; }
+file=${1:-}
+case "$file" in /*) file=${file#"$root"/} ;; esac
+cd "$root" || exit 2
+if [ -z "$file" ]; then
+    set -- Solutions/Sol_*.lean
+    if [ $# -ne 1 ] || [ ! -f "$1" ]; then echo "p2m-check: name the file (Solutions/ has: $*)"; exit 2; fi
+    file=$1
+fi
+file=${file#./}
+case "$file" in
+    Solutions/Sol_*.lean) decl=solution; good=proved-candidate ;;
+    Solutions/Neg_*.lean) decl=solution_neg; good=disproved-candidate ;;
+    *) echo "p2m-check: checks Solutions/Sol_<slug>.lean or Solutions/Neg_<slug>.lean, not $file"; exit 2 ;;
+esac
+[ -f "$file" ] || { echo "p2m-check: $file does not exist"; exit 2; }
+mod=${file%.lean}; mod=${mod//\//.}
+dir=.lake/p2m-check
+mkdir -p "$dir" || { echo "p2m-check: cannot write $root/$dir"; exit 2; }
+log=$dir/$mod.log; rcf=$dir/$mod.rc; pidf=$dir/$mod.pid; shaf=$dir/$mod.sha; t0f=$dir/$mod.start
+echo "p2m-check $file (build limit ${LIMIT} s)"
+
+# --- our definitions and project files unchanged? (we check against our own copy)
+if command -v git >/dev/null 2>&1 && base=$(git rev-list --max-parents=0 HEAD 2>/dev/null | tail -n 1) && [ -n "$base" ]; then
+    changed=$(git diff --name-only "$base" -- Definitions lakefile.lean lake-manifest.json lean-toolchain 2>/dev/null)
+    [ -n "$changed" ] && echo "note: you changed $(echo $changed | tr '\n' ' '); our check uses its own copy of these"
+fi
+
+# --- the refusal scan
+hits=$(scan "$file")
+# knowledge-v6i (the statement index): the proved Formalpedia theorems in Theorems/P2M_ALLOWED
+# ("<module> <name>" per line) may be imported; their names count as allowed axioms below
+allowf=Theorems/P2M_ALLOWED
+fpnames=
+if [ -s "$allowf" ]; then
+    fpnames=$(awk '{print $2}' "$allowf")
+    if printf '%s\n' "$hits" | grep -q '^imports a platform theorem'; then
+        badimp=
+        for m in $(sed -n 's/^[[:space:]]*import[[:space:]][[:space:]]*\(Theorems\.[^[:space:]]*\).*/\1/p' "$file"); do
+            awk -v m="$m" '$1 == m { f = 1 } END { exit !f }' "$allowf" || badimp="$badimp $m"
+        done
+        if [ -z "$badimp" ]; then
+            hits=$(printf '%s\n' "$hits" | grep -v '^imports a platform theorem')
+        else
+            echo "not in Theorems/P2M_ALLOWED (only those may be imported):$badimp"
+        fi
+    fi
+fi
+if [ -n "$hits" ]; then
+    echo "scan: refused for"
+    printf '%s\n' "$hits" | awk -F'\t' '{ printf "  %s: line(s) %s\n", $1, $2 }'
+    refused=$(printf '%s\n' "$hits" | awk -F'\t' '{ n = split($2, a, ","); printf "%s%s ×%d", (NR > 1 ? "; " : ""), $1, n }')
+else
+    echo "scan: clean"
+    refused=
+fi
+
+# --- knowledge-v17: the import roots our kernel replay takes (harness lean/replay.IMPORT_ROOTS, the same list)
+ROOTS="Mathlib Definitions Theorems Init Std Batteries Aesop Qq Plausible"
+badimports=
+for m in $(LC_ALL=C awk -f "$here/p2m-imports.awk" "$file"); do
+    case " $ROOTS " in *" ${m%%.*} "*) ;; *) badimports="$badimports $m" ;; esac
+done
+if [ -n "$badimports" ]; then
+    echo "imports: our check refuses this file for importing$badimports"
+    echo "  (it takes imports only from: $ROOTS. \`omega\`, \`decide\` and \`simp\` come with Mathlib: drop the line.)"
+    first=${badimports# }; first=${first%% *}
+    more=$(printf '%s\n' $badimports | sed -n '2,$p' | wc -l)
+    echo "would be: not_allowed (the proof imports $first$([ "$more" -gt 0 ] && echo "; $more more"))"
+    exit 0
+fi
+
+# --- the build (detached, so that a cut shell call does not kill it)
+sha=$(sha256sum "$file" | cut -c1-16)
+running() { [ -f "$pidf" ] && [ ! -s "$rcf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; }
+start() {
+    : > "$rcf"; : > "$log"; echo "$sha" > "$shaf"; date +%s > "$t0f"
+    if command -v setsid >/dev/null 2>&1; then
+        setsid sh -c 'timeout "$1" lake build "$2" > "$3" 2>&1; echo $? > "$4"' p2m "$LIMIT" "$mod" "$log" "$rcf" \
+            < /dev/null > /dev/null 2>&1 &
+    else
+        sh -c 'timeout "$1" lake build "$2" > "$3" 2>&1; echo $? > "$4"' p2m "$LIMIT" "$mod" "$log" "$rcf" \
+            < /dev/null > /dev/null 2>&1 &
+    fi
+    echo $! > "$pidf"
+}
+if running && [ "$(cat "$shaf" 2>/dev/null)" = "$sha" ]; then
+    echo "build: an earlier build of this same file is still running; waiting for it"
+else
+    if running; then
+        p=$(cat "$pidf"); kill -- "-$p" 2>/dev/null || kill "$p" 2>/dev/null
+        echo "build: stopped an earlier build of an older version of the file"
+    fi
+    start
+fi
+t0=$(cat "$t0f"); w0=$(date +%s); waited=
+while [ ! -s "$rcf" ]; do
+    if ! kill -0 "$(cat "$pidf")" 2>/dev/null; then sleep "$POLL"; [ -s "$rcf" ] || break; fi
+    [ $(( $(date +%s) - t0 )) -gt $(( LIMIT + 60 )) ] && break
+    [ $(( $(date +%s) - w0 )) -ge "$WAIT" ] && { waited=1; break; }
+    sleep "$POLL"
+done
+rc=$(cat "$rcf" 2>/dev/null)
+secs=$(( $(date +%s) - t0 ))
+if [ -z "$rc" ] && [ -n "$waited" ] && running; then
+    echo "build: still running after ${secs} s (one call waits at most ${WAIT} s). Run p2m-check again on the" \
+         "unchanged file: it waits for this same build."
+    verdict=building
+elif [ -z "$rc" ]; then
+    echo "build: no result (the build stopped; log: $log)"; verdict=compile_error
+elif [ "$rc" = 124 ]; then
+    echo "build: did not finish within ${LIMIT} s (our check allows 1200 s; the platform 300 s). Make the proof cheaper."
+    verdict=timeout
+elif [ "$rc" = 0 ]; then
+    echo "build: ok in ${secs} s"; verdict=ok
+else
+    nerr=$(grep -c "error" "$log")
+    echo "build: failed in ${secs} s; Lean's first lines from the first error (log: $log):"
+    awk '/^(trace:|✔|⚠ \[)/ { next } !s && /error/ { s = 1 } s { print; if (++n >= 30) exit }' "$log"
+    [ "$nerr" -gt 30 ] && echo "  ..."
+    verdict=compile_error
+fi
+sl=$(grep -E "declaration uses ('sorry'|\`sorry\`)" "$log" 2>/dev/null | sed -n 's/.*\.lean:\([0-9]*\):[0-9]*:.*/\1/p' | sort -n | uniq | tr '\n' ' ')
+[ -n "$sl" ] && echo "Lean: declarations with sorry start at line(s) $sl"
+
+# --- knowledge-v16: our kernel replay's declaration rule on the built module (only theorems and safe definitions)
+notallowed=
+safetyerr=
+if [ "$verdict" = ok ]; then
+    olean=.lake/build/lib/lean/${mod//.//}.olean
+    if [ ! -f "$olean" ]; then
+        safetyerr="no compiled module to check"
+    else
+        sout=$(timeout "$AXLIMIT" lake env lean --run "$here/p2m-safety.lean" "$olean" 2>&1); src=$?
+        notallowed=$(printf '%s\n' "$sout" | sed -n 's/^P2M_UNSAFE //p' | head -n 5)
+        # 0: every declaration passes; 1 with P2M_UNSAFE lines: refused. Anything else (a timeout, a read error, a
+        # crash) means the rule was not checked, which is never reported as a pass
+        if [ -z "$notallowed" ] && [ "$src" != 0 ]; then
+            if [ "$src" = 124 ]; then safetyerr="the kernel-rule check timed out after ${AXLIMIT} s"
+            else safetyerr="the kernel-rule check failed (exit $src): $(printf '%s' "$sout" | tr '\n' ' ' | cut -c1-200)"; fi
+            echo "kernel rule: not checked: $safetyerr. Run p2m-check again; our check runs the rule in any case."
+        fi
+        if [ -n "$notallowed" ]; then
+            echo "kernel rule: our check accepts only theorems and safe definitions, and would refuse:"
+            printf '%s\n' "$notallowed" | sed 's/^/  /'
+            recs=$(printf '%s\n' "$notallowed" | sed -n 's/^`\(.*\)\._unsafe_rec` is not a safe definition$/\1/p' | tr '\n' ' ')
+            [ -n "$recs" ] && echo "  (a recursive definition must be \`noncomputable def\`: ${recs% }; a \`noncomputable section\` does not help)"
+        fi
+    fi
+fi
+
+# --- the axioms, when the file is clean and built
+if [ -z "$refused" ] && [ -z "$notallowed" ] && [ -z "$safetyerr" ] && [ "$verdict" = ok ]; then
+    ax=$dir/Axioms_$decl.lean
+    printf 'import %s\n#print axioms %s\n' "$mod" "$decl" > "$ax"
+    out=$(timeout "$AXLIMIT" lake env lean "$ax" 2>&1 | tr "\n" " ")
+    echo "axioms: $(printf '%s' "$out" | cut -c1-400)"
+    list=$(printf '%s' "$out" | sed -n 's/.*depends on axioms: \[\([^]]*\)\].*/\1/p')
+    if printf '%s' "$out" | grep -q "error"; then
+        verdict=compile_error
+        printf '%s' "$out" | grep -q "unknown" && echo "  (no top-level \`$decl\`: declare it outside any namespace)"
+    elif printf '%s' "$out" | grep -q "does not depend on any axioms"; then
+        verdict=$good
+    elif [ -n "$list" ]; then
+        bad=$(printf '%s' "$list" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -vxE 'propext|Classical\.choice|Quot\.sound' \
+              | { if [ -n "$fpnames" ]; then grep -vxF "$fpnames"; else cat; fi; } | grep -v '^$' | tr '\n' ' ')
+        used=
+        [ -n "$fpnames" ] && used=$(printf '%s' "$list" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -xF "$fpnames" | tr '\n' ' ')
+        [ -n "$used" ] && echo "  uses proved Formalpedia theorems (allowed): $used"
+        if [ -n "$bad" ]; then verdict=axioms; echo "  not allowed: $bad(only propext, Classical.choice, Quot.sound and Theorems/P2M_ALLOWED's)"
+        else verdict=$good; fi
+    else
+        verdict=compile_error; echo "  (unexpected output from \`#print axioms\`)"
+    fi
+fi
+
+if [ "$verdict" = building ]; then echo "would be: still building (run p2m-check again)"
+elif [ -n "$notallowed" ]; then
+    more=$(printf '%s\n' "$notallowed" | sed -n '2,$p' | wc -l)
+    echo "would be: not_allowed ($(printf '%s\n' "$notallowed" | head -n 1)$([ "$more" -gt 0 ] && echo "; $more more"))"
+elif [ -n "$safetyerr" ]; then echo "would be: unknown ($safetyerr)"
+elif [ -n "$refused" ]; then echo "would be: refused ($refused)"
+elif [ "$verdict" = ok ]; then echo "would be: $good"
+else echo "would be: $verdict"; fi

@@ -28,6 +28,7 @@ from prove2me_agent.runtime import results as RS
 from prove2me_agent.runtime import store as S
 from prove2me_agent.runtime import submit as SB
 from prove2me_agent.runtime import worker as W
+from prove2me_agent.runtime.holes import after as HA
 
 NOLOG = lambda _m: None  # noqa: E731
 # What the package answers differently on purpose: (golden, case) -> why. The package runs scaffold v22 only and ships
@@ -433,7 +434,7 @@ def test_gateway_records() -> None:
     for c in g["legacy"]:
         assert G.legacy_forms(c["task"]) == c["forms"]
     for c in g["closed_by"]:
-        assert G.closed_by_text(c["s"]) == c["out"]
+        assert HA.closed_by_text(c["s"]) == c["out"]
     for c in g["uses_model"]:
         assert G.uses_model(c["t"]) == c["out"]
 

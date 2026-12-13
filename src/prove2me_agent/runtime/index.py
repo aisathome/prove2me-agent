@@ -3,8 +3,9 @@
 is built elsewhere) and the text rules on a task's Formalpedia list (`fp`: the proved theorems it may import, their
 definitions, the exact hits and candidates).
 
-`Index` is the interface; on a runner it is the published index, in the tests a recorded answer per hole. The
-helpers are the research runtime's (`p2m_index`), unchanged.
+`Index` is the interface; on a runner it is the published index (`statement_index.PublishedIndex`), on a host without
+one `NoIndex`, in the tests a recorded answer per hole. The helpers are the research runtime's (`p2m_index`),
+unchanged.
 """
 
 from __future__ import annotations
@@ -27,12 +28,26 @@ class Index(Protocol):
         ...
 
 
+class NoIndex:
+    """`Index` on a host without the published index: a hole keeps the outline's own Formalpedia imports that its
+    file has (`inherit_fp`), and gets no lookup of its own."""
+
+    def enrich_hole(self, hl: Json, lf: Json, *, own_paper: bool, plain_only: bool) -> Json:
+        return inherit_fp(hl, lf)
+
+
 def stub_path(module: str) -> str:
     return "Theorems/" + module.removeprefix("Theorems.") + ".lean"
 
 
 def modules(fp: Json | None) -> set[str]:
     return {str(i["module"]) for i in R.arr(fp, "imports")}
+
+
+def names_imported(fp: Json | None, text: str) -> list[str]:
+    """The Formalpedia theorems `text` imports (its `import Theorems.X` lines that are in `fp`), by name."""
+    by = {str(i["module"]): str(i["name"]) for i in R.arr(fp, "imports")}
+    return [by[m] for m in dict.fromkeys(H.imports_of(text)) if m in by]
 
 
 def with_imports(text: str, mods: list[str]) -> str:

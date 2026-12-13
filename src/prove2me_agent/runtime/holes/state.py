@@ -122,7 +122,7 @@ def skel_id(spec: Spec, gen: int) -> str:
     return f"{spec['trial']}-{leaf}-s{int(gen)}"
 
 
-def hole_id(skel: str, index: int, attempt: int = 1) -> str:
+def hole_task_id(skel: str, index: int, attempt: int = 1) -> str:
     return f"{skel}-h{index + 1:02d}" + (f"-a{attempt}" if attempt > 1 else "")
 
 

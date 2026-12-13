@@ -29,7 +29,8 @@ Json = dict[str, Any]
 Spec = Mapping[str, Any]
 Log = Callable[[str], None]
 
-NO_MODEL_ROLES = ("asm", "assembly")  # the assembly runs no model (internal and gateway role names)
+# the assembly runs no model: its spec role (v5.role) and its gateway role (release.NO_MODEL_ROLES)
+NO_MODEL_ROLES = ("asm", "assembly")
 # decisions that start new model work on a failed step, or a new outline: what the lemma budget gates
 BUDGET_GATED = ("reskeleton", "retry")
 # every decision that starts a model task: what the case cap gates

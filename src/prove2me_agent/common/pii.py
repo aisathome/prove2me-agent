@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the AIs@home gateway would take for personal data in a text, so a selection never sends such a text to a
-reader or puts it in a plan (the gateway routes a request that looks like it holds personal data only to trusted
-nodes, and the runners have none).
+reader or puts it in a plan, and a task whose prompt or definitions hold such a text is not run (the gateway routes a
+request that looks like it holds personal data only to trusted nodes, and the runners have none: every later request
+of that session would be refused too, as the text stays in it).
 
 It flags:
 - an e-mail address;
@@ -25,6 +26,8 @@ EMAIL = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b", re.A
 DIGITS = re.compile(r"\b\d(?:[ \-]?\d){10,18}\b", re.ASCII)
 IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b", re.ASCII)
 FRACTION_OPERAND = 10  # gateway fractionOperand
+# the gateway's refusal of a request it routes to trusted nodes only (a session's error events carry it)
+REFUSAL = "requests that look like they contain personal data go only to trusted nodes"
 
 
 def _dig(c: str) -> bool:
@@ -57,7 +60,7 @@ def fodselsnummer(d: str) -> bool:
     if not (1 <= day <= 31 and 1 <= month <= 12):
         return False
 
-    def ctrl(w):
+    def ctrl(w: list[int]) -> int:
         c = 11 - sum(a * b for a, b in zip(w, n, strict=False)) % 11
         return 0 if c == 11 else c
 
@@ -136,10 +139,10 @@ def id_in(groups: list[str]) -> tuple[str, str] | None:
     return None
 
 
-def hits(text: str) -> list[dict]:
+def hits(text: str) -> list[dict[str, str]]:
     """What in `text` the gateway would take for personal data (masked). The gateway stops at the first
     hit; this lists every one (each digit run at most once)."""
-    out = []
+    out: list[dict[str, str]] = []
     for m in EMAIL.finditer(text):
         out.append({"kind": "email", "masked": "…@" + m.group(0).split("@", 1)[1]})
     for m in DIGITS.finditer(text):

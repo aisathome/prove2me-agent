@@ -98,7 +98,7 @@ def asm_needs(m: Mapping[str, Any], led: Ledger, skel: str) -> list[str]:
     for r in ST.rows_of(m):
         if r.get("kind") != "lemma":
             continue
-        base = ST.hole_id(skel, int(r["index"]))
+        base = ST.hole_task_id(skel, int(r["index"]))
         mine = [
             str(a.get("task"))
             for a in led.attempts(str(r["key"]))
@@ -154,7 +154,7 @@ def next_tasks(
                 continue
             idx, key = int(r["index"]), str(r["key"])
             att = int(ST.hole_status(led, r, att_max, True).get("attempts", 0)) + 1
-            tid = ST.hole_id(skel, idx, att)
+            tid = ST.hole_task_id(skel, idx, att)
             probe = None if d.get("almost") else disproof_due(spec, led, r)
             extra: Json = {"mode": "disproof"} if probe else {}
             if ST.claimed_attempt(led, r):  # the claimed-false exit once per statement
@@ -167,7 +167,7 @@ def next_tasks(
                 )
             if len(json.dumps(r["leaf"], ensure_ascii=False).encode()) < SPEC_LEAF_MAX:
                 cs["hole_leaf"] = r["leaf"]  # else the worker reads it from the ledger's statement.json
-            prev = ST.hole_id(skel, idx, att - 1) if att > 1 else None
+            prev = ST.hole_task_id(skel, idx, att - 1) if att > 1 else None
             title = f"prove2me {spec['trial']} {m['leaf']} g{gen} hole {idx + 1}/{m['n']}" + (
                 " disproof attempt" if probe else ""
             )

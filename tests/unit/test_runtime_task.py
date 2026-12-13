@@ -19,6 +19,7 @@ from aisathome_harness import worker as HW
 
 from prove2me_agent.runtime import release as R
 from prove2me_agent.runtime import task as TK
+from prove2me_agent.runtime.holes import state as ST
 
 Json = dict[str, Any]
 NOLOG = lambda _m: None  # noqa: E731
@@ -249,9 +250,17 @@ def test_pins_and_missing_stages(tmp_path: Path) -> None:
 
 
 def test_role_of() -> None:
-    assert TK.role_of({"v5": {"role": "hole"}}) == "hole"
-    assert TK.role_of({"v5": {"role": "other"}}) is None
-    assert TK.role_of({}) is None
+    assert ST.role_of({"v5": {"role": "hole"}}) == "hole"
+    assert ST.role_of({"v5": {"role": "other"}}) is None
+    assert ST.role_of({}) is None
+
+
+def test_no_model_roles_agree() -> None:
+    # the reserve reads both a sibling's spec role and its gateway role: each must name the assembly
+    from prove2me_agent.runtime import release
+    from prove2me_agent.runtime.holes import budget
+
+    assert set(release.NO_MODEL_ROLES) | {"asm"} == set(budget.NO_MODEL_ROLES)
 
 
 def test_restore_failure_gives_back(tmp_path: Path) -> None:

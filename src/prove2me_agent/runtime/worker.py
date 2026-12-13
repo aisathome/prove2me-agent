@@ -392,7 +392,7 @@ class Worker(HW.Worker):
         self.backoff_until = 0.0
         self.claimed_kind: dict[str, str | None] = {}
         if submit:
-            kinds = [G.SUBMIT_KIND]
+            kinds = [release.SUBMIT_KIND]
             gate = None  # no model, so no model slots to wait for
         elif self.lanes is not None:
             kinds = list(self.lanes.kinds)
@@ -405,7 +405,7 @@ class Worker(HW.Worker):
             (f"; checkpoints in {S.where(store)}" if store is not None else "")
             + (f"; hold {hold_s} s" if hold_s is not None else "")
             + ("; spot notices watched" if spot_watch else "")
-            + (f"; submit worker ({G.SUBMIT_KIND} only)" if submit else "")
+            + (f"; submit worker ({release.SUBMIT_KIND} only)" if submit else "")
             + (
                 "; lanes " + ", ".join(f"{ln.name} ({','.join(ln.kinds)})" for ln in self.lanes.lanes)
                 if self.lanes is not None

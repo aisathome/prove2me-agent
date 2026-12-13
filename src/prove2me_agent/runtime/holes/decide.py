@@ -316,7 +316,7 @@ def resume_deferred(spec: Spec, m: Mapping[str, Any], st: list[Json], led: Ledge
     for r, s in zip(ST.rows_of(m), st, strict=False):
         if r.get("kind") != "lemma" or s["status"] != "open" or s.get("attempts"):
             continue
-        hid = ST.hole_id(skel, int(r["index"]))
+        hid = ST.hole_task_id(skel, int(r["index"]))
         if int(r["index"]) in held or r.get("key") in kept or any(x == hid or x.startswith(hid + "-") for x in live):
             continue
         holes.append(int(r["index"]))

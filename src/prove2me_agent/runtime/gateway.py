@@ -27,12 +27,10 @@ from aisathome_harness import queue as HQ
 from aisathome_harness import slotgate as SG
 
 from prove2me_agent.runtime import config
+from prove2me_agent.runtime.release import NO_MODEL_ROLES, SUBMIT_KIND
 
 MODEL_KIND = "p2m-v17"  # scaffold v22's claim kind (data/scaffolds/v22.json `claim_kind`)
-SUBMIT_KIND = "p2m-submit"
-NO_MODEL_ROLES = ("assembly",)  # the gateway roles whose task runs no model (RELEASE.json eligibility)
 MAX_NEEDS = 64  # the gateway's maxTaskNeeds
-CLOSED_BY_RE = re.compile(r"^[\w][\w.:'!?/₀-₉-]{0,199}$")  # the gateway's taskClosedByRe
 HOLE_KEY = re.compile(r"^[0-9a-f]{12,64}$")
 USER_AGENT = "prove2me-agent-queue"
 STATS_USER_AGENT = "aisathome-prove2me"
@@ -45,10 +43,6 @@ Log = Callable[[str], None]
 safe_text = HQ.safe_text
 error_text = HQ.error_text
 task_headers = HQ.task_headers
-
-
-def _print(msg: str) -> None:
-    print(msg, flush=True)
 
 
 def role_name(role: SpecRole) -> str:
@@ -121,23 +115,6 @@ class Queue(HQ.QueueClient):
         return SG.get_json(self.gateway + "/v1/stats", 15, user_agent=STATS_USER_AGENT)
 
 
-def create_tasks(client: HQ.QueueClient, tasks: Iterable[Json], log: Log = _print) -> list[str]:
-    """Create tasks with fixed ids (an existing one answers 200 and stays as it is); the ids made or found."""
-    made: list[str] = []
-    for t in tasks:
-        try:
-            code, body = client.create(t)
-        except OSError as e:
-            log(f"[{t['id']}] create: gateway unreachable ({type(e).__name__}); it is created by a later task's end")
-            continue
-        if code in (200, 201):
-            made.append(t["id"])
-            log(f"[{t['id']}] {'created' if code == 201 else 'exists'}")
-        else:
-            log(f"[{t['id']}] create: HTTP {code} {error_text(body)}")
-    return made
-
-
 # ----------------------------------------------------------------------------- the tasks the runtime creates
 
 
@@ -171,7 +148,7 @@ def labels(spec: Mapping[str, Any], gen: int | None = None, hole_index: int | No
     return {k: str(v) for k, v in lab.items() if v not in (None, "")}
 
 
-def hole_id(key: str) -> str:
+def gateway_hole_id(key: str) -> str:
     """`h-` + 12 hex of a hole's ledger key."""
     k = (key or "").lower()
     if not HOLE_KEY.match(k):
@@ -202,7 +179,7 @@ def typed_fields(
     if uniq:
         out["needs"] = uniq
     if hole_key:
-        out["hole_id"] = hole_id(hole_key)
+        out["hole_id"] = gateway_hole_id(hole_key)
     return out
 
 
@@ -221,12 +198,6 @@ def task_record(
         "max_tries": int(max_tries or spec.get("max_tries") or 2),
         **tf,
     }
-
-
-def closed_by_text(s: str) -> str:
-    """The gateway's closed_by shape (a task id or reuse:<by>, no spaces, at most 200)."""
-    t = re.sub(r"[^\w.:'!?/₀-₉-]", "_", s.strip())[:200]
-    return t if CLOSED_BY_RE.match(t) else "reuse:" + re.sub(r"[^\w.:-]", "_", t)[:190]
 
 
 def uses_model(t: Mapping[str, Any]) -> bool:

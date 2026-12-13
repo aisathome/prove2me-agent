@@ -44,6 +44,7 @@ from prove2me_agent.runtime import gateway as G
 from prove2me_agent.runtime import results as R
 from prove2me_agent.runtime import store as S
 from prove2me_agent.runtime import submit as SU
+from prove2me_agent.runtime.holes.state import role_of
 
 PACKAGE = Path(__file__).resolve().parents[1]  # src/prove2me_agent: the frames `raised_at` names
 FAIL_REASON_BYTES = 480  # the gateway's fail reason is 500 bytes (safe_text); `(at ...)` fits inside
@@ -51,7 +52,6 @@ CHECK_DIRS = ("", "_neg", "-skeleton", "-scratch", "-extract", "-verify", "-asm"
 
 Json = dict[str, Any]
 Log = Callable[[str], None]
-SpecRole = Literal["skeleton", "hole", "rest", "asm"]
 Stage = Literal["leaf", "rounds", "holes", "check", "sandbox"]
 
 
@@ -247,16 +247,6 @@ class Child:
     def endpoint(self) -> Endpoint:
         g = config.gateway(self.env)
         return Endpoint(g.base_url, g.model_key_file, g.model)
-
-
-def role_of(spec: Mapping[str, Any]) -> SpecRole | None:
-    v5: Mapping[str, Any] = spec.get("v5") or {}
-    r = v5.get("role")
-    match r:
-        case "skeleton" | "hole" | "rest" | "asm":
-            return r
-        case _:  # dispatch: ok (parsing an open JSON value: anything else is no hole role)
-            return None
 
 
 def is_submit(spec: Mapping[str, Any]) -> bool:

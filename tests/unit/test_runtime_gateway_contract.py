@@ -62,6 +62,11 @@ SPEC: dict[str, Any] = {
 }
 
 
+def created(queue: G.Queue, recs: list[dict[str, Any]]) -> list[str]:
+    """The ids the gateway took (201) or had (200), as the holes' create reads its answers."""
+    return [str(t["id"]) for t in recs if queue.create(t)[0] in (200, 201)]
+
+
 def test_model_tasks_fit_task_new(queue: G.Queue, fake: F.FakeGateway) -> None:
     recs = [
         G.task_record(SPEC, "t90-a", "outline", 1, "skeleton", gen=1),
@@ -80,8 +85,8 @@ def test_model_tasks_fit_task_new(queue: G.Queue, fake: F.FakeGateway) -> None:
         G.task_record(SPEC, "t90-c", "rest", 3, "rest", retry_of="t90-b", replaces="t90-b"),
         G.task_record(SPEC, "t90-d", "asm", 4, "asm", needs=["t90-b", "t90-c"]),
     ]
-    assert G.create_tasks(queue, recs, log=NOLOG) == ["t90-a", "t90-b", "t90-c", "t90-d"]
-    assert G.create_tasks(queue, recs[:1], log=NOLOG) == ["t90-a"]  # an existing task answers 200
+    assert created(queue, recs) == ["t90-a", "t90-b", "t90-c", "t90-d"]
+    assert created(queue, recs[:1]) == ["t90-a"]  # an existing task answers 200
     assert {t["role"] for t in fake.tasks.values()} == {"outline", "hole", "rest", "assembly"}
     assert all(c[3] == "Bearer test-key" for c in fake.calls)
 
@@ -92,10 +97,10 @@ def test_submit_task_fits_task_new(queue: G.Queue, fake: F.FakeGateway, tmp_path
     (raw / "solution.lean").write_text(T.SOL)
     (raw / "explanation.md").write_text("By rfl.")
     rec = SB.task_record(SPEC, raw, raw)
-    assert G.create_tasks(queue, [rec], log=NOLOG) == [rec["id"]]
+    assert created(queue, [rec]) == [rec["id"]]
     assert fake.tasks[rec["id"]]["kind"] == "p2m-submit"
     retry = SB.retry_record({**rec["spec"], "task": rec["id"], "worker": "w"}, "Token scanner timed out")
-    assert G.create_tasks(queue, [retry], log=NOLOG) == [retry["id"]]
+    assert created(queue, [retry]) == [retry["id"]]
 
 
 def test_create_retries_older_forms_on_409(queue: G.Queue, fake: F.FakeGateway) -> None:
@@ -113,13 +118,12 @@ def test_create_unreachable_is_logged(queue: G.Queue) -> None:
         raise OSError("down")
 
     queue._open = down  # pyright: ignore[reportAttributeAccessIssue]
-    logs: list[str] = []
-    assert G.create_tasks(queue, [G.task_record(SPEC, "t90-a", "o", 1, "skeleton")], log=logs.append) == []
-    assert "unreachable" in logs[0]
+    with pytest.raises(OSError):  # the holes' create (holes/after.py) tries again, then names the task
+        queue.create(G.task_record(SPEC, "t90-a", "o", 1, "skeleton"))
 
 
 def test_claim_and_control_fit_task_control(queue: G.Queue, fake: F.FakeGateway) -> None:
-    G.create_tasks(queue, [G.task_record(SPEC, "t90-a", "o", 1, "skeleton")], log=NOLOG)
+    created(queue, [G.task_record(SPEC, "t90-a", "o", 1, "skeleton")])
     code, body = queue.claim("w-1", 600, kinds=["p2m-v17"], hold_seconds=600)
     assert code == 200 and body["lease"]["id"] == "lease-1" and body["lease"]["ttl_seconds"] == 600
     assert queue.claim("w-1", 600, task="t90-a", kinds=["p2m-v17"])[0] == 200  # the task, not the kinds, is sent
@@ -177,7 +181,7 @@ def test_stats_and_slot_log(
     monkeypatch.setattr(urllib.request, "urlopen", fake.open)
     stats = queue.stats()
     assert stats["nodes"] == F.golden("stats")["nodes"]
-    G.create_tasks(queue, [G.task_record(SPEC, "t90-a", "o", 1, "skeleton")], log=NOLOG)
+    created(queue, [G.task_record(SPEC, "t90-a", "o", 1, "skeleton")])
     rec = G.log_slots(tmp_path, "start", queue, queue.stats)
     assert rec["start"]["nodes"] == {k: stats["nodes"][k] for k in ("online", "slots", "busy", "held", "paused")}
     assert rec["start"]["project"] == {"leased_model": 0, "queued_model": 1}

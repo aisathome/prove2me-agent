@@ -33,7 +33,9 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from typing import Literal, Protocol, assert_never
 
-from . import pii, rubric
+from prove2me_agent.common import pii
+
+from . import rubric
 from .config import QwenConfig
 
 Kind = Literal["first", "check"]
