@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
+import json
 from pathlib import Path
 from typing import Any, get_args
 
@@ -246,3 +247,166 @@ def test_the_decision_asks_each_rule_until_one_refuses(tmp_path: Path) -> None:
     assert m["rejected"]["rule"] == "hyp_carry" and m["rejected"]["holes"] == [0]
     m = decided(extraction(tmp_path / "carry-few", FakeLean(sigs=list(SIGS)), "v23", min_holes=3, round_at=last))
     assert m["rejected"]["rule"] == "too_few" and not (tmp_path / "carry-few" / "outline" / X.HYP_CARRY_JSON).exists()
+
+
+# ----------------------------------------------------------------------------- check.outline.check_outline_v7
+
+SOL = "Solutions/Sol_ex.lean"
+
+
+def round_(tmp: Path, lean: FakeLean, text: str | None = OUTLINE, sc: ScaffoldName = "v22") -> O.Round:
+    """An outline task's round with Lean faked, the model's file `text` in its tree."""
+    tick = itertools.count()
+    ck = V.Checker(
+        lean=lean,
+        work=tmp / "work",
+        env_key="env1",
+        build_timeout_s=600,
+        clock=lambda: float(next(tick)),
+        stamp=lambda: "stamp",
+    )
+    (tmp / "tree" / "Solutions").mkdir(parents=True, exist_ok=True)
+    (tmp / "raw").mkdir(exist_ok=True)
+    if text is not None:
+        (tmp / "tree" / SOL).write_text(text)
+    lf = V.Leaf.from_json({**LEAF, "v5_role": "skeleton"})
+    return O.Round(
+        ck=ck,
+        lf=lf,
+        tree=tmp / "tree",
+        raw=tmp / "raw",
+        limits=scaffold.load(sc).outline,
+        min_holes=2,
+        led=Ledger(DirStore(tmp / "bucket"), "env1"),
+        index=NoIndex(),
+        trial="t1",
+        task=lf.id,
+        gen=1,
+        at=X.RoundAt(round=1, last=False),
+    )
+
+
+@pytest.mark.parametrize(
+    ("verdict", "scanned", "shaped"),
+    [
+        ({"outcome": "refused"}, ["sorry"], True),
+        ({"outcome": "compile_error"}, [], True),
+        ({"outcome": "refused"}, ["sorry", "axiom"], False),  # refused for more than `sorry`
+        ({"outcome": "refused"}, [], False),
+        ({"outcome": "compile_error"}, ["sorry"], False),  # our check compiles no file the scan refuses
+        ({"outcome": "proved"}, [], False),
+        ({"outcome": "type_mismatch"}, [], False),
+        ({"outcome": "refused", "file": "neg"}, ["sorry"], False),  # the verdict is the disproof file's
+        ({"outcome": "compile_error", "file": "neg"}, [], False),
+    ],
+)
+def test_which_verdicts_leave_a_file_to_the_outlines_rules(verdict: Json, scanned: list[str], shaped: bool) -> None:
+    assert O.outline_shaped(verdict, scanned) is shaped
+
+
+def test_the_checks_verdict_stands_without_an_outline_to_judge(tmp_path: Path) -> None:
+    rd = round_(tmp_path, FakeLean())
+    refused: Json = {"outcome": "refused"}
+    assert O.outline_text(rd, refused, OUTLINE, None) == OUTLINE
+    assert O.outline_text(rd, refused, None, None) is None  # no file
+    assert O.outline_text(rd, refused, OUTLINE, "the solution file is not a regular file (OSError)") is None
+    assert O.outline_text(rd, {"outcome": "proved"}, OUTLINE, None) is None
+    assert O.outline_text(rd, refused, OUTLINE + "\naxiom cheat : False\n", None) is None  # the scan refuses more
+    (rd.raw / "skeleton.json").write_text(json.dumps({"seeded": True, "form": "open"}))
+    seed = O.seed_text(rd)
+    assert seed is not None and O.outline_text(rd, refused, seed + "\n-- a note\n", None) is None  # no outline yet
+    assert O.outline_text(rd, refused, OUTLINE, None) == OUTLINE
+
+
+def test_an_outline_round_starts_without_the_last_rounds_files(tmp_path: Path) -> None:
+    rd = round_(tmp_path, FakeLean())
+    for stale in ("salvage.json", "solution.presalvage.lean", O.PLAN_FILE):
+        (rd.raw / stale).write_text("old")
+    (rd.raw / "check.json").write_text("{}")
+    assert O.start_round(rd) == {"exists": False}
+    assert sorted(p.name for p in rd.raw.iterdir()) == ["check.json"]
+    (rd.tree / O.PLAN_FILE).write_text("1. a step\n")
+    assert O.start_round(rd) == {"exists": True, "bytes": 10, "lines": 1}
+    assert (rd.raw / O.PLAN_FILE).read_text() == "1. a step\n"
+
+
+def test_a_file_that_does_not_compile_is_not_compiled_twice(tmp_path: Path) -> None:
+    lean = FakeLean()
+    rd = round_(tmp_path, lean)
+    own: Json = {"outcome": "compile_error"}
+    c = O.compile_with_sorry(rd, own, OUTLINE)
+    assert c.v is own and c.own and c.log == rd.raw / "check.log" and lean.calls == []
+    (rd.raw / "check.log").write_text("the round's own log")
+    O.keep_log(rd, c)
+    assert (rd.raw / "check.log").read_text() == "the round's own log"
+    c = O.compile_with_sorry(rd, {"outcome": "refused"}, OUTLINE)
+    assert not c.own and V.compiles_with_sorry(c.v) and c.log == rd.raw / "outline-verify" / "check.log"
+    assert lean.calls  # compiled now, without the scan
+    O.keep_log(rd, c)
+    assert (rd.raw / "check.log").read_text() == c.log.read_text() != "the round's own log"
+
+
+def test_an_outline_is_judged_by_its_size_before_anything_is_extracted(tmp_path: Path) -> None:
+    lean = FakeLean(sigs=list(SIGS))
+    rd = round_(tmp_path, lean)
+    many = "".join(f"theorem s{i} : {i} = {i} := by\n  sorry\n\n" for i in range(13))
+    too_many = OUTLINE.replace("theorem solution", many + "def k : ℕ := sorry\n\ntheorem solution")
+    j = O.judge(rd, too_many)
+    assert (j["outcome"], j["shape"]["rule"]) == ("inline_proof", "too_many_holes") and lean.calls == []
+    j = O.judge(rd, OUTLINE.replace("theorem solution", "def k : ℕ := sorry\n\ntheorem solution"))
+    assert (j["outcome"], j["gate"]["rule"]) == ("degenerate_outline", "sorry_def") and lean.calls == []
+    assert not (rd.raw / "outline").exists()
+    j = O.judge(rd, OUTLINE)
+    assert j == {"outcome": "outline", "detail": "compiles with 2 `sorry`"} and (rd.raw / "outline").exists()
+    long = "theorem helper (n : ℕ) : n = n := by\n" + "  skip\n" * 5 + "  rfl\n\n"
+    j = O.judge(rd, OUTLINE.replace("theorem solution", long + "theorem solution"))
+    assert j["outcome"] == "outline" and j["detail"].endswith("inline proofs over the limits: `helper` (6 lines)")
+    assert j["shape"]["decls"][0]["decl"] == "helper"  # feedback, not a refusal
+
+
+def test_what_the_salvage_record_and_the_detail_say() -> None:
+    gate: Json = {"outcome": "degenerate_outline", "detail": "too few steps", "gate": {"rule": "too_few"}}
+    assert O.salvage_refusal(gate) == {"outcome": "degenerate_outline", "detail": "too few steps"}
+    replaced: Json = {
+        "outcome": "degenerate_outline",
+        "detail": "the whole proof",
+        "rule": "main_replaced",
+        "main_replaced": {"pass": 1, "line": 9, "error_line": 10, "error": "x"},
+    }
+    assert O.salvage_refusal(replaced) == replaced
+    j: Json = {"outcome": "outline", "detail": "compiles with 2 `sorry`"}
+    assert O.salvaged_detail(j, {"actions": [1], "removed": []}) == (
+        "compiles with 2 `sorry` after salvage (1 block replaced by `sorry`)"
+    )
+    assert O.salvaged_detail(j, {"actions": [1, 2], "removed": ["a"]}).endswith(
+        "after salvage (2 blocks replaced by `sorry`, 1 declaration removed)"
+    )
+    assert O.salvaged_detail(j, {"actions": [], "removed": ["a", "b"]}).endswith(
+        "(0 blocks replaced by `sorry`, 2 declarations removed)"
+    )
+
+
+def test_salvage_keeps_its_record_and_an_accepted_text_replaces_the_models(tmp_path: Path) -> None:
+    broken = OUTLINE.replace(
+        "theorem step2 (m : ℕ) : m = m := by\n  sorry", "theorem step2 (m : ℕ) : m = m := by\n  exact BAD"
+    )
+    rd = round_(tmp_path, FakeLean(sigs=list(SIGS)), broken)
+    c = O.compile_with_sorry(rd, {"outcome": "refused"}, broken)
+    assert c.v["outcome"] == "compile_error"
+    sv, rec = O.run_salvage(rd, broken, c.log.read_text())
+    assert sv["ok"] and rec["ok"] and "exact BAD" not in sv["text"] and "text" not in rec
+    kept = json.loads((rd.raw / "salvage.json").read_text())
+    assert kept == {**rec, "text": sv["text"]} and (rd.raw / "salvage" / "pass1").is_dir()
+    assert O.judge_salvaged(rd, sv)["outcome"] == "outline"
+    assert (rd.tree / SOL).read_text() == broken  # judged, not yet kept
+    O.keep_salvaged(rd, broken, sv["text"])
+    assert (rd.raw / "solution.presalvage.lean").read_text() == broken
+    assert (rd.raw / "solution.lean").read_text() == (rd.tree / SOL).read_text() == sv["text"]
+    # salvage that replaced the whole proof of `solution` is refused without its holes being extracted
+    main_broken = OUTLINE.replace("  have h := step1 n\n  have h2 := step2 n\n  simpa using h\n", "  exact BAD\n")
+    rd2 = round_(tmp_path / "main", FakeLean(sigs=list(SIGS)), main_broken)
+    c2 = O.compile_with_sorry(rd2, {"outcome": "refused"}, main_broken)
+    sv2, _rec = O.run_salvage(rd2, main_broken, c2.log.read_text())
+    j = O.judge_salvaged(rd2, sv2)
+    assert sv2["ok"] and (j["outcome"], j["rule"]) == ("degenerate_outline", "main_replaced")
+    assert not (rd2.raw / "outline").exists() and O.salvage_refusal(j)["rule"] == "main_replaced"
