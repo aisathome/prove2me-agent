@@ -110,15 +110,22 @@ prompt adds its case there.
 
 ### 6. Type checking
 
-[basedpyright](https://docs.basedpyright.com/) (pyright's checker, with a baseline file) checks `src`, `tests` and
-`tools` at pyright's `standard` level plus, as errors: non-exhaustive `match`, comparisons that can never be true
-(`kind == "frist"`), unused imports, variables, functions and classes, and suppressions without a rule.
+[basedpyright](https://docs.basedpyright.com/) (pyright's checker, with a baseline file) checks everything under
+`src`, `tests` and `tools` at pyright's `strict` level plus, as errors: non-exhaustive `match`, comparisons that can
+never be true (`kind == "frist"`), unused imports, variables, functions and classes, and suppressions without a rule.
 
-- The errors the code had when the check was added are in `.basedpyright/baseline.json` and are tolerated. Fixing
-  one removes it from the file; CI fails until the shrunk file is committed, so the baseline only goes down.
-- **A new module is strict**: add it to `strict` in `pyproject.toml` (as `tools/check_dispatch.py` is).
-- The plan: fix the baseline module by module (the untyped settings values first), moving each clean module into
-  `strict`, until `strict` covers `src/` and the baseline is empty.
+- **Every file is strict, a new one included**: `typeCheckingMode = "strict"` in `pyproject.toml` covers the three
+  folders, and no list of files is kept anywhere.
+- The baseline (`.basedpyright/baseline.json`) is empty and stays empty: CI fails when the file changes, and an error
+  is fixed at its cause, not recorded.
+- A record whose keys the code fixes is a `TypedDict` or a dataclass (`selection/shapes.py`, `selection/settings.py`:
+  the settings types are compared with the schema by a test). JSON whose shape the code does not rely on is
+  `dict[str, Any]` under a name that says what it is, never a bare `dict` or `list`.
+- A file that cannot be strict yet turns off the rules it breaks, by name, in a comment at its top that says why:
+  `# pyright: reportUnknownVariableType=false, ...`. Not `# pyright: basic` or `# pyright: standard`: those also drop
+  the rules listed above. Today four files do, all for values of unknown type in JSON they only walk:
+  `tests/recordings.py`, `tests/regression/test_replay.py`, `tools/corpus.py` and `tools/corpus_trace.py` (which
+  also leaves its `dict` and `list` stand-ins unannotated). Making one strict means deleting its comment.
 - A suppression names the rule and says why: `# pyright: ignore[reportArgumentType] - <reason>`.
 
 ### 7. Tests and coverage

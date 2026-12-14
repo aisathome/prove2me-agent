@@ -6,6 +6,12 @@ index read, and each dict or list whose size or full set of keys was taken. At t
 P2M_TRACE_OUT (a pickle of {"read": set of paths, "whole": set of paths}; a path is (file, key, key, ...)).
 """
 
+# The dict and list below stand in for any JSON value the package loads, so their methods take and return whatever
+# dict's and list's do: the checks on unknown and missing types are off for this file. Every other strict rule holds.
+# pyright: reportUnknownVariableType=false, reportUnknownArgumentType=false, reportUnknownMemberType=false
+# pyright: reportUnknownParameterType=false, reportMissingParameterType=false, reportMissingTypeArgument=false
+# pyright: reportPrivateUsage=false
+
 from __future__ import annotations
 
 import importlib
@@ -16,7 +22,6 @@ from pathlib import Path
 
 READ: set[tuple] = set()
 WHOLE: set[tuple] = set()
-_ROOT: Path | None = None
 
 
 class _Dict(dict):
@@ -72,7 +77,7 @@ class _Dict(dict):
             self._note(k)
         return dict.items(self)
 
-    def values(self):
+    def values(self):  # pyright: ignore[reportIncompatibleMethodOverride] - a list, so that every value is noted as read
         return [v for _, v in self.items()]
 
     def __eq__(self, other):
@@ -82,7 +87,7 @@ class _Dict(dict):
     def __ne__(self, other):
         return not self == other
 
-    __hash__ = None  # type: ignore[assignment]
+    __hash__ = None  # unhashable, as dict and list are
 
 
 class _List(list):
@@ -124,7 +129,7 @@ class _List(list):
     def __ne__(self, other):
         return not self == other
 
-    __hash__ = None  # type: ignore[assignment]
+    __hash__ = None  # unhashable, as dict and list are
 
 
 def wrap(o, p: tuple):
@@ -140,8 +145,7 @@ def wrap(o, p: tuple):
 
 
 def pytest_configure(config):
-    global _ROOT
-    _ROOT = Path(os.environ["P2M_CORPUS"]).resolve()
+    root = Path(os.environ["P2M_CORPUS"]).resolve()
     import prove2me_agent.selection as sel
     from prove2me_agent.selection import store
 
@@ -151,7 +155,7 @@ def pytest_configure(config):
         path = Path(path)
         o = plain(path, default)
         try:
-            rel = path.resolve().relative_to(_ROOT)
+            rel = path.resolve().relative_to(root)
         except ValueError:
             return o
         return wrap(o, (rel.as_posix(),)) if path.exists() else o
@@ -160,7 +164,7 @@ def pytest_configure(config):
     for m in pkgutil.iter_modules(sel.__path__):
         mod = importlib.import_module(f"prove2me_agent.selection.{m.name}")
         if getattr(mod, "read_json", None) is plain:
-            mod.read_json = traced
+            mod.read_json = traced  # pyright: ignore[reportAttributeAccessIssue] - the module's own name for it
 
 
 def pytest_unconfigure(config):

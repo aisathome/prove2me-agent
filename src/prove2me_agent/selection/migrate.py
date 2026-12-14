@@ -34,10 +34,13 @@ import gzip
 import json
 import re
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
 from . import cache as cache_mod
 from . import rubric, scan
+from .shapes import Definition, ReadingRecord, Readings, Row, is_list, is_obj, or_empty, or_list
 from .state import State
 from .store import utcnow, write_json
 
@@ -49,20 +52,28 @@ class MigrationError(RuntimeError):
     pass
 
 
-def _load(path: Path):
+def _load(path: Path) -> Any:
     if path.suffix == ".gz":
         with gzip.open(path, "rt", encoding="utf-8") as f:
             return json.load(f)
     return json.loads(path.read_text())
 
 
-def load_split(folder: Path, stem: str):
+def _part(p: Path) -> int:
+    """K of a `<stem>.part<K>.json.gz` file."""
+    m = re.search(r"\.part(\d+)\.", p.name)
+    if m is None:
+        raise TypeError(f"{p.name}: no part number in the name")
+    return int(m[1])
+
+
+def load_split(folder: Path, stem: str) -> Any:
     """`<stem>.json`, `<stem>.json.gz`, or its `<stem>.part<K>.json.gz` parts with their pages joined; None when
     there is none."""
     for name in (stem + ".json", stem + ".json.gz"):
         if (folder / name).exists():
             return _load(folder / name)
-    parts = sorted(folder.glob(stem + ".part*.json.gz"), key=lambda p: int(re.search(r"\.part(\d+)\.", p.name)[1]))
+    parts = sorted(folder.glob(stem + ".part*.json.gz"), key=_part)
     obj = None
     for p in parts:
         d = _load(p)
@@ -75,7 +86,7 @@ def load_split(folder: Path, stem: str):
 
 def selection_folders(root: Path) -> list[tuple[int, Path]]:
     """[(trial, folder)] of every selection folder under raw/, in trial order."""
-    out = []
+    out: list[tuple[int, Path]] = []
     for p in (root / "raw").glob("*/*"):
         m = SELECTION_DIR.fullmatch(p.name)
         if m and p.is_dir():
@@ -88,7 +99,7 @@ def registered(root: Path) -> dict[str, str]:
     f = root / "leaves.jsonl"
     if not f.exists():
         raise MigrationError(f"{f}: no leaf registry")
-    out = {}
+    out: dict[str, str] = {}
     for line in f.read_text().splitlines():
         if line.strip():
             x = json.loads(line)
@@ -101,11 +112,11 @@ def taken_ids(root: Path, leaf_ids: dict[str, str]) -> set[str]:
     for f in (root / "raw").glob("*/selection.json"):
         sel = _load(f)
         for key in ("leaves", "reserves", "moderate_hard"):
-            out |= {x["theorem_id"] for x in sel.get(key) or [] if isinstance(x, dict) and x.get("theorem_id")}
+            out |= {x["theorem_id"] for x in or_list(sel.get(key)) if is_obj(x) and x.get("theorem_id")}
     return out
 
 
-def _rows(pages: dict) -> list[dict]:
+def _rows(pages: dict[str, Any]) -> list[Row]:
     return [r for p in pages.get("pages", []) for r in p.get("theorems", [])]
 
 
@@ -117,8 +128,8 @@ def migrate(
     own_accounts: frozenset[str],
     lookup_cache: Path | None = None,
     force: bool = False,
-    log=print,
-) -> dict:
+    log: Callable[[str], None] = print,
+) -> dict[str, Any]:
     """Write the state folder `out` from the research folder `root`. Returns the counts (also in migration.json)."""
     root, out = Path(root), Path(out)
     if not (root / "raw").is_dir():
@@ -132,15 +143,15 @@ def migrate(
     leaf_ids = registered(root)
     taken = taken_ids(root, leaf_ids)
 
-    pool: dict[str, dict] = {}
+    pool: dict[str, Row] = {}
     names: dict[str, str] = {}
     looked: set[str] = set()
-    readings: dict[str, dict] = {}
-    definitions: dict[str, dict] = {}
-    yields = None
-    scan_floor = None
-    scans: dict[str, dict] = {}
-    skipped: Counter = Counter()
+    readings: dict[str, Any] = {}  # as the files hold them; checked below
+    definitions: dict[str, Definition] = {}
+    yields: dict[str, list[int]] | None = None
+    scan_floor: str | None = None
+    scans: dict[str, dict[str, Any]] = {}
+    skipped: Counter[str] = Counter()
     for n, f in folders:
         full = load_split(f, "api_t6_pages")
         window = load_split(f, "api_new_pages")
@@ -149,12 +160,12 @@ def migrate(
                 continue
             rows = _rows(pg)
             names.update({r["theorem_id"]: r["theorem_name"] for r in rows if r.get("theorem_name")})
-            w = pg.get("window") or {}
+            w = or_empty(pg.get("window"))
             if kind == "window" and w.get("complete") is False:
                 skipped["incomplete scan"] += 1
                 continue
             floor = w.get("floor") if kind == "window" else None
-            res = {"asof": pg["asof"], "floor": floor or "1970-01-01T00:00:00", "rows": rows}
+            res: scan.Scanned = {"asof": pg["asof"], "floor": floor or "1970-01-01T00:00:00", "rows": rows}
             passed, dropped = scan.screen_window(res, rev, taken, own_accounts)
             new = 0
             for r in passed:
@@ -172,18 +183,19 @@ def migrate(
         for name in ("api_t6_related", "api_recheck"):
             snap = load_split(f, name)
             if snap:
-                looked |= set(snap.get("subs") or {})
+                looked |= set(or_empty(snap.get("subs")))
         d = load_split(f, "api_t6_definitions")
         if d:
-            definitions.update({k: v for k, v in (d.get("by_slug") or {}).items() if v})
+            definitions.update({k: v for k, v in or_empty(d.get("by_slug")).items() if v})
         if (f / "readings.json").exists():
             readings.update(_load(f / "readings.json"))
         if (f / "creator-yields.json").exists():
             yields = _load(f / "creator-yields.json").get("counts")
 
-    kept, dropped_readings = {}, Counter()
+    kept: Readings = {}
+    dropped_readings: Counter[str] = Counter()
     for name, x in readings.items():
-        if not isinstance(x, dict) or not isinstance(x.get("signals"), list):
+        if not is_obj(x) or not is_list(x.get("signals")):
             dropped_readings["no signals"] += 1
             continue
         try:
@@ -191,7 +203,7 @@ def migrate(
         except ValueError:
             dropped_readings["unknown signals"] += 1
             continue
-        kept[name] = x
+        kept[name] = cast(ReadingRecord, x)  # an object whose signals the rubric knows
     if yields is None:
         raise MigrationError(f"{root}: no creator-yields.json in any selection folder")
 
@@ -210,7 +222,7 @@ def migrate(
 
     cache_counts = None
     if lookup_cache is not None:
-        data = _load(Path(lookup_cache))
+        data: dict[str, Any] = _load(Path(lookup_cache))
         if data.get("version") != cache_mod.VERSION:
             raise MigrationError(
                 f"{lookup_cache}: lookup cache version {data.get('version')} ({cache_mod.VERSION} read)"

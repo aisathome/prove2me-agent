@@ -16,24 +16,34 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, TypedDict
 
 from . import rubric
 from .checks import ns_key
+from .shapes import Definition, ReadingRecord, Readings, Row
 from .store import read_json, write_json
+
+
+class YieldRecord(TypedDict):
+    """One lookup for the creator counts: whose theorem it was, and whether it gave a usable leaf."""
+
+    creator: str | None
+    usable: bool
 
 
 @dataclass
 class State:
-    pool: list[dict]
+    pool: list[Row]
     looked: dict[str, str | None]
     taken: set[str]
-    readings: dict[str, dict]
+    readings: Readings
     yields: dict[str, list[int]]
-    definitions: dict[str, dict]
+    definitions: dict[str, Definition]
     folder: Path | None = None
-    extra: dict = field(default_factory=dict)
+    extra: dict[str, Any] = field(default_factory=dict[str, Any])  # scan_floor, leaf_ids
 
     @classmethod
     def load(cls, folder: str | Path) -> State:
@@ -51,7 +61,10 @@ class State:
         )
 
     def save(self, folder: str | Path | None = None) -> None:
-        f = Path(folder or self.folder)
+        target = folder or self.folder
+        if target is None:
+            raise ValueError("a state with no folder cannot be saved: give one")
+        f = Path(target)
         write_json(f / "pool.json.gz", sorted(self.pool, key=lambda r: r["theorem_id"]), indent=None)
         write_json(
             f / "history.json.gz",
@@ -70,13 +83,13 @@ class State:
         """Namespaces with a confirmed easy/moderate reading: they may give more than `per_ns` candidates."""
         return frozenset(ns_key(n) for n, x in self.readings.items() if "signals" in x and rubric.confirmed(x))
 
-    def eligible(self, per_ns: int, per_ns_proven: int, in_hand: dict | None = None) -> list[dict]:
+    def eligible(self, per_ns: int, per_ns_proven: int, in_hand: Collection[str] | None = None) -> list[Row]:
         """The pool in pre-rank order, without what any selection looked up or took and without the leaves in hand,
         and at most `per_ns` candidates a namespace (`per_ns_proven` in a proven one) counting earlier lookups."""
         excluded = set(self.looked) | set(in_hand or ())
         proven = self.proven_namespaces()
         counts = Counter(ns_key(n) for n in self.looked.values() if n)
-        out = []
+        out: list[Row] = []
         for r in sorted(self.pool, key=lambda r: (r["prerank"], r["theorem_id"])):
             tid, ns = r["theorem_id"], ns_key(r["theorem_name"])
             if tid in self.taken or tid in excluded:
@@ -87,7 +100,7 @@ class State:
             out.append(r)
         return out
 
-    def add_rows(self, rows: list[dict], window: int | None = None) -> int:
+    def add_rows(self, rows: list[Row], window: int | None = None) -> int:
         """New scan rows into the pool (an older row wins). Returns how many were new."""
         have = {r["theorem_id"] for r in self.pool}
         new = [{**r, **({"window": window} if window is not None else {})} for r in rows if r["theorem_id"] not in have]
@@ -95,7 +108,12 @@ class State:
         return len(new)
 
     def close(
-        self, looked: dict[str, str], readings: dict, yield_records: list[dict], definitions: dict, taken
+        self,
+        looked: Mapping[str, str | None],
+        readings: Mapping[str, ReadingRecord],
+        yield_records: list[YieldRecord],
+        definitions: Mapping[str, Definition | None],
+        taken: Iterable[str],
     ) -> None:
         """Fold a finished run in: its lookups, readings, creator counts, definitions and chosen theorems."""
         self.looked.update(looked)

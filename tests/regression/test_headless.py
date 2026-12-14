@@ -5,6 +5,7 @@ and a resume after a crash that reads only what was not read yet."""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fakes import FakeClient
@@ -12,6 +13,8 @@ from recordings import expected, recorded_settings, settings_file, trial
 
 from prove2me_agent.selection import cli, headless, readers
 from prove2me_agent.selection.cache import Cache
+from prove2me_agent.selection.settings import Settings
+from prove2me_agent.selection.shapes import Readings
 from prove2me_agent.selection.state import State
 from prove2me_agent.selection.store import read_json
 
@@ -21,7 +24,7 @@ def fx() -> Path:
     return trial("t32")
 
 
-def inputs():
+def inputs() -> tuple[Settings, State, FakeClient, Cache, dict[str, Any]]:
     s = recorded_settings(fx())
     api = read_json(fx() / "api.json.gz")
     client = FakeClient({"all": {**api["lookups"], **api["recheck"]}}, api["definitions"])
@@ -29,19 +32,19 @@ def inputs():
     return s, State.load(fx()), client, cache, expected("t32")
 
 
-def go(out: Path, reader) -> dict:
+def go(out: Path, reader: readers.ReaderBackend) -> dict[str, Any]:
     s, st, client, cache, exp = inputs()
-    return headless.run(s, st, client, reader, cache, out, budget=10**6, now=exp["start"], log=lambda *a: None)
+    return headless.run(s, st, client, reader, cache, out, budget=10**6, now=exp["start"], log=lambda _m: None)
 
 
 class Crashing(readers.RecordedReader):
     """Recorded readings, until the `after`-th batch: then the gateway is gone."""
 
-    def __init__(self, recorded: dict, after: int):
+    def __init__(self, recorded: Readings, after: int):
         super().__init__(recorded)
         self.after = after
 
-    def read(self, kind, batch, names):
+    def read(self, kind: readers.Kind, batch: str, names: list[str]) -> Readings:
         if sum(self.requests.values()) >= self.after:
             raise readers.ReaderUnavailable("the gateway stayed busy for 1800 s")
         return super().read(kind, batch, names)
@@ -50,17 +53,17 @@ class Crashing(readers.RecordedReader):
 class Dropping(readers.RecordedReader):
     """Recorded readings, but one name's output cannot be read."""
 
-    def __init__(self, recorded: dict, drop: str):
+    def __init__(self, recorded: Readings, drop: str):
         super().__init__(recorded)
         self.drop, self.unreadable = drop, {}
 
-    def read(self, kind, batch, names):
+    def read(self, kind: readers.Kind, batch: str, names: list[str]) -> Readings:
         out = super().read(kind, batch, names)
         self.unreadable = {self.drop: "unreadable after one repair: no JSON"} if self.drop in out else {}
         return {n: v for n, v in out.items() if n != self.drop}
 
 
-def test_headless_run_writes_the_dry_run_proposal_with_its_cost(tmp_path):
+def test_headless_run_writes_the_dry_run_proposal_with_its_cost(tmp_path: Path) -> None:
     exp = expected("t32")
     sel = go(tmp_path, readers.RecordedReader(read_json(fx() / "readings.json")))
     assert [x["theorem_name"] for x in sel["leaves"]] == exp["lane"]
@@ -76,7 +79,7 @@ def test_headless_run_writes_the_dry_run_proposal_with_its_cost(tmp_path):
     assert read_json(tmp_path / headless.PROGRESS)["status"] == "done"
 
 
-def test_a_crashed_run_resumes_without_reading_again(tmp_path):
+def test_a_crashed_run_resumes_without_reading_again(tmp_path: Path) -> None:
     rec = read_json(fx() / "readings.json")
     first = Crashing(rec, after=1)
     with pytest.raises(readers.ReaderUnavailable):
@@ -96,7 +99,7 @@ def test_a_crashed_run_resumes_without_reading_again(tmp_path):
     assert p["requests"] == sum(a["requests"] for a in p["attempts"])
 
 
-def test_unreadable_is_recorded_and_not_asked_again(tmp_path):
+def test_unreadable_is_recorded_and_not_asked_again(tmp_path: Path) -> None:
     rec = read_json(fx() / "readings.json")
     name = next(n for n in rec if not rec[n].get("checked_by"))
     sel = go(tmp_path, Dropping(rec, name))
@@ -108,7 +111,7 @@ def test_unreadable_is_recorded_and_not_asked_again(tmp_path):
     assert name not in again.asked["first"]
 
 
-def test_cli_run_takes_out_and_needs_settings(tmp_path, monkeypatch):
+def test_cli_run_takes_out_and_needs_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("P2M_STATE_DIR", raising=False)
     with pytest.raises(SystemExit, match="give --settings"):
         cli.main(["run", "--out", str(tmp_path), "--state", str(fx())])

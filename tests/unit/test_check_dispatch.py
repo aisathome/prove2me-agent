@@ -8,6 +8,8 @@ import importlib.util
 import textwrap
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("check_dispatch", ROOT / "tools" / "check_dispatch.py")
 assert _spec and _spec.loader
@@ -111,7 +113,7 @@ def test_what_fails_loudly_or_is_not_a_dispatch_passes():
     )
 
 
-def test_a_reasoned_exception_is_accepted(tmp_path, capsys):
+def test_a_reasoned_exception_is_accepted(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     f = tmp_path / "m.py"
     f.write_text(
         'def f(s):\n    if s == "a":\n        return 1\n    elif s == "b":  \n        return 2\n    return 0\n'

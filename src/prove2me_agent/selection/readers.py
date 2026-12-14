@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import http.client
+import importlib
 import json
 import os
 import re
@@ -30,13 +31,14 @@ import time
 import urllib.error
 import urllib.request
 from collections import Counter
-from collections.abc import Callable, Iterable
-from typing import Literal, Protocol, assert_never
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, Literal, Protocol, assert_never, cast
 
 from prove2me_agent.common import pii
 
 from . import rubric
-from .config import QwenConfig
+from .config import ClaudeCodeConfig, QwenConfig
+from .shapes import Defs, Readable, ReadingRecord, Readings, is_list, is_obj, or_empty, or_list
 
 Kind = Literal["first", "check"]
 FIRST_DEF_CHARS = 6000
@@ -69,7 +71,11 @@ def def_chars(kind: Kind) -> int | None:
 class ReaderBackend(Protocol):
     name: str
 
-    def read(self, kind: Kind, batch: str, names: list[str]) -> dict[str, dict]: ...
+    def read(self, kind: Kind, batch: str, names: list[str]) -> Readings: ...
+
+
+def _quiet(_m: str) -> None:
+    """The log of a reader that was given none."""
 
 
 class ReadingError(ValueError):
@@ -81,11 +87,11 @@ class ReaderUnavailable(RuntimeError):
     failures). Not a reading: the run stops and can be resumed."""
 
 
-def batch_text(items: Iterable[dict], defs: dict, kind: Kind) -> str:
+def batch_text(items: Iterable[Readable], defs: Defs, kind: Kind) -> str:
     """The batch the readers get: per candidate its name, title (withheld if it holds personal data), informal
     statement, preamble and statement, the definitions it imports (cut for a first reading), and for a check the first
     reading."""
-    lines = []
+    lines: list[str] = []
     for x in items:
         r = x["row"]
         title = WITHHELD if pii.hits(str(r.get("theorem_title") or "")) else r.get("theorem_title")
@@ -108,17 +114,17 @@ def batch_text(items: Iterable[dict], defs: dict, kind: Kind) -> str:
     return "\n".join(lines) + "\n"
 
 
-def validate(out: dict, names: list[str]) -> dict[str, dict]:
+def validate(out: Any, names: list[str]) -> Readings:
     """A reader's answer, checked: an entry for every name, known signals only, booleans where booleans belong."""
-    if not isinstance(out, dict):
+    if not is_obj(out):
         raise ReadingError("the answer is not a JSON object")
     missing = [n for n in names if n not in out]
     if missing:
         raise ReadingError(f"no reading for {', '.join(missing)}")
-    res = {}
+    res: Readings = {}
     for n in names:
         x = out[n]
-        if not isinstance(x, dict) or not isinstance(x.get("signals"), list):
+        if not is_obj(x) or not is_list(x.get("signals")):
             raise ReadingError(f"{n}: no signals list")
         try:
             rubric.classify(x["signals"])
@@ -127,18 +133,24 @@ def validate(out: dict, names: list[str]) -> dict[str, dict]:
         for k in ("trivial", "uncertain", "false_risk", "recursive_def"):
             if k in x and not isinstance(x[k], bool):
                 raise ReadingError(f"{n}: {k} is not true or false")
-        res[n] = {
+        rec: ReadingRecord = {
             "signals": sorted(set(x["signals"])),
             "note": str(x.get("note") or "")[:400],
-            **{k: bool(x.get(k)) for k in ("trivial", "uncertain", "false_risk")},
-            **({k: x[k] for k in ("recursive_def", "recursive_note") if k in x}),
+            "trivial": bool(x.get("trivial")),
+            "uncertain": bool(x.get("uncertain")),
+            "false_risk": bool(x.get("false_risk")),
         }
+        if "recursive_def" in x:
+            rec["recursive_def"] = x["recursive_def"]
+        if "recursive_note" in x:
+            rec["recursive_note"] = x["recursive_note"]
+        res[n] = rec
     return res
 
 
-def merge_first(readings: dict, out: dict[str, dict], reader: str) -> list[str]:
+def merge_first(readings: Readings, out: Readings, reader: str) -> list[str]:
     """First readings into `readings`, never over an existing one. Returns the names added."""
-    added = []
+    added: list[str] = []
     for n, x in out.items():
         if n in readings:
             continue
@@ -147,20 +159,22 @@ def merge_first(readings: dict, out: dict[str, dict], reader: str) -> list[str]:
     return added
 
 
-def merge_check(readings: dict, out: dict[str, dict], reader: str) -> list[str]:
+def merge_check(readings: Readings, out: Readings, reader: str) -> list[str]:
     """Check readings into `readings`: the check wins; when it changes the signals the first reading is kept beside it
     (`first_reading`)."""
     for n, x in out.items():
-        rec = dict(readings.get(n) or {})
+        old = readings.get(n)
+        rec: dict[str, Any] = dict(old) if old else {}
         if rec.get("signals") is not None and sorted(rec["signals"]) != x["signals"]:
             rec["first_reading"] = {k: rec[k] for k in ("signals", "note", "reader") if k in rec}
         rec["signals"] = x["signals"]
-        if x.get("note"):
-            rec["note"] = x["note"]
+        note = x.get("note")
+        if note:
+            rec["note"] = note
         rec.update({k: v for k, v in x.items() if k not in ("signals", "note")})
         rec.setdefault("reader", reader)
         rec["checked_by"] = reader
-        readings[n] = rec
+        readings[n] = cast(ReadingRecord, rec)  # built key by key, so the file keeps its key order
     return list(out)
 
 
@@ -173,21 +187,21 @@ class RecordedReader:
 
     name = "recorded"
 
-    def __init__(self, readings: dict):
+    def __init__(self, readings: Readings):
         self.readings = readings
         self.asked: dict[str, list[str]] = {"first": [], "check": []}
-        self.requests: Counter = Counter()
+        self.requests: Counter[str] = Counter()
 
-    def read(self, kind: Kind, batch: str, names: list[str]) -> dict[str, dict]:
+    def read(self, kind: Kind, batch: str, names: list[str]) -> Readings:
         self.requests[kind] += 1
-        out = {}
+        out: dict[str, Any] = {}
         for n in names:
             if n not in self.readings:
                 raise ReadingError(f"no recorded reading for {n}")
             x = self.readings[n]
-            if kind == "first" and x.get("first_reading"):
-                fr = x["first_reading"]
-                x = {**x, "signals": fr["signals"], "note": fr.get("note", "")}
+            fr = x.get("first_reading")
+            if kind == "first" and fr:
+                x: ReadingRecord = {**x, "signals": fr["signals"], "note": fr.get("note", "")}
             out[n] = {k: v for k, v in x.items() if k not in ("checked_by", "first_reading", "reader")}
             self.asked[kind].append(n)
         return validate(out, names)
@@ -201,23 +215,23 @@ class AnthropicReader:
     name = "anthropic"
     FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
-    def __init__(self, model: str | None = None, effort: str = "high", max_tokens: int = 64000, client=None):
+    def __init__(self, model: str | None = None, effort: str = "high", max_tokens: int = 64000, client: Any = None):
         self.model = model or os.environ.get("P2M_READER_MODEL", "claude-opus-5-5")
         self.effort, self.max_tokens = effort, max_tokens
-        self.requests: Counter = Counter()
+        self.requests: Counter[str] = Counter()
         if client is None:
             try:
-                import anthropic
+                anthropic: Any = importlib.import_module("anthropic")  # the optional extra
             except ImportError as e:  # pragma: no cover - depends on the optional extra
                 raise SystemExit("the Anthropic reader needs the `anthropic` extra: uv sync --extra anthropic") from e
             client = anthropic.Anthropic()
-        self.client = client
+        self.client: Any = client
 
     def system(self, kind: Kind) -> str:
         brief = rubric.prompt_text(brief_file(kind))
         return brief + "\n\n" + rubric.prompt_text("rubric.md")
 
-    def read(self, kind: Kind, batch: str, names: list[str]) -> dict[str, dict]:
+    def read(self, kind: Kind, batch: str, names: list[str]) -> Readings:
         self.requests[kind] += 1
         with self.client.beta.messages.stream(
             model=self.model,
@@ -268,7 +282,7 @@ REPAIR = (
 
 def split_batch(batch: str) -> dict[str, str]:
     """{name: candidate block} of a batch text (`batch_text`): each block starts with NAME."""
-    out = {}
+    out: dict[str, str] = {}
     for block in batch.split(SEP + "\n"):
         m = re.match(r"NAME: (.+)", block)
         if m:
@@ -287,7 +301,7 @@ def strip_thinking(answer: str) -> str:
     return answer.strip()
 
 
-def parse_one(answer: str, name: str) -> dict:
+def parse_one(answer: str, name: str) -> ReadingRecord:
     """The reading of one candidate in a model's answer, validated (`validate`): the last JSON object with a
     `signals` list (or one keyed by the candidate's name). ReadingError when there is none or it breaks the rubric."""
     text = re.sub(r"```(?:json)?", "", strip_thinking(answer))
@@ -298,14 +312,14 @@ def parse_one(answer: str, name: str) -> dict:
             obj, _ = dec.raw_decode(text, m.start())
         except ValueError:
             continue
-        if isinstance(obj, dict) and isinstance(obj.get(name), dict) and "signals" in obj[name]:
+        if is_obj(obj) and is_obj(obj.get(name)) and "signals" in obj[name]:
             found = obj[name]
-        elif isinstance(obj, dict) and "signals" in obj:
+        elif is_obj(obj) and "signals" in obj:
             found = obj
     if found is None:
         raise ReadingError("no JSON object with a signals list in the answer")
     sig = found.get("signals")
-    if not isinstance(sig, list) or not all(isinstance(x, str) for x in sig):
+    if not is_list(sig) or not all(isinstance(x, str) for x in sig):
         raise ReadingError("signals is not a list of names")
     found = {**found, "signals": [x.strip().strip("`").lower() for x in sig]}
     return validate({name: found}, [name])[name]
@@ -337,7 +351,7 @@ class _Busy(_Retry):
     """The gateway refused the request because every node is busy (it reached no node) and said to come back."""
 
 
-def busy_refusal(code: int, reason: str, after) -> bool:
+def busy_refusal(code: int, reason: str, after: str | None) -> bool:
     """An HTTP 503 with Retry-After or "try again" ("all nodes serving ... are busy; try again shortly")."""
     return code == 503 and (bool(after) or "try again" in (reason or "").lower())
 
@@ -346,7 +360,7 @@ def _reason(e: urllib.error.HTTPError) -> str:
     """The gateway's error message (JSON `error.message`), never a header."""
     try:
         err = json.loads(e.read(2048).decode("utf-8", "replace")).get("error")
-        return str(err.get("message") if isinstance(err, dict) else err)[:160]
+        return str(err.get("message") if is_obj(err) else err)[:160]
     except Exception:  # noqa: BLE001 - a body that cannot be read just has no message
         return ""
 
@@ -374,8 +388,8 @@ class QwenReader:
         cfg: QwenConfig | None = None,
         *,
         api_key: str | None = None,
-        env: dict | None = None,
-        opener: Callable = urllib.request.urlopen,
+        env: Mapping[str, str] | None = None,
+        opener: Callable[..., Any] = urllib.request.urlopen,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         log: Callable[[str], None] | None = None,
@@ -394,14 +408,14 @@ class QwenReader:
                 raise ValueError(f"thinking for {kind}: {self.cfg.thinking.get(kind)!r}, one of {', '.join(THINKING)}")
         self._key = key
         self.url = self.cfg.base_url.rstrip("/") + "/chat/completions"
-        self.opener, self.sleep, self.clock, self.log = opener, sleep, clock, log or (lambda m: None)
+        self.opener, self.sleep, self.clock, self.log = opener, sleep, clock, log or _quiet
         self.max_tokens, self.temperature, self.timeout = max_tokens, temperature, timeout
         self.retries, self.backoff_s = retries, backoff_s
-        self.requests: Counter = Counter()
-        self.busy: Counter = Counter()
-        self.repairs: Counter = Counter()
-        self.errors: Counter = Counter()
-        self.usage: Counter = Counter()
+        self.requests: Counter[str] = Counter()
+        self.busy: Counter[str] = Counter()
+        self.repairs: Counter[str] = Counter()
+        self.errors: Counter[str] = Counter()
+        self.usage: Counter[str] = Counter()
         self.busy_waited_s = 0.0
         self.unreadable: dict[str, str] = {}
         self._lock = threading.Lock()
@@ -411,7 +425,7 @@ class QwenReader:
 
     # ------------------------------------------------------------------ the API
 
-    def body(self, kind: Kind, messages: list[dict]) -> dict:
+    def body(self, kind: Kind, messages: list[dict[str, str]]) -> dict[str, Any]:
         return {
             "model": self.cfg.model,
             "messages": messages,
@@ -422,7 +436,7 @@ class QwenReader:
             **THINKING[self.cfg.thinking[kind]],
         }
 
-    def _post(self, kind: Kind, body: dict) -> tuple[str, str | None, dict]:
+    def _post(self, kind: Kind, body: dict[str, Any]) -> tuple[str, str | None, dict[str, Any]]:
         req = urllib.request.Request(
             self.url,
             data=json.dumps(body).encode(),
@@ -460,7 +474,7 @@ class QwenReader:
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, http.client.HTTPException) as e:
             raise _Retry(f"the stream broke: {type(e).__name__}") from None
 
-    def ask(self, kind: Kind, messages: list[dict]) -> tuple[str, str | None, dict]:
+    def ask(self, kind: Kind, messages: list[dict[str, str]]) -> tuple[str, str | None, dict[str, Any]]:
         """One answer: busy refusals waited out up to the cap, other transient failures retried."""
         body = self.body(kind, messages)
         attempt, busy_n, busy_since = 0, 0, None
@@ -503,7 +517,7 @@ class QwenReader:
 
     # ------------------------------------------------------------------ readings
 
-    def read_one(self, kind: Kind, name: str, block: str) -> tuple[dict | None, str | None]:
+    def read_one(self, kind: Kind, name: str, block: str) -> tuple[ReadingRecord | None, str | None]:
         """(reading, None), or (None, why) when the answer and its one repair could not be read."""
         msgs = [{"role": "user", "content": one_prompt(kind, block)}]
         ans, finish, _ = self.ask(kind, msgs)
@@ -526,16 +540,16 @@ class QwenReader:
         except ReadingError as e:
             return None, f"unreadable after one repair: {e}{' (cut at max_tokens)' if finish2 == 'length' else ''}"
 
-    def read(self, kind: Kind, batch: str, names: list[str]) -> dict[str, dict]:
+    def read(self, kind: Kind, batch: str, names: list[str]) -> Readings:
         blocks = split_batch(batch)
         missing = [n for n in names if n not in blocks]
         if missing:
             raise ReadingError(f"not in the batch text: {', '.join(missing)}")
         self.unreadable = {}
-        out: dict[str, dict] = {}
+        out: Readings = {}
         stop = threading.Event()
 
-        def one(n: str):
+        def one(n: str) -> tuple[ReadingRecord | None, str | None]:
             if stop.is_set():
                 return None, "not asked: the reader stopped"
             try:
@@ -561,7 +575,7 @@ class QwenReader:
             raise first_error
         return out
 
-    def stats(self) -> dict:
+    def stats(self) -> dict[str, Any]:
         return {
             "requests": dict(self.requests),
             "busy_refusals": dict(self.busy),
@@ -572,16 +586,19 @@ class QwenReader:
         }
 
 
-def _read_response(resp) -> tuple[str, str | None, dict]:
+def _read_response(resp: Any) -> tuple[str, str | None, dict[str, Any]]:
     """(content, finish_reason, usage) of a streamed (server-sent events) or a plain JSON answer."""
-    content, finish, usage = [], None, {}
+    content: list[str] = []
+    finish: str | None = None
+    usage: dict[str, Any] = {}
     with resp:
         if "event-stream" not in (resp.headers.get("Content-Type") or ""):
             doc = json.loads(resp.read().decode("utf-8", "replace"))
             if "error" in doc:
                 raise _Retry(f"gateway error: {str(doc['error'])[:200]}")
-            ch = (doc.get("choices") or [{}])[0]
-            return (ch.get("message") or {}).get("content") or "", ch.get("finish_reason"), doc.get("usage") or {}
+            choices: list[dict[str, Any]] = doc.get("choices") or [{}]
+            ch = choices[0]
+            return or_empty(ch.get("message")).get("content") or "", ch.get("finish_reason"), or_empty(doc.get("usage"))
         done = False
         for raw in resp:
             line = raw.decode("utf-8", "replace").strip()
@@ -598,8 +615,8 @@ def _read_response(resp) -> tuple[str, str | None, dict]:
             if "error" in ev:
                 raise _Retry(f"the gateway ended the answer: {str(ev['error'])[:200]}")
             usage = ev.get("usage") or usage
-            for ch in ev.get("choices") or []:
-                piece = (ch.get("delta") or {}).get("content")
+            for ch in or_list(ev.get("choices")):
+                piece = or_empty(ch.get("delta")).get("content")
                 if piece:
                     content.append(piece)
                 if ch.get("finish_reason"):
@@ -615,7 +632,7 @@ CI_VARS = ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "JENKINS_URL", "TF_
 LIMIT_WORDS = re.compile(r"(?i)usage limit|rate limit|limit reached|overloaded|credit balance|not logged in|log in")
 
 
-def interactive_problem(env: dict | None = None, tty: bool | None = None) -> str | None:
+def interactive_problem(env: Mapping[str, str] | None = None, tty: bool | None = None) -> str | None:
     """Why this process is not an interactive session on someone's own machine (None when it is): a CI variable is
     set, or no terminal is attached."""
     e = os.environ if env is None else env
@@ -633,7 +650,7 @@ def batch_prompt(kind: Kind, batch: str, names: list[str]) -> str:
     return f"{brief}\n\n{rub}\n\nThe batch ({len(names)} candidates):\n\n{batch}"
 
 
-def parse_batch(text: str, names: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
+def parse_batch(text: str, names: list[str]) -> tuple[Readings, dict[str, str]]:
     """(valid readings, {name: why}) of a batch answer: the last JSON object keyed by the candidates' names; each
     entry is validated on its own, so one bad entry does not lose the others."""
     text = re.sub(r"```(?:json)?", "", strip_thinking(text))
@@ -644,11 +661,12 @@ def parse_batch(text: str, names: list[str]) -> tuple[dict[str, dict], dict[str,
             obj, _ = dec.raw_decode(text, m.start())
         except ValueError:
             continue
-        if isinstance(obj, dict) and any(n in obj for n in names):
+        if is_obj(obj) and any(n in obj for n in names):
             found = obj
     if found is None:
         return {}, dict.fromkeys(names, "no JSON object keyed by the candidates' names in the answer")
-    good, bad = {}, {}
+    good: Readings = {}
+    bad: dict[str, str] = {}
     for n in names:
         if n not in found:
             bad[n] = "no entry for it in the answer"
@@ -679,9 +697,9 @@ class ClaudeCodeReader:
         timeout: float = 3600,
         *,
         local: bool = False,
-        env: dict | None = None,
+        env: Mapping[str, str] | None = None,
         tty: bool | None = None,
-        run: Callable | None = None,
+        run: Callable[..., Any] | None = None,
         log: Callable[[str], None] | None = None,
     ):
         why = interactive_problem(env, tty)
@@ -699,9 +717,9 @@ class ClaudeCodeReader:
         self.exe, self.model, self.effort, self.timeout = path, model, effort, timeout
         self.env = {k: v for k, v in (os.environ if env is None else env).items() if k != "ANTHROPIC_API_KEY"}
         self.run = run or subprocess.run
-        self.log = log or (lambda m: None)
-        self.requests: Counter = Counter()
-        self.repairs: Counter = Counter()
+        self.log = log or _quiet
+        self.requests: Counter[str] = Counter()
+        self.repairs: Counter[str] = Counter()
         self.cost_usd = 0.0
         self.unreadable: dict[str, str] = {}
 
@@ -743,14 +761,14 @@ class ClaudeCodeReader:
             doc = json.loads(out)
         except ValueError:
             doc = None
-        if p.returncode != 0 or not isinstance(doc, dict) or doc.get("is_error"):
-            detail = (doc or {}).get("result") if isinstance(doc, dict) else None
+        if p.returncode != 0 or not is_obj(doc) or doc.get("is_error"):
+            detail = (doc or {}).get("result") if is_obj(doc) else None
             detail = str(detail or (p.stderr or out or "").strip())[-300:]
             raise ReaderUnavailable(f"claude failed (exit {p.returncode}): {detail}")
         self.cost_usd += float(doc.get("total_cost_usd") or 0.0)
         return str(doc.get("result") or "")
 
-    def read(self, kind: Kind, batch: str, names: list[str]) -> dict[str, dict]:
+    def read(self, kind: Kind, batch: str, names: list[str]) -> Readings:
         self.unreadable = {}
         good, bad = parse_batch(self.ask(kind, batch_prompt(kind, batch, names)), names)
         if bad:
@@ -763,7 +781,7 @@ class ClaudeCodeReader:
             self.unreadable = {n: f"unreadable after one repair: {bad2.get(n, bad[n])}" for n in bad if n not in good}
         return good
 
-    def stats(self) -> dict:
+    def stats(self) -> dict[str, Any]:
         return {"requests": dict(self.requests), "repairs": dict(self.repairs), "cost_usd": round(self.cost_usd, 4)}
 
 
@@ -771,7 +789,7 @@ class ByRole:
     """One backend for first readings and another for checks."""
 
     def __init__(self, first: ReaderBackend, check: ReaderBackend):
-        self.roles = {"first": first, "check": check}
+        self.roles: dict[Kind, ReaderBackend] = {"first": first, "check": check}
         self.name = first.name if first is check else f"{first.name}/{check.name}"
         self.unreadable: dict[str, str] = {}
 
@@ -779,36 +797,42 @@ class ByRole:
         return f"{self.roles[kind].name}-{kind}"
 
     @property
-    def requests(self) -> Counter:
+    def requests(self) -> Counter[str]:
         return Counter({k: getattr(b, "requests", Counter()).get(k, 0) for k, b in self.roles.items()})
 
-    def read(self, kind: Kind, batch: str, names: list[str]) -> dict[str, dict]:
+    def read(self, kind: Kind, batch: str, names: list[str]) -> Readings:
         b = self.roles[kind]
         out = b.read(kind, batch, names)
         self.unreadable = dict(getattr(b, "unreadable", None) or {})
         return out
 
-    def stats(self) -> dict:
-        out = {}
+    def stats(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
         for k, b in self.roles.items():
-            s = getattr(b, "stats", None)
+            s: Callable[[], dict[str, Any]] | None = getattr(b, "stats", None)
             out[k] = {"backend": b.name, **(s() if callable(s) else {})}
         return out
 
 
 def label(reader: ReaderBackend, kind: Kind) -> str:
     """The `reader` / `checked_by` name a reading records."""
-    f = getattr(reader, "label", None)
+    f: Callable[[Kind], str] | None = getattr(reader, "label", None)
     return f(kind) if callable(f) else f"{reader.name}-{kind}"
 
 
-def backend(name: str, recorded: dict | None = None, qwen: QwenConfig | None = None, claude=None, **kw):
+def backend(
+    name: str,
+    recorded: Readings | None = None,
+    qwen: QwenConfig | None = None,
+    claude: ClaudeCodeConfig | None = None,
+    **kw: Any,
+) -> ReaderBackend:
     """One backend by name. `claude` is the ClaudeCodeConfig; `kw` goes to the Qwen or Claude Code reader."""
     if name == "qwen":
         return QwenReader(qwen, **{k: v for k, v in kw.items() if k in ("api_key", "env", "opener", "log")})
     if name == "claude-code":
         c = claude
-        args = {"model": c.model, "effort": c.effort, "exe": c.exe, "timeout": c.timeout} if c else {}
+        args: dict[str, Any] = {"model": c.model, "effort": c.effort, "exe": c.exe, "timeout": c.timeout} if c else {}
         return ClaudeCodeReader(**args, **{k: v for k, v in kw.items() if k in ("local", "env", "tty", "run", "log")})
     if name == "anthropic":
         return AnthropicReader()
@@ -817,7 +841,7 @@ def backend(name: str, recorded: dict | None = None, qwen: QwenConfig | None = N
     raise ValueError(f"reader {name!r}: qwen, claude-code, anthropic or recorded")
 
 
-def for_roles(first: str, check: str, recorded: dict | None = None, **kw) -> ReaderBackend:
+def for_roles(first: str, check: str, recorded: Readings | None = None, **kw: Any) -> ReaderBackend:
     """The run's reader: `first` for first readings, `check` for checks (one backend when they are the same)."""
     a = backend(first, recorded, **kw)
     if check == first:

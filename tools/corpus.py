@@ -13,6 +13,10 @@ runtime). They are the only steps that see the creators' real names, and nothing
 holds one.
 """
 
+# The corpus builder rewrites recorded JSON of no fixed shape (pseudonyms, pruning), so the checks on values of
+# unknown type are off here. Every other strict rule holds.
+# pyright: reportUnknownVariableType=false, reportUnknownArgumentType=false, reportUnknownMemberType=false
+
 from __future__ import annotations
 
 import argparse
@@ -28,6 +32,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -156,7 +161,7 @@ def skeleton(text: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def markers(text: str | None, *rxs: re.Pattern) -> str | None:
+def markers(text: str | None, *rxs: re.Pattern[str]) -> str | None:
     """A text reduced to what the package reads from it in the replays: the matches of the pre-rank's regexes `rxs`
     (the reader prompts that quote it are answered from recorded readings). A text the personal-data filter flags is
     kept whole (the pseudonym check sees it)."""
@@ -169,9 +174,9 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 DEF_DROP = ("definition_id", "definition_title", "source", "created_at")  # copied along, never looked at
 # pool row texts the replays read only through the pre-rank's regexes (and quote to readers)
 TEXT_MARKERS = {
-    "natural_language_statement": (screens._PORT, screens._TEXTBOOK),
-    "theorem_title": (screens._TEXTBOOK,),
-    "source": (screens._PORT,),
+    "natural_language_statement": (screens.PORT, screens.TEXTBOOK),
+    "theorem_title": (screens.TEXTBOOK,),
+    "source": (screens.PORT,),
 }
 
 
@@ -190,7 +195,7 @@ def reduce(files: dict[str, Any]) -> dict[str, Any]:
     sources of pool rows (`markers`), the preambles of rows never looked up (`preamble`), the readers' notes; and
     every id that is not a pool row's or a leaf in hand's (only ever compared with other ids) renumbered."""
 
-    def defs(o):
+    def defs(o: Any) -> Any:
         if isinstance(o, dict):
             if "definition" in o and isinstance(o["definition"], str):
                 return {k: (skeleton(v) if k == "definition" else v) for k, v in o.items() if k not in DEF_DROP}
@@ -227,7 +232,7 @@ def reduce(files: dict[str, Any]) -> dict[str, Any]:
     keep = {r["theorem_id"] for r in pool} | set(UUID.findall(json.dumps(s)))
     found: set[str] = set()
 
-    def ids(o):
+    def ids(o: Any) -> None:
         if isinstance(o, dict):
             for k, v in o.items():
                 found.update(UUID.findall(k))
@@ -246,7 +251,7 @@ def reduce(files: dict[str, Any]) -> dict[str, Any]:
     def sub(x: str) -> str:
         return UUID.sub(lambda m: short.get(m.group(0), m.group(0)), x) if "-" in x else x
 
-    def renumber(o):
+    def renumber(o: Any) -> Any:
         if isinstance(o, dict):
             return {sub(k): renumber(v) for k, v in o.items()}
         if isinstance(o, list):
@@ -272,7 +277,7 @@ def run_tests(
         raise SystemExit(f"the regression tests do not pass on {corpus}")
 
 
-def trace(corpus: Path, expected: Path) -> dict[str, set]:
+def trace(corpus: Path, expected: Path) -> dict[str, set[Any]]:
     """Run the selection's replay tests on the corpus folder `corpus` with tools/corpus_trace.py: the paths they
     read."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -286,7 +291,7 @@ def trace(corpus: Path, expected: Path) -> dict[str, set]:
             return pickle.load(f)
 
 
-def prune(o: Any, p: tuple, t: dict[str, set]) -> Any:
+def prune(o: Any, p: tuple[Any, ...], t: dict[str, set[Any]]) -> Any:
     """Keep what was read. A dict or list whose size or keys were taken keeps all its keys or items (an unread value
     becomes null); else only what was read."""
     read, whole = t["read"], t["whole"]
@@ -299,7 +304,7 @@ def prune(o: Any, p: tuple, t: dict[str, set]) -> Any:
     return o
 
 
-def prune_bundle(bundle: dict[str, dict[str, Any]], t: dict[str, set]) -> dict[str, dict[str, Any]]:
+def prune_bundle(bundle: dict[str, dict[str, Any]], t: dict[str, set[Any]]) -> dict[str, dict[str, Any]]:
     # settings are read through Settings.load (not traced): kept whole
     return {
         tr: {f: (o if f == "settings.json" else prune(o, (f"{R.SELECTION}/{tr}/{f}",), t)) for f, o in files.items()}
@@ -321,7 +326,7 @@ def originals(src: Path) -> tuple[set[str], dict[str, str | None]]:
     names: set[str] = set()
     ids: dict[str, str | None] = {}
 
-    def walk(o):
+    def walk(o: Any) -> Any:
         if isinstance(o, dict):
             for k, v in o.items():
                 if k in NAME_KEYS and isinstance(v, str):
@@ -407,7 +412,7 @@ def codes(src: Path, names: set[str]) -> dict[str, str]:
     return have
 
 
-def _words(names) -> re.Pattern | None:
+def _words(names: Iterable[str]) -> re.Pattern[str] | None:
     long = sorted((n for n in names if len(n) >= MIN_WORD), key=len, reverse=True)
     if not long:
         return None
@@ -433,13 +438,13 @@ def scrub(o: Any, code: dict[str, str], ids: dict[str, str | None]) -> Any:
         if words is None:
             return s
 
-        def sub(m):
+        def sub(m: re.Match[str]) -> str:
             w = m.group(0)
             return ("c" + lower[w.lower()].rsplit("-", 1)[1] + "x" * len(w))[: len(w)]  # creator-017 -> c017xx...
 
         return words.sub(sub, s)
 
-    def walk(o, key=None):
+    def walk(o: Any, key: str | None = None) -> Any:
         if isinstance(o, dict):
             return {text(k): (walk(v, k)) for k, v in o.items()}
         if isinstance(o, list):
@@ -462,7 +467,7 @@ def check_objects(objs: dict[str, Any], names: set[str], ids: dict[str, str | No
     idset = set(ids)
     hits: list[str] = []
 
-    def walk(o, where, key=None):
+    def walk(o: Any, where: str, key: str | None = None) -> None:
         if isinstance(o, dict):
             for k, v in o.items():
                 look(k, where, "a key")
@@ -475,7 +480,7 @@ def check_objects(objs: dict[str, Any], names: set[str], ids: dict[str, str | No
             if key in NAME_KEYS and not (CODE.match(o) or o == "?"):
                 hits.append(f"{where}: field {key} holds no pseudonym")
 
-    def look(s: str, where, key):
+    def look(s: str, where: str, key: str | None) -> None:
         if s in exact:
             hits.append(f"{where}: a whole value ({key}) is a creator name")
         elif words is not None and words.search(s):
@@ -607,7 +612,7 @@ def runtime_doc(src: Path) -> dict[str, Any]:
             }
         )
 
-    def keep(cases: list[dict], keys: tuple[str, ...]) -> list[dict]:
+    def keep(cases: list[dict[str, Any]], keys: tuple[str, ...]) -> list[dict[str, Any]]:
         return [{k: c[k] for k in keys} for c in cases]
 
     perturbed = {
@@ -699,7 +704,7 @@ def check_doc(src: Path) -> dict[str, Any]:
     )
     others: dict[str, str] = {}
 
-    def task(m: re.Match) -> str:
+    def task(m: re.Match[str]) -> str:
         t = m.group(0)
         if t not in names and t not in others:
             others[t] = f"task-{len(others) + 1:03d}"
@@ -745,7 +750,7 @@ def after_doc(src: Path) -> dict[str, Any] | None:
     trial_code = {t: f"trial-{k:02d}" for k, t in enumerate(sorted(trials), 1)}
     leaves: dict[str, str] = {}
 
-    def leaf(m: re.Match) -> str:
+    def leaf(m: re.Match[str]) -> str:
         h = m.group(1)
         if h not in leaves:
             leaves[h] = str(len(leaves) + 1).zfill(len(h))
@@ -796,7 +801,7 @@ def write_check_expected(doc: dict[str, Any], folder: Path) -> dict[str, Any]:
 # ----------------------------------------------------------------------------- expected decisions
 
 
-def decisions(selection: Path, starts: dict[str, str]) -> dict[str, dict]:
+def decisions(selection: Path, starts: dict[str, str]) -> dict[str, dict[str, Any]]:
     """The selection replays' decisions on the recordings in `selection` (one subfolder per trial)."""
     out = {}
     for t in R.TRIALS:
@@ -805,7 +810,7 @@ def decisions(selection: Path, starts: dict[str, str]) -> dict[str, dict]:
     return out
 
 
-def write_expected(dec: dict[str, dict], folder: Path, detail: Path | None = None) -> None:
+def write_expected(dec: dict[str, dict[str, Any]], folder: Path, detail: Path | None = None) -> None:
     """`folder`/<trial>.json: the summary of the decisions, with `start` and any recorded notes (such as trial 32's
     `recorded_skips`) from tests/expected; and with `detail`, the full decisions as `detail`/<trial>.json."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -826,7 +831,7 @@ def starts() -> dict[str, str]:
     return {t: R.expected(t)["start"] for t in R.TRIALS}
 
 
-def update_expected(args) -> None:
+def update_expected(args: argparse.Namespace) -> None:
     try:
         corpus = R.root()
     except R.Unavailable as e:
@@ -861,7 +866,7 @@ def update_expected(args) -> None:
 # ----------------------------------------------------------------------------- build and publish
 
 
-def build(src: Path, out: Path, expected: Path) -> dict:
+def build(src: Path, out: Path, expected: Path) -> dict[str, Any]:
     """The corpus from the private recordings in `src`, into the folder `out`: the selection's recordings trimmed,
     pruned to what the replay tests read, scrubbed, with the full expected decisions in selection/expected-detail/;
     the runtime's messages renamed and scrubbed. Both checks run on the result and the regression tests must pass on
@@ -956,7 +961,7 @@ def tarball(folder: Path, tar: Path) -> None:
                 tf.addfile(info)
 
 
-def build_cmd(args) -> tuple[Path, Path, str, int]:
+def build_cmd(args: argparse.Namespace) -> tuple[Path, Path, str, int]:
     """Build corpus-`version` into work/corpus/`version`/ (git-ignored): (the tarball, the summaries' folder, its
     sha256, its size)."""
     version = args.version
@@ -976,7 +981,7 @@ def build_cmd(args) -> tuple[Path, Path, str, int]:
     return tar, work / "expected", digest, sizes["tarball"]
 
 
-def publish(args) -> None:
+def publish(args: argparse.Namespace) -> None:
     tar, expected, digest, nbytes = build_cmd(args)
     tag = f"corpus-{args.version}"
     notes = (
@@ -1005,7 +1010,7 @@ def publish(args) -> None:
     print(f"released {tag}; wrote {R.LOCK.relative_to(ROOT)} and {R.EXPECTED.relative_to(ROOT)}/")
 
 
-def check_cmd(args) -> None:
+def check_cmd(args: argparse.Namespace) -> None:
     folder = Path(args.dir) if args.dir else R.root()
     hits = check([folder, R.EXPECTED], Path(args.src))
     if hits:
@@ -1017,7 +1022,7 @@ def check_cmd(args) -> None:
     )
 
 
-def main(argv=None) -> None:
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     src_help = "the private recordings (default work/recordings)"

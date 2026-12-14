@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from aisathome_harness import checkpoint as K
 from aisathome_harness.project import ProjectStatus, read_status
@@ -53,9 +53,10 @@ def load(section: str) -> Any:
 def scrub(x: Any) -> Any:
     """`x` with the times replaced (`at`: when a record was written)."""
     if isinstance(x, dict):
-        return {k: ("<t>" if k in VOLATILE else scrub(v)) for k, v in x.items()}
+        d = cast("dict[str, Any]", x)
+        return {k: ("<t>" if k in VOLATILE else scrub(v)) for k, v in d.items()}
     if isinstance(x, list):
-        return [scrub(v) for v in x]
+        return [scrub(v) for v in cast("list[Any]", x)]
     return x
 
 
@@ -153,7 +154,8 @@ class Server:
             return (200, {"theorem": th}) if th is not None else (404, {"error": "not found"})
         if path.startswith("/theorems?"):
             name = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)["theorem_name"][0]
-            return 200, {"theorems": (self.sc.get("imports") or {}).get(name, [])}
+            imports: dict[str, Any] = self.sc.get("imports") or {}
+            return 200, {"theorems": imports.get(name, [])}
         if path.startswith("/verify?"):
             return 200, self.polls.pop(0) if self.polls else {"status": "PENDING"}
         return 404, {"error": "no route"}

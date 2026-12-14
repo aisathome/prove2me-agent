@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -21,8 +22,8 @@ def tid(k: int) -> str:
     return f"00000000-0000-0000-0000-{k:012d}"
 
 
-def row(k: int, created: str = "2026-01-01T00:00:00", **kw) -> dict:
-    r = {
+def row(k: int, created: str = "2026-01-01T00:00:00", **kw: Any) -> dict[str, Any]:
+    r: dict[str, Any] = {
         "theorem_id": tid(k),
         "theorem_name": f"Paper{k}.lemma_{k}",
         "theorem_title": f"Lemma {k}",
@@ -41,19 +42,19 @@ def row(k: int, created: str = "2026-01-01T00:00:00", **kw) -> dict:
     return r
 
 
-def gz(path: Path, obj) -> None:
+def gz(path: Path, obj: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(path, "wt") as f:
         json.dump(obj, f)
 
 
-def js(path: Path, obj) -> None:
+def js(path: Path, obj: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj))
 
 
 @pytest.fixture
-def research(tmp_path) -> Path:
+def research(tmp_path: Path) -> Path:
     root = tmp_path / "research"
     t1 = root / "raw" / "2026-01-10" / "t1-selection"
     # a full scan split in two parts: rows 1-4 (row 3 is too long, row 4 is taken)
@@ -91,10 +92,10 @@ def research(tmp_path) -> Path:
     return root
 
 
-def test_migrate_builds_the_state(research, tmp_path):
+def test_migrate_builds_the_state(research: Path, tmp_path: Path) -> None:
     out = tmp_path / "state"
     counts = migrate.migrate(
-        research, out, rev=REV, own_accounts=frozenset(), lookup_cache=research / "cache.json.gz", log=lambda *a: None
+        research, out, rev=REV, own_accounts=frozenset(), lookup_cache=research / "cache.json.gz", log=lambda _m: None
     )
     st = State.load(out)
     pool = {r["theorem_id"]: r for r in st.pool}
@@ -110,16 +111,16 @@ def test_migrate_builds_the_state(research, tmp_path):
     assert "meta" not in read_json(out / "lookup-cache.json.gz") and tid(1) in cache.data["theorems"]
     assert read_json(out / "migration.json")["counts"]["pool"] == 3
     with pytest.raises(migrate.MigrationError, match="already holds a state"):
-        migrate.migrate(research, out, rev=REV, own_accounts=frozenset(), log=lambda *a: None)
-    migrate.migrate(research, out, rev=REV, own_accounts=frozenset(), force=True, log=lambda *a: None)
+        migrate.migrate(research, out, rev=REV, own_accounts=frozenset(), log=lambda _m: None)
+    migrate.migrate(research, out, rev=REV, own_accounts=frozenset(), force=True, log=lambda _m: None)
 
 
-def test_migrate_refuses_what_is_not_a_research_folder(tmp_path):
+def test_migrate_refuses_what_is_not_a_research_folder(tmp_path: Path) -> None:
     with pytest.raises(migrate.MigrationError, match="no raw/"):
-        migrate.migrate(tmp_path, tmp_path / "s", rev=REV, own_accounts=frozenset(), log=lambda *a: None)
+        migrate.migrate(tmp_path, tmp_path / "s", rev=REV, own_accounts=frozenset(), log=lambda _m: None)
 
 
-def test_cli_migrate_state(research, tmp_path, capsys):
+def test_cli_migrate_state(research: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = tmp_path / "state"
     assert cli.main(["migrate-state", "--from", str(research), "--state", str(out), "--rev", REV]) == 0
     assert "no lookup cache" in capsys.readouterr().err  # the research folder has none at the usual place

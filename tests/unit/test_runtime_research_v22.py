@@ -32,7 +32,11 @@ from prove2me_agent.runtime import submit as SB
 from prove2me_agent.runtime import worker as W
 from prove2me_agent.runtime.holes import after as HA
 
-NOLOG = lambda _m: None  # noqa: E731
+
+def NOLOG(_m: object) -> None:
+    """A log that drops what it is given."""
+
+
 # What the package answers differently on purpose: (golden, case) -> why. The package runs scaffolds v22 and v23 only
 # and ships no research CLI.
 DIFFERS: dict[tuple[str, str], str] = {
@@ -135,7 +139,8 @@ def test_selection_misses(sel_root: Path) -> None:
 def test_runnable_label(sel_root: Path) -> None:
     for case in T.load("runnable_label"):
         why = W.runnable_label(case["task"], sel_root)
-        if (case["task"].get("labels") or {}).get("scaffold") == "v21":  # DIFFERS runnable_label v21
+        labels: dict[str, Any] = case["task"].get("labels") or {}
+        if labels.get("scaffold") == "v21":  # DIFFERS runnable_label v21
             assert (case["why"], why) == (None, "scaffold v21 is not in this release")
             continue
         assert why == case["why"], case["task"]
@@ -240,7 +245,7 @@ def client_over(server: T.Server) -> Prove2meClient:
     """The submit task's client over a scripted prove2me, its token already fetched (the research side's fake client
     counted no token refresh among its requests)."""
     c = Prove2meClient(BASE, "k", policy=SUBMIT, transport=server.transport(), sleep=NOLOG)
-    c._token = {"access_token": "tok", "expires_at": 4e9}
+    c._token = {"access_token": "tok", "expires_at": 4e9}  # pyright: ignore[reportPrivateUsage] - a token in hand: no refresh
     return c
 
 
@@ -407,7 +412,7 @@ def test_result_body(tmp_path: Path) -> None:
     g = T.load("result_body")
     want = {(o["name"], o["task"]): o for o in g["out"]}
     for c in g["cases"]:
-        where = c["where"] or {}
+        where: dict[str, Any] = c["where"] or {}
         d = T.folder_case(
             tmp_path / c["name"],
             c["submit"],
@@ -534,7 +539,7 @@ def test_client_policy(case: dict[str, Any]) -> None:
 
     c = Prove2meClient(BASE, "k", policy=SUBMIT, transport=transport, sleep=slept.append, clock=lambda: 1.0)
     if case["kind"] == "get":
-        c._token = {"access_token": "t", "expires_at": 4e9}
+        c._token = {"access_token": "t", "expires_at": 4e9}  # pyright: ignore[reportPrivateUsage] - a token in hand: no refresh
     try:
         got: dict[str, Any] = {"get": list(c.get("/x?y=1"))} if case["kind"] == "get" else {"token": bool(c.token())}
     except Transient as e:
