@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from index_build import COMMIT, ENV, Thm, build_index, module_of
@@ -21,6 +21,7 @@ from prove2me_agent.runtime import index as PI
 from prove2me_agent.runtime import statement_index as SI
 from prove2me_agent.runtime.holes import extract as X
 from prove2me_agent.runtime.holes import text as H
+from prove2me_agent.runtime.spec_types import ModelRun
 from prove2me_agent.runtime.task import GiveBack
 
 Json = dict[str, Any]
@@ -686,15 +687,18 @@ def test_confirm_leaf_stops_checking_when_time_is_up(tmp_path: Path, monkeypatch
 # ----------------------------------------------------------------------------- the task's index step
 
 
-def spec(role: str = "skeleton", gen: int = 1, group: str = "main") -> Json:
-    return {
-        "task": "t1-p2m-abc123-o1",
-        "leaf": "L01",
-        "trial": "t1",
-        "group": group,
-        "theorem": "P.main",
-        "v5": {"role": role, "gen": gen, "task": "t1-p2m-abc123-o1"},
-    }
+def spec(role: str = "skeleton", gen: int = 1, group: str = "main") -> ModelRun:
+    return cast(
+        ModelRun,
+        {
+            "task": "t1-p2m-abc123-o1",
+            "leaf": "L01",
+            "trial": "t1",
+            "group": group,
+            "theorem": "P.main",
+            "v5": {"role": role, "gen": gen, "task": "t1-p2m-abc123-o1"},
+        },
+    )
 
 
 Logs = list[str]

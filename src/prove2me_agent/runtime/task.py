@@ -34,7 +34,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import IO, Any, Literal, Protocol
+from typing import IO, Any, Literal, Protocol, TypeGuard, cast
 
 from aisathome_harness import queue as HQ
 from aisathome_harness import worker as HW
@@ -42,6 +42,7 @@ from aisathome_harness import worker as HW
 from prove2me_agent.runtime import config, release
 from prove2me_agent.runtime import gateway as G
 from prove2me_agent.runtime import results as R
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime import store as S
 from prove2me_agent.runtime import submit as SU
 from prove2me_agent.runtime.holes.state import role_of
@@ -87,7 +88,7 @@ class Stages(Protocol):
     (a host problem); anything else fails the task. `lf` is the leaf as run (a JSON object); `raw` its evidence
     folder."""
 
-    def leaf(self, spec: Json, full: bool) -> Json:
+    def leaf(self, spec: T.ModelRun, full: bool) -> Json:
         """The leaf of a task (`full`: with what the session needs; else its id and paths only)."""
         ...
 
@@ -107,15 +108,15 @@ class Stages(Protocol):
         """A folder the sandbox may have left root-owned."""
         ...
 
-    def pii_hits(self, spec: Json, lf: Json) -> int:
+    def pii_hits(self, spec: T.ModelRun, lf: Json) -> int:
         """The leaf's PII screen: the number of hits (0: clean)."""
         ...
 
-    def closed_hole(self, spec: Json, client: G.Queue | None, log: Log) -> Json | None:
+    def closed_hole(self, spec: T.ModelRun, client: G.Queue | None, log: Log) -> Json | None:
         """A hole task closed already (another task's proof, a proof the index reuses): its result, else None."""
         ...
 
-    def index_leaf(self, spec: Json, lf: Json, raw: Path, raw_ref: str, log: Log) -> tuple[Json | None, Json]:
+    def index_leaf(self, spec: T.ModelRun, lf: Json, raw: Path, raw_ref: str, log: Log) -> tuple[Json | None, Json]:
         """The index's word on an outline or rest task's leaf: (a result that ends the task, or None; the leaf)."""
         ...
 
@@ -127,18 +128,20 @@ class Stages(Protocol):
         """Until the model answers (a probe)."""
         ...
 
-    def run_rounds(self, spec: Json, lf: Json, raw: Path, ep: Endpoint, room: Callable[[], object], log: Log) -> Json:
+    def run_rounds(
+        self, spec: T.ModelRun, lf: Json, raw: Path, ep: Endpoint, room: Callable[[], object], log: Log
+    ) -> Json:
         """The session's rounds (round 1 and the fix rounds, within the task's caps and reserve) to their end, `room()`
         after each; the run's state ({"final", "rounds", ...})."""
         ...
 
     def after_run(
-        self, spec: Json, lf: Json, raw: Path, state: Json, client: G.Queue | None, ep: Endpoint, log: Log
+        self, spec: T.ModelRun, lf: Json, raw: Path, state: Json, client: G.Queue | None, ep: Endpoint, log: Log
     ) -> Json | None:
         """The holes' step after a model run: the leaf's decision and its next tasks; their record, or None."""
         ...
 
-    def leaf_row(self, spec: Json, lf: Json, raw: Path, state: Json) -> tuple[Json, str]:
+    def leaf_row(self, spec: T.ModelRun, lf: Json, raw: Path, state: Json) -> tuple[Json, str]:
         """The run's record (the result's score) and its final outcome."""
         ...
 
@@ -146,16 +149,16 @@ class Stages(Protocol):
         """An outline task's cost record, or None."""
         ...
 
-    def assemble(self, spec: Json, lf: Json, raw: Path, client: G.Queue | None, log: Log) -> Json:
+    def assemble(self, spec: T.ModelRun, lf: Json, raw: Path, client: G.Queue | None, log: Log) -> Json:
         """An assembly: {"outcome", "detail", "check_outcome", "fp" (the proof's imports, for its leaf.json),
         "next" (a failed assembly's repair record, or None)}."""
         ...
 
-    def drop_sandbox(self, spec: Json, lf: Json) -> None:
+    def drop_sandbox(self, spec: T.ModelRun, lf: Json) -> None:
         """The task's container, network and volumes removed (cleanup)."""
         ...
 
-    def stop_sandbox(self, spec: Json, lf: Json) -> None:
+    def stop_sandbox(self, spec: T.ModelRun, lf: Json) -> None:
         """The task's container stopped, so the tree no longer changes (before a checkpoint)."""
         ...
 
@@ -167,7 +170,7 @@ class Stages(Protocol):
 class NoStages:
     """The stages of a build that has none yet: a model task goes back to the queue; a submit task's check too."""
 
-    def leaf(self, spec: Json, full: bool) -> Json:
+    def leaf(self, spec: T.ModelRun, full: bool) -> Json:
         raise StageMissing("leaf")
 
     def index_commit(self) -> str | None:
@@ -182,13 +185,13 @@ class NoStages:
     def remove(self, path: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
-    def pii_hits(self, spec: Json, lf: Json) -> int:
+    def pii_hits(self, spec: T.ModelRun, lf: Json) -> int:
         raise StageMissing("leaf")
 
-    def closed_hole(self, spec: Json, client: G.Queue | None, log: Log) -> Json | None:
+    def closed_hole(self, spec: T.ModelRun, client: G.Queue | None, log: Log) -> Json | None:
         raise StageMissing("holes")
 
-    def index_leaf(self, spec: Json, lf: Json, raw: Path, raw_ref: str, log: Log) -> tuple[Json | None, Json]:
+    def index_leaf(self, spec: T.ModelRun, lf: Json, raw: Path, raw_ref: str, log: Log) -> tuple[Json | None, Json]:
         raise StageMissing("leaf")
 
     def leaf_imports(self, lf: Json, raw: Path) -> Json:
@@ -197,27 +200,29 @@ class NoStages:
     def wait_for_gateway(self, ep: Endpoint) -> None:
         raise StageMissing("rounds")
 
-    def run_rounds(self, spec: Json, lf: Json, raw: Path, ep: Endpoint, room: Callable[[], object], log: Log) -> Json:
+    def run_rounds(
+        self, spec: T.ModelRun, lf: Json, raw: Path, ep: Endpoint, room: Callable[[], object], log: Log
+    ) -> Json:
         raise StageMissing("rounds")
 
     def after_run(
-        self, spec: Json, lf: Json, raw: Path, state: Json, client: G.Queue | None, ep: Endpoint, log: Log
+        self, spec: T.ModelRun, lf: Json, raw: Path, state: Json, client: G.Queue | None, ep: Endpoint, log: Log
     ) -> Json | None:
         raise StageMissing("holes")
 
-    def leaf_row(self, spec: Json, lf: Json, raw: Path, state: Json) -> tuple[Json, str]:
+    def leaf_row(self, spec: T.ModelRun, lf: Json, raw: Path, state: Json) -> tuple[Json, str]:
         raise StageMissing("rounds")
 
     def outline_cost(self, raw: Path) -> Json | None:
         return None
 
-    def assemble(self, spec: Json, lf: Json, raw: Path, client: G.Queue | None, log: Log) -> Json:
+    def assemble(self, spec: T.ModelRun, lf: Json, raw: Path, client: G.Queue | None, log: Log) -> Json:
         raise StageMissing("holes")
 
-    def drop_sandbox(self, spec: Json, lf: Json) -> None:
+    def drop_sandbox(self, spec: T.ModelRun, lf: Json) -> None:
         raise StageMissing("sandbox")
 
-    def stop_sandbox(self, spec: Json, lf: Json) -> None:
+    def stop_sandbox(self, spec: T.ModelRun, lf: Json) -> None:
         raise StageMissing("sandbox")
 
     def recheck(self, leaf: Mapping[str, Any], solution: Path, out: Path) -> Mapping[str, Any]:
@@ -238,7 +243,7 @@ class Child:
     log: Log = say
     queue: G.Queue | None = None
 
-    def paths(self, spec: Mapping[str, Any]) -> S.Paths:
+    def paths(self, spec: T.RunSpec) -> S.Paths:
         return S.Paths.of(self.work, str(spec["task"]), str(spec["date"]))
 
     def raw_ref(self, raw: Path) -> str:
@@ -249,14 +254,14 @@ class Child:
         return Endpoint(g.base_url, g.model_key_file, g.model)
 
 
-def is_submit(spec: Mapping[str, Any]) -> bool:
+def is_submit(spec: T.RunSpec) -> TypeGuard[T.SubmitRun]:
     return spec.get("role") == "submit"
 
 
 # ----------------------------------------------------------------------------- the store
 
 
-def save_task(c: Child, spec: Json, why: str) -> Json | None:
+def save_task(c: Child, spec: T.ModelRun, why: str) -> Json | None:
     """The task's checkpoint and evidence to the store; a failure is logged, never raised (it must not stop a run)."""
     if c.store is None:
         return None
@@ -270,7 +275,7 @@ def save_task(c: Child, spec: Json, why: str) -> Json | None:
     return m
 
 
-def sync_evidence(c: Child, spec: Json, why: str = "evidence") -> None:
+def sync_evidence(c: Child, spec: T.ModelRun, why: str = "evidence") -> None:
     if c.store is None:
         return
     try:
@@ -279,7 +284,7 @@ def sync_evidence(c: Child, spec: Json, why: str = "evidence") -> None:
         c.log(f"[{spec['task']}] evidence sync ({why}) failed: {HQ.safe_text(e, 300)}")
 
 
-def restore_task(c: Child, spec: Json) -> Json | None:
+def restore_task(c: Child, spec: T.ModelRun) -> Json | None:
     """The store's checkpoint when it is newer than this host's copy; GiveBack when it exists but cannot be read."""
     if c.store is None:
         return None
@@ -310,7 +315,7 @@ def write_provenance(raw: Path, prov: Json) -> None:
         say(f"provenance.json: {HQ.safe_text(e, 200)}")
 
 
-def result_of(spec: Json, raw_ref: str, row: Json, final: str, state: Json) -> Json:
+def result_of(spec: T.ModelRun, raw_ref: str, row: Json, final: str, state: Json) -> Json:
     """A model task's result for `complete`, from its run record."""
     row.update(
         leaf=spec["leaf"],
@@ -338,7 +343,7 @@ def result_of(spec: Json, raw_ref: str, row: Json, final: str, state: Json) -> J
     }
 
 
-def pii_result(spec: Json, raw_ref: str, hits: int) -> Json:
+def pii_result(spec: T.ModelRun, raw_ref: str, hits: int) -> Json:
     return {
         "outcome": "skipped_pii",
         "checks_passed": False,
@@ -360,7 +365,7 @@ def pii_result(spec: Json, raw_ref: str, hits: int) -> Json:
     }
 
 
-def assembly_row(spec: Json, r: Mapping[str, Any]) -> Json:
+def assembly_row(spec: T.ModelRun, r: Mapping[str, Any]) -> Json:
     v5: Mapping[str, Any] = spec["v5"]
     return {
         "id": spec["task"],
@@ -388,7 +393,7 @@ def assembly_row(spec: Json, r: Mapping[str, Any]) -> Json:
     }
 
 
-def need_pins(c: Child, spec: Json) -> None:
+def need_pins(c: Child, spec: T.ModelRun) -> None:
     """GiveBack when this runner cannot meet one of the spec's pins (the statement index included)."""
     from prove2me_agent.runtime import worker as W
 
@@ -408,12 +413,13 @@ def need_pins(c: Child, spec: Json) -> None:
 # ----------------------------------------------------------------------------- the route
 
 
-def run_task(c: Child, spec: Json, submit: Callable[[Json], Json] | None = None) -> Json:
+def run_task(c: Child, spec: T.RunSpec, submit: Callable[[Json], Json] | None = None) -> Json:
     """One task to its end (idempotent: it resumes from its checkpoint); the result for `complete`."""
     if is_submit(spec):
         if submit is None:
             raise StageMissing("check")
-        return stamp(submit(spec), release.provenance(c.env))
+        return stamp(submit(cast(Json, spec)), release.provenance(c.env))
+    spec = cast(T.ModelRun, spec)  # every other task is a model task
     need_pins(c, spec)
     prov = release.provenance(c.env)
     role = role_of(spec)
@@ -481,7 +487,7 @@ def _stats(c: Child) -> Callable[[], Json]:
     return c.queue.stats
 
 
-def run_assembly(c: Child, spec: Json) -> Json:
+def run_assembly(c: Child, spec: T.ModelRun) -> Json:
     """An assembly task: no model. The holes' newest proofs in the outline, then our full check."""
     lf = c.stages.leaf(spec, False)
     raw = c.paths(spec).raw
@@ -519,12 +525,13 @@ def run_assembly(c: Child, spec: Json) -> Json:
 # ----------------------------------------------------------------------------- cleanup and checkpoint
 
 
-def cleanup_task(c: Child, spec: Json) -> None:
+def cleanup_task(c: Child, spec: T.RunSpec) -> None:
     """The task's sandbox (container, network, volumes) and its work folders: the tree, the sandbox HOME, the session
     state and its check folders. The evidence in raw/ stays."""
     if is_submit(spec):  # a submit task has no sandbox and no tree: its evidence index only
         S.forget_evidence(c.work, spec["task"])
         return
+    spec = cast(T.ModelRun, spec)  # every other task is a model task
     lf = c.stages.leaf(spec, False)
     p = c.paths(spec)
     S.forget(c.work, spec["task"])
@@ -543,7 +550,7 @@ def cleanup_task(c: Child, spec: Json) -> None:
                 shutil.rmtree(d, ignore_errors=True)
 
 
-def checkpoint_task(c: Child, spec: Json) -> int:
+def checkpoint_task(c: Child, spec: T.RunSpec) -> int:
     """After a stop: the task's container stops, then its checkpoint and evidence go to the store. 0 when it went up
     (or there was nothing to send)."""
     if c.store is None:
@@ -554,6 +561,7 @@ def checkpoint_task(c: Child, spec: Json) -> int:
         dirs = [p.raw] if p.raw.is_dir() else sorted(S.raw_root(c.work).glob(f"*/{spec['task']}"))
         ok = [SU.sync(c.store, d, c.work, spec["task"], d.parent.name, log=c.log) for d in dirs if d.is_dir()]
         return 0 if all(ok) else 3
+    spec = cast(T.ModelRun, spec)  # every other task is a model task
     lf = c.stages.leaf(spec, False)
     try:
         c.stages.stop_sandbox(spec, lf)
@@ -629,7 +637,7 @@ def child_main(argv: list[str], c: Child, submit: Callable[[Json], Json] | None)
 
     def run(spec: Json) -> Json:
         try:
-            return run_task(c, spec, submit)
+            return run_task(c, cast(T.RunSpec, spec), submit)
         except BaseException as e:
             at.append(raised_at(e.__traceback__))
             raise
@@ -640,8 +648,8 @@ def child_main(argv: list[str], c: Child, submit: Callable[[Json], Json] | None)
     rc = HW.child_main(
         argv,
         run=run,
-        cleanup=lambda spec: cleanup_task(c, spec),
-        checkpoint=lambda spec: checkpoint_task(c, spec),
+        cleanup=lambda spec: cleanup_task(c, cast(T.RunSpec, spec)),
+        checkpoint=lambda spec: checkpoint_task(c, cast(T.RunSpec, spec)),
         lock=lock,
     )
     if rc == HW.CRASH and at and argv[:1] == ["run-task"] and len(argv) >= 4:

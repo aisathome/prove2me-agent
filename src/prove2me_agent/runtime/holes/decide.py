@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Mapping
-from typing import Any, Literal
+from typing import Any, cast
 
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import assemble as A
 from prove2me_agent.runtime.holes import budget as B
 from prove2me_agent.runtime.holes import rules as RL
@@ -31,18 +32,18 @@ from prove2me_agent.runtime.holes.ledger import Ledger
 from prove2me_agent.runtime.holes.state import RestStatus
 
 Json = dict[str, Any]
-Spec = Mapping[str, Any]
+Spec = T.Spec
 LINEAGE = ("repair_gens", "repair_depth", "free_gens")
 # what a stopped decision loses: the fields that would have made its tasks
 STOP_DROPS = ("repair", "almost", "rest_attempt", "attempt", "gaps_left", "restate", "also_retry", "ab")
-Arm = Literal["A", "B"]
+Arm = T.Arm
 
 
-def lineage(spec: Spec, m: Mapping[str, Any]) -> Json:
+def lineage(spec: Spec, m: Mapping[str, Any]) -> Spec:
     """A task of an earlier outline that ends after a repair outline exists decides with the newest outline's counters
     (its manifest's spec), not its own older ones."""
     ms = ST.obj(m.get("spec"))
-    return {**spec, **{k: ms[k] for k in LINEAGE if k in ms}}
+    return cast(Spec, {**spec, **{k: ms[k] for k in LINEAGE if k in ms}})
 
 
 # ----------------------------------------------------------------------------- the riskiest step first
@@ -632,13 +633,13 @@ def first_tasks(
         int(r["index"]) for r, s in zip(rows, st, strict=False) if r.get("kind") == "lemma" and s["status"] == "open"
     ]
     taken = set(busy)
-    sp: Json = {k: v for k, v in spec.items() if k != "riskiest_released"}  # decided again for each outline
+    sp = cast(Spec, {k: v for k, v in spec.items() if k != "riskiest_released"})  # decided again for each outline
     first = first_now(sp, m, open_, rest)
     if first.get("held"):
         n_all = len([i for i in open_ if keys[i] not in taken]) + int(bool(m.get("inplace")))
         rel = spare_release(capacity, n_all)
         if rel:
-            sp = {**sp, "riskiest_released": rel}
+            sp = cast(Spec, {**sp, "riskiest_released": rel})
             first = first_now(sp, m, open_, rest)
     holes = [i for i in ST.ints(first["holes"]) if keys[i] not in taken]
     if holes and m.get("inplace") and _beside(sp, m):

@@ -41,6 +41,7 @@ from prove2me_agent.runtime.holes import ledger as HL
 from prove2me_agent.runtime.holes import rules as RL
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes.decide import Arm
+from prove2me_agent.runtime.spec_types import ModelRun
 from prove2me_agent.runtime.task import Endpoint
 
 Json = dict[str, Any]
@@ -83,31 +84,34 @@ SIGS = ["(n : ℕ) : n ≤ n + 1", "(m : ℕ) : m = m"]
 PLAN = "1. n ≤ n + 1\n2. m = m\n"
 
 
-def outline_spec() -> Json:
+def outline_spec() -> ModelRun:
     task = f"{TRIAL}-{LEAF_ID}-s1"
-    return {
-        "v": 2,
-        "scaffold": "v22",
-        "trial": TRIAL,
-        "leaf": "N01",
-        "leaf_id": LEAF_ID,
-        "group": "open",
-        "theorem": "add_zero_example",
-        "selection": SELECTION,
-        "order": 100,
-        "task": task,
-        "date": "2030-01-02",
-        "caps": {"steps": 60, "minutes": 60, "fix_rounds": 1, "fix_steps": 20, "fix_minutes": 20},
-        "pins": PINS,
-        "max_tries": 2,
-        "allow_pii": False,
-        "index": True,
-        "outline_min_holes": 2,
-        "selection_label": True,
-        "thinking_budget": None,
-        "submit": "auto",
-        "v5": {"role": "skeleton", "gen": 1, "task": task},
-    }
+    return cast(
+        ModelRun,
+        {
+            "v": 2,
+            "scaffold": "v22",
+            "trial": TRIAL,
+            "leaf": "N01",
+            "leaf_id": LEAF_ID,
+            "group": "open",
+            "theorem": "add_zero_example",
+            "selection": SELECTION,
+            "order": 100,
+            "task": task,
+            "date": "2030-01-02",
+            "caps": {"steps": 60, "minutes": 60, "fix_rounds": 1, "fix_steps": 20, "fix_minutes": 20},
+            "pins": PINS,
+            "max_tries": 2,
+            "allow_pii": False,
+            "index": True,
+            "outline_min_holes": 2,
+            "selection_label": True,
+            "thinking_budget": None,
+            "submit": "auto",
+            "v5": {"role": "skeleton", "gen": 1, "task": task},
+        },
+    )
 
 
 class LiveGateway(F.FakeGateway):
@@ -296,14 +300,14 @@ class World:
     def task_sandbox(self, t: runner.TaskRun, plan: object) -> FakeSandbox:
         return self.sandbox
 
-    def ask_of(self, ep: Endpoint, spec: Mapping[str, Any]) -> Callable[[str], Json]:
+    def ask_of(self, ep: Endpoint, spec: ModelRun) -> Callable[[str], Json]:
         def ask(prompt: str) -> Json:
             self.asks.append(str(spec["task"]))
             return {"error": "the pre-check is not asked in this test"}
 
         return ask
 
-    def run(self, spec: Json) -> Json:
+    def run(self, spec: ModelRun) -> Json:
         """One task as the worker's child runs it: the route, then its result completes the task."""
         role = str(cast(Json, spec.get("v5") or {}).get("role") or "")
         self.model.tree = self.stages.paths(spec).tree
@@ -345,7 +349,9 @@ def test_one_leaf_from_its_outline_to_its_submit_task(world: World) -> None:
         if nxt is None:
             break
         assert spec.errors(nxt["spec"]) == [], nxt["id"]  # every task the holes create meets the contract
-        r = world.run({**nxt["spec"], "task": nxt["id"], "date": "2030-01-02"})  # as the worker gives it
+        r = world.run(
+            cast(ModelRun, {**nxt["spec"], "task": nxt["id"], "date": "2030-01-02"})
+        )  # as the worker gives it
         done.append(f"{nxt.get('role')}:{r['outcome']}")
         details.append(str(r["score"].get("detail")))
     assert done[-1] == "assembly:proved", (done, details)
@@ -354,7 +360,7 @@ def test_one_leaf_from_its_outline_to_its_submit_task(world: World) -> None:
     submits = [t for t in world.gw.tasks.values() if t["kind"] == R.SUBMIT_KIND]
     assert len(submits) == 1
     asm_task = next(t for t in world.gw.tasks.values() if t.get("role") == "assembly")
-    asm_spec = {**asm_task["spec"], "task": asm_task["id"], "date": "2030-01-02"}
+    asm_spec = cast(ModelRun, {**asm_task["spec"], "task": asm_task["id"], "date": "2030-01-02"})
     asm = world.stages.paths(asm_spec).raw / "assembly"
     sol = asm / "solution.lean"
     assert "simp" in sol.read_text() and "sorry" not in sol.read_text()
@@ -424,7 +430,7 @@ def test_from_env_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     ep = Endpoint("http://endpoint.invalid/v1", tmp_path / "key", "m")
     monkeypatch.setattr(runner, "gateway_probe", probe)
     assert st.probe_of(ep)()
-    assert callable(st.ask_of(ep, {"task": "t1", "scaffold": "v23"}))
+    assert callable(st.ask_of(ep, cast(ModelRun, {"task": "t1", "scaffold": "v23"})))
     sb = st.sandbox_of({"id": "t1"}, tmp_path / "tree", tmp_path / "home", tmp_path / "state")
     assert getattr(sb, "key", "") == "prove2me/t1"
 
@@ -515,15 +521,15 @@ theorem solution (n : ℕ) : n + 0 = n := by
 SIGS_A = ["(n : ℕ) : n ≤ n", "(n : ℕ) : n ≤ n.succ", "(m : ℕ) : m = m"]
 
 
-def v23_spec(kind: str = "p2m-v17") -> Json:
-    sp = outline_spec()
+def v23_spec(kind: str = "p2m-v17") -> ModelRun:
+    sp: Json = dict(outline_spec())
     sp.update(
         scaffold="v23",
         pins={**V23_PINS, "kind": kind},
         caps={"steps": 60, "minutes": 20, "fix_rounds": 0, "fix_steps": 20, "fix_minutes": 20},
         case_cap={"from_gen": 1, "gpu_h": CAP_H},
     )
-    return sp
+    return cast(ModelRun, sp)
 
 
 class V23Model(Model):
@@ -577,15 +583,15 @@ class V23World(World):
         self.results: list[Json] = []
         monkeypatch.setattr(loop, "run_segment", self.model.segment)
 
-    def run(self, spec: Json) -> Json:
+    def run(self, spec: ModelRun) -> Json:
         assert isinstance(self.model, V23Model)
-        self.model.spec = spec
+        self.model.spec = dict(spec)
         self.model.home = self.stages.paths(spec).run / "home"
         if ST.obj(spec["v5"]).get("repair"):
             self.lean.sigs = list(SIGS_A)
         return super().run(spec)
 
-    def ask_of(self, ep: Endpoint, spec: Mapping[str, Any]) -> Callable[[str], Json]:
+    def ask_of(self, ep: Endpoint, spec: ModelRun) -> Callable[[str], Json]:
         def ask(prompt: str) -> Json:
             self.asks.append(str(spec["task"]))
             gen = int(cast(Json, spec["v5"]).get("gen") or 1)
@@ -605,7 +611,7 @@ class V23World(World):
             if nxt is None:
                 break
             assert spec.errors(nxt["spec"]) == [], nxt["id"]
-            r = self.run({**nxt["spec"], "task": nxt["id"], "date": "2030-01-02"})
+            r = self.run(cast(ModelRun, {**nxt["spec"], "task": nxt["id"], "date": "2030-01-02"}))
             done.append(f"{nxt['id'].removeprefix(f'{TRIAL}-{LEAF_ID}-')}:{r['outcome']}")
             self.results.append(r)
         return done
@@ -638,10 +644,12 @@ def test_one_leaf_under_v23_with_each_second_try_arm(tmp_path: Path, monkeypatch
         assert (
             H01_BAD in m.started[b]
             and m.started[b]
-            == (w.stages.paths({"task": first, "date": "2030-01-02"}).raw / "solution.lean").read_text()
+            == (w.stages.paths(cast(ModelRun, {"task": first, "date": "2030-01-02"})).raw / "solution.lean").read_text()
         )
         assert "An earlier task on this step did not finish" in m.prompts[b] and H01_NOTES in m.prompts[b]
-        lf = json.loads((w.stages.paths({"task": b, "date": "2030-01-02"}).raw / "leaf.json").read_text())
+        lf = json.loads(
+            (w.stages.paths(cast(ModelRun, {"task": b, "date": "2030-01-02"})).raw / "leaf.json").read_text()
+        )
         assert lf["continued"] == {"notes": H01_NOTES} and lf["v23_continue"]["from"] == first
     else:  # a short repair that cuts the step, told why (`split`) and the try's notes
         rep = f"{TRIAL}-{LEAF_ID}-s2"

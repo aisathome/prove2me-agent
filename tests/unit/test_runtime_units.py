@@ -4,16 +4,17 @@ inputs, the Lean text helpers and the command line."""
 
 from __future__ import annotations
 
+import ast
 import copy
 import json
 from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, NotRequired, Required, cast, get_args, get_origin, get_type_hints
 
 import pytest
 
-from prove2me_agent.runtime import cli, config, lean_text, prompts, scaffold, spec, templates
+from prove2me_agent.runtime import cli, config, lean_text, prompts, scaffold, spec, spec_types, templates
 
 # ----------------------------------------------------------------------------- templates
 
@@ -346,6 +347,143 @@ def test_not_an_object_is_refused() -> None:
     assert spec.errors([]) != []
     with pytest.raises(spec.SpecError):
         spec.check("spec")
+
+
+# ----------------------------------------------------------------------------- the spec's types and its schema
+
+PY_TYPES: dict[str, object] = {"string": str, "integer": int, "number": float, "boolean": bool, "null": type(None)}
+
+
+def is_typed_dict(hint: object) -> bool:
+    return isinstance(hint, type) and hasattr(hint, "__required_keys__")
+
+
+def drift(node: dict[str, Any], hint: Any, at: str) -> list[str]:
+    """Every way the type `hint` differs from the schema `node` (`at`: the path, for the message)."""
+    if get_origin(hint) in (Required, NotRequired):
+        return drift(node, get_args(hint)[0], at)
+    if "oneOf" in node:  # one TypedDict per branch, told apart by `role`
+        members = {get_args(get_type_hints(m)["role"])[0]: m for m in get_args(hint)}
+        branches = {b["properties"]["role"]["const"]: b for b in node["oneOf"]}
+        if set(members) != set(branches):
+            return [f"{at}: the types are for {sorted(members)}, the schema's branches for {sorted(branches)}"]
+        return [e for role, b in branches.items() for e in drift(b, members[role], f"{at}[{role}]")]
+    if "const" in node or "enum" in node:
+        want = set(node["enum"]) if "enum" in node else {node["const"]}
+        ok = get_origin(hint) is Literal and set(get_args(hint)) == want
+        return [] if ok else [f"{at}: {hint} is not Literal of {sorted(map(str, want))}"]
+    kind = node.get("type")
+    if isinstance(kind, list):
+        ok = {PY_TYPES[k] for k in cast(list[str], kind)} == set(get_args(hint))
+        return [] if ok else [f"{at}: {hint} is not {kind}"]
+    if kind == "array":
+        if get_origin(hint) is not list:
+            return [f"{at}: {hint} is not a list"]
+        return drift(node["items"], get_args(hint)[0], f"{at}[]")
+    if kind == "object" and "properties" in node:
+        if not is_typed_dict(hint):
+            return [f"{at}: {hint} is not a TypedDict"]
+        hints = get_type_hints(hint, include_extras=True)
+        props, required = cast(dict[str, Any], node["properties"]), set(cast(list[str], node.get("required", [])))
+        out = [f"{at}: the schema has no {k}" for k in sorted(set(hints) - set(props))]
+        out += [f"{at}: the type has no {k}" for k in sorted(set(props) - set(hints))]
+        if set(hint.__required_keys__) != required:
+            out.append(f"{at}: required {sorted(hint.__required_keys__)} in the type, {sorted(required)} in the schema")
+        return out + [e for k in sorted(set(hints) & set(props)) for e in drift(props[k], hints[k], f"{at}.{k}")]
+    if kind == "object":  # an object the schema leaves open
+        return [] if hint == dict[str, Any] else [f"{at}: {hint} is not dict[str, Any]"]
+    return [] if hint is PY_TYPES[str(kind)] else [f"{at}: {hint} is not {kind}"]
+
+
+BRANCHES = {"model": (0, spec_types.ModelSpec), "submit": (1, spec_types.SubmitSpec)}
+
+
+@pytest.mark.parametrize("branch", BRANCHES)
+def test_the_spec_types_are_the_schema(branch: str) -> None:
+    """Every schema property is a key of the type and the other way round, with the same required keys, closed sets
+    and value types, all the way down."""
+    i, typ = BRANCHES[branch]
+    node = spec.schema()["oneOf"][i]
+    assert ("role" in node["properties"]) == (branch == "submit")  # the branch order this test relies on
+    assert drift(node, typ, branch) == []
+    assert len(spec.schema()["oneOf"]) == len(BRANCHES)
+
+
+def test_drift_between_a_type_and_the_schema_is_named() -> None:
+    node = copy.deepcopy(spec.schema()["oneOf"][0])
+    node["properties"]["renamed"] = node["properties"].pop("band")
+    node["required"].remove("order")
+    node["properties"]["lane"]["enum"].append("slow")
+    node["properties"]["v5"]["oneOf"][1]["required"].append("arm")
+    node["properties"]["caps"]["properties"]["steps"]["type"] = "string"
+    got = drift(node, spec_types.ModelSpec, "model")
+    where = [g.split(":")[0] for g in got]
+    assert where == ["model", "model", "model", "model.caps.steps", "model.lane", "model.v5[hole]"]
+    assert "no band" in got[0] and "no renamed" in got[1] and "'order'" in got[2]
+
+
+RUN_ONLY = {  # what a running task's spec has beyond the schema: never posted
+    spec_types.ModelRun: (spec_types.ModelSpec, {"why", "reserve", "inflight"}),
+    spec_types.SubmitRun: (spec_types.SubmitSpec, {"why"}),
+}
+
+
+@pytest.mark.parametrize("run", RUN_ONLY, ids=lambda t: t.__name__)
+def test_a_running_spec_is_the_posted_one_with_the_workers_stamp(run: Any) -> None:
+    posted, extra = RUN_ONLY[run]
+    hints, base = get_type_hints(run, include_extras=True), get_type_hints(posted, include_extras=True)
+    assert set(hints) == set(base) | extra
+    assert all(str(hints[k]) == str(base[k]) for k in set(base) - {"task", "date"})
+    assert set(run.__required_keys__) == set(posted.__required_keys__) | {"task", "date"}
+    roles = {get_args(get_type_hints(m)["role"])[0] for m in get_args(spec_types.V5)}
+    assert set(get_args(spec_types.SpecRole)) == roles
+
+
+RUNTIME = Path(spec.__file__).parent
+SPEC_NAMES = {"spec", "dspec", "aspec"}  # the names the runtime gives a task spec
+# keys the code reads that no spec under the contract has, by file: each is a question for its module
+STRAY_KEYS = {
+    ("holes/record.py", "model"),
+    ("submit.py", "bench"),
+    ("submit.py", "not_before"),
+    ("submit.py", "auto_retry"),
+}
+
+
+def keys_read(tree: ast.AST, names: set[str]) -> list[tuple[str, int]]:
+    """Every literal key read from a variable named in `names`: `x["k"]`, `x.get("k")`, `"k" in x`."""
+    out: list[tuple[str, int]] = []
+    for n in ast.walk(tree):
+        if not isinstance(n, ast.expr):
+            continue
+        on: ast.expr | None = None
+        key: ast.expr | None = None
+        if isinstance(n, ast.Subscript):
+            on, key = n.value, n.slice
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get" and n.args:
+            on, key = n.func.value, n.args[0]
+        elif isinstance(n, ast.Compare) and len(n.ops) == 1 and isinstance(n.ops[0], ast.In | ast.NotIn):
+            on, key = n.comparators[0], n.left
+        if isinstance(on, ast.Name) and on.id in names and isinstance(key, ast.Constant) and isinstance(key.value, str):
+            out.append((key.value, n.lineno))
+    return out
+
+
+def test_every_spec_key_the_runtime_reads_is_in_the_contract() -> None:
+    """`spec.get("k")` is not checked by the type checker (only `spec["k"]` is), so a mistyped key there would read
+    None for ever: every literal key read from a spec, or from its `v5`, is a key of the types."""
+    spec_keys = set(get_type_hints(spec_types.ModelRun)) | set(get_type_hints(spec_types.SubmitRun))
+    v5_keys = {k for m in get_args(spec_types.V5) for k in get_type_hints(m)}
+    stray: set[tuple[str, str]] = set()
+    seen = 0
+    for f in sorted(RUNTIME.rglob("*.py")):
+        tree, rel = ast.parse(f.read_text(encoding="utf-8")), f.relative_to(RUNTIME).as_posix()
+        for names, known in ((SPEC_NAMES, spec_keys), ({"v5"}, v5_keys)):
+            read = keys_read(tree, names)
+            seen += len(read)
+            stray |= {(rel, k) for k, _ in read if k not in known}
+    assert stray == STRAY_KEYS
+    assert seen > 300  # the names above still are the runtime's
 
 
 # ----------------------------------------------------------------------------- the prompt inputs

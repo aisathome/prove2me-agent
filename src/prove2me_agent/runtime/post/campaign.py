@@ -17,8 +17,9 @@ import re
 import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.post.registry import LEAF_ID_RE, Registry, RegistryError
 from prove2me_agent.runtime.results import cut, err_of
@@ -122,8 +123,8 @@ def task_items(tasks: list[Json], reg: Registry, root: Path) -> list[Json]:
     """The items of the tasks a post made (one outline task per leaf)."""
     out: list[Json] = []
     for t in tasks:
-        sp = ST.obj(t.get("spec"))
-        it = item_of(str(sp["leaf_id"]), str(sp.get("selection") or ""), str(sp.get("group") or ""), reg, root)
+        sp = cast(T.ModelSpec, ST.obj(t.get("spec")))
+        it = item_of(str(sp["leaf_id"]), str(sp["selection"]), str(sp["group"]), reg, root)
         if not any(o["id"] == it["id"] for o in out):
             out.append(it)
     return out
@@ -253,7 +254,7 @@ def _after_post(plan: Json, tasks: list[Json], gw: Gateway, reg: Registry, root:
         log(f"{cid}: not a trial (t<N>, t<N>p, N >= {FIRST_CAMPAIGN}); no campaign")
         return False
     t0 = next((t for t in tasks if ST.obj(t.get("spec")).get("group") != "calibration"), tasks[0])
-    sp = ST.obj(t0.get("spec"))
+    sp = cast(T.ModelSpec, ST.obj(t0.get("spec")))
     tries = int(t0.get("max_tries") or sp.get("max_tries") or plan.get("max_tries") or 1)
     btext = budget(ST.obj(sp.get("caps")), tries, True)  # every scaffold of this runtime runs outlines and holes
     part = plan.get("campaign_part")

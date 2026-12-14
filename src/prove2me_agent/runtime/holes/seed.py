@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import assemble as A
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes import tasks as TK
@@ -26,7 +27,7 @@ from prove2me_agent.runtime.holes import text as H
 from prove2me_agent.runtime.holes.ledger import Ledger
 
 Json = dict[str, Any]
-Spec = Mapping[str, Any]
+Spec = T.Spec
 
 
 class SeedMissing(Exception):

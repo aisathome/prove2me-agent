@@ -279,6 +279,7 @@ src/prove2me_agent/selection/
 src/prove2me_agent/runtime/
   config.py     configuration from the environment, by part
   spec.py       the task spec contract (data/task-spec.schema.json)
+  spec_types.py the task spec's shape as types (TypedDicts held to the schema by a test)
   scaffold.py   the scaffold declaration (data/scaffolds/v22.json, data/scaffold.schema.json)
   templates.py  message kinds, the pinned text loader, strict fill
   prompts.py    every message: first prompts, fix rounds, nudges, resume (data/prompts/)

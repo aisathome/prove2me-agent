@@ -7,7 +7,7 @@ import json
 import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -21,13 +21,17 @@ from aisathome_harness.project import ProjectStatus, Status
 from prove2me_agent.runtime import release as R
 from prove2me_agent.runtime import task as TK
 from prove2me_agent.runtime.holes import state as ST
+from prove2me_agent.runtime.spec_types import ModelRun, SubmitRun
 
 Json = dict[str, Any]
 NOLOG = lambda _m: None  # noqa: E731
 PINS = {"scaffold": "v22", "kind": "p2m-v17", "spec": 2, "harness_min": "0.4.1"}
 
 
-def spec_of(**kw: Any) -> Json:
+NO_SPEC = cast(ModelRun, {})  # a stage that is missing never reads the spec
+
+
+def spec_of(**kw: Any) -> ModelRun:
     s: Json = {
         "v": 2,
         "task": "t90-p2m-0a1b2c-s1",
@@ -44,7 +48,7 @@ def spec_of(**kw: Any) -> Json:
         "worker": "w-1",
     }
     s.update(kw)
-    return s
+    return cast(ModelRun, s)
 
 
 class FakeStages:
@@ -61,7 +65,7 @@ class FakeStages:
             raise v
         return v
 
-    def leaf(self, spec: Json, full: bool) -> Json:
+    def leaf(self, spec: ModelRun, full: bool) -> Json:
         self._rec("leaf")
         return {"id": "N01", "theorem_name": "Foo.bar", "theorem_id": "0a1b2c3d-0000", "fp": {"hits": 2, "imports": []}}
 
@@ -78,13 +82,13 @@ class FakeStages:
     def remove(self, path: Path) -> None:
         self._rec("remove")
 
-    def pii_hits(self, spec: Json, lf: Json) -> int:
+    def pii_hits(self, spec: ModelRun, lf: Json) -> int:
         return int(self._rec("pii_hits") or 0)
 
-    def closed_hole(self, spec: Json, client: Any, log: Callable[[str], None]) -> Json | None:
+    def closed_hole(self, spec: ModelRun, client: Any, log: Callable[[str], None]) -> Json | None:
         return self._rec("closed_hole")
 
-    def index_leaf(self, spec: Json, lf: Json, raw: Path, raw_ref: str, log: Callable[[str], None]) -> Any:
+    def index_leaf(self, spec: ModelRun, lf: Json, raw: Path, raw_ref: str, log: Callable[[str], None]) -> Any:
         self._rec("index_leaf")
         return self.a.get("gated"), lf
 
@@ -96,7 +100,7 @@ class FakeStages:
         self._rec("wait_for_gateway")
 
     def run_rounds(
-        self, spec: Json, lf: Json, raw: Path, ep: TK.Endpoint, room: Callable[[], object], log: Any
+        self, spec: ModelRun, lf: Json, raw: Path, ep: TK.Endpoint, room: Callable[[], object], log: Any
     ) -> Json:
         self._rec("run_rounds")
         (raw / "run.json").write_text("{}")
@@ -106,17 +110,19 @@ class FakeStages:
         room()
         return {"final": {"outcome": "proved"}, "rounds": [1]}
 
-    def after_run(self, spec: Json, lf: Json, raw: Path, state: Json, client: Any, ep: TK.Endpoint, log: Any) -> Any:
+    def after_run(
+        self, spec: ModelRun, lf: Json, raw: Path, state: Json, client: Any, ep: TK.Endpoint, log: Any
+    ) -> Any:
         return self._rec("after_run")
 
-    def leaf_row(self, spec: Json, lf: Json, raw: Path, state: Json) -> tuple[Json, str]:
+    def leaf_row(self, spec: ModelRun, lf: Json, raw: Path, state: Json) -> tuple[Json, str]:
         self._rec("leaf_row")
         return {"steps": 7, "model_min": 1.0, "awake_min": 2.0, "tokens_in": 100, "tokens_out": 9}, "proved"
 
     def outline_cost(self, raw: Path) -> Json | None:
         return self._rec("outline_cost")
 
-    def assemble(self, spec: Json, lf: Json, raw: Path, client: Any, log: Any) -> Json:
+    def assemble(self, spec: ModelRun, lf: Json, raw: Path, client: Any, log: Any) -> Json:
         self._rec("assemble")
         r = self.a.get("asm") or {"outcome": "proved", "detail": "", "check_outcome": "proved", "fp": None}
         if r["outcome"] == "proved":
@@ -124,10 +130,10 @@ class FakeStages:
             (raw / "assembly" / "assembled.lean").write_text("theorem bar : True := trivial\n")
         return r
 
-    def drop_sandbox(self, spec: Json, lf: Json) -> None:
+    def drop_sandbox(self, spec: ModelRun, lf: Json) -> None:
         self._rec("drop_sandbox")
 
-    def stop_sandbox(self, spec: Json, lf: Json) -> None:
+    def stop_sandbox(self, spec: ModelRun, lf: Json) -> None:
         self._rec("stop_sandbox")
 
     def recheck(self, leaf: Mapping[str, Any], solution: Path, out: Path) -> Mapping[str, Any]:
@@ -230,17 +236,17 @@ def test_pins_and_missing_stages(tmp_path: Path) -> None:
     assert ns.index_commit() is None and ns.warm(NOLOG) is None and ns.outline_cost(tmp_path) is None
     for call in (
         lambda: ns.relink(tmp_path),
-        lambda: ns.pii_hits({}, {}),
-        lambda: ns.closed_hole({}, None, NOLOG),
-        lambda: ns.index_leaf({}, {}, tmp_path, "", NOLOG),
+        lambda: ns.pii_hits(NO_SPEC, {}),
+        lambda: ns.closed_hole(NO_SPEC, None, NOLOG),
+        lambda: ns.index_leaf(NO_SPEC, {}, tmp_path, "", NOLOG),
         lambda: ns.leaf_imports({}, tmp_path),
         lambda: ns.wait_for_gateway(TK.Endpoint("u", tmp_path, "m")),
-        lambda: ns.run_rounds({}, {}, tmp_path, TK.Endpoint("u", tmp_path, "m"), lambda: None, NOLOG),
-        lambda: ns.after_run({}, {}, tmp_path, {}, None, TK.Endpoint("u", tmp_path, "m"), NOLOG),
-        lambda: ns.leaf_row({}, {}, tmp_path, {}),
-        lambda: ns.assemble({}, {}, tmp_path, None, NOLOG),
-        lambda: ns.drop_sandbox({}, {}),
-        lambda: ns.stop_sandbox({}, {}),
+        lambda: ns.run_rounds(NO_SPEC, {}, tmp_path, TK.Endpoint("u", tmp_path, "m"), lambda: None, NOLOG),
+        lambda: ns.after_run(NO_SPEC, {}, tmp_path, {}, None, TK.Endpoint("u", tmp_path, "m"), NOLOG),
+        lambda: ns.leaf_row(NO_SPEC, {}, tmp_path, {}),
+        lambda: ns.assemble(NO_SPEC, {}, tmp_path, None, NOLOG),
+        lambda: ns.drop_sandbox(NO_SPEC, {}),
+        lambda: ns.stop_sandbox(NO_SPEC, {}),
         lambda: ns.recheck({}, tmp_path, tmp_path),
     ):
         with pytest.raises(HW.GiveBack):
@@ -251,9 +257,9 @@ def test_pins_and_missing_stages(tmp_path: Path) -> None:
 
 
 def test_role_of() -> None:
-    assert ST.role_of({"v5": {"role": "hole"}}) == "hole"
-    assert ST.role_of({"v5": {"role": "other"}}) is None
-    assert ST.role_of({}) is None
+    assert ST.role_of(cast(ModelRun, {"v5": {"role": "hole"}})) == "hole"
+    assert ST.role_of(cast(ModelRun, {"v5": {"role": "other"}})) is None
+    assert ST.role_of(cast(ModelRun, {})) is None
 
 
 def test_no_model_roles_agree() -> None:
@@ -288,7 +294,7 @@ def test_cleanup_and_checkpoint(tmp_path: Path) -> None:
     for d in (p.raw, p.tree, p.run / "home", p.run / "state", tmp_path / "work" / "checks" / f"{s['task']}-asm"):
         d.mkdir(parents=True, exist_ok=True)
         (d / "f").write_text("x")
-    assert TK.checkpoint_task(c, {**s, "why": "stop"}) == 0
+    assert TK.checkpoint_task(c, cast(ModelRun, {**s, "why": "stop"})) == 0
     assert stages.calls == ["leaf", "stop_sandbox"]
     TK.cleanup_task(c, s)
     assert not p.run.exists() and not p.tree.exists() and p.raw.exists()
@@ -296,7 +302,7 @@ def test_cleanup_and_checkpoint(tmp_path: Path) -> None:
     # nothing to checkpoint; a stop that fails is logged; a submit task syncs its folder; no store
     stages = FakeStages(stop_sandbox=RuntimeError("busy"))
     assert TK.checkpoint_task(child(tmp_path / "b", stages), s) == 0
-    sub = {**s, "role": "submit", "task": "t90-x-submit-1"}
+    sub = cast(SubmitRun, {**s, "role": "submit", "task": "t90-x-submit-1"})
     cs = child(tmp_path, FakeStages())
     cs.paths(sub).raw.mkdir(parents=True)
     (cs.paths(sub).raw / "submit.json").write_text("{}")
@@ -310,8 +316,8 @@ def test_submit_checkpoint_finds_a_resumed_folder_and_reports_a_failed_upload(tm
     checkpoint sends that folder, and a failed upload is not reported as saved."""
     c = child(tmp_path, FakeStages())
     assert c.store is not None
-    sub = {**spec_of(), "role": "submit", "task": "t90-x-submit-1", "date": "2030-01-03"}
-    older = c.paths({**sub, "date": "2030-01-01"}).raw
+    sub = cast(SubmitRun, {**spec_of(), "role": "submit", "task": "t90-x-submit-1", "date": "2030-01-03"})
+    older = c.paths(cast(SubmitRun, {**sub, "date": "2030-01-01"})).raw
     older.mkdir(parents=True)
     (older / "submit.json").write_text('{"verify_post": {"submission_id": "s-1"}}')
     assert not c.paths(sub).raw.exists()

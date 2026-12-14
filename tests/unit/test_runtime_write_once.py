@@ -9,7 +9,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from aisathome_harness.checkpoint import StoreError
@@ -18,6 +18,7 @@ from prove2me_agent.runtime import store as S
 from prove2me_agent.runtime.holes import assemble as A
 from prove2me_agent.runtime.holes import record as RC
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger, Store
+from prove2me_agent.runtime.spec_types import ModelRun
 
 Json = dict[str, Any]
 WRITERS = 8
@@ -55,15 +56,18 @@ def test_one_of_concurrent_writers_writes_the_object(tmp_path: Path, kind: str) 
         assert [p.name for p in (root / "holes" / "k").iterdir()] == ["proof.json"]
 
 
-def spec_of(task: str) -> Json:
-    return {
-        "trial": "t9",
-        "leaf": "N01",
-        "leaf_id": "p2m-abc123",
-        "scaffold": "v22",
-        "task": task,
-        "v5": {"task": task, "role": "rest", "gen": 1},
-    }
+def spec_of(task: str) -> ModelRun:
+    return cast(
+        ModelRun,
+        {
+            "trial": "t9",
+            "leaf": "N01",
+            "leaf_id": "p2m-abc123",
+            "scaffold": "v22",
+            "task": task,
+            "v5": {"task": task, "role": "rest", "gen": 1},
+        },
+    )
 
 
 def test_concurrent_leaf_results_all_follow_the_first(tmp_path: Path) -> None:

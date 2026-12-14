@@ -12,7 +12,7 @@ import json
 import unittest.mock
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import jsonschema
 import pytest
@@ -30,6 +30,7 @@ from prove2me_agent.runtime.holes import tasks as TK
 from prove2me_agent.runtime.holes import text as H
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
 from prove2me_agent.runtime.scaffold import HypCarry, SourceExtract
+from prove2me_agent.runtime.spec_types import ModelRun
 
 Json = dict[str, Any]
 LEAF = "p2m-abc123"
@@ -43,24 +44,27 @@ OUTLINE = (
 )
 
 
-def spec_(role: str = "skeleton", gen: int = 1, task: str = SKEL1, sc: str = "v23", **kw: Any) -> Json:
+def spec_(role: str = "skeleton", gen: int = 1, task: str = SKEL1, sc: str = "v23", **kw: Any) -> ModelRun:
     v5: Json = {"role": role, "gen": gen, "task": task, **kw.pop("v5", {})}
-    return {
-        "v": 2,
-        "scaffold": sc,
-        "trial": TRIAL,
-        "leaf": "N01",
-        "leaf_id": LEAF,
-        "group": "g1",
-        "theorem": "Ex.thm",
-        "selection": "sel1",
-        "order": 4,
-        "task": task,
-        "date": "2000-01-01",
-        "caps": {"steps": 90, "minutes": 60, "fix_rounds": 2, "fix_steps": 40, "fix_minutes": 20},
-        "v5": v5,
-        **kw,
-    }
+    return cast(
+        ModelRun,
+        {
+            "v": 2,
+            "scaffold": sc,
+            "trial": TRIAL,
+            "leaf": "N01",
+            "leaf_id": LEAF,
+            "group": "g1",
+            "theorem": "Ex.thm",
+            "selection": "sel1",
+            "order": 4,
+            "task": task,
+            "date": "2000-01-01",
+            "caps": {"steps": 90, "minutes": 60, "fix_rounds": 2, "fix_steps": 40, "fix_minutes": 20},
+            "v5": v5,
+            **kw,
+        },
+    )
 
 
 def row(gen: int, i: int, **kw: Any) -> Json:
@@ -108,7 +112,7 @@ def manifest(led: Ledger, gen: int = 1, n: int = 2, commit: bool = True, **kw: A
 def record(
     spec: Json, tid: str, title: str, order: int, role: ST.SpecRole, *, gen: int | None = None, **kw: Any
 ) -> Json:
-    outline = gen is not None and tid != ST.skel_id(spec, gen)
+    outline = gen is not None and tid != ST.skel_id(cast(ModelRun, spec), gen)
     labels: Json = {"trial": spec["trial"], **({"outline": str(gen)} if outline else {})}
     return {"id": tid, "title": title, "order": order, "role": role, "spec": spec, "labels": labels}
 
@@ -746,16 +750,16 @@ def test_the_reserve_funds_past_the_cap_for_the_open_step_only(led: Ledger) -> N
     prove(led, 0)
     attempt(led, row(1, 1)["key"], "a", outcome="timeout", model_min=50.0, at="2000-01-01T01:00:00Z")
     hole = record(
-        spec_("hole", task=f"{SKEL1}-h02-a2", v5={"key": row(1, 1)["key"]}), f"{SKEL1}-h02-a2", "t", 4, "hole"
+        dict(spec_("hole", task=f"{SKEL1}-h02-a2", v5={"key": row(1, 1)["key"]})), f"{SKEL1}-h02-a2", "t", 4, "hole"
     )
-    skel = record(spec_("skeleton", gen=2, task=f"{TRIAL}-{LEAF}-s2"), f"{TRIAL}-{LEAF}-s2", "t", 4, "skeleton")
+    skel = record(dict(spec_("skeleton", gen=2, task=f"{TRIAL}-{LEAF}-s2")), f"{TRIAL}-{LEAF}-s2", "t", 4, "skeleton")
     out, rec = B.allot(sp, [hole, skel], led, LEAF, lambda s: None)
     assert (
         ids(out) == [hole["id"]]
         and rec[0]["extension"] == "last_step"
         and rec[1] == {"task": skel["id"], "deferred": True}
     )
-    full = B.full_cap_min({**hole["spec"], "reserve_min": None})
+    full = B.full_cap_min(cast(ModelRun, {**hole["spec"], "reserve_min": None}))
     assert out[0]["spec"]["reserve_min"] == full  # of the 160 free: 1.0 h + 2.5 h of extension - 50 min spent
     (line,) = rules(led, "extension")
     assert line["task"] == hole["id"] and line["outcome"]["past_cap_min"] == full - 10  # 10 min left under the cap
@@ -764,7 +768,7 @@ def test_the_reserve_funds_past_the_cap_for_the_open_step_only(led: Ledger) -> N
 # ----------------------------------------------------------------------------- 5. the second try's A/B
 
 
-def hole_spec(i: int, att: int = 1, **v5: Any) -> Json:
+def hole_spec(i: int, att: int = 1, **v5: Any) -> ModelRun:
     tid = ST.hole_task_id(SKEL1, i, att)
     return spec_("hole", 1, tid, v5={"index": i, "attempt": att, "key": row(1, i)["key"], **v5})
 
@@ -1052,7 +1056,9 @@ def test_a_kept_steps_second_try_after_a_repair_goes_by_the_ab(led: Ledger) -> N
     assert arms[str(ia)]["arm"] == "blank" and arms[str(ia)]["forced"]  # no repair right after one, no file
     assert str(2) not in arms and D.ab_start(spec_(sc="v22"), m, led, [ib]) == {}
     assert D.ab_start(spec_(), m, led, [2]) == {}
-    tasks = D.first_tasks({**spec_(), "riskiest_released": None}, m, led, 4, record, capacity={"free": 9, "queued": 0})
+    tasks = D.first_tasks(
+        cast(ModelRun, {**spec_(), "riskiest_released": None}), m, led, 4, record, capacity={"free": 9, "queued": 0}
+    )
     b = next(t for t in tasks if t["spec"]["v5"].get("index") == ib)
     assert b["spec"]["v5"]["seed_from"] == ST.hole_task_id(SKEL1, ib) and b["spec"]["caps"]["minutes"] == 15
 
@@ -1140,13 +1146,13 @@ def test_the_canary_kind_runs_either_scaffold(capsys: pytest.CaptureFixture[str]
             "group": "open",
         }
         assert W.pin_misses(sp, "0.4.2") == []
-        assert G.typed_fields(sp, "hole", gen=1)["kind"] == "p2m-v18"
+        assert G.typed_fields(cast(ModelRun, sp), "hole", gen=1)["kind"] == "p2m-v18"
         bad = {**sp, "pins": {**pins, "kind": "p2m-v9"}}
         assert W.pin_misses(bad, "0.4.2") == [
             f"pins name scaffold {sc!r}, kind 'p2m-v9'; this release runs {sc!r} as 'p2m-v17' or 'p2m-v18'"
         ]
         with pytest.raises(ValueError, match="p2m-v9"):
-            G.typed_fields(bad, "hole")
+            G.typed_fields(cast(ModelRun, bad), "hole")
     lanes = [W.Lane("main", "img/p2m:1", None, "p2m-v17"), W.Lane("canary", "img/p2m:2", None, "p2m-v18")]
     t = W.LaneTable.of(lanes, "/none")
     assert t.kinds == ["p2m-v17", "p2m-v18"]

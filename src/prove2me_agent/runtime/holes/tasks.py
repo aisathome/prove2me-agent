@@ -13,15 +13,16 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes.assemble import rest_key
 from prove2me_agent.runtime.holes.ledger import Ledger
 from prove2me_agent.runtime.holes.state import SpecRole
 
 Json = dict[str, Any]
-Spec = Mapping[str, Any]
+Spec = T.Spec
 
 SPEC_LEAF_MAX = 48 << 10  # a hole leaf travels in the task's spec below this (the gateway's spec limit is 64 KiB)
 FALSE_SHOWN = 3  # false steps whose evidence the next outline's spec carries
@@ -77,8 +78,9 @@ def child_spec(spec: Spec, role: SpecRole, task: str, **v5: Any) -> Json:
     base: Json = {k: v for k, v in spec.items() if k not in CHILD_DROPS}
     caps = spec.get("leaf_caps") or spec["caps"]
     base["caps"] = caps
-    if role == "hole" and spec.get("hole_fix_rounds") is not None:
-        base.update(leaf_caps=caps, caps={**ST.obj(caps), "fix_rounds": int(spec["hole_fix_rounds"])})
+    fix_rounds = spec.get("hole_fix_rounds")
+    if role == "hole" and fix_rounds is not None:
+        base.update(leaf_caps=caps, caps={**ST.obj(caps), "fix_rounds": int(fix_rounds)})
     return {**base, "v5": {"role": role, "task": task, **v5}}
 
 
@@ -297,14 +299,17 @@ def reskeleton_task(
     failed = failed_steps(spec, m, d, led)
     repair = ST.obj(d.get("repair"))
     if repair:
-        sp: Json = {
-            **spec,
-            "repair_gens": int(spec.get("repair_gens") or 0) + 1,
-            "repair_depth": repair["depth"],
-        }
+        sp = cast(
+            Spec,
+            {
+                **spec,
+                "repair_gens": int(spec.get("repair_gens") or 0) + 1,
+                "repair_depth": repair["depth"],
+            },
+        )
         extra: Json = {"repair": d["repair"]}
     else:
-        sp, extra = {**spec, "repair_depth": 0}, {}
+        sp, extra = cast(Spec, {**spec, "repair_depth": 0}), {}
     cs = child_spec(sp, "skeleton", tid, gen=g, parent=m["task"], failed=failed, **extra)
     if repair.get("split"):  # v23: the second try's arm A, capped as arm B is
         ab_caps(spec, cs)
@@ -313,7 +318,7 @@ def reskeleton_task(
 
 
 def skeleton_retry(
-    spec: Spec,
+    spec: T.ModelRun,
     order: int,
     why: str,
     rec: TaskRecord,
@@ -326,16 +331,16 @@ def skeleton_retry(
     (`rejected_history`, this task's own last). `free`: the gateway consumed the outline, so the new one does not count
     (once per leaf)."""
     v5 = ST.obj(spec.get("v5"))
-    sp: Json = dict(spec)
+    sp = cast(T.ModelRun, dict(spec))
     if free and not int(spec.get("free_gens") or 0):
-        sp = {**spec, "free_gens": 1}
+        sp = cast(T.ModelRun, {**spec, "free_gens": 1})
     gen, gens = int(v5.get("gen") or 1), ST.limits(sp)[1]
     if gen >= gens:
         return []
     g = gen + 1
     tid = ST.skel_id(sp, g)
     text = str(ST.obj(rejected).get("text") or why)
-    sp = {**sp, "repair_depth": 0}  # never a repair of a repair that failed to start
+    sp = cast(T.ModelRun, {**sp, "repair_depth": 0})  # never a repair of a repair that failed to start
     failed = ST.items(v5.get("failed"))
     rows = ST.items(v5.get("rejected_history")) + list(history or [])
     hist = [

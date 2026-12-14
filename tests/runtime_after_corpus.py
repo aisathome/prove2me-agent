@@ -37,6 +37,7 @@ from prove2me_agent.runtime.holes import after as PA
 from prove2me_agent.runtime.holes import extract as E
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
+from prove2me_agent.runtime.spec_types import ModelRun
 
 FILE = "runtime/after-v22.json"  # in the corpus
 SUMMARY = "runtime-after-v22.json"  # in tests/expected/
@@ -214,7 +215,7 @@ def replay(case: Json, tmp: Path) -> Json:
             return {"error": "no recorded pre-check answer"}
         return {"text": pre.get("answer"), "usage": pre.get("usage") or {}, "seconds": pre.get("model_s")}
 
-    spec = cast(Json, case["spec"])
+    spec = cast(ModelRun, case["spec"])
     real_now, real_scaffold = E.now, ST.scaffold_of
     E.now = lambda: str(case["stamp"])
     ST.scaffold_of = lambda sp: ST._scaffold(SAME_AS[str(sp["scaffold"])])  # pyright: ignore[reportPrivateUsage]

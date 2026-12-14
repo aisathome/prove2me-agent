@@ -44,6 +44,7 @@ from aisathome_harness.sandbox import container
 
 from prove2me_agent.common import pii
 from prove2me_agent.runtime import lean_text, prepare, prompts, rounds, scaffold, session, watches
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.check import lean as L
 from prove2me_agent.runtime.check import outline as O
 from prove2me_agent.runtime.check import scan as S
@@ -314,7 +315,7 @@ class TaskRun:
     `env_stop(detail)` (the state of a task stopped before the model). `probe` says whether the endpoint answers, `room`
     runs before each fix round (the task's checkpoint)."""
 
-    spec: Json
+    spec: T.ModelRun
     lf: Json
     prompt: Callable[[int, int], str]
     sc: Scaffold
@@ -339,9 +340,9 @@ class TaskRun:
     log: Log
 
 
-def caps_of(spec: Json) -> Caps:
+def caps_of(spec: T.ModelRun) -> Caps:
     """The spec's round caps."""
-    c = cast(Json, spec["caps"])
+    c = spec["caps"]
     return Caps(
         steps=c["steps"],
         minutes=c["minutes"],

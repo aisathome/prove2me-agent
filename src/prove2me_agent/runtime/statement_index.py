@@ -43,7 +43,7 @@ import re
 import sqlite3
 import time
 import urllib.request
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, assert_never
@@ -51,6 +51,7 @@ from typing import Any, Literal, assert_never
 from prove2me_agent.runtime import index as PI
 from prove2me_agent.runtime import lean_text
 from prove2me_agent.runtime import records as R
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import extract as X
 from prove2me_agent.runtime.holes import text as H
 from prove2me_agent.runtime.task import GiveBack
@@ -1390,8 +1391,8 @@ def _dump(x: Json) -> str:
     return json.dumps(x, ensure_ascii=False, indent=1) + "\n"
 
 
-def _calibration(spec: Json, lf: Json) -> bool:
-    return spec.get("group") == "calibration" or lf.get("group") == "calibration"
+def _calibration(spec: T.ModelRun, lf: Json) -> bool:
+    return spec["group"] == "calibration" or lf.get("group") == "calibration"
 
 
 def _confirm(ctx: Ctx, g: Json, lf: Json, raw: Path, ops: X.Ops, rec: Json) -> tuple[Json | None, Json]:
@@ -1419,7 +1420,7 @@ def _confirm(ctx: Ctx, g: Json, lf: Json, raw: Path, ops: X.Ops, rec: Json) -> t
 
 
 def index_leaf(
-    spec: Json, lf: Json, raw: Path, raw_ref: str, ctx: Ctx | None, ops: X.Ops, log: Log, pinned: bool
+    spec: T.ModelRun, lf: Json, raw: Path, raw_ref: str, ctx: Ctx | None, ops: X.Ops, log: Log, pinned: bool
 ) -> tuple[Json | None, Json]:
     """The statement index at an outline (or rest) task's start: a leaf's first skeleton task is gated (the leaf
     itself Proved on the platform: no task; another Proved theorem with its statement: our check through the import,
@@ -1430,7 +1431,7 @@ def index_leaf(
         if pinned:
             raise GiveBack("the statement index is pinned and there is none here")
         return None, lf
-    v5 = R.obj(spec, "v5")
+    v5: Mapping[str, Any] = spec.get("v5") or {}
     if v5.get("role") == "skeleton" and int(v5.get("gen") or 1) == 1:
         g = leaf_gate(ctx, lf, _calibration(spec, lf))
         raw.mkdir(parents=True, exist_ok=True)
@@ -1462,7 +1463,7 @@ def index_leaf(
     return None, lf
 
 
-def _gated(spec: Json, g: Json, outcome: str, raw_ref: str) -> Json:
+def _gated(spec: T.ModelRun, g: Json, outcome: str, raw_ref: str) -> Json:
     """The result of a task the gate ended: no model ran."""
     row: Json = {
         "id": spec["task"],

@@ -8,7 +8,7 @@ import json
 import os
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -22,6 +22,7 @@ from prove2me_agent.runtime import gateway as G
 from prove2me_agent.runtime import results as RS
 from prove2me_agent.runtime import submit as SB
 from prove2me_agent.runtime import task as TK
+from prove2me_agent.runtime.spec_types import ModelRun
 
 NOLOG = lambda _m: None  # noqa: E731
 GW = "https://gateway.invalid"
@@ -142,10 +143,12 @@ def test_results_fit_task_result(queue: G.Queue, fake: F.FakeGateway) -> None:
     res = SB.result(spec, Path("/w/raw/d/t"), Path("/w"), "accepted", out={"verdict": {"status": "ACCEPTED"}})
     assert queue.complete("t90-a", "w-1", "lease-1", res)[0] == 200
     row = {"steps": 3, "model_min": 1.5, "awake_min": 2.0, "tokens_in": 10, "tokens_cached": 4, "tokens_out": 2}
-    model = TK.result_of({**SPEC, "caps": {}}, "raw/d/t", row, "proved", {"final": {"outcome": "proved"}})
+    model = TK.result_of(
+        cast(ModelRun, {**SPEC, "caps": {}}), "raw/d/t", row, "proved", {"final": {"outcome": "proved"}}
+    )
     assert queue.complete("t90-a", "w-1", "lease-1", {**model, "closed_by": "t90-other"})[0] == 200
     assert fake.calls[-1][2]["closed_by"] == "t90-other" and "closed_by" not in fake.calls[-1][2]["result"]
-    assert queue.complete("t90-a", "w-1", "lease-1", TK.pii_result(SPEC, "raw/d/t", 2))[0] == 200
+    assert queue.complete("t90-a", "w-1", "lease-1", TK.pii_result(cast(ModelRun, SPEC), "raw/d/t", 2))[0] == 200
 
 
 def test_result_bodies_fit_result_in(results: RS.Results, fake: F.FakeGateway) -> None:
