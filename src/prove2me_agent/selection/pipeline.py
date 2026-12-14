@@ -198,7 +198,7 @@ class Run:
         young = {r["theorem_id"] for r in rows if r.get("window") == self.settings.trial}
         with self.timed("rank"):
             self.ranked, self.rank_info = ranking.rank(
-                rows, self.state.yields, self.defs, self.state.readings, self.cache, self._at, young
+                rows, self.state.yields, self.defs, self.state.readings, self.cache, self.now or self._at, young
             )
         self.rank_info["eligible"] = len(rows)
         return self.ranked
@@ -213,7 +213,8 @@ class Run:
         for k in range(0, len(self.ranked), CHUNK):
             with self.timed("lookups"):
                 for r in self.ranked[k : k + CHUNK]:
-                    if self.client.requests + MIN_LEFT > self._cap:
+                    # the cap as it is now: a caller may lower `budget` after the run was made
+                    if self.client.requests + MIN_LEFT > (self._cap if self.budget is None else self.budget):
                         return "budget"
                     try:
                         self.lk.lookup(r, self.snap)
