@@ -21,6 +21,12 @@ where they can be, and the outline gate's decision on what is left.
    closed is checked as a whole proof instead (`closed_outline`); and a step shown or claimed false before refuses it
    (`known_false`).
 
+`outline` is those steps in order: `cut` (the stand-in copy's compile), `hole_step` per hole (steps 1 to 3, ending at
+the first check that settles the step), `dry_assemble`, `manifest`, `decide`. A scaffold's features are asked at named
+points of them, each one a function that does nothing for a scaffold that declares it off: `source_leaf` (a step
+without a usable printed statement) and `source_switch` with `dry_tries` (a step whose application fails) for
+`source_extract`, `hyp_refusal` (the last rule of `decide`) for `hyp_carry`.
+
 The manifest (`outline.json`) records all of it. These are the research runtime's rules and records for scaffold
 v22, unchanged; RULES.md (part "Runtime", "The outline") says why each is there.
 """
@@ -34,7 +40,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 
 from prove2me_agent.runtime import index as PI
 from prove2me_agent.runtime import records as R
@@ -1035,19 +1041,7 @@ def _lemma_row(o: Outline, row: Json, hl: Json, h: H.Hole) -> None:
         levels=hk["levels"],
         block=f"{BLOCK}{h.index + 1:02d}_{hk['key'][:8]}",
     )
-    o.led.put_statement(
-        hk["key"],
-        {
-            "key": hk["key"],
-            "sig_key": hk["sig_key"],
-            "sig": hk["sig"],
-            "env": o.led.env,
-            "leaf": hl,
-            "first_seen": {"trial": o.trial, "task": o.task, "gen": o.gen},
-            "at": now(),
-            "key_v": "d12",
-        },
-    )
+    _put_statement(o, hl)
 
 
 def source_switch(
@@ -1122,191 +1116,266 @@ def hyp_round(o: Outline, text: str, rows: list[Json]) -> Json | None:
     return rej
 
 
-def outline(o: Outline, text: str) -> Json:
-    """The holes of an outline that compiles with them, extracted, falsified, pre-passed and assembled dry, and the
-    gate's decision (`rejected`). Returns the manifest, also written to out/outline.json (never to the ledger here:
-    the task's end commits an accepted one)."""
-    lf, ops, led, out = o.lf, o.ops, o.led, o.out
-    out.mkdir(parents=True, exist_ok=True)
+@dataclass(frozen=True, kw_only=True)
+class Cut:
+    """An outline as extraction reads it: its text, its commands, and its holes as the stand-in copy's compile saw
+    them."""
+
+    text: str
+    cmds: list[H.Command]
+    found: list[H.Hole]
+
+    @property
+    def n(self) -> int:
+        return len(self.found)
+
+
+@dataclass(frozen=True)
+class Alone:
+    """A step as a statement that compiles alone: its hole leaf, its skeleton and our compile's verdict."""
+
+    hl: Json
+    sk: str
+    v: Json
+
+
+# What extraction made of one hole (`hole_step`). The row holds the same as `kind`, `status` and `reused`.
+Fate = Literal["inplace", "ledger", "elsewhere", "false", "closed", "open"]
+
+
+def cut(o: Outline, text: str) -> Cut:
+    """Step 1's compile: the stand-in copy (kept as out/extract_copy.lean) built, and each hole as Lean saw it."""
     copy = d12_copy(H.standin_copy(text))
-    (out / "extract_copy.lean").write_text(copy.text)
-    b = ops.build(lf, copy.text, out)
-    found = H.extracted(b["output"], b["rel"], copy)
-    cmds = H.commands(text)
-    n = len(found)
-    rows: list[Json] = []
-    for h in found:
-        row: Json = {
-            "index": h.index,
-            "line": h.line,
-            "offset": h.offset,
-            "position": h.position,
-            "why": h.why,
-            "goal": h.goal,
-            "kind": "inplace",
-            "status": "open",
+    (o.out / "extract_copy.lean").write_text(copy.text)
+    b = o.ops.build(o.lf, copy.text, o.out)
+    return Cut(text=text, cmds=H.commands(text), found=H.extracted(b["output"], b["rel"], copy))
+
+
+def _new_row(h: H.Hole) -> Json:
+    """A hole's row before anything is known of it: proved in place, open."""
+    return {
+        "index": h.index,
+        "line": h.line,
+        "offset": h.offset,
+        "position": h.position,
+        "why": h.why,
+        "goal": h.goal,
+        "kind": "inplace",
+        "status": "open",
+    }
+
+
+def _statement_row(o: Outline, row: Json, hl: Json, h: H.Hole) -> bool:
+    """The row's statement (key, sig, levels, block) from the hole leaf. True when the ledger holds its proof
+    already: the row is a proved lemma step, and nothing more is run for it."""
+    hk = hl["hole"]
+    row.update(key=hk["key"], sig=hk["sig"], levels=hk["levels"], block=f"{BLOCK}{h.index + 1:02d}_{hk['key'][:8]}")
+    pf = o.led.proof(hk["key"])
+    if not pf:
+        return False
+    row.update(kind="lemma", status="proved", leaf=hl, reused="ledger", **({"by": pf["by"]} if pf.get("by") else {}))
+    return True
+
+
+def _printed_alone(o: Outline, x: Cut, i: int, h: H.Hole, row: Json) -> Alone | Literal["ledger"] | None:
+    """The step by the statement Lean printed for it, compiled alone. None when it does not compile alone (the row's
+    `why` says so)."""
+    hl = hole_leaf(o.lf, x.text, i, h, x.cmds, x.n, o.led.env)
+    if _statement_row(o, row, hl, h):
+        return "ledger"
+    hl, sk, v = verify_alone(o, hl, o.lf, row, f"hole{h.index + 1:02d}")
+    if not v["ok"] or sk is None:
+        row["why"] = f"the statement does not compile alone ({v['outcome']})"
+        return None
+    return Alone(hl, sk, v)
+
+
+def _source_alone(o: Outline, x: Cut, i: int, h: H.Hole, row: Json, why: str) -> Alone | Literal["inplace", "ledger"]:
+    """v23 (`source_extract`): the step by its source text, when the printed statement failed (`why`). A scaffold
+    that declares the feature off tries nothing (`source_leaf`), and the step stays in place."""
+    alt = source_leaf(o, x.text, i, h, x.cmds, x.n, row, why)
+    if alt is None:
+        return "inplace"
+    hl, sk, v = alt
+    row["why"] = None
+    if _statement_row(o, row, hl, h):
+        return "ledger"
+    return Alone(hl, sk, v)
+
+
+def _alone(o: Outline, x: Cut, h: H.Hole, row: Json) -> Alone | Literal["inplace", "ledger"]:
+    """The step as a statement that compiles alone: the one Lean printed, else (v23) the one its source text gives.
+    "inplace" when there is none (the row's `why`), "ledger" when the ledger holds its proof already."""
+    i = H.enclosing(x.cmds, h.offset)
+    if not h.extracted:
+        # a hole reached once whose goal gave no usable statement may still be cut out by its source text
+        if i is None or h.position is None or x.cmds[i].kind != "theorem":
+            return "inplace"
+        return _source_alone(o, x, i, h, row, str(h.why))
+    if i is None or x.cmds[i].kind not in ("theorem", "example"):
+        row["why"] = "in a definition, not a theorem"
+        return "inplace"
+    printed = _printed_alone(o, x, i, h, row)
+    if printed is None:
+        return _source_alone(o, x, i, h, row, row["why"])
+    return printed
+
+
+def _put_statement(o: Outline, hl: Json) -> None:
+    """The hole leaf's statement in the ledger (written once: a statement seen before keeps its first record)."""
+    hk = hl["hole"]
+    o.led.put_statement(
+        hk["key"],
+        {
+            "key": hk["key"],
+            "sig_key": hk["sig_key"],
+            "sig": hk["sig"],
+            "env": o.led.env,
+            "leaf": hl,
+            "first_seen": {"trial": o.trial, "task": o.task, "gen": o.gen},
+            "at": now(),
+            "key_v": "d12",
+        },
+    )
+
+
+def _reused_elsewhere(o: Outline, h: H.Hole, row: Json, a: Alone) -> bool:
+    """A proof of the same statement in another context, checked here (`reuse`): the row proved by it."""
+    if not reuse(a.hl, o.led, o.ops, o.out / f"hole{h.index + 1:02d}-reuse", o.task):
+        return False
+    pf = o.led.proof(a.hl["hole"]["key"]) or {}
+    row.update(status="proved", reused="same statement elsewhere", **({"by": pf["by"]} if pf.get("by") else {}))
+    return True
+
+
+def _falsified(o: Outline, h: H.Hole, row: Json, a: Alone) -> bool:
+    """Step 2, plausible (the row's `plausible`): True when it found a counterexample, with the row false and the
+    attempt in the ledger. A statement it cannot sample is skipped, one proved elsewhere (an exact Formalpedia
+    match) is not tested."""
+    hk = a.hl["hole"]
+    gated = bool((R.obj(a.hl, "fp")).get("exact"))  # proved elsewhere: no falsification
+    if untestable(hk["sig"]):
+        row["plausible"] = {
+            "false": False,
+            "counterexample": None,
+            "s": 0.0,
+            "timed_out": False,
+            "said": None,
+            "skipped": "untestable",
         }
-        rows.append(row)
-        alt: tuple[Json, str, Json] | None = None
-        hl: Json = {}
-        sk: str | None = None
-        v: Json = {}
-        if not h.extracted:
-            # v23: a hole reached once whose goal gave no usable statement may still be cut out by its source text
-            i = H.enclosing(cmds, h.offset) if o.source is not None and h.position is not None else None
-            if i is None or cmds[i].kind != "theorem":
+        return False
+    if gated:
+        return False
+    fz = falsify(a.hl, a.sk, o.ops, o.out / f"hole{h.index + 1:02d}-plausible", o.clock, a.v.get("build_s"))
+    row["plausible"] = fz
+    if not fz["false"]:
+        return False
+    row["status"] = "false"
+    o.led.add_attempt(
+        hk["key"],
+        f"{o.task}-plausible",
+        {
+            "task": f"{o.task}-plausible",
+            "trial": o.trial,
+            "gen": o.gen,
+            "outcome": "disproved",
+            "failure": "false",
+            "by": "plausible",
+            "counterexample": fz["counterexample"],
+            "model": None,
+            "at": now(),
+        },
+    )
+    return True
+
+
+def _prepassed(o: Outline, h: H.Hole, row: Json, a: Alone) -> bool:
+    """Step 3, the pre-pass (the row's `prepass`): True when a cheap tactic closed the step, the row proved by it."""
+    sig = a.hl["hole"]["sig"]
+    tacs = with_unfold(PI.with_candidates(with_more(prepass_tactics(sig)), a.hl.get("fp")), sig)
+    out = o.out / f"hole{h.index + 1:02d}-prepass"
+    pp = prepass(a.hl, a.sk, o.ops, o.led, out, o.task, o.clock, a.v.get("build_s"), tacs)
+    row["prepass"] = pp
+    if not pp["by"]:
+        return False
+    row.update(status="proved", reused=by_of(pp["by"]))
+    return True
+
+
+def hole_step(o: Outline, x: Cut, h: H.Hole) -> tuple[Json, Fate]:
+    """One hole through steps 1 to 3: its row for the manifest, and what became of it. Each check that settles the
+    step ends it: no statement that compiles alone (in place), a proof in the ledger, a proof of the same statement
+    elsewhere, a counterexample, the pre-pass; a step none of them settles is an open lemma."""
+    row = _new_row(h)
+    a = _alone(o, x, h, row)
+    if not isinstance(a, Alone):
+        return row, a
+    row.update(kind="lemma", leaf=a.hl)
+    _put_statement(o, a.hl)
+    if _reused_elsewhere(o, h, row, a):
+        return row, "elsewhere"
+    if _falsified(o, h, row, a):
+        return row, "false"
+    if _prepassed(o, h, row, a):
+        return row, "closed"
+    return row, "open"
+
+
+def dry_tries(source: SourceExtract | None) -> int:
+    """The dry assembly's compiles before the steps still failing go in place; v23 (`source_extract`): one more, for
+    the steps switched to their source text."""
+    return DRY_TRIES + (1 if source is not None else 0)
+
+
+def _dry_hole(r: Json) -> H.DryHole:
+    return {
+        "offset": r["offset"],
+        "block": r["block"],
+        "sig": r["sig"],
+        "levels": R.arr(r, "levels"),
+        "position": r["position"],
+    }
+
+
+def _applications_failed(o: Outline, x: Cut, lemmas: list[Json], dry: str, v: Json) -> None:
+    """The lemma steps whose block or application Lean's errors point at (all of them when it points at none) leave
+    the dry assembly: tried again by their source text (v23, `source_switch`), else proved in place."""
+    bad = H.failed_blocks(v.get("output") or "", v.get("rel") or "", dry, [r["block"] for r in lemmas])
+    if not bad:
+        bad = {r["block"] for r in lemmas}
+    for r in lemmas:
+        if r["block"] in bad:
+            why = f"its application does not elaborate in the outline ({v['outcome']})"
+            if source_switch(o, x.text, x.cmds, x.found, x.n, r, why):
                 continue
-            alt = source_leaf(o, text, i, h, cmds, n, row, str(h.why))
-            if alt is None:
-                continue
-        i = H.enclosing(cmds, h.offset)
-        if i is None or cmds[i].kind not in ("theorem", "example"):
-            row["why"] = "in a definition, not a theorem"
-            continue
-        if alt is None:
-            hl = hole_leaf(lf, text, i, h, cmds, n, led.env)
-            hk = hl["hole"]
-            row.update(
-                key=hk["key"], sig=hk["sig"], levels=hk["levels"], block=f"{BLOCK}{h.index + 1:02d}_{hk['key'][:8]}"
-            )
-            if pf := led.proof(hk["key"]):
-                row.update(
-                    kind="lemma",
-                    status="proved",
-                    leaf=hl,
-                    reused="ledger",
-                    **({"by": pf["by"]} if pf.get("by") else {}),
-                )
-                continue
-            hl = o.index.enrich_hole(hl, lf, own_paper=True, plain_only=True)
-            row["formalpedia"] = PI.hole_stats(hl.get("fp"))
-            sk = ops.skeleton(hl)
-            v = ops.verify(hl, sk, out / f"hole{h.index + 1:02d}") if sk else {"ok": False, "outcome": "no skeleton"}
-            if not v["ok"] and (R.obj(hl, "fp")).get("imports"):
-                hl = PI.without_fp(hl, f"the statement with its imports did not compile ({v['outcome']})")
-                row["formalpedia"] = PI.hole_stats(hl["fp"])
-                sk = ops.skeleton(hl)
-                v = (
-                    ops.verify(hl, sk, out / f"hole{h.index + 1:02d}-noimports")
-                    if sk
-                    else {"ok": False, "outcome": "no skeleton"}
-                )
-            if not v["ok"] or sk is None:
-                row["why"] = f"the statement does not compile alone ({v['outcome']})"
-                alt = source_leaf(o, text, i, h, cmds, n, row, row["why"])
-                if alt is None:
-                    continue
-        if alt is not None:  # v23: the step by its source text
-            hl, sk, v = alt
-            hk = hl["hole"]
-            row.update(
-                why=None,
-                key=hk["key"],
-                sig=hk["sig"],
-                levels=hk["levels"],
-                block=f"{BLOCK}{h.index + 1:02d}_{hk['key'][:8]}",
-            )
-            if pf := led.proof(hk["key"]):
-                row.update(
-                    kind="lemma",
-                    status="proved",
-                    leaf=hl,
-                    reused="ledger",
-                    **({"by": pf["by"]} if pf.get("by") else {}),
-                )
-                continue
-        assert sk is not None
-        hk = hl["hole"]
-        row.update(kind="lemma", leaf=hl)
-        led.put_statement(
-            hk["key"],
-            {
-                "key": hk["key"],
-                "sig_key": hk["sig_key"],
-                "sig": hk["sig"],
-                "env": led.env,
-                "leaf": hl,
-                "first_seen": {"trial": o.trial, "task": o.task, "gen": o.gen},
-                "at": now(),
-                "key_v": "d12",
-            },
-        )
-        if reuse(hl, led, ops, out / f"hole{h.index + 1:02d}-reuse", o.task):
-            pf = led.proof(hk["key"]) or {}
-            row.update(status="proved", reused="same statement elsewhere", **({"by": pf["by"]} if pf.get("by") else {}))
-            continue
-        gated = bool((R.obj(hl, "fp")).get("exact"))  # proved elsewhere: no falsification
-        if untestable(hk["sig"]):
-            row["plausible"] = {
-                "false": False,
-                "counterexample": None,
-                "s": 0.0,
-                "timed_out": False,
-                "said": None,
-                "skipped": "untestable",
-            }
-        elif not gated:
-            fz = falsify(hl, sk, ops, out / f"hole{h.index + 1:02d}-plausible", o.clock, v.get("build_s"))
-            row["plausible"] = fz
-            if fz["false"]:
-                row["status"] = "false"
-                led.add_attempt(
-                    hk["key"],
-                    f"{o.task}-plausible",
-                    {
-                        "task": f"{o.task}-plausible",
-                        "trial": o.trial,
-                        "gen": o.gen,
-                        "outcome": "disproved",
-                        "failure": "false",
-                        "by": "plausible",
-                        "counterexample": fz["counterexample"],
-                        "model": None,
-                        "at": now(),
-                    },
-                )
-                continue
-        tacs = with_unfold(PI.with_candidates(with_more(prepass_tactics(hk["sig"])), hl.get("fp")), hk["sig"])
-        pp = prepass(hl, sk, ops, led, out / f"hole{h.index + 1:02d}-prepass", o.task, o.clock, v.get("build_s"), tacs)
-        row["prepass"] = pp
-        if pp["by"]:
-            row.update(status="proved", reused=by_of(pp["by"]))
-    lemmas = [r for r in rows if r["kind"] == "lemma"]
-    base = text
-    for k in range(DRY_TRIES + (1 if o.source is not None else 0)):  # v23: one more for the switched steps
-        if not lemmas:
-            break
-        holes: list[H.DryHole] = [
-            {
-                "offset": r["offset"],
-                "block": r["block"],
-                "sig": r["sig"],
-                "levels": R.arr(r, "levels"),
-                "position": r["position"],
-            }
-            for r in lemmas
-        ]
-        dry = H.dry_assembly(text, holes)
-        v = ops.verify(lf, dry, out / f"dry{k + 1}")
-        if v["ok"]:
-            base = dry
-            break
-        bad = H.failed_blocks(v.get("output") or "", v.get("rel") or "", dry, [r["block"] for r in lemmas])
-        if not bad:
-            bad = {r["block"] for r in lemmas}
-        for r in lemmas:
-            if r["block"] in bad:
-                why = f"its application does not elaborate in the outline ({v['outcome']})"
-                if source_switch(o, text, cmds, found, n, r, why):  # v23: tried again by its source text
-                    continue
-                r.update(kind="inplace", why=why)
-                unfaithful(r)
-        lemmas = [r for r in lemmas if r["kind"] == "lemma"]
-    else:
-        for r in lemmas:
-            r.update(kind="inplace", why="the dry assembly did not verify")
+            r.update(kind="inplace", why=why)
             unfaithful(r)
-        lemmas = []
+
+
+def dry_assemble(o: Outline, x: Cut, rows: list[Json]) -> tuple[str, int]:
+    """Step 4: the outline with each lemma step applied in its hole's place, compiled until it verifies with the
+    steps that are left: (the text the in-place task starts from, the lemma steps in it). A step that fails moves
+    in place (its row changed here); without a lemma step left, or without a compile that verifies, the text is the
+    outline's own."""
+    lemmas = [r for r in rows if r["kind"] == "lemma"]
+    for k in range(dry_tries(o.source)):
+        if not lemmas:
+            return x.text, 0
+        dry = H.dry_assembly(x.text, [_dry_hole(r) for r in lemmas])
+        v = o.ops.verify(o.lf, dry, o.out / f"dry{k + 1}")
+        if v["ok"]:
+            return dry, len(lemmas)
+        _applications_failed(o, x, lemmas, dry, v)
+        lemmas = [r for r in lemmas if r["kind"] == "lemma"]
+    for r in lemmas:
+        r.update(kind="inplace", why="the dry assembly did not verify")
+        unfaithful(r)
+    return x.text, 0
+
+
+def manifest(o: Outline, x: Cut, rows: list[Json], base: str, lemmas: int) -> Json:
+    """The manifest of an extraction, before the gate: the outline, its rows and the counts over them."""
+    lf = o.lf
     pps: list[Json] = [r["prepass"] for r in rows if r.get("prepass") and not r.get("unfaithful")]
     by_count = {t: sum(1 for p in pps if p["by"] == t) for t in dict.fromkeys(p["by"] for p in pps if p["by"])}
     m: Json = {
@@ -1315,14 +1384,14 @@ def outline(o: Outline, text: str) -> Json:
         "leaf": lf.get("leaf") or lf["id"],
         "task": o.task,
         "gen": o.gen,
-        "env": led.env,
+        "env": o.led.env,
         "slug": lf["slug"],
-        "outline_sha256": hashlib.sha256(text.encode()).hexdigest(),
-        "outline": text,
+        "outline_sha256": hashlib.sha256(x.text.encode()).hexdigest(),
+        "outline": x.text,
         "base": base,
         "holes": rows,
-        "n": n,
-        "lemmas": len(lemmas),
+        "n": x.n,
+        "lemmas": lemmas,
         "inplace": sum(r["kind"] == "inplace" for r in rows),
         "at": now(),
         "prepass": {
@@ -1347,13 +1416,40 @@ def outline(o: Outline, text: str) -> Json:
             "false": sum(1 for f in fzs if f["false"]),
             "s": round(sum(f["s"] for f in fzs), 1),
         }
+    return m
+
+
+def hyp_refusal(o: Outline, text: str, rows: list[Json], so_far: Json | None) -> Json | None:
+    """v23 (`hyp_carry`): a lemma that drops a leaf hypothesis sends the outline back (`hyp_round`). `so_far`,
+    unchanged, for an outline refused already and for a scaffold that declares no carry."""
+    if so_far or o.hyp_carry is None:
+        return so_far
+    return hyp_round(o, text, rows)
+
+
+def decide(o: Outline, x: Cut, m: Json) -> None:
+    """Step 5: why the outline is refused (the manifest's `rejected`, None when it is not), each rule asked only
+    while none before it refused: the gate (or, every step closed, the outline checked as a whole proof:
+    `all_closed`), a step shown or claimed false before, the hypothesis carry."""
+    rows: list[Json] = m["holes"]
     if o.min_holes:
-        m["rejected"] = gate(str(lf.get("formal_statement") or ""), rows, o.min_holes)
+        m["rejected"] = gate(str(o.lf.get("formal_statement") or ""), rows, o.min_holes)
         if all_closed(m):  # the outline and the pre-pass's proofs are a proof
-            m["rejected"], m["all_closed"] = closed_outline(lf, m, led, ops, out / "assembly")
+            m["rejected"], m["all_closed"] = closed_outline(o.lf, m, o.led, o.ops, o.out / "assembly")
     if not m.get("rejected"):  # a statement shown or claimed false before
-        m["rejected"] = known_false(led, rows, o.task)
-    if not m.get("rejected") and o.hyp_carry is not None:  # v23: a lemma that drops a leaf hypothesis
-        m["rejected"] = hyp_round(o, text, rows)
-    (out / "outline.json").write_text(json.dumps(m, ensure_ascii=False, indent=1) + "\n")
+        m["rejected"] = known_false(o.led, rows, o.task)
+    m["rejected"] = hyp_refusal(o, x.text, rows, m["rejected"])
+
+
+def outline(o: Outline, text: str) -> Json:
+    """The holes of an outline that compiles with them, extracted, falsified, pre-passed and assembled dry, and the
+    gate's decision (`rejected`). Returns the manifest, also written to out/outline.json (never to the ledger here:
+    the task's end commits an accepted one)."""
+    o.out.mkdir(parents=True, exist_ok=True)
+    x = cut(o, text)
+    rows = [hole_step(o, x, h)[0] for h in x.found]
+    base, lemmas = dry_assemble(o, x, rows)
+    m = manifest(o, x, rows, base, lemmas)
+    decide(o, x, m)
+    (o.out / "outline.json").write_text(json.dumps(m, ensure_ascii=False, indent=1) + "\n")
     return m
