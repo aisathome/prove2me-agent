@@ -68,17 +68,20 @@ class S3Store(HA.S3Store):
 
     def get_or_none(self, key: str) -> bytes | None:
         """One GET. 404 NoSuchKey: None. Any other 403 or 404 does not say whether the key is missing (a role that
-        may only list by prefix reads a missing key as 403): a listing of the key says, and when the key is listed,
-        or the listing is refused too, the error stands."""
+        may only list by prefix reads a missing key as 403): a listing of the key says. When the key is listed it may
+        have been written between the GET and the listing, so it is read once more, and that answer stands; when the
+        listing is refused too, its error stands."""
         try:
             return self.get(key)
         except StoreError as e:
             said = str(e)
             if said.startswith(f"GET {key}: HTTP 404 NoSuchKey"):
                 return None
-            if said.startswith((f"GET {key}: HTTP 403", f"GET {key}: HTTP 404")) and key not in self.list(key):
-                return None
-            raise
+            if not said.startswith((f"GET {key}: HTTP 403", f"GET {key}: HTTP 404")):
+                raise
+        if key not in self.list(key):
+            return None
+        return self.get(key)
 
     def put_new(self, key: str, data: bytes) -> bool:
         """PUT with `If-None-Match: *`: S3 writes the object only if there is none (412 when there is: False). A PUT

@@ -149,6 +149,20 @@ def test_s3_a_403_is_missing_only_when_a_listing_says_so() -> None:
     assert st.get_or_none("k") is None and st.sent == ["get", "list"]
 
 
+def test_s3_a_key_written_between_the_read_and_the_listing_is_read_again() -> None:
+    class Late(FakeS3):
+        """The first GET is refused (the key is not there yet); the key is listed, and the second GET has it."""
+
+        def get(self, key: str) -> bytes:
+            if "get" not in self.sent:
+                self.sent.append("get")
+                raise StoreError(f"GET {key}: HTTP 403 AccessDenied Access Denied")
+            return super().get(key)
+
+    st = Late(b"data", listed=["k"])
+    assert st.get_or_none("k") == b"data" and st.sent == ["get", "list", "get"]
+
+
 def test_s3_any_other_failure_of_a_read_raises() -> None:
     for said in ("HTTP 400 ExpiredToken", "HTTP 401 ", "TimeoutError: timed out (after 4 tries)", "HTTP 503 SlowDown"):
         st = FakeS3(said, listed=[])
