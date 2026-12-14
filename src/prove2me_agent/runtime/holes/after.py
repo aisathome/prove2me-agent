@@ -335,6 +335,9 @@ def with_reserve(w: World, spec: Spec) -> tuple[Json, str]:
     if B.budget_min(spec) is None:
         return dict(spec), "off"
     rv = B.reserve_view(w.queue, spec, w.log, w.led)
+    # the gateway was listed after the ledger was read: a sibling that ended in between is in neither. What the
+    # decision counts as spent is read from the store again, after the listing (its end is there before it leaves).
+    w.led.forget()
     return ({**spec, "reserve": rv}, "ok") if rv is not None else (dict(spec), "unknown")
 
 

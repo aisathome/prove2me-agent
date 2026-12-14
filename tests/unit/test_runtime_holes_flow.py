@@ -1235,6 +1235,24 @@ def primed(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
     monkeypatch.setattr(HL.Snapshot, "forget", noted)
 
 
+def test_the_reserve_reads_the_ledger_again_after_the_gateway_listing(led: Ledger) -> None:
+    """A sibling that records its try and ends while the gateway is listed is in no listing: its minutes are read
+    from the store after the listing, not from what the step's snapshot held before it."""
+    manifest(led)
+    sp = spec(case_cap={"gpu_h": 1.0})
+    snap = led.snapshot()
+    key = str(row(1, 0)["key"])
+    assert snap.attempts(key) == []  # the step read the step's tries before the listing
+
+    class Ending(Queue):
+        def list(self, state: str = "", kind: str = "", exported: str = "") -> tuple[int, Any]:
+            led.add_attempt(key, f"{SKEL1}-h01", {"task": f"{SKEL1}-h01", "outcome": "failed"})
+            return super().list(state, kind, exported)
+
+    _, state = PA.with_reserve(world(snap, Ending()), sp)
+    assert state == "ok" and [a["task"] for a in snap.attempts(key)] == [f"{SKEL1}-h01"]
+
+
 def test_a_step_sees_what_the_extraction_wrote(led: Ledger, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     m = manifest(led, commit=False)
     raw = outline_raw(tmp_path, None)
