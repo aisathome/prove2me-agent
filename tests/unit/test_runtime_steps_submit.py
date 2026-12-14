@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 import os
 import urllib.error
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any, Literal, cast, get_args
 
 import pytest
 
@@ -18,6 +19,7 @@ if os.environ.get("P2M_HARNESS_REQUIRED") != "1":
     pytest.importorskip("aisathome_harness")
 
 from prove2me_agent.common.prove2me import SUBMIT, Prove2meClient, Transient
+from prove2me_agent.runtime import results as RS
 from prove2me_agent.runtime import submit as SB
 
 Json = dict[str, Any]
@@ -293,3 +295,236 @@ def test_the_verdict_is_polled_until_it_is_final(tmp_path: Path) -> None:
     SB.conclude(waiting)
     assert "verdict" not in waiting and (waiting["result"], waiting["code"]) == ("pending", 5)
     assert "still PENDING after 0 min" in logged[-1] and "reason" not in waiting
+
+
+# ----------------------------------------------------------------------------- results.reconcile
+
+RECORD: Json = {
+    "at": "2030-01-02T09:00:00Z",
+    "submitted": True,
+    "theorem_id": THEOREM_ID,
+    "theorem_name": "Foo.bar",
+    "verify_post": {"submission_id": "sub-1"},
+    "verdict": {"status": "PENDING"},
+}
+SUBMIT_TASK: Json = {
+    "id": "t90-a-submit-1",
+    "kind": "p2m-submit",
+    "labels": {"campaign": "t90", "leaf": "p2m-0a1b2c"},
+    "outcome": "accepted",
+    "parent": "t90-a-s1",
+    "state": "done",
+}
+RESULT_ID = RS.result_id(RS.SOURCE, "sub-1")
+
+
+class Gateway:
+    """The gateway's results: each POST takes the next of `answers` (201 with the result's id after them)."""
+
+    def __init__(self, answers: list[tuple[int, Json]] | None = None) -> None:
+        self.answers = list(answers or [])
+        self.posted: list[Json] = []
+
+    def post_result(self, body: Json) -> tuple[int, Json]:
+        self.posted.append(body)
+        if self.answers:
+            return self.answers.pop(0)
+        kept = {k: body[k] for k in ("state", "item", "task", "campaign") if k in body}
+        return 201, {"result": {"id": RESULT_ID, **kept}}
+
+    def results(self) -> RS.Results:
+        return cast(RS.Results, self)
+
+
+def evidence(tmp: Path, record: Json | None = RECORD, marker: Json | None = None) -> Callable[[str], Path | None]:
+    """reconcile's fetch: the task's evidence folder with the given submit.json and runner's marker."""
+
+    def fetch(tid: str) -> Path | None:
+        d = tmp / tid
+        d.mkdir(exist_ok=True)
+        (d / "leaf.json").write_text(json.dumps(LEAF))
+        if record is not None:
+            (d / "submit.json").write_text(json.dumps(record))
+        if marker is not None:
+            (d / RS.MARKER).write_text(json.dumps(marker))
+        return d
+
+    return fetch
+
+
+def row_of(t: Json) -> Json:
+    return {"task": t["id"], "campaign": "t90", "item": "p2m-0a1b2c", "state": None, "action": None, "why": None}
+
+
+def test_a_submit_task_without_a_submission_to_post(tmp_path: Path) -> None:
+    on_gateway: dict[str, Json] = {"r-x": {"item": "p2m-0a1b2c", "task": "t90-a-s1", "state": "accepted"}}
+    none = RS.Evidence(d=None, record=None, leaf=None, parent=None)
+    folder_only = RS.Evidence(d=tmp_path, record=None, leaf=None, parent=None)
+    refused = RS.Evidence(d=tmp_path, record={"submitted": False}, leaf=None, parent=None)
+
+    def left(t: Json, ev: RS.Evidence, have: dict[str, Json]) -> tuple[int, str, str | None]:
+        row = row_of(t)
+        wrong = RS.without_record(t, ev, have, row)
+        return wrong, row["action"], row["why"]
+
+    quiet = {**SUBMIT_TASK, "outcome": "refused"}
+    assert left(quiet, none, {}) == (0, "no evidence", None)
+    assert left(quiet, folder_only, {}) == (0, "not submitted", "no submit.json")
+    assert left(quiet, refused, {}) == (0, "not submitted", None)
+    # the queue says the task submitted: its result must be on the gateway
+    assert left(SUBMIT_TASK, none, on_gateway) == (0, "no evidence", "its result is on the gateway")
+    assert left(SUBMIT_TASK, none, {}) == (
+        1,
+        "no evidence",
+        "the queue says accepted, and no result is on the gateway",
+    )
+    assert left(SUBMIT_TASK, folder_only, {}) == (
+        1,
+        "not submitted",
+        "no submit.json; the queue says accepted, and no result is on the gateway",
+    )
+
+
+def test_a_pending_record_asks_prove2me_for_its_verdict() -> None:
+    pending: Json = {"state": "pending", "external_id": "sub-1"}
+    final: Json = {"state": "accepted", "external_id": "sub-1"}
+    asked: list[str] = []
+
+    def verdict(v: Json) -> Callable[[str], Json]:
+        def ask(sid: str) -> Json:
+            asked.append(sid)
+            return v
+
+        return ask
+
+    def never(_v: Json) -> Json | None:
+        raise AssertionError("no verdict to build a body from")
+
+    accepted = verdict({"status": "ACCEPTED"})
+    assert RS.verdict_now(pending, None, None, never) == (pending, None)  # not asked for
+    assert RS.verdict_now(final, None, accepted, never) == (final, None)  # the record is final
+    assert RS.verdict_now(pending, {"state": "accepted"}, accepted, never) == (pending, None)  # the gateway's is
+    assert asked == []
+    assert RS.verdict_now(pending, None, accepted, lambda v: {**final, "from": v}) == (
+        {**final, "from": {"status": "ACCEPTED"}},
+        None,
+    )
+    assert RS.verdict_now(pending, {"state": "pending"}, verdict({"status": "pending"}), never) == (pending, None)
+    assert RS.verdict_now(pending, None, verdict({}), never) == (pending, None)
+    assert RS.verdict_now(pending, None, accepted, lambda v: None) == (pending, None)  # no body from it: the old one
+    assert asked == ["sub-1"] * 4
+
+    def down(sid: str) -> Json:
+        raise RS.VerdictUnread("GET /verify: HTTP 500")
+
+    assert RS.verdict_now(pending, None, down, never) == (
+        pending,
+        "verdict not read (VerdictUnread: GET /verify: HTTP 500)",
+    )
+
+
+def test_the_planned_action_and_every_reason_for_it() -> None:
+    body: Json = {"state": "accepted", "task": "t90-a-s1", "campaign": "t90"}
+    same: Json = {"state": "accepted", "task": "t90-a-s1", "campaign": "t90"}
+    assert RS.planned(body, same, None, None) == ("ok", None)
+    assert RS.planned(body, same, {"posted": True}, None) == ("ok", None)
+    assert RS.planned(body, same, {"posted": False, "error": "HTTP 500"}, None) == (
+        "ok",
+        "the runner's post failed: HTTP 500",
+    )
+    assert RS.planned(body, None, {"posted": False}, "verdict not read (x)") == (
+        "post",
+        "not on the gateway; the runner's post failed: ; verdict not read (x)",
+    )
+    assert RS.planned(body, {**same, "state": "rejected"}, None, "verdict not read (x)") == (
+        "differs",
+        "gateway rejected, record accepted; verdict not read (x)",
+    )
+
+
+SENT: dict[Literal["post", "update", "relink"], str] = {"post": "posted", "update": "updated", "relink": "relinked"}
+
+
+@pytest.mark.parametrize("action", list(SENT))
+def test_a_sent_action_is_named_in_the_row_and_the_gateways_result_kept(
+    action: Literal["post", "update", "relink"],
+) -> None:
+    assert set(SENT) | {"ok", "differs"} == set(get_args(RS.Action))
+    body: Json = {
+        "source": "prove2me",
+        "external_id": "sub-1",
+        "state": "accepted",
+        "verdict": "ACCEPTED",
+        "labels": {},
+        "submitted_at": "2030-01-02T09:00:00Z",
+    }
+    old: Json = {"id": RESULT_ID, "state": "pending", "labels": {"keep": "1"}, "item": "p2m-0a1b2c"}
+    gw, have, row = Gateway(), dict[str, Json](), row_of(SUBMIT_TASK)
+    assert RS.send(gw.results(), body, old, action, RESULT_ID, row, have, nosleep, nolog) == 0
+    assert row["action"] == SENT[action] and len(gw.posted) == 1
+    assert have[RESULT_ID]["state"] == gw.posted[0]["state"] and have[RESULT_ID]["labels"] == {"keep": "1"}
+    failing, have, row = Gateway([(400, {"error": "bad body"})]), dict[str, Json](), row_of(SUBMIT_TASK)
+    assert RS.send(failing.results(), body, old, action, RESULT_ID, row, have, nosleep, nolog) == 1
+    assert (row["action"], row["why"], have) == ("failed", "HTTP 400 bad body", {})
+
+
+def test_one_submit_task_against_the_gateway(tmp_path: Path) -> None:
+    def one(gw: Gateway, have: dict[str, Json], verdict: Callable[[str], Json] | None, **kw: Any) -> tuple[int, Json]:
+        row = row_of(SUBMIT_TASK)
+        wrong = RS.reconcile_task(
+            gw.results(),
+            SUBMIT_TASK,
+            row,
+            have,
+            fetch=evidence(tmp_path, **kw),
+            verdict=verdict,
+            sleep=nosleep,
+            out=nolog,
+        )
+        return wrong, row
+
+    def unread(sid: str) -> Json:
+        raise RS.VerdictUnread("GET /verify: HTTP 500")
+
+    gw, have = Gateway(), dict[str, Json]()
+    wrong, row = one(gw, have, None)
+    assert (wrong, row["action"], row["state"], row["result"]) == (0, "posted", "pending", RESULT_ID)
+    assert have[RESULT_ID]["state"] == "pending" and len(gw.posted) == 1
+    wrong, row = one(gw, have, lambda sid: {"status": "ACCEPTED", "updated_at": "2030-01-03T00:00:00Z"})
+    assert (wrong, row["action"], row["why"]) == (0, "updated", "pending -> accepted")
+    assert have[RESULT_ID]["state"] == "accepted" and gw.posted[1]["state"] == "accepted"
+    wrong, row = one(gw, have, unread)  # the gateway's result is final: prove2me is not asked again
+    assert (wrong, row["action"], row["state"]) == (0, "ok", "pending") and len(gw.posted) == 2
+    # a verdict that cannot be read and a POST that fails are each counted: two things are left wrong
+    wrong, row = one(Gateway([(400, {"error": "bad body"})]), {}, unread)
+    assert (wrong, row["action"], row["why"]) == (2, "failed", "HTTP 400 bad body")
+    wrong, row = one(Gateway(), {}, unread)
+    assert (wrong, row["action"]) == (1, "posted") and row["why"].endswith("HTTP 500)")
+
+    # nothing here raises: evidence that does not read is the row's error
+    def store_down(tid: str) -> Path | None:
+        raise OSError("store down")
+
+    row = row_of(SUBMIT_TASK)
+    args = (Gateway().results(), SUBMIT_TASK, row, dict[str, Json]())
+    assert RS.reconcile_task(*args, fetch=store_down, verdict=None, sleep=nosleep, out=nolog) == 1
+    assert (row["action"], row["why"], row["state"]) == ("error", "OSError: store down", None)
+    wrong, row = one(Gateway(), {}, None, record={"submitted": False})
+    assert (wrong, row["action"], row["why"]) == (1, "not submitted", row["why"]) and "the queue says" in row["why"]
+
+
+def test_the_report_names_what_is_not_plainly_ok() -> None:
+    rows: list[Json] = [
+        {"task": "a", "item": "p2m-1", "state": "accepted", "action": "ok", "why": None},
+        {"task": "b", "item": "p2m-2", "state": "accepted", "action": "ok", "why": "the runner's post failed: x"},
+        {"task": "c", "item": None, "state": None, "action": "no evidence", "why": None},
+    ]
+    said: list[str] = []
+    RS.report(rows, {"ok": 2, "no evidence": 1}, 1, "2030-01-01", said.append)
+    assert said == [
+        "b: p2m-2 accepted: ok (the runner's post failed: x)",
+        "c: ? -: no evidence",
+        "reconcile: 3 submit task(s) since 2030-01-01: no evidence 1, ok 2; 1 left wrong",
+    ]
+    RS.report(rows[:1], {"ok": 1}, 0, "2030-01-01", said.append)
+    assert said[-1] == "reconcile: 1 submit task(s) since 2030-01-01: ok 1"
