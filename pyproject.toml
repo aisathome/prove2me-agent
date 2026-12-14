@@ -64,47 +64,17 @@ select = [
 ]
 ignore = ["RUF001", "RUF002", "RUF003"]
 
-# Type checking: basedpyright (pyright's checker plus a baseline file). Every file is checked at pyright's "standard"
-# level with the rules below on top; the errors the code had when the check was added are recorded in
-# .basedpyright/baseline.json and only those are tolerated (fixing one removes it from the file). A new module is
-# strict: add it to `strict`. CONTRIBUTING.md, "Type checking", has the plan for the rest.
+# Type checking: basedpyright (pyright's checker plus a baseline file). Every file under `include` is checked at
+# pyright's "strict" level with the rules below on top, so a new file is strict without anyone listing it. A file that
+# cannot be strict yet says so itself: a `# pyright: <rule>=false` comment at its top that names the rules it turns off
+# and why (never `# pyright: basic` or `standard`, which would also drop the rules below). The baseline file
+# (.basedpyright/baseline.json) is empty and stays empty. CONTRIBUTING.md, "Type checking", lists the exceptions.
 [tool.basedpyright]
 pythonVersion = "3.11"
 include = ["src", "tests", "tools"]
-typeCheckingMode = "standard"
+typeCheckingMode = "strict"
 # the tests import their helpers (fakes, recordings) as pytest puts tests/ on the path
 extraPaths = ["tests"]
-strict = [
-    "tools/check_dispatch.py",
-    "src/prove2me_agent/runtime",
-    "src/prove2me_agent/common",
-    "tests/snapshots/test_runtime_prompts.py",
-    "tests/snapshots/runtime_cases.py",
-    "tests/runtime_corpus.py",
-    "tests/regression/test_runtime_v22.py",
-    "tests/unit/test_runtime_units.py",
-    "tests/runtime_replay.py",
-    "tests/regression/test_runtime_session.py",
-    "tests/unit/test_runtime_watches.py",
-    "tests/unit/test_runtime_verdicts.py",
-    "tests/unit/test_runtime_holes.py",
-    "tests/unit/test_runtime_holes_flow.py",
-    "tests/lean_fake.py",
-    "tests/runtime_check_corpus.py",
-    "tests/regression/test_runtime_check.py",
-    "tests/runtime_after_corpus.py",
-    "tests/regression/test_runtime_after.py",
-    "tests/unit/test_runtime_prepare.py",
-    "tests/unit/test_runtime_leafrow.py",
-    "tests/unit/test_runtime_lean_env.py",
-    "tests/unit/test_runtime_leaf.py",
-    "tests/unit/test_runtime_runner.py",
-    "tests/unit/test_runtime_index.py",
-    "tests/unit/test_runtime_stages.py",
-    "tests/index_build.py",
-    "tests/unit/test_runtime_v23.py",
-    "tests/unit/test_runtime_post.py",
-]
 # a `match` over an enum or a Literal must name every member (or end in `case _: assert_never(x)`)
 reportMatchNotExhaustive = "error"
 # a comparison with a value the type cannot hold (`kind == "frist"`) is a typo or a missing member

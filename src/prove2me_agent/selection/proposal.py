@@ -10,11 +10,35 @@ writes everything marked as a dry run and needs no refresh.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
+from typing import Any, TypedDict
 
 from . import rubric
 from .cache import hours_between
 from .facts import SubmissionsRule, detail_out, out_value
-from .settings import Settings
+from .pipeline import Result
+from .settings import LaneSettings, Settings
+from .shapes import Candidate, Looked, OrphanParent, Reading, Snapshot, is_obj
+
+
+class LeafRecord(TypedDict):
+    """One chosen leaf in selection.json."""
+
+    lane: str
+    theorem_id: str
+    leaf_id: str
+    theorem_name: str
+    title: str | None
+    created_by: str | None
+    created_at: str | None
+    source: str
+    rank: int | None
+    reading: Reading | None
+    reuse_likely: bool
+    orphan: bool
+    orphan_parents: list[OrphanParent]
+    notes: list[str]
+
 
 SHORTLIST_MAX_AGE_MIN = 120
 SHORTLIST_PARTS = ("detail", "subs", "decomp")
@@ -41,30 +65,30 @@ def leaf_id(theorem_id: str, existing: dict[str, str]) -> str:
     return lid
 
 
-def shortlist_problems(ids: list[str], snap: dict, now: str, rule: SubmissionsRule) -> list[str]:
+def shortlist_problems(ids: list[str], snap: Snapshot, now: str, rule: SubmissionsRule) -> list[str]:
     """Why a plan with these leaves must not be written ([] when it may)."""
-    out = []
+    out: list[str] = []
     for tid in ids:
-        fs = [snap.get("fetched", {}).get(p, {}).get(tid) or {} for p in SHORTLIST_PARTS]
+        fs: list[dict[str, Any]] = [snap.get("fetched", {}).get(p, {}).get(tid) or {} for p in SHORTLIST_PARTS]
         runs = {f.get("run") for f in fs}
         if all(f.get("from") == "shortlist" for f in fs) and (len(runs) != 1 or None in runs):
             out.append(f"{tid}: status, submissions and decompositions not from one shortlist refresh")
         for part in SHORTLIST_PARTS:
-            f = snap.get("fetched", {}).get(part, {}).get(tid)
-            v = snap.get(part, {}).get(tid)
+            f: dict[str, Any] | None = snap.get("fetched", {}).get(part, {}).get(tid)
+            v: Looked = snap.get(part, {}).get(tid)
             why = detail_out(v) if part == "detail" else out_value(part, v, rule)
             if not f or f["from"] != "shortlist":
                 out.append(f"{tid}: {part} not re-fetched live for the shortlist")
             elif hours_between(f["at"], now) * 60 > SHORTLIST_MAX_AGE_MIN:
                 out.append(f"{tid}: {part} re-fetched {hours_between(f['at'], now) * 60:.0f} min ago")
-            elif isinstance(v, dict) and "error" in v:
+            elif is_obj(v) and "error" in v:
                 out.append(f"{tid}: {part} lookup failed at the shortlist refresh (HTTP {v['error']})")
             elif why:
                 out.append(f"{tid}: {why} at the shortlist refresh")
     return out
 
 
-def leaf_record(x: dict, lane: str, existing: dict[str, str]) -> dict:
+def leaf_record(x: Candidate, lane: str, existing: dict[str, str]) -> LeafRecord:
     r = x["row"]
     return {
         "lane": lane,
@@ -84,7 +108,7 @@ def leaf_record(x: dict, lane: str, existing: dict[str, str]) -> dict:
     }
 
 
-def selection_record(s: Settings, result: dict, existing: dict[str, str], asof: str, dry_run: bool) -> dict:
+def selection_record(s: Settings, result: Result, existing: dict[str, str], asof: str, dry_run: bool) -> dict[str, Any]:
     its = result["items"]
     a = result["assign"]
     return {
@@ -122,24 +146,31 @@ def selection_record(s: Settings, result: dict, existing: dict[str, str], asof: 
     }
 
 
-def _plan_head(s: Settings, lane: dict) -> dict:
+def _plan_head(s: Settings, lane: LaneSettings) -> dict[str, Any]:
+    plan: Mapping[str, object] = s.raw["plan"]
     return {
         "trial": f"t{s.trial}",
         "scaffold": lane["scaffold"],
-        **{k: s.raw["plan"][k] for k in PLAN_KEYS},
+        **{k: plan[k] for k in PLAN_KEYS},
         "pins": dict(lane.get("pins") or {}),
     }
 
 
-def plans(s: Settings, sel: dict) -> dict[str, dict]:
+def _orphan_main(x: Any) -> Any:
+    """The main theorem of the first mission that makes a leaf an orphan (None when the record names none)."""
+    parents: list[dict[str, Any]] = x["orphan_parents"] or [{}]
+    return parents[0].get("main_theorem_id")
+
+
+def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """{file name: plan}: the default lane after the calibration leaf (harder class first, non-orphans before
     orphans), and the moderate-hard leaves, in the poster's plan format (runtime/data/plan.schema.json): the lane's
     case cap on the plan, the calibration leaf's on its block."""
     folder = f"{s.date}-t{s.trial}"
-    xs = sorted(sel["leaves"], key=lambda x: (-CLASS_RANK[x["reading"]["class"]], x["orphan"]))
+    xs: list[Any] = sorted(sel["leaves"], key=lambda x: (-CLASS_RANK[x["reading"]["class"]], x["orphan"]))
     lanes = s.raw["lanes"]
     cal = s.raw["calibration"]
-    out = {
+    out: dict[str, dict[str, Any]] = {
         f"t{s.trial}.json": {
             **_plan_head(s, lanes["default"]),
             "case_cap": {"gpu_h": lanes["default"]["case_cap_gpu_h"]},
@@ -160,16 +191,14 @@ def plans(s: Settings, sel: dict) -> dict[str, dict]:
                     "selection": folder,
                     "leaves": [x["leaf_id"] for x in xs],
                     "classes": {x["leaf_id"]: x["reading"]["class"] for x in xs},
-                    "orphans": {
-                        x["leaf_id"]: (x["orphan_parents"] or [{}])[0].get("main_theorem_id") for x in xs if x["orphan"]
-                    },
+                    "orphans": {x["leaf_id"]: _orphan_main(x) for x in xs if x["orphan"]},
                     "rubric": sel["rubric"],
                     "order": 1,
                 },
             ],
         }
     }
-    mh = sel["moderate_hard"]
+    mh: list[Any] = sel["moderate_hard"]
     if mh:
         out[f"t{s.trial}-mh.json"] = {
             **_plan_head(s, lanes["moderate_hard"]),
@@ -184,9 +213,7 @@ def plans(s: Settings, sel: dict) -> dict[str, dict]:
                     "selection": folder + "mh",
                     "leaves": [x["leaf_id"] for x in mh],
                     "classes": {x["leaf_id"]: x["reading"]["class"] for x in mh},
-                    "orphans": {
-                        x["leaf_id"]: (x["orphan_parents"] or [{}])[0].get("main_theorem_id") for x in mh if x["orphan"]
-                    },
+                    "orphans": {x["leaf_id"]: _orphan_main(x) for x in mh if x["orphan"]},
                     "rubric": sel["rubric"],
                     "order": 0,
                 },
@@ -195,7 +222,7 @@ def plans(s: Settings, sel: dict) -> dict[str, dict]:
     return out
 
 
-def markdown(sel: dict) -> str:
+def markdown(sel: dict[str, Any]) -> str:
     """proposal.md: what was searched, what was chosen and why, for the person who approves it."""
     s = sel["search"]
     lines = [
@@ -235,7 +262,7 @@ def markdown(sel: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run_lines(run: dict) -> list[str]:
+def run_lines(run: dict[str, Any]) -> list[str]:
     """The run's cost: wall time and reader calls per stage (a headless run records them)."""
     rd = run["reader"]
     calls = rd.get("calls", {})

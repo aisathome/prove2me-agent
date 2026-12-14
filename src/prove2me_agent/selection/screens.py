@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from collections.abc import Collection
 from functools import lru_cache
 
 from prove2me_agent.common import pii
 
 from . import lean
+from .shapes import Row, or_list
 
 MAX_STMT = 400  # characters of the statement proper
 MAX_DIRECT_DEFS = 2  # definition modules the preamble imports directly
@@ -50,21 +52,21 @@ def words(text: str) -> str:
     return " " + re.sub(r"[^0-9a-zà-ÿ*]+", " ", t.lower()).strip() + " "
 
 
-def statement_text(r: dict) -> str:
+def statement_text(r: Row) -> str:
     """Name, title, tags and informal statement, as written and split into words."""
     t = " ".join(
         str(x)
         for x in (
             r.get("theorem_name"),
             r.get("theorem_title"),
-            " ".join(r.get("tags") or []),
+            " ".join(or_list(r.get("tags"))),
             r.get("natural_language_statement"),
         )
     )
     return t + " " + words(t)
 
 
-def closed_statement(r: dict) -> bool:
+def closed_statement(r: Row) -> bool:
     """`theorem name : P` with no binder and no quantifier: a claim about fixed objects only."""
     st = re.sub(r"/--.*?-/", "", r.get("formal_statement") or "", flags=re.S)
     m = re.search(r"\b(theorem|lemma)\s+\S+\s*(.*?):=", st, flags=re.S)
@@ -78,7 +80,7 @@ def _age_days(created_at: str, asof: dt.datetime) -> float:
     return (asof - dt.datetime.fromisoformat(created_at[:19])).total_seconds() / 86400
 
 
-def list_screen(r: dict, rev: str, asof: dt.datetime, own_accounts: frozenset[str]) -> str | None:
+def list_screen(r: Row, rev: str, asof: dt.datetime, own_accounts: frozenset[str]) -> str | None:
     """The first rule a scanned row breaks by its list data and statement text, or None."""
     if r.get("status") != "Open":
         return "not open"
@@ -108,7 +110,7 @@ def list_screen(r: dict, rev: str, asof: dt.datetime, own_accounts: frozenset[st
     return None
 
 
-def content_screen(r: dict, excluded: set[str] | frozenset[str]) -> str | None:
+def content_screen(r: Row, excluded: Collection[str]) -> str | None:
     """The first content rule a row breaks (after `list_screen`), or None. `excluded`: theorem ids out for good."""
     if r["theorem_id"] in excluded:
         return "chosen in an earlier trial"
@@ -133,7 +135,7 @@ def content_screen(r: dict, excluded: set[str] | frozenset[str]) -> str | None:
     return None
 
 
-def screen(r: dict, rev: str, asof: dt.datetime, excluded, own_accounts: frozenset[str]) -> str | None:
+def screen(r: Row, rev: str, asof: dt.datetime, excluded: Collection[str], own_accounts: frozenset[str]) -> str | None:
     return list_screen(r, rev, asof, own_accounts) or content_screen(r, excluded)
 
 
@@ -150,7 +152,7 @@ _PROP_HINT = re.compile(
     r"[≤<≥>=≠∈∉⊆⊂∀∃↔¬]|\b(Is[A-Z]\w*|Has[A-Z]\w*|Continuous\w*|Measurable\w*|Integrable\w*|"
     r"Differentiable\w*|Tendsto|Nonempty|Finite|Countable)\b"
 )
-_PORT = re.compile(r"(?i)(github\.com/\S+\.lean|exact upstream theorem|existing proof from|upstream (lean|proof))")
+PORT = re.compile(r"(?i)(github\.com/\S+\.lean|exact upstream theorem|existing proof from|upstream (lean|proof))")
 _ANALYSIS = re.compile(
     r"∫|∑'|\bderiv|HasDerivAt|Differentiable|Tendsto|\bFilter\b|𝓝|atTop|MeasureTheory|volume|"
     r"Measure\b|Integrable|ℝ≥0∞|ENNReal|EReal|\btsum\b|ProbabilityTheory|ContinuousOn|limsup|liminf|"
@@ -160,7 +162,7 @@ _FINITE = re.compile(
     r"\bFin\b|Finset|\bList\b|ℕ|ℤ|\bNat\b|\bInt\b|ZMod|Matrix|Polynomial|\.card|Fintype|Multiset|"
     r"SimpleGraph|Equiv\.Perm|\bBool\b"
 )
-_TEXTBOOK = re.compile(
+TEXTBOOK = re.compile(
     r"(?i)\b(textbook|exercise|chapter|standard|well[- ]known|classical|elementary|port(ed)? from|"
     r"upstream|mathlib)\b"
 )
@@ -178,7 +180,8 @@ def body(formal: str) -> str:
 
 
 def _binder_groups(b: str) -> list[str]:
-    groups, depth, start, i = [], 0, None, 0
+    groups: list[str] = []
+    depth, start, i = 0, None, 0
     while i < len(b):
         ch = b[i]
         if ch in _OPEN_B:
@@ -203,20 +206,20 @@ def _hypothesis(group: str) -> bool:
     return bool(re.match(r"\s*[hH]", names)) or bool(_PROP_HINT.search(typ))
 
 
-def prerank(r: dict) -> float:
+def prerank(r: Row) -> float:
     """Lower is looked at first: definition modules imported, analysis markers, finite markers, a textbook or port
     flavour, statement length and hypotheses. A weak signal; the creator's yield orders the lookups first."""
     b = body(r.get("formal_statement") or "")
     text = (r.get("preamble") or "") + "\n" + b
     mods = sum(1 for m in lean.imports(r.get("preamble") or "") if m.startswith("Definitions."))
     nl = (r.get("natural_language_statement") or "") + " " + (r.get("theorem_title") or "")
-    port = bool(_PORT.search((r.get("natural_language_statement") or "") + " " + (r.get("source") or "")))
+    port = bool(PORT.search((r.get("natural_language_statement") or "") + " " + (r.get("source") or "")))
     hyps = sum(_hypothesis(g) for g in _binder_groups(b))
     return round(
         2.0 * mods
         + 1.5 * min(3, len(_ANALYSIS.findall(text)))
         - 1.0 * bool(_FINITE.search(text))
-        - 1.0 * (port or bool(_TEXTBOOK.search(nl)))
+        - 1.0 * (port or bool(TEXTBOOK.search(nl)))
         + 0.004 * len(b)
         + 0.3 * hyps,
         3,

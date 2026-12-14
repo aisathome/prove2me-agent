@@ -7,18 +7,22 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterable
 from importlib import resources
+from typing import get_args
+
+from .shapes import Reading, ReadingClass, ReadingRecord, Readings
 
 HARD_SIGNALS = ("analysis", "structure", "long_chain")  # any one moves a theorem out of the default lane
 EASY_MARKERS = ("standard", "finite", "few_defs", "short_chain")  # tell easy from moderate only
 RESEARCH = "research"  # a paper's main theorem or a named deep result: no lane
 SIGNALS = HARD_SIGNALS + EASY_MARKERS + (RESEARCH,)
-CLASSES = ("easy", "moderate", "moderate-hard", "hard", "research-level")
-DEFAULT_CLASSES = ("easy", "moderate")
+CLASSES: tuple[ReadingClass, ...] = get_args(ReadingClass)
+DEFAULT_CLASSES: tuple[ReadingClass, ...] = ("easy", "moderate")
 REUSE_SIBLINGS = 70  # this many Proved siblings in the namespace: a proof by reuse is likely
 
 
-def classify(signals) -> str:
+def classify(signals: Iterable[str]) -> ReadingClass:
     """research -> research-level; else k hard signals: k >= 2 hard, k = 1 moderate-hard; k = 0 easy when the method
     is standard and the chain short, else moderate."""
     s = set(signals)
@@ -55,12 +59,12 @@ def rubric_id() -> str:
     return "rubric.md@" + hashlib.sha256(text("rubric.md").encode()).hexdigest()[:12]
 
 
-def reading(name: str, readings: dict) -> dict | None:
+def reading(name: str, readings: Readings) -> Reading | None:
     """A theorem's reading as the selection uses it (class from the signals), or None when it was not read."""
     x = readings.get(name)
     if not x or "signals" not in x:
         return None
-    return {
+    out: Reading = {
         "class": classify(x["signals"]),
         "signals": sorted(x["signals"]),
         "note": x.get("note", ""),
@@ -69,10 +73,13 @@ def reading(name: str, readings: dict) -> dict | None:
         "false_risk": bool(x.get("false_risk")),
         "reader": x.get("reader"),
         "checked_by": x.get("checked_by"),
-        **({"first_reading": x["first_reading"]} if x.get("first_reading") else {}),
     }
+    first = x.get("first_reading")
+    if first:
+        out["first_reading"] = first
+    return out
 
 
-def confirmed(x: dict) -> bool:
+def confirmed(x: ReadingRecord) -> bool:
     """A check-read, non-trivial easy/moderate reading (the kind a namespace is "proven" by)."""
     return bool(x.get("checked_by")) and classify(x["signals"]) in DEFAULT_CLASSES and not x.get("trivial")

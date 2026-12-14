@@ -21,13 +21,15 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
 from . import api, choose, headless, migrate, proposal, readers, scan
 from .cache import Cache
 from .config import READERS, RESEARCH_LOOKUP_CACHE, Config
 from .lookups import empty_snapshot
 from .settings import Settings
-from .state import State
+from .shapes import Row, Snapshot
+from .state import State, YieldRecord
 from .store import read_json, utcnow, write_json, write_text
 
 
@@ -37,10 +39,10 @@ def _client(cfg: Config, cap: int | None) -> api.Prove2meClient:
     return api.Prove2meClient(cfg.api_base, cfg.api_key, cap=cap)
 
 
-_slim = headless._slim
+slim = headless.slim
 
 
-def _reader(a, cfg: Config) -> readers.ReaderBackend:
+def _reader(a: argparse.Namespace, cfg: Config) -> readers.ReaderBackend:
     first = a.reader_first or a.reader or cfg.readers["first"]
     check = a.reader_check or a.reader or cfg.readers["check"]
     if "recorded" in (first, check) and not a.readings:
@@ -53,13 +55,17 @@ def _reader(a, cfg: Config) -> readers.ReaderBackend:
             qwen=cfg.qwen,
             claude=cfg.claude_code,
             local=a.local,
-            log=lambda m: print(m, file=sys.stderr, flush=True),
+            log=_say,
         )
     except readers.ReaderUnavailable as e:
         raise SystemExit(f"reader: {e}") from None
 
 
-def cmd_scan(a, s: Settings, cfg: Config, st: State) -> None:
+def _say(m: str) -> None:
+    print(m, file=sys.stderr, flush=True)
+
+
+def cmd_scan(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
     floor = st.extra.get("scan_floor") or a.floor
     if not floor:
         raise SystemExit("scan: no floor (the state has none): give --floor YYYY-MM-DDTHH:MM:SS")
@@ -70,7 +76,7 @@ def cmd_scan(a, s: Settings, cfg: Config, st: State) -> None:
     print(f"scan: {len(res['rows'])} rows, {len(passed)} passed, complete {res['complete']}, {c.requests} requests")
 
 
-def cmd_run(a, s: Settings, cfg: Config, st: State) -> None:
+def cmd_run(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
     sc = read_json(a.run / "scan.json.gz")
     if sc and sc["complete"]:
         st.add_rows(sc["passed"], window=s.trial)
@@ -88,13 +94,13 @@ def cmd_run(a, s: Settings, cfg: Config, st: State) -> None:
         raise SystemExit(f"run: stopped, prove2me is busy: {e}. Start the same command again to resume.") from None
 
 
-def _chosen_rows(res: dict) -> list[dict]:
+def _chosen_rows(res: dict[str, Any]) -> list[Row]:
     return [x["row"] for x in res["assign"]["default"] + res["assign"]["reserves"] + res["moderate_hard"]]
 
 
-def cmd_refresh(a, s: Settings, cfg: Config, st: State) -> None:
+def cmd_refresh(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
     res = read_json(a.run / "result.json.gz")
-    snap = read_json(a.run / "shortlist.json.gz") or empty_snapshot()
+    snap: Snapshot = read_json(a.run / "shortlist.json.gz") or empty_snapshot()
     cache = Cache.load(cfg.cache_dir or a.state, s.rule)
     rows = _chosen_rows(res)
     c = _client(cfg, 4 * len(rows) + 5)
@@ -112,11 +118,11 @@ def _existing_ids(st: State) -> dict[str, str]:
     return dict(st.extra.get("leaf_ids", {}))
 
 
-def cmd_write(a, s: Settings, cfg: Config, st: State) -> None:
+def cmd_write(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
     res = read_json(a.run / "result.json.gz")
     now = utcnow()
     if not a.dry_run:
-        snap = read_json(a.run / "shortlist.json.gz") or empty_snapshot()
+        snap: Snapshot = read_json(a.run / "shortlist.json.gz") or empty_snapshot()
         probs = proposal.shortlist_problems(
             [x["theorem_id"] for x in res["assign"]["default"] + res["moderate_hard"]], snap, now, s.rule
         )
@@ -131,18 +137,22 @@ def cmd_write(a, s: Settings, cfg: Config, st: State) -> None:
     print(f"write: {out}")
 
 
-def cmd_close(a, s: Settings, cfg: Config, st: State) -> None:
+def cmd_close(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
     res = read_json(a.run / "result.json.gz")
     snap = read_json(a.run / "snapshot.json.gz")
     sc = read_json(a.run / "scan.json.gz")
     if sc and sc["complete"]:
         st.add_rows(sc["passed"], window=s.trial)
         st.extra["scan_floor"] = sc["young"]
-    looked = {x["theorem_id"]: x["theorem_name"] for x in res["items"]}
+    looked: dict[str, str | None] = {x["theorem_id"]: x["theorem_name"] for x in res["items"]}
     looked.update({t: None for t in snap["subs"] if t not in looked})
-    recs = [{"creator": x["created_by"], "usable": choose.yield_usable(x, s.platform_broken)} for x in res["items"]]
-    sel = read_json(a.run / "proposal" / "selection.json") or {}
-    taken = [x["theorem_id"] for x in sel.get("leaves", []) + sel.get("reserves", []) + sel.get("moderate_hard", [])]
+    recs: list[YieldRecord] = [
+        {"creator": x["created_by"], "usable": choose.yield_usable(x, s.platform_broken)} for x in res["items"]
+    ]
+    sel: dict[str, Any] = read_json(a.run / "proposal" / "selection.json") or {}
+    taken: list[str] = [
+        x["theorem_id"] for x in sel.get("leaves", []) + sel.get("reserves", []) + sel.get("moderate_hard", [])
+    ]
     st.close(looked, read_json(a.run / "readings.json", {}), recs, read_json(a.run / "definitions.json.gz", {}), taken)
     st.extra.setdefault("leaf_ids", {}).update(
         {
@@ -154,7 +164,7 @@ def cmd_close(a, s: Settings, cfg: Config, st: State) -> None:
     print(f"close: {len(looked)} lookups, {len(taken)} leaves taken into {st.folder}")
 
 
-def cmd_migrate(a, cfg: Config) -> None:
+def cmd_migrate(a: argparse.Namespace, cfg: Config) -> None:
     root = a.source or cfg.research_dir
     if root is None:
         raise SystemExit("migrate-state: give the research folder with --source or P2M_RESEARCH_DIR")
@@ -184,7 +194,7 @@ COMMANDS = {"scan": cmd_scan, "run": cmd_run, "refresh": cmd_refresh, "write": c
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="p2m-select", description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(prog="p2m-select", description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("command", choices=(*COMMANDS, "migrate-state"))
     ap.add_argument("--settings", type=Path)
     ap.add_argument("--run", "--out", dest="run", type=Path, help="the run folder")

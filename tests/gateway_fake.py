@@ -92,7 +92,7 @@ def check_task(t: dict[str, Any]) -> None:
     assert set(t) <= TASK_NEW, f"unknown task fields {sorted(set(t) - TASK_NEW)}"
     assert isinstance(t.get("id"), str) and t["id"], "a task needs its id"
     assert isinstance(t.get("kind"), str) and t["kind"], "a task needs its kind"
-    labels = t.get("labels") or {}
+    labels: dict[str, Any] = t.get("labels") or {}
     assert all(isinstance(v, str) for v in labels.values()), "labels are strings"
     assert len(t.get("needs") or []) <= 64
 
@@ -108,7 +108,8 @@ def check_result_in(r: dict[str, Any]) -> None:
     assert set(r.get("reuse") or {}) <= RESULT_REUSE
     assert r.get("source") and r.get("external_id"), "a result needs its source and external id"
     assert r.get("state") in RESULT_STATES
-    assert all(isinstance(v, str) for v in (r.get("labels") or {}).values()), "labels are strings"
+    result_labels: dict[str, Any] = r.get("labels") or {}
+    assert all(isinstance(v, str) for v in result_labels.values()), "labels are strings"
 
 
 class _Resp(io.BytesIO):

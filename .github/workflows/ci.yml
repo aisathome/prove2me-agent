@@ -45,12 +45,12 @@ jobs:
         # zizmor lints .github: unpinned actions, persisted credentials, template injection, Dependabot cooldowns
         run: uv run --locked zizmor --offline .github
       - name: Type check
-        # basedpyright at the strictness in pyproject.toml. Errors recorded in .basedpyright/baseline.json are
-        # tolerated; a fixed one drops out of the file, and the diff check makes the shrunk baseline part of the PR.
+        # basedpyright, strict for every file (pyproject.toml). The baseline file is empty; the diff check fails a
+        # run that leaves it changed.
         run: |
           uv run --locked basedpyright
           git diff --exit-code -- .basedpyright/baseline.json || {
-            echo "::error::errors in .basedpyright/baseline.json were fixed: run 'uv run basedpyright' and commit the file"
+            echo "::error::.basedpyright/baseline.json changed: run 'uv run basedpyright' and commit the file"
             exit 1
           }
       # The test corpus is a release asset of this repository (tests/corpus.lock): downloaded once per version and

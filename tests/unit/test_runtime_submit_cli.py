@@ -23,7 +23,9 @@ from aisathome_harness.project import SubmitRefused, Task, Workspace
 from prove2me_agent.runtime import cli
 from prove2me_agent.runtime import submit as SB
 
-NOLOG = lambda _m: None  # noqa: E731
+
+def NOLOG(_m: object) -> None:
+    """A log that drops what it is given."""
 
 
 @pytest.fixture

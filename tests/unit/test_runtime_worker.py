@@ -25,7 +25,11 @@ from prove2me_agent.runtime import config
 from prove2me_agent.runtime import release as R
 from prove2me_agent.runtime import worker as W
 
-NOLOG = lambda _m: None  # noqa: E731
+
+def NOLOG(_m: object) -> None:
+    """A log that drops what it is given."""
+
+
 PINS = {"scaffold": "v22", "kind": "p2m-v17", "spec": 2, "harness_min": "0.4.1"}
 TABLE = {
     "format": 1,
@@ -81,6 +85,7 @@ def lanes(tmp_path: Path) -> W.LaneTable:
 
 def worker(tmp_path: Path, submit: bool = False, store: Any = None, **kw: Any) -> tuple[W.Worker, FakeClient]:
     c = FakeClient()
+    extra: dict[str, Any] = {"clock": Clock(), **kw}
     w = W.Worker(
         c,
         "w-1",
@@ -92,7 +97,7 @@ def worker(tmp_path: Path, submit: bool = False, store: Any = None, **kw: Any) -
         store=store,
         harness_version="0.4.2",
         log=NOLOG,
-        **{"clock": Clock(), **kw},
+        **extra,
     )
     return w, c
 
@@ -198,12 +203,12 @@ def test_lane_env_for_the_children(tmp_path: Path) -> None:
     w.claimed_kind["t1"] = "p2m-v17"
     env = w.task_env({"task": "t1", "spec": {}})
     assert env is not None and env["P2M_LANE"] == "v17" and env["P2M_IMAGE"] == "img/p2m:v17"
-    with w._lane(env):
+    with w._lane(env):  # pyright: ignore[reportPrivateUsage] - the lane's environment is what is tested
         w.run(["x"])
     w.run(["y"])
     assert seen[0] is not None and seen[0]["P2M_STATEMENT_INDEX"] == "/idx/a/index.sqlite" and seen[1] is None
     assert w.task_env({"task": "t2", "spec": {"pins": {"kind": "p2m-zz"}}}) is None
-    with w._lane(None):
+    with w._lane(None):  # pyright: ignore[reportPrivateUsage] - the lane's environment is what is tested
         pass
     ws, _ = worker(tmp_path / "s", submit=True)
     assert ws.task_env({"task": "t1"}) is None
@@ -331,7 +336,10 @@ def test_release_record_and_package(tmp_path: Path) -> None:
     manifest.parent.mkdir(parents=True)
     manifest.write_text(json.dumps({"version": 7, "packages": [{"name": "mathlib", "rev": "0" * 40}]}))
     out = tmp_path / "out"
-    no_git = lambda _t: None  # noqa: E731
+
+    def no_git(_t: Path) -> None:
+        return None
+
     got = R.package(tree, out, "b" * 40, ref="v1", date="2030-01-01", checkout=no_git)
     shipped = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
     assert shipped == [

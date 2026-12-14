@@ -9,6 +9,10 @@ another platform theorem. The closure is every definition module reached from th
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from typing import Any
+
+from .shapes import Definition, Row
 
 MAX_CLOSURE = 4  # definition modules in a leaf's whole import closure; see rules.py, "closure"
 
@@ -28,7 +32,8 @@ _COMMENT_IN = re.compile(r"/-|-/")  # inside a block comment: one more level, or
 
 def strip_comments(s: str) -> str:
     """Lean text without `--` line comments and (nested) `/- -/` block comments, docstrings included."""
-    out, i, depth, n = [], 0, 0, len(s)
+    out: list[str] = []
+    i, depth, n = 0, 0, len(s)
     while i < n:
         if depth:
             m = _COMMENT_IN.search(s, i)
@@ -75,14 +80,15 @@ def is_module_file(preamble: str) -> bool:
     return bool(MODULE_RE.search(strip_comments(preamble or "")))
 
 
-def closure(row: dict, defs: dict) -> tuple[list[str], list[str]]:
+def closure(row: Row, defs: Mapping[str, Definition | None]) -> tuple[list[str], list[str]]:
     """(definition slugs in dependency order, problems) for a theorem row's preamble. `defs` maps slug -> definition
     record ({"definition": text, ...}); a slug missing from it, or mapped to None, is "not resolved"."""
     order: list[str] = []
     problems: list[str] = []
     seen: set[str] = set()
+    texts: dict[str, str] = {}
 
-    def visit(mod: str, stack: tuple):
+    def visit(mod: str, stack: tuple[str, ...]) -> None:
         if mod.startswith("Theorems."):
             problems.append(f"imports platform theorem {mod}")
             return
@@ -98,7 +104,8 @@ def closure(row: dict, defs: dict) -> tuple[list[str], list[str]]:
         if d is None:
             problems.append(f"definition {s} not resolved")
             return
-        for m in imports(d["definition"]):
+        texts[s] = d["definition"]
+        for m in imports(texts[s]):
             visit(m, (*stack, s))
         seen.add(s)
         order.append(s)
@@ -106,7 +113,7 @@ def closure(row: dict, defs: dict) -> tuple[list[str], list[str]]:
     for m in imports(row.get("preamble") or ""):
         visit(m, ())
     for s in order:
-        body = strip_comments(defs[s]["definition"])
+        body = strip_comments(texts[s])
         if "sorry" in body:
             problems.append(f"definition {s} contains sorry")
         m = OPAQUE_RE.search(body)
@@ -117,7 +124,7 @@ def closure(row: dict, defs: dict) -> tuple[list[str], list[str]]:
     return order, problems
 
 
-def closure_out(row: dict, defs: dict) -> str | None:
+def closure_out(row: Row, defs: Mapping[str, Definition | None]) -> str | None:
     """Why the definitions known so far already put a row out, whatever further lookups find: more than MAX_CLOSURE
     modules, a definition that was asked for and does not exist (`defs[slug] is None`), a platform-theorem import.
     None while the row may still pass (a definition not asked yet is simply unknown)."""
@@ -128,12 +135,12 @@ def closure_out(row: dict, defs: dict) -> str | None:
     for p in problems:
         if "platform theorem" in p:
             return p
-        if "not resolved" in p and defs.get(p.split()[1], 0) is None:
+        if "not resolved" in p and p.split()[1] in defs and defs[p.split()[1]] is None:
             return p
     return None
 
 
-def is_leaf(decompositions: dict | None) -> bool:
+def is_leaf(decompositions: dict[str, Any] | None) -> bool:
     """No accepted reduction: no decomposition carries a submission."""
     return not any(d.get("submission_id") for d in (decompositions or {}).get("decompositions", []))
 

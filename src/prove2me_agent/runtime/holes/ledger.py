@@ -18,6 +18,13 @@ entries. Each object is written by one task only (attempts, outline runs) or wri
 manifest, assembly, result), so workers on several hosts never read-modify-write the same object. A write-once is
 one atomic store call (`Store.put_new`: S3's conditional put, a local file's exclusive create): of two tasks writing
 the same object, exactly one writes it, and the other is told so and reads what the first wrote.
+
+Reads: an object is read with one store call where the store can tell a missing key from a refusal
+(`Store.get_or_none`), never with a listing first. One task step (a decision at a task's start or end) reads the
+ledger through a `Snapshot`: each object and each listing is fetched once, and the step's own writes keep it right.
+What another host writes meanwhile is seen by the next step, or after `forget`, which a step calls after each of its
+long waits (a Lean check, a model call). A write-once that lost its race is never answered from the snapshot: the
+object is read from the store again, so the loser reads the winner's record as before.
 """
 
 from __future__ import annotations
@@ -52,6 +59,11 @@ class Store(Protocol):
 
     def get(self, key: str) -> bytes: ...
 
+    def get_or_none(self, key: str) -> bytes | None:
+        """The object, or None when the store has no such key. Anything else the store cannot answer raises, as in
+        `get`: a refusal is never read as "not there"."""
+        ...
+
     def put(self, key: str, data: bytes) -> None: ...
 
     def put_new(self, key: str, data: bytes) -> bool:
@@ -81,6 +93,20 @@ def create_once(p: Path, data: bytes) -> bool:
         os.unlink(tmp)
 
 
+def list_dir(root: Path, prefix: str) -> list[str]:
+    """The keys of a folder store under `prefix`, sorted, without the files being written. Only the directory the
+    prefix names is walked (`a/b/c` walks `a/b` for names that start with `c`), not the whole store."""
+    head = prefix.rpartition("/")[0]
+    if prefix.startswith("/") or ".." in head.split("/"):
+        return []  # no key starts like this
+    top = root / head
+    if not top.is_dir():
+        return []
+    files = (p for p in top.rglob("*") if p.is_file() and not p.name.endswith(TMP_SUFFIX))
+    keys = (str(p.relative_to(root)) for p in files)
+    return sorted(k for k in keys if k.startswith(prefix))
+
+
 class DirStore:
     """A store in a local folder (one file per key)."""
 
@@ -89,6 +115,12 @@ class DirStore:
 
     def get(self, key: str) -> bytes:
         return (self.root / key).read_bytes()
+
+    def get_or_none(self, key: str) -> bytes | None:
+        try:
+            return (self.root / key).read_bytes()
+        except (FileNotFoundError, NotADirectoryError):  # no such file, or a file where the key has a folder
+            return None
 
     def put(self, key: str, data: bytes) -> None:
         p = self.root / key
@@ -99,11 +131,57 @@ class DirStore:
         return create_once(self.root / key, data)
 
     def list(self, prefix: str) -> list[str]:
-        if not self.root.exists():
-            return []
-        files = (p for p in self.root.rglob("*") if p.is_file() and not p.name.endswith(TMP_SUFFIX))
-        keys = (str(p.relative_to(self.root)) for p in files)
-        return sorted(k for k in keys if k.startswith(prefix))
+        return list_dir(self.root, prefix)
+
+
+class Memo:
+    """A store read through once: what `get`, `get_or_none` and `list` answered is kept (a missing key too) and
+    answered again without a store call, until `forget`. A write goes to the store first and then corrects what is
+    kept: the written bytes replace the object's, and every kept listing that would name the key is dropped. A
+    `put_new` that lost (False) drops the object instead, so the next read fetches what the winner wrote."""
+
+    def __init__(self, store: Store) -> None:
+        self.st = store
+        self._objects: dict[str, bytes | None] = {}
+        self._lists: dict[str, list[str]] = {}
+
+    def get(self, key: str) -> bytes:
+        data = self._objects.get(key)
+        if data is None:  # not read yet, or missing when it was read: the store answers (and raises as it does)
+            data = self._objects[key] = self.st.get(key)
+        return data
+
+    def get_or_none(self, key: str) -> bytes | None:
+        if key not in self._objects:
+            self._objects[key] = self.st.get_or_none(key)
+        return self._objects[key]
+
+    def put(self, key: str, data: bytes) -> None:
+        self.st.put(key, data)
+        self._wrote(key, data)
+
+    def put_new(self, key: str, data: bytes) -> bool:
+        ok = self.st.put_new(key, data)
+        self._wrote(key, data if ok else None)
+        return ok
+
+    def list(self, prefix: str) -> list[str]:
+        if prefix not in self._lists:
+            self._lists[prefix] = self.st.list(prefix)
+        return list(self._lists[prefix])
+
+    def _wrote(self, key: str, data: bytes | None) -> None:
+        """`key` was written: with `data` by this task, or (None) by another one first."""
+        if data is None:
+            self._objects.pop(key, None)
+        else:
+            self._objects[key] = data
+        for prefix in [p for p in self._lists if key.startswith(p)]:
+            del self._lists[prefix]
+
+    def forget(self) -> None:
+        self._objects.clear()
+        self._lists.clear()
 
 
 def _dumps(rec: Json) -> bytes:
@@ -119,13 +197,19 @@ class Ledger:
     def _k(self, *parts: str) -> str:
         return self.prefix + "/".join(parts)
 
-    def _exists(self, key: str) -> bool:
-        return key in self.st.list(key)
+    def snapshot(self) -> Snapshot:
+        """This ledger read through a memo, for one task step (the module's docstring)."""
+        return Snapshot(self)
+
+    def forget(self) -> None:
+        """Drop what a snapshot holds, so the next reads see what other hosts wrote meanwhile. A ledger that is not
+        a snapshot holds nothing."""
 
     def _get(self, key: str) -> Json | None:
-        if not self._exists(key):
+        data = self.st.get_or_none(key)
+        if data is None:
             return None
-        rec: Json = json.loads(self.st.get(key))
+        rec: Json = json.loads(data)
         return rec
 
     def _put_once(self, key: str, rec: Json) -> bool:
@@ -223,3 +307,16 @@ class Ledger:
         n, k = found[-1]
         rec: Json = json.loads(self.st.get(k))
         return {**rec, "attempt": n}
+
+
+class Snapshot(Ledger):
+    """A ledger read through a `Memo` for one task step: the same reads and writes, each object and listing fetched
+    from the store at most once. It is made at the step's start and dropped at its end, never kept across steps:
+    other hosts write to the ledger all the time."""
+
+    def __init__(self, led: Ledger) -> None:
+        self._memo = Memo(led.st)
+        super().__init__(self._memo, led.env, led.prefix, led.legacy)
+
+    def forget(self) -> None:
+        self._memo.forget()

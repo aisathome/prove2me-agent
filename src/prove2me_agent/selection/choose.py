@@ -13,18 +13,31 @@ default lane first; one per source.
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 from . import rubric
 from .checks import usable
+from .shapes import Candidate, Reading
 
 
-def ordered(in_hand: list[dict], looked: list[dict]) -> list[dict]:
+class Assignment(TypedDict):
+    """The default lane, its reserves, and how many leaves the lane is short."""
+
+    default: list[Candidate]
+    reserves: list[Candidate]
+    shortfall: int
+
+
+def ordered(in_hand: list[Candidate], looked: list[Candidate]) -> list[Candidate]:
     out = in_hand + looked
     return [x for x in out if not x["orphan"]] + [x for x in out if x["orphan"]]
 
 
-def assign(cands: list[dict], lane: int, reserves: int) -> dict:
+def assign(cands: list[Candidate], lane: int, reserves: int) -> Assignment:
     ok = [x for x in cands if usable(x)]
-    chosen, res, srcs = [], [], set()
+    chosen: list[Candidate] = []
+    res: list[Candidate] = []
+    srcs: set[str] = set()
     for x in ok:
         if len(chosen) >= lane:
             break
@@ -40,33 +53,34 @@ def assign(cands: list[dict], lane: int, reserves: int) -> dict:
     return {"default": chosen, "reserves": res, "shortfall": max(0, lane - len(chosen))}
 
 
-def mh_candidates(items: list[dict]) -> list[dict]:
-    out = []
+def mh_candidates(items: list[Candidate]) -> list[Candidate]:
+    out: list[tuple[Candidate, Reading]] = []
     for x in items:
         rd = x["reading"]
         if not rd or rd["class"] != "moderate-hard" or rd["false_risk"] or rd["trivial"] or x["flags"]:
             continue
         if set(rd["signals"]) & set(rubric.HARD_SIGNALS) != {"long_chain"} or x["reuse_likely"]:
             continue
-        out.append(x)
-    return sorted(
-        out,
-        key=lambda x: (
-            not x["reading"]["checked_by"],
-            x["reading"]["uncertain"],
-            len(x["closure"]),
-            "few_defs" not in x["reading"]["signals"],
-            x["rank"] or 0,
+        out.append((x, rd))
+    out.sort(
+        key=lambda xr: (
+            not xr[1]["checked_by"],
+            xr[1]["uncertain"],
+            len(xr[0]["closure"]),
+            "few_defs" not in xr[1]["signals"],
+            xr[0]["rank"] or 0,
         ),
     )
+    return [x for x, _ in out]
 
 
-def mh_picks(items: list[dict], k: int, lane_sources: set[str]) -> list[dict]:
+def mh_picks(items: list[Candidate], k: int, lane_sources: set[str]) -> list[Candidate]:
     xs = sorted(
         (x for x in mh_candidates(items) if x["parent_checked"]),
         key=lambda x: (x["orphan"], x["source"] in lane_sources),
     )
-    out, srcs = [], set()
+    out: list[Candidate] = []
+    srcs: set[str] = set()
     for x in xs:
         if len(out) == k:
             break
@@ -76,7 +90,7 @@ def mh_picks(items: list[dict], k: int, lane_sources: set[str]) -> list[dict]:
     return out
 
 
-def yield_usable(x: dict, broken: frozenset[str] = frozenset()) -> bool:
+def yield_usable(x: Candidate, broken: frozenset[str] = frozenset()) -> bool:
     """The creator-yield metric of one lookup: a check-read, non-trivial easy/moderate reading with no false-statement
     risk, not an orphan, not already proved, not a theorem prove2me cannot check."""
     rd = x["reading"]

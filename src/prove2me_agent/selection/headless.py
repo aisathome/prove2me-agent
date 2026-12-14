@@ -23,13 +23,15 @@ The folder:
 from __future__ import annotations
 
 import time
-from collections import Counter
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 from . import api, proposal, readers
 from .cache import Cache
-from .pipeline import Run
+from .pipeline import Result, Run
 from .settings import Settings
+from .shapes import Candidate, Snapshot
 from .state import State
 from .store import read_json, utcnow, write_json, write_text
 
@@ -37,14 +39,14 @@ PROGRESS = "progress.json"
 STAGES = ("recheck", "rank", "lookups", "first readings", "check readings", "parent checks", "choose and write")
 
 
-def _slim(x: dict) -> dict:
+def slim(x: Candidate) -> Candidate:
     """A candidate record for the run folder: the row's text left out unless the candidate was chosen."""
     r = x["row"]
     keep = ("theorem_id", "theorem_name", "theorem_title", "created_by_username", "created_at", "preamble")
     return {**x, "row": {k: r.get(k) for k in keep}}
 
 
-def prior(out: Path) -> dict:
+def prior(out: Path) -> dict[str, Any]:
     """What earlier attempts on this folder recorded ({} for a new folder)."""
     return read_json(out / PROGRESS, {})
 
@@ -53,17 +55,19 @@ def requests_spent(out: Path) -> int:
     return int(prior(out).get("requests", 0))
 
 
-def _add(a: dict, b: dict) -> dict:
-    c = Counter(a)
-    c.update(b)
+def _add(a: Mapping[str, float], b: Mapping[str, float]) -> dict[str, float]:
+    c: dict[str, float] = dict(a)
+    for k, v in b.items():
+        c[k] = c.get(k, 0) + v
     return {k: round(v, 1) if isinstance(v, float) else v for k, v in c.items()}
 
 
-def result_record(res: dict) -> dict:
+def result_record(res: Result) -> dict[str, Any]:
     chosen = {x["theorem_id"] for x in res["assign"]["default"] + res["assign"]["reserves"] + res["moderate_hard"]}
-    out = {k: res[k] for k in ("stopped", "ranking", "ranked", "lookups", "requests")}
-    out["items"] = [x if x["theorem_id"] in chosen else _slim(x) for x in res["items"]]
-    out["recheck"] = [x if x["theorem_id"] in chosen else _slim(x) for x in res["recheck"]]
+    whole: Mapping[str, object] = res
+    out: dict[str, Any] = {k: whole[k] for k in ("stopped", "ranking", "ranked", "lookups", "requests")}
+    out["items"] = [x if x["theorem_id"] in chosen else slim(x) for x in res["items"]]
+    out["recheck"] = [x if x["theorem_id"] in chosen else slim(x) for x in res["recheck"]]
     out["assign"] = res["assign"]
     out["moderate_hard"] = res["moderate_hard"]
     out["usable"] = [x["theorem_id"] for x in res["usable"]]
@@ -82,8 +86,8 @@ def run(
     budget: int,
     mh_parent: int = 0,
     now: str | None = None,
-    log=print,
-) -> dict:
+    log: Callable[[str], None] = print,
+) -> dict[str, Any]:
     """One attempt at the run in `out` (a new one, or the resumption of an earlier one). Returns the dry-run
     selection record. `budget` is what this attempt may spend (the earlier attempts' requests already taken off)."""
     out.mkdir(parents=True, exist_ok=True)
@@ -91,7 +95,7 @@ def run(
     spent0 = int(before.get("requests", 0))
     t0 = time.monotonic()
     started = utcnow()
-    unread = read_json(out / "unreadable.json", {}) or {}
+    unread: dict[str, dict[str, str]] = read_json(out / "unreadable.json", {}) or {}
     r = Run(
         s,
         st,
@@ -109,8 +113,8 @@ def run(
     r.defs.update(read_json(out / "definitions.json.gz", {}) or {})
     resumed = {"readings": len(r.readings), "snapshot": len(r.snap.get("subs", {}))}
 
-    def progress(status: str, error: str | None = None) -> dict:
-        attempt = {
+    def progress(status: str, error: str | None = None) -> dict[str, Any]:
+        attempt: dict[str, Any] = {
             "started": started,
             "seconds": round(time.monotonic() - t0, 1),
             "requests": client.requests,
@@ -118,7 +122,7 @@ def run(
             "resumed_with": resumed,
             **({"error": error} if error else {}),
         }
-        reader_stats = getattr(reader, "stats", None)
+        reader_stats: Callable[[], dict[str, Any]] | None = getattr(reader, "stats", None)
         return {
             "trial": s.trial,
             "status": status,
@@ -156,7 +160,7 @@ def run(
         why = r.lookups()
         if mh_parent:
             r.mh_parent(mh_parent)
-        with r._timed("choose and write"):
+        with r.timed("choose and write"):
             res = r.result(why)
             write_json(out / "result.json.gz", result_record(res), indent=None)
     except BaseException as e:
@@ -187,7 +191,7 @@ def run(
     return sel
 
 
-def _empty() -> dict:
+def _empty() -> Snapshot:
     from .lookups import empty_snapshot
 
     return empty_snapshot()
