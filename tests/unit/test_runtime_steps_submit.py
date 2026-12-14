@@ -20,7 +20,9 @@ if os.environ.get("P2M_HARNESS_REQUIRED") != "1":
 
 from prove2me_agent.common.prove2me import SUBMIT, Prove2meClient, Transient
 from prove2me_agent.runtime import results as RS
+from prove2me_agent.runtime import scaffold
 from prove2me_agent.runtime import submit as SB
+from prove2me_agent.runtime.post import plan as P
 
 Json = dict[str, Any]
 THEOREM_ID = "0a1b2c3d-0000-4000-8000-000000000001"
@@ -528,3 +530,150 @@ def test_the_report_names_what_is_not_plainly_ok() -> None:
     ]
     RS.report(rows[:1], {"ok": 1}, 0, "2030-01-01", said.append)
     assert said[-1] == "reconcile: 1 submit task(s) since 2030-01-01: ok 1"
+
+
+# ----------------------------------------------------------------------------- post.plan.tasks
+
+PLAN: Json = {
+    "trial": "t35",
+    "scaffold": "v23",
+    "steps": 100,
+    "fix_rounds": 2,
+    "lanes": {"hard": {"steps": 70, "minutes": 80, "probe": True}},
+    "pins": {"statement_index": "627eb1723e31"},
+    "blocks": [],
+}
+BLOCK: Json = {"group": "open-hard", "lane": "hard", "selection": "2000-01-05-t35mh", "leaves": ["p2m-35ed0b", "N02"]}
+SELECTION_LEAF: Json = {"id": "N01", "group": "g", "theorem_name": "Foo.bar"}
+
+
+def block(plan: Json | None = None, **b: Any) -> P.Block:
+    doc = {**PLAN, **(plan or {})}
+    return P.block_settings(doc, P.plan_settings(doc), 3, {**BLOCK, **b})
+
+
+def test_the_plans_own_settings() -> None:
+    ps = P.plan_settings(PLAN)
+    assert (ps.trial, ps.sc.scaffold, ps.band, ps.submit_auto, ps.created_by) == ("t35", "v23", 35000, False, "owner")
+    bench = P.plan_settings({**PLAN, "trial": "bench-a", "paired_with": "t34", "submit": "auto", "created_by": "x"})
+    assert (bench.band, bench.submit_auto, bench.created_by) == (34000, True, "x")
+    assert P.plan_settings({**PLAN, "trial": "bench-a"}).band is None
+    with pytest.raises(P.PlanError, match="trial 'T 35' must be"):
+        P.plan_settings({**PLAN, "trial": "T 35"})
+    with pytest.raises(P.PlanError, match="this runtime runs v22, v23"):
+        P.plan_settings({**PLAN, "scaffold": "v21"})
+    assert P.ledger_isolate(PLAN, "t35") is False and P.ledger_isolate({"ledger_isolate": True}, "bench-a") is True
+    with pytest.raises(P.PlanError, match="ledger_isolate is for benches"):
+        P.ledger_isolate({"ledger_isolate": True}, "t35")
+
+
+def test_a_blocks_setting_wins_over_its_lanes_over_the_plans_over_the_scaffolds() -> None:
+    sc = scaffold.load("v23")
+    blk = block(minutes=45)
+    assert blk.caps == {
+        "steps": 70,  # the lane's, over the plan's 100
+        "minutes": 45,  # the block's, over the lane's 80
+        "fix_rounds": 2,  # the plan's
+        "fix_steps": sc.post.fix.steps,  # nobody says: the scaffold's
+        "fix_minutes": sc.post.fix.minutes,
+    }
+    assert list(blk.caps) == ["steps", "minutes", "fix_rounds", "fix_steps", "fix_minutes"]
+    assert blk.probe is True and block(probe=False).probe is False
+    assert block(lane="default", group="open").caps["steps"] == 100
+    assert blk.order == 35000 + 1 + 3 and block(order=0).order == 35001  # its place in the plan, in the band
+    assert block({"trial": "bench-a"}).order == 3 and block({"trial": "bench-a"}, order=5000).order == 5000
+    assert blk.pins["statement_index"] == "627eb1723e31" and blk.index is sc.post.index
+    assert blk.case_cap is None and block({"case_cap": {"gpu_h": 2}}).case_cap == {"gpu_h": 2}
+    assert block({"case_cap": {"gpu_h": 2}}, case_cap={"gpu_h": 1}).case_cap == {"gpu_h": 1}
+    assert blk.limits == {} and block({"skeletons": 2}, hole_attempts=3).limits == {"hole_attempts": 3, "skeletons": 2}
+    assert blk.leaves == ["p2m-35ed0b", "N02"]  # as the plan names them: no file is read here
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        ({"group": "Bad Group"}, "group .* and selection .* are required"),
+        ({"selection": "nope"}, "group .* and selection .* are required"),
+        ({"group": "calibration"}, "the calibration lane is the calibration group"),
+        ({"classes": {"p2m-ffffff": "easy"}}, "classes must map the block's leaves"),
+        ({"classes": {"N02": "simple"}}, "classes must map the block's leaves"),
+        ({"rubric": "xyz"}, "the rubric's 12-hex id"),
+        ({"order": 999}, "order 999: 0-998 within a trial's band"),
+        ({"thinking_budget": 40000}, r"thinking_budget must be -1 or 0\.\.32768"),
+        ({"outline_min_holes": 0}, "outline_min_holes must be a whole number >= 1"),
+        ({"skeletons": 0}, "skeletons must be a whole number >= 1, not 0"),
+    ],
+)
+def test_a_block_the_poster_refuses_names_the_block(change: Json, says: str) -> None:
+    with pytest.raises(P.PlanError, match="plan block 3: .*" + says):
+        block(**change)
+
+
+def test_a_block_is_refused_for_its_first_wrong_setting_and_its_pins_last() -> None:
+    with pytest.raises(P.PlanError, match=r"group .* and selection"):
+        block({"pins": {}}, group="", rubric="xyz", order=999)
+    with pytest.raises(P.PlanError, match="the rubric's 12-hex id"):
+        block({"pins": {}}, rubric="xyz", order=999)
+    with pytest.raises(P.PlanError, match="so pin its export"):
+        block({"pins": {}})
+
+
+def spec_of(blk: P.Block, plan: Json | None = None, **kw: Any) -> Json:
+    ps = P.plan_settings({**PLAN, **(plan or {})})
+    kw = {"allow_pii": False, "isolate": False, **kw}
+    return P.leaf_spec(ps, blk, SELECTION_LEAF, "p2m-35ed0b", "t35-p2m-35ed0b-s1", **kw)
+
+
+def test_a_leafs_spec_in_the_research_posters_key_order() -> None:
+    full = block(
+        {"case_cap": {"gpu_h": 20}, "outline_min_holes": 2, "skeletons": 2},
+        classes={"p2m-35ed0b": "hard"},
+        rubric="0123456789ab",
+        lane="continuation",
+        group="open",
+        index=True,
+        probe=True,
+    )
+    spec = spec_of(full, {"submit": "auto", "max_tries": 3}, allow_pii=True, isolate=True)
+    assert list(spec) == [
+        *("v", "trial", "leaf", "selection", "group", "leaf_group", "theorem", "scaffold", "thinking_budget"),
+        *("allow_pii", "caps", "lane", "rubric_class", "rubric", "order", "v5", "skeletons", "outline_min_holes"),
+        *("case_cap", "ledger_isolate", "probe", "carry", "index", "leaf_id", "pins", "max_tries"),
+        *("selection_label", "band", "submit"),
+    ]
+    assert spec["case_cap"] == {"gpu_h": 20, "from_gen": 1} and "reserve_min" not in spec
+    assert (spec["max_tries"], spec["band"], spec["submit"], spec["rubric_class"]) == (3, 35000, "auto", "hard")
+    assert spec["v5"] == {"role": "skeleton", "gen": 1, "task": "t35-p2m-35ed0b-s1"}
+    plain = spec_of(block(lane=None, group="open"), {"trial": "bench-a"})
+    assert list(plain) == [
+        *("v", "trial", "leaf", "selection", "group", "leaf_group", "theorem", "scaffold", "thinking_budget"),
+        *("allow_pii", "caps", "order", "v5", "index", "leaf_id", "pins", "max_tries", "selection_label"),
+    ]
+    assert plain["max_tries"] == 2 and plain["allow_pii"] is False
+    assert (
+        spec_of(block(leaves=["N01"], classes={"N01": "easy"}))["rubric_class"] == "easy"
+    )  # by the selection's alias too
+    assert "carry" not in spec_of(block())
+
+
+def test_a_case_capped_leafs_first_outline_is_cut_to_the_cap() -> None:
+    blk = block({"minutes": 110, "fix_rounds": 1, "fix_minutes": 20, "lanes": {}}, case_cap={"gpu_h": 1.5})
+    spec = spec_of(blk)
+    assert spec["reserve_min"] == 90 and spec["caps"]["minutes"] == 60 and spec["caps"]["fix_rounds"] == 1
+    assert list(spec).index("reserve_min") == list(spec).index("case_cap") + 1
+    assert blk.caps["minutes"] == 110  # the block's settings are not changed by one leaf's cut
+    assert "reserve_min" not in spec_of(block(case_cap={"tasks": 4}))  # no GPU budget: nothing to cut to
+
+
+def test_a_leafs_first_task_and_the_note_for_one_left_out() -> None:
+    blk = block()
+    ps = P.plan_settings({**PLAN, "created_by": "someone"})
+    spec = P.leaf_spec(ps, blk, SELECTION_LEAF, "p2m-35ed0b", "t35-p2m-35ed0b-s1", allow_pii=False, isolate=False)
+    t = P.first_task(ps, blk, SELECTION_LEAF, spec, "t35-p2m-35ed0b-s1")
+    assert (t["id"], t["order"], t["created_by"]) == ("t35-p2m-35ed0b-s1", blk.order, "someone")
+    assert t["title"] == "prove2me t35 N01 (open-hard, hard lane)" and t["spec"] is spec
+    assert P.first_task(ps, block(lane=None), SELECTION_LEAF, spec, "x")["title"] == "prove2me t35 N01 (open-hard)"
+    hits: list[Json] = [{"kind": "email", "in": "prompt"}, {"kind": "phone", "in": "Def_Foo"}]
+    assert P.pii_note(SELECTION_LEAF, hits) == (
+        "N01: the gateway would refuse it as personal data (2 hits, e.g. email in prompt)"
+    )
