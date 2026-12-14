@@ -7,7 +7,7 @@ from __future__ import annotations
 import ast
 import copy
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from importlib import resources
 from pathlib import Path
 from typing import Any, Literal, NotRequired, Required, cast, get_args, get_origin, get_type_hints
@@ -358,6 +358,11 @@ def is_typed_dict(hint: object) -> bool:
     return isinstance(hint, type) and hasattr(hint, "__required_keys__")
 
 
+def typed(values: Iterable[object]) -> set[tuple[str, object]]:
+    """Each value with its type's name."""
+    return {(type(v).__name__, v) for v in values}
+
+
 def drift(node: dict[str, Any], hint: Any, at: str) -> list[str]:
     """Every way the type `hint` differs from the schema `node` (`at`: the path, for the message)."""
     if get_origin(hint) in (Required, NotRequired):
@@ -370,7 +375,8 @@ def drift(node: dict[str, Any], hint: Any, at: str) -> list[str]:
         return [e for role, b in branches.items() for e in drift(b, members[role], f"{at}[{role}]")]
     if "const" in node or "enum" in node:
         want = set(node["enum"]) if "enum" in node else {node["const"]}
-        ok = get_origin(hint) is Literal and set(get_args(hint)) == want
+        # with its type: `False == 0` in Python, and the validator tells a boolean from a number
+        ok = get_origin(hint) is Literal and typed(get_args(hint)) == typed(want)
         return [] if ok else [f"{at}: {hint} is not Literal of {sorted(map(str, want))}"]
     kind = node.get("type")
     if isinstance(kind, list):
