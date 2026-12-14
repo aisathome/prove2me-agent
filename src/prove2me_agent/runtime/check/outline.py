@@ -637,18 +637,166 @@ def check_rest(rd: Round) -> Json:
     return res
 
 
+@dataclass(frozen=True)
+class Compiled:
+    """Our compile of an outline round's file: its verdict, its log, and whether it is the round's own check (a file
+    without `sorry` that does not compile was compiled by that check already)."""
+
+    v: Json
+    log: Path
+    own: bool
+
+
+def start_round(rd: Round) -> Json:
+    """An outline round starts clean: the last round's salvage files and PLAN.md copy leave raw/, and the model's
+    PLAN.md as it is now is recorded (returned) and kept."""
+    for stale in ("salvage.json", "solution.presalvage.lean", PLAN_FILE):
+        if (rd.raw / stale).exists():
+            (rd.raw / stale).unlink()
+    plan, plan_text = plan_record(rd.tree)
+    if plan_text is not None:
+        (rd.raw / PLAN_FILE).write_text(plan_text)
+    return plan
+
+
+def outline_shaped(r: Json, scanned: list[str]) -> bool:
+    """Whether the check's verdict leaves the file to the outline's rules: its own file (not the disproof), refused
+    for `sorry` and nothing else, or not compiling with nothing refused by the scan."""
+    if r.get("file") == "neg":
+        return False
+    return (r["outcome"] == "refused" and scanned == ["sorry"]) or (r["outcome"] == "compile_error" and scanned == [])
+
+
+def outline_text(rd: Round, r: Json, text: str | None, unsafe: str | None) -> str | None:
+    """The file's text when the round's file is to be judged as an outline; None when the check's verdict stands: no
+    file or an unsafe one, a verdict that is not an outline's (`outline_shaped`), or the seeded skeleton unchanged
+    (no outline yet)."""
+    if text is None or unsafe:
+        return None
+    if not outline_shaped(r, S.scan(text, rd.lf.preamble, rd.lf.formal_statement, rd.lf.fp)):
+        return None
+    seed = seed_text(rd)
+    if seed is not None and lean_text.code_of(seed) == lean_text.code_of(text):
+        return None
+    return text
+
+
+def compile_with_sorry(rd: Round, r: Json, text: str) -> Compiled:
+    """The file compiled without the scan (raw/outline-verify), or the round's own check when that was a compile
+    error already (no `sorry` at all, and it does not compile)."""
+    if r["outcome"] == "compile_error":
+        return Compiled(r, rd.raw / "check.log", True)
+    out = rd.raw / "outline-verify"
+    v = V.check(rd.ck, rd.lf, None, out, text=text, ws=rd.ck.ws(f"{rd.lf.id}-outline"), do_scan=False)
+    return Compiled(v, out / "check.log", False)
+
+
+def keep_log(rd: Round, c: Compiled) -> None:
+    """The compile's log as the round's check.log (the round's own check wrote it there already)."""
+    if not c.own and c.log.exists():
+        shutil.copy(c.log, rd.raw / "check.log")
+
+
+def judge(rd: Round, t: str, lg: str = "") -> Json:
+    """An outline text that compiles with `sorry` only, by the outline's rules in order: the size limits (before any
+    extraction), a hidden `sorry`, data defined as `sorry`, then the gate (the holes extracted now). Inline proofs
+    over the shape limits are feedback on an outline, never a refusal."""
+    lim = rd.limits
+    tl = size(t, lim)
+    if tl:  # the size refusals (lines, holes), before the extraction
+        return {"outcome": "inline_proof", "detail": tl["text"], "shape": tl}
+    hs = V.hidden_sorries(t, lg, rd.lf.sol)
+    if hs:
+        return {"outcome": "axioms", "detail": V.hidden_text(hs), "hidden_sorry": hs}
+    sd = sorry_defs(t)
+    if sd:
+        return {
+            "outcome": "degenerate_outline",
+            "detail": sorry_def_text(sd),
+            "gate": {"rule": "sorry_def", "holes": [], "decls": sd},
+        }
+    sh = shape(t, lim.main_max_lines, lim.helper_max_lines)  # feedback only
+    n = len(V.hole_lines(t))
+    res: Json = {"outcome": "outline", "detail": f"compiles with {n} `sorry`"}
+    g = outline_gate(rd, t) if rd.min_holes else None
+    if g:
+        gate: Json = {"rule": g["rule"], "holes": g["holes"]}
+        if g.get("assembly"):
+            gate["assembly"] = g["assembly"]
+        res = {"outcome": "degenerate_outline", "detail": g["text"], "gate": gate}
+    if sh:
+        res["shape"] = {"rule": sh["rule"], "decls": sh["decls"], "text": sh["text"]}
+        if not g:
+            res["detail"] += "; inline proofs over the limits: " + ", ".join(
+                f"`{b['decl']}` ({b['lines']} lines)" for b in sh["decls"]
+            )
+    return res
+
+
+def run_salvage(rd: Round, text: str, log_text: str) -> tuple[Json, Json]:
+    """Salvage of a file that does not compile (each pass compiled under raw/salvage/): (salvage's result, its
+    record for the verdict), the record with the salvaged text kept as raw/salvage.json."""
+    rel = rd.lf.sol
+    sdir = rd.raw / "salvage"
+
+    def comp(t: str, k: int) -> Json:
+        d = sdir / f"pass{k}"
+        x = V.check(rd.ck, rd.lf, None, d, text=t, ws=rd.ck.ws(f"{rd.lf.id}-salvage"), do_scan=False)
+        return {**x, "ok": V.compiles_with_sorry(x), "output": _read_log(d / "check.log"), "rel": rel}
+
+    sv = salvage(text, log_text, rel, comp, rd.limits.salvage_tries)
+    rec: Json = {k: sv[k] for k in ("ok", "passes", "removed", "reason", "original_sha256")}
+    rec["salvaged_sha256"] = hashlib.sha256(sv["text"].encode()).hexdigest()
+    V.write_json(rd.raw / "salvage.json", {**rec, "text": sv["text"]})
+    return sv, rec
+
+
+def judge_salvaged(rd: Round, sv: Json) -> Json:
+    """The salvaged text's verdict: refused when salvage replaced `solution`'s whole proof (`rule` and
+    `main_replaced` say so), else judged like any outline."""
+    mr = main_replaced(sv, rd.limits.main_max_lines)
+    if not mr:
+        return judge(rd, sv["text"], str((R.obj(sv, "verify")).get("output") or ""))
+    return {
+        "outcome": "degenerate_outline",
+        "detail": mr["text"],
+        "rule": "main_replaced",
+        "main_replaced": {k: mr[k] for k in ("pass", "line", "error_line", "error")},
+    }
+
+
+def salvage_refusal(j: Json) -> Json:
+    """What the salvage record says of a salvaged text that was not accepted as an outline."""
+    refused: Json = {"outcome": j["outcome"], "detail": j["detail"]}
+    if "main_replaced" in j:
+        refused.update({k: j[k] for k in ("rule", "main_replaced")})
+    return refused
+
+
+def salvaged_detail(j: Json, sv: Json) -> str:
+    """An accepted salvaged outline's detail: the outline's own, and what salvage did to get there."""
+    n = len(sv["actions"])
+    nr = len(sv["removed"])
+    removed = f", {nr} declaration{'s' if nr != 1 else ''} removed" if sv["removed"] else ""
+    return j["detail"] + f" after salvage ({n} block{'s' if n != 1 else ''} replaced by `sorry`" + removed + ")"
+
+
+def keep_salvaged(rd: Round, text: str, salvaged: str) -> None:
+    """An accepted salvaged outline replaces the model's file: the model's text kept as
+    raw/solution.presalvage.lean, the salvaged one as raw/solution.lean and in the tree."""
+    (rd.raw / "solution.presalvage.lean").write_text(text)
+    (rd.raw / "solution.lean").write_text(salvaged)
+    with suppress(OSError, ValueError):  # else the tree's file stays the model's (the records have it)
+        safefs.write_text(rd.tree, rd.lf.sol, salvaged)
+
+
 def check_outline_v7(rd: Round) -> Json:
     """The outline's round: the check, then (a file that compiles with `sorry` only, or does not compile and has no
     other refusal) the size limits, hidden `sorry`s, data defined as `sorry`, the gate; a file that does not compile
     is salvaged first. See the module's docstring."""
     lf, raw, lim = rd.lf, rd.raw, rd.limits
-    for stale in ("salvage.json", "solution.presalvage.lean", PLAN_FILE):
-        if (raw / stale).exists():
-            (raw / stale).unlink()
-    plan, plan_text = plan_record(rd.tree)
-    if plan_text is not None:
-        (raw / PLAN_FILE).write_text(plan_text)
-    text, unsafe = V.read_model_file(rd.tree, lf.sol)
+    plan = start_round(rd)
+    model_text, unsafe = V.read_model_file(rd.tree, lf.sol)
     r = V.check(rd.ck, lf, rd.tree, raw, holes=False, neg=True, neg_aside=True)
 
     def done(res: Json) -> Json:
@@ -656,111 +804,29 @@ def check_outline_v7(rd: Round) -> Json:
         V.write_json(raw / "check.json", res)
         return res
 
-    scanned = S.scan(text, lf.preamble, lf.formal_statement, lf.fp) if text is not None and not unsafe else None
-    if (
-        r.get("file") == "neg"
-        or scanned is None
-        or text is None
-        or not (
-            (r["outcome"] == "refused" and scanned == ["sorry"]) or (r["outcome"] == "compile_error" and scanned == [])
-        )
-    ):
-        return done(r)
-    seed = seed_text(rd)
-    if seed is not None and lean_text.code_of(seed) == lean_text.code_of(text):
-        return done(r)  # the seeded skeleton unchanged: no outline yet
+    text = outline_text(rd, r, model_text, unsafe)
+    if text is None:
+        return done(r)  # the check's verdict stands
     base = _without_verdict(r)
-    rel = lf.sol
-    if r["outcome"] == "compile_error":  # no `sorry` at all, and it does not compile: our check's own build
-        v, log = r, raw / "check.log"
-    else:
-        out = raw / "outline-verify"
-        v = V.check(rd.ck, lf, None, out, text=text, ws=rd.ck.ws(f"{lf.id}-outline"), do_scan=False)
-        log = out / "check.log"
-
-    def judge(t: str, lg: str = "") -> Json:
-        tl = size(t, lim)
-        if tl:  # the size refusals (lines, holes), before the extraction
-            return {"outcome": "inline_proof", "detail": tl["text"], "shape": tl}
-        hs = V.hidden_sorries(t, lg, rel)
-        if hs:
-            return {"outcome": "axioms", "detail": V.hidden_text(hs), "hidden_sorry": hs}
-        sd = sorry_defs(t)
-        if sd:
-            return {
-                "outcome": "degenerate_outline",
-                "detail": sorry_def_text(sd),
-                "gate": {"rule": "sorry_def", "holes": [], "decls": sd},
-            }
-        sh = shape(t, lim.main_max_lines, lim.helper_max_lines)  # feedback only
-        n = len(V.hole_lines(t))
-        res: Json = {"outcome": "outline", "detail": f"compiles with {n} `sorry`"}
-        g = outline_gate(rd, t) if rd.min_holes else None
-        if g:
-            gate: Json = {"rule": g["rule"], "holes": g["holes"]}
-            if g.get("assembly"):
-                gate["assembly"] = g["assembly"]
-            res = {"outcome": "degenerate_outline", "detail": g["text"], "gate": gate}
-        if sh:
-            res["shape"] = {"rule": sh["rule"], "decls": sh["decls"], "text": sh["text"]}
-            if not g:
-                res["detail"] += "; inline proofs over the limits: " + ", ".join(
-                    f"`{b['decl']}` ({b['lines']} lines)" for b in sh["decls"]
-                )
-        return res
-
-    if V.compiles_with_sorry(v):
-        return done({**base, "proved": False, **judge(text, _read_log(log))})
-    if v["outcome"] != "compile_error":  # e.g. `solution`'s type changed: nothing to salvage
-        res = {**base, **v, "proved": False}
-        if v is not r and log.exists():
-            shutil.copy(log, raw / "check.log")
-        return done(res)
-    sdir = raw / "salvage"
-
-    def comp(t: str, k: int) -> Json:
-        d = sdir / f"pass{k}"
-        x = V.check(rd.ck, lf, None, d, text=t, ws=rd.ck.ws(f"{lf.id}-salvage"), do_scan=False)
-        return {**x, "ok": V.compiles_with_sorry(x), "output": _read_log(d / "check.log"), "rel": rel}
-
-    sv = salvage(text, _read_log(log), rel, comp, lim.salvage_tries)
-    rec: Json = {k: sv[k] for k in ("ok", "passes", "removed", "reason", "original_sha256")}
-    rec["salvaged_sha256"] = hashlib.sha256(sv["text"].encode()).hexdigest()
-    V.write_json(raw / "salvage.json", {**rec, "text": sv["text"]})
+    c = compile_with_sorry(rd, r, text)
+    if V.compiles_with_sorry(c.v):
+        return done({**base, "proved": False, **judge(rd, text, _read_log(c.log))})
+    if c.v["outcome"] != "compile_error":  # e.g. `solution`'s type changed: nothing to salvage
+        keep_log(rd, c)
+        return done({**base, **c.v, "proved": False})
+    sv, rec = run_salvage(rd, text, _read_log(c.log))
     if sv["ok"]:
-        mr = main_replaced(sv, lim.main_max_lines)
-        j: Json = (
-            {
-                "outcome": "degenerate_outline",
-                "detail": mr["text"],
-                "rule": "main_replaced",
-                "main_replaced": {k: mr[k] for k in ("pass", "line", "error_line", "error")},
-            }
-            if mr
-            else judge(sv["text"], str((R.obj(sv, "verify")).get("output") or ""))
-        )
+        j = judge_salvaged(rd, sv)
         if j["outcome"] == "outline":
-            (raw / "solution.presalvage.lean").write_text(text)
-            (raw / "solution.lean").write_text(sv["text"])
-            with suppress(OSError, ValueError):  # else the tree's file stays the model's (the records have it)
-                safefs.write_text(rd.tree, rel, sv["text"])
-            n = len(sv["actions"])
-            nr = len(sv["removed"])
-            removed = f", {nr} declaration{'s' if nr != 1 else ''} removed" if sv["removed"] else ""
-            detail = (
-                j["detail"] + f" after salvage ({n} block{'s' if n != 1 else ''} replaced by `sorry`" + removed + ")"
-            )
+            keep_salvaged(rd, text, sv["text"])
+            detail = salvaged_detail(j, sv)
             return done({**base, "proved": False, **j, "salvage": rec, "salvaged": True, "detail": detail})
-        refused: Json = {"outcome": j["outcome"], "detail": j["detail"]}
-        if mr:
-            refused.update({k: j[k] for k in ("rule", "main_replaced")})
-        rec["refused"] = refused
-    res = {**base, **v, "proved": False, "salvage": rec}
+        rec["refused"] = salvage_refusal(j)
+    res = {**base, **c.v, "proved": False, "salvage": rec}
     sh = too_long(text, lim.max_lines, lim.max_holes) or shape(text, lim.main_max_lines, lim.helper_max_lines)
     if sh:
         res["shape"] = sh
-    if v is not r and log.exists():
-        shutil.copy(log, raw / "check.log")
+    keep_log(rd, c)
     return done(res)
 
 
