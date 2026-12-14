@@ -23,7 +23,12 @@ from prove2me_agent.runtime import task as TK
 from prove2me_agent.runtime.holes import state as ST
 
 Json = dict[str, Any]
-NOLOG = lambda _m: None  # noqa: E731
+
+
+def NOLOG(_m: object) -> None:
+    """A log that drops what it is given."""
+
+
 PINS = {"scaffold": "v22", "kind": "p2m-v17", "spec": 2, "harness_min": "0.4.1"}
 
 
@@ -146,7 +151,12 @@ ENV = {
 
 @pytest.fixture(autouse=True)
 def no_engine(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(R, "engine_build", lambda *_a, **_k: {"system_fingerprint": "b1", "model": "deep"})
+    build = {"system_fingerprint": "b1", "model": "deep"}
+
+    def engine_build(*_a: object, **_k: object) -> dict[str, str]:
+        return build
+
+    monkeypatch.setattr(R, "engine_build", engine_build)
 
 
 def child(tmp_path: Path, stages: Any, store: bool = True) -> TK.Child:

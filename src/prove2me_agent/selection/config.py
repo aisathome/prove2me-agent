@@ -34,6 +34,7 @@ P2M_RESEARCH_DIR       the research folder the state is migrated from (default b
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -59,12 +60,12 @@ class QwenConfig:
     base_url: str = DEFAULT_QWEN_BASE_URL
     model: str = DEFAULT_QWEN_MODEL
     key_env: str = DEFAULT_QWEN_KEY_ENV
-    thinking: dict = field(default_factory=lambda: dict(DEFAULT_THINKING))
+    thinking: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_THINKING))  # role -> thinking
     busy_wait_s: float = DEFAULT_BUSY_WAIT_S
     jobs: int = DEFAULT_QWEN_JOBS
 
     @classmethod
-    def from_env(cls, env: dict | None = None) -> QwenConfig:
+    def from_env(cls, env: Mapping[str, str] | None = None) -> QwenConfig:
         e = os.environ if env is None else env
         return cls(
             base_url=(e.get("P2M_QWEN_BASE_URL") or DEFAULT_QWEN_BASE_URL).rstrip("/"),
@@ -87,7 +88,7 @@ class ClaudeCodeConfig:
     timeout: float = 3600.0
 
     @classmethod
-    def from_env(cls, env: dict | None = None) -> ClaudeCodeConfig:
+    def from_env(cls, env: Mapping[str, str] | None = None) -> ClaudeCodeConfig:
         e = os.environ if env is None else env
         d = cls()
         return cls(
@@ -104,17 +105,17 @@ class Config:
     api_key: str | None
     state_dir: Path | None
     cache_dir: Path | None
-    readers: dict = field(default_factory=lambda: dict(DEFAULT_READERS))  # role -> backend
+    readers: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_READERS))  # role -> backend
     qwen: QwenConfig = field(default_factory=QwenConfig)
     claude_code: ClaudeCodeConfig = field(default_factory=ClaudeCodeConfig)
     research_dir: Path | None = DEFAULT_RESEARCH_DIR
 
     @classmethod
-    def from_env(cls, env: dict | None = None) -> Config:
+    def from_env(cls, env: Mapping[str, str] | None = None) -> Config:
         e = os.environ if env is None else env
         state = Path(e["P2M_STATE_DIR"]) if e.get("P2M_STATE_DIR") else None
         cache = Path(e["P2M_LOOKUP_CACHE"]) if e.get("P2M_LOOKUP_CACHE") else state
-        roles = {}
+        roles: dict[str, str] = {}
         for role, default in DEFAULT_READERS.items():
             var = f"P2M_READER_{role.upper()}"
             roles[role] = e.get(var) or default

@@ -16,22 +16,52 @@ saved (the snapshot, the definitions and the readings it seeds a new run with).
 from __future__ import annotations
 
 import time
-from collections import Counter
-from collections.abc import Callable
+from collections import Counter, defaultdict
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import assert_never
+from typing import Any, TypedDict, assert_never, cast
 
 from . import api, checks, choose, ranking, readers, rubric
 from .cache import Cache
 from .lookups import Lookups, empty_snapshot
 from .settings import Settings
+from .shapes import Candidate, Definition, Defs, Reading, Readings, Row, Snapshot
 from .state import State
 from .store import utcnow
 
 CHUNK = 50
 READ_BATCH = 12
 MIN_LEFT = 3
+
+
+class Stats(TypedDict):
+    """Seconds, reader calls and reader batches, each per stage."""
+
+    seconds: defaultdict[str, float]
+    reader_calls: Counter[str]
+    reader_batches: Counter[str]
+
+
+class Result(TypedDict):
+    """What a run found and chose (`Run.result`)."""
+
+    stopped: str
+    ranking: ranking.RankInfo
+    ranked: list[str]
+    lookups: dict[str, int]
+    requests: int
+    items: list[Candidate]
+    recheck: list[Candidate]
+    assign: choose.Assignment
+    moderate_hard: list[Candidate]
+    readings: Readings
+    usable: list[Candidate]
+    unreadable: dict[str, dict[str, str]]
+
+
+def _unreadable() -> dict[str, dict[str, str]]:
+    return {"first": {}, "check": {}}
 
 
 @dataclass
@@ -43,32 +73,35 @@ class Run:
     cache: Cache
     now: str | None = None
     budget: int | None = None
-    log: object = print
-    readings: dict = field(default_factory=dict)  # this run's readings (new, or checked now)
-    events: list = field(default_factory=list)
-    snap: dict = field(default_factory=empty_snapshot)  # a resumed run starts from the saved snapshots
-    recheck_snap: dict = field(default_factory=empty_snapshot)
-    unreadable: dict = field(default_factory=lambda: {"first": {}, "check": {}})  # kind -> {name: why}
+    log: Callable[[str], None] = print
+    readings: Readings = field(default_factory=lambda: Readings())  # this run's readings (new, or checked now)
+    events: list[dict[str, Any]] = field(default_factory=lambda: list[dict[str, Any]]())
+    snap: Snapshot = field(default_factory=empty_snapshot)  # a resumed run starts from the saved snapshots
+    recheck_snap: Snapshot = field(default_factory=empty_snapshot)
+    unreadable: dict[str, dict[str, str]] = field(default_factory=_unreadable)  # kind -> {name: why}
     checkpoint: Callable[[], None] | None = None
 
-    def __post_init__(self):
-        self.now = self.now or utcnow()
-        self.defs = dict(self.state.definitions)
-        self.stats = {"seconds": Counter(), "reader_calls": Counter(), "reader_batches": Counter()}
-        self.lk = Lookups(self.client, self.cache, self.defs, self.settings.rev, now=self.now)
-        self.budget = self.settings.budget() if self.budget is None else self.budget
+    def __post_init__(self) -> None:
+        self._at: str = self.now or utcnow()  # the run's clock and its cap, as the fields give them or their defaults
+        self.now = self._at
+        self.defs: Defs = dict(self.state.definitions)
+        self.stats: Stats = {"seconds": defaultdict(float), "reader_calls": Counter(), "reader_batches": Counter()}
+        self.lk = Lookups(self.client, self.cache, self.defs, self.settings.rev, now=self._at)
+        self._cap: int = self.settings.budget() if self.budget is None else self.budget
+        self.budget = self._cap
         self.rows = {r["theorem_id"]: r for r in self.state.pool}
-        self.ranked: list[dict] = []
-        self.rank_info: dict = {}
+        self.ranked: list[Row] = []
+        # empty until `rank` (or a resumed run's saved ranking) fills it
+        self.rank_info: ranking.RankInfo = cast(ranking.RankInfo, {})
         self.looked: list[str] = []
 
     # ------------------------------------------------------------------ readings
 
-    def all_readings(self) -> dict:
+    def all_readings(self) -> Readings:
         return {**self.state.readings, **self.readings}
 
     @contextmanager
-    def _timed(self, stage: str):
+    def timed(self, stage: str) -> Generator[None, None, None]:
         t0 = time.monotonic()
         try:
             yield
@@ -79,7 +112,7 @@ class Run:
         if self.checkpoint is not None:
             self.checkpoint()
 
-    def _read(self, kind: readers.Kind, xs: list[dict]) -> None:
+    def _read(self, kind: readers.Kind, xs: list[Candidate]) -> None:
         xs = [x for x in xs if x["theorem_name"] not in self.unreadable[kind]]
         stage = f"{kind} readings"
         for k in range(0, len(xs), READ_BATCH):
@@ -87,11 +120,11 @@ class Run:
             names = [x["theorem_name"] for x in part]
             calls = getattr(self.reader, "requests", None)
             before = calls.get(kind, 0) if calls is not None else 0
-            with self._timed(stage):
+            with self.timed(stage):
                 out = self.reader.read(kind, readers.batch_text(part, self.defs, kind), names)
             self.stats["reader_calls"][stage] += (calls.get(kind, 0) - before) if calls is not None else 1
             self.stats["reader_batches"][stage] += 1
-            why = getattr(self.reader, "unreadable", None) or {}
+            why: dict[str, str] = getattr(self.reader, "unreadable", None) or {}
             for n in names:
                 if n not in out:
                     self.unreadable[kind][n] = why.get(n, "no reading in the answer")
@@ -106,7 +139,7 @@ class Run:
                 case "check":
                     for n in out:
                         if n not in self.readings and n in self.state.readings:
-                            self.readings[n] = dict(self.state.readings[n])
+                            self.readings[n] = {**self.state.readings[n]}
                     readers.merge_check(self.readings, out, readers.label(self.reader, "check"))
                 case _:
                     assert_never(kind)
@@ -117,7 +150,7 @@ class Run:
 
     # ------------------------------------------------------------------ candidates
 
-    def _item(self, r: dict, snap: dict, rank: int | None) -> dict:
+    def _item(self, r: Row, snap: Snapshot, rank: int | None) -> Candidate:
         return checks.candidate(
             r,
             snap,
@@ -129,12 +162,12 @@ class Run:
             broken=self.settings.platform_broken,
         )
 
-    def items(self) -> list[dict]:
+    def items(self) -> list[Candidate]:
         """The candidate records of every row this run looked up, in lookup order. A row stopped at its closure is
         one (too many modules, a platform theorem); a row stopped because a definition it imports does not exist, or
         could not be fetched, is not: it is not counted as a lookup of its creator either."""
         resolved = {k: v for k, v in self.defs.items() if v}
-        out = []
+        out: list[Candidate] = []
         for k, tid in enumerate(self.looked, 1):
             r = self.rows[tid]
             if (
@@ -145,7 +178,7 @@ class Run:
                 out.append(self._item(r, self.snap, k))
         return out
 
-    def recheck_items(self, ids) -> list[dict]:
+    def recheck_items(self, ids: Iterable[str]) -> list[Candidate]:
         return [self._item(self.rows[t], self.recheck_snap, None) for t in ids if t in self.rows]
 
     # ------------------------------------------------------------------ steps
@@ -154,18 +187,18 @@ class Run:
         """The leaves in hand (default lane and moderate-hard), fetched live again with their parent check."""
         ids = list(self.settings.in_hand) + [t for t in self.settings.mh_in_hand if t not in self.settings.in_hand]
         rows = [self.rows[t] for t in ids if t in self.rows]
-        with self._timed("recheck"):
+        with self.timed("recheck"):
             self.lk.refresh(rows, self.recheck_snap)
             for r in rows:
                 self.lk.parent(r, self.recheck_snap)
         self._save()
 
-    def rank(self) -> list[dict]:
+    def rank(self) -> list[Row]:
         rows = self.state.eligible(self.settings.per_ns, self.settings.per_ns_proven, self.settings.in_hand)
         young = {r["theorem_id"] for r in rows if r.get("window") == self.settings.trial}
-        with self._timed("rank"):
+        with self.timed("rank"):
             self.ranked, self.rank_info = ranking.rank(
-                rows, self.state.yields, self.defs, self.state.readings, self.cache, self.now, young
+                rows, self.state.yields, self.defs, self.state.readings, self.cache, self._at, young
             )
         self.rank_info["eligible"] = len(rows)
         return self.ranked
@@ -178,9 +211,9 @@ class Run:
         self.lk.lookahead(self.ranked)
         parented: set[str] = set()
         for k in range(0, len(self.ranked), CHUNK):
-            with self._timed("lookups"):
+            with self.timed("lookups"):
                 for r in self.ranked[k : k + CHUNK]:
-                    if self.client.requests + MIN_LEFT > self.budget:
+                    if self.client.requests + MIN_LEFT > self._cap:
                         return "budget"
                     try:
                         self.lk.lookup(r, self.snap)
@@ -191,10 +224,10 @@ class Run:
             its = self.items()
             self._read("first", [x for x in its if checks.readable(x) and x["reading"] is None])
             its = self.items()
-            self._read("check", [x for x in its if checks.readable(x) and _em(x) and not x["reading"]["checked_by"]])
-            with self._timed("parent checks"):
+            self._read("check", [x for x in its if checks.readable(x) and (rd := _em(x)) and not rd["checked_by"]])
+            with self.timed("parent checks"):
                 for x in self.items():
-                    if checks.readable(x) and _em(x) and x["reading"]["checked_by"] and x["theorem_id"] not in parented:
+                    if checks.readable(x) and (rd := _em(x)) and rd["checked_by"] and x["theorem_id"] not in parented:
                         self.lk.parent(x["row"], self.snap)
                         parented.add(x["theorem_id"])
             self._save()
@@ -207,12 +240,12 @@ class Run:
         lookups check parents only for easy/moderate candidates). An optional step: the moderate-hard leaves in hand
         are parent-checked by the recheck."""
         xs = [x for x in choose.mh_candidates(self.items()) if not x["parent_checked"]][:k]
-        with self._timed("parent checks"):
+        with self.timed("parent checks"):
             for x in xs:
                 self.lk.parent(x["row"], self.snap)
         self._save()
 
-    def run(self, mh_parent: int = 0) -> dict:
+    def run(self, mh_parent: int = 0) -> Result:
         self.recheck()
         self.rank()
         why = self.lookups()
@@ -220,7 +253,7 @@ class Run:
             self.mh_parent(mh_parent)
         return self.result(why)
 
-    def result(self, stopped: str = "rows") -> dict:
+    def result(self, stopped: str = "rows") -> Result:
         its = self.items()
         rc = self.recheck_items(self.settings.in_hand)
         mh_rc = self.recheck_items(t for t in self.settings.mh_in_hand if t not in self.settings.in_hand)
@@ -243,15 +276,17 @@ class Run:
         }
 
 
-def _em(x: dict) -> bool:
-    return bool(x["reading"]) and x["reading"]["class"] in rubric.DEFAULT_CLASSES
+def _em(x: Candidate) -> Reading | None:
+    """The candidate's reading when it is an easy or moderate one, else None."""
+    rd = x["reading"]
+    return rd if rd and rd["class"] in rubric.DEFAULT_CLASSES else None
 
 
-def _closure_out(r: dict, defs: dict) -> bool:
+def _closure_out(r: Row, defs: Mapping[str, Definition | None]) -> bool:
     from .lean import closure_out
 
     return bool(closure_out(r, defs))
 
 
-def skip_counts(counts: dict) -> dict:
+def skip_counts(counts: Mapping[str, int]) -> dict[str, int]:
     return dict(Counter({k.split(":", 1)[1]: v for k, v in counts.items() if k.startswith("skip:")}))

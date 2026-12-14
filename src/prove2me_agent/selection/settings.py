@@ -12,13 +12,92 @@ import math
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
+from typing import Any, Literal, NotRequired, TypedDict, cast
 
 import jsonschema
+
+from .facts import SubmissionsRule
 
 BUDGET_MARGIN = 1.5  # the lookup budget covers the leaves wanted at 1.5 times the recent cost of one
 
 
-def schema() -> dict:
+# The settings file as `data/settings.schema.json` requires it: every key the schema lists as `required` is a required
+# key here, and the two it leaves optional (`previous`, `approved`) are `NotRequired`. A test compares the two.
+
+
+class EnvironmentSettings(TypedDict):
+    mathlib_rev: str
+    toolchain: str
+
+
+class SelectionSettings(TypedDict):
+    lane: int
+    reserves: int
+    lookup_budget: int
+    req_per_usable: float
+    per_ns: int
+    per_ns_proven: int
+    submissions_out: SubmissionsRule
+    in_hand: dict[str, str]
+    mh_in_hand: dict[str, str]
+    own_accounts: list[str]
+    platform_broken: dict[str, str]
+
+
+class LaneSettings(TypedDict):
+    scaffold: str
+    case_cap_gpu_h: float
+    pins: NotRequired[dict[str, str]]
+
+
+class CalibrationLaneSettings(TypedDict):
+    case_cap_gpu_h: float
+
+
+class ModerateHardLaneSettings(LaneSettings):
+    leaves: int
+    campaign_part: str
+
+
+class LanesSettings(TypedDict):
+    default: LaneSettings
+    calibration: CalibrationLaneSettings
+    moderate_hard: ModerateHardLaneSettings
+
+
+class CalibrationSettings(TypedDict):
+    leaf_id: str
+    alias: str
+    selection: str
+    theorem_id: str
+
+
+class PlanSettings(TypedDict):
+    submit: Literal["auto", "manual", "never"]
+    index: bool
+    outline_min_holes: int
+    max_tries: int
+    steps: int
+    minutes: int
+    fix_rounds: int
+    fix_steps: int
+    fix_minutes: int
+
+
+class SettingsDoc(TypedDict):
+    schema: Literal["p2m-selection/1"]
+    trial: int
+    previous: NotRequired[int | None]
+    date: str
+    approved: NotRequired[str | None]
+    environment: EnvironmentSettings
+    selection: SelectionSettings
+    lanes: LanesSettings
+    calibration: CalibrationSettings
+    plan: PlanSettings
+
+
+def schema() -> dict[str, Any]:
     return json.loads(
         resources.files("prove2me_agent.selection").joinpath("data").joinpath("settings.schema.json").read_text()
     )
@@ -30,20 +109,23 @@ class SettingsError(ValueError):
 
 @dataclass(frozen=True)
 class Settings:
-    raw: dict
+    raw: SettingsDoc
 
     @classmethod
     def load(cls, path: str | Path) -> Settings:
         return cls.from_dict(json.loads(Path(path).read_text()))
 
     @classmethod
-    def from_dict(cls, d: dict) -> Settings:
-        errors = sorted(jsonschema.Draft202012Validator(schema()).iter_errors(d), key=lambda e: list(e.path))
+    def from_dict(cls, d: dict[str, Any]) -> Settings:
+        found: list[Any] = list(
+            jsonschema.Draft202012Validator(schema()).iter_errors(d)  # pyright: ignore[reportUnknownMemberType] - jsonschema's own overloads
+        )
+        errors = sorted(found, key=lambda e: list(e.path))
         if errors:
             raise SettingsError("; ".join(f"{'/'.join(map(str, e.path)) or '(top)'}: {e.message}" for e in errors))
         if set(d["selection"]["in_hand"]) & set(d["selection"]["mh_in_hand"]):
             raise SettingsError("selection: a theorem is both in_hand and mh_in_hand")
-        return cls(d)
+        return cls(cast(SettingsDoc, d))  # the schema check above is what makes it one
 
     # the parts the code reads
     @property
@@ -59,7 +141,7 @@ class Settings:
         return self.raw["environment"]["mathlib_rev"]
 
     @property
-    def sel(self) -> dict:
+    def sel(self) -> SelectionSettings:
         return self.raw["selection"]
 
     @property
@@ -75,7 +157,7 @@ class Settings:
         return self.lane + self.reserves
 
     @property
-    def rule(self) -> str:
+    def rule(self) -> SubmissionsRule:
         return self.sel["submissions_out"]
 
     @property
@@ -87,11 +169,11 @@ class Settings:
         return self.sel["per_ns_proven"]
 
     @property
-    def in_hand(self) -> dict:
+    def in_hand(self) -> dict[str, str]:
         return dict(self.sel["in_hand"])
 
     @property
-    def mh_in_hand(self) -> dict:
+    def mh_in_hand(self) -> dict[str, str]:
         return dict(self.sel["mh_in_hand"])
 
     @property

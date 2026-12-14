@@ -8,7 +8,9 @@ import io
 import json
 import threading
 import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, cast
 
 import pytest
 
@@ -47,7 +49,7 @@ class Resp:
     def __enter__(self):
         return self
 
-    def __exit__(self, *a):
+    def __exit__(self, *a: Any):
         return False
 
     def __iter__(self):
@@ -65,15 +67,15 @@ def http_error(code: int, message: str, retry_after: str | None = None) -> urlli
 class Fake:
     """An opener that plays a script: each item is a list of SSE lines (an answer) or an HTTPError (raised)."""
 
-    def __init__(self, *script):
+    def __init__(self, *script: Any):
         self.script = list(script)
-        self.bodies: list[dict] = []
-        self.headers: list[dict] = []
+        self.bodies: list[dict[str, Any]] = []
+        self.headers: list[dict[str, str]] = []
         self.lock = threading.Lock()
 
-    def __call__(self, req, timeout):
+    def __call__(self, req: urllib.request.Request, timeout: float) -> Resp:
         with self.lock:
-            self.bodies.append(json.loads(req.data))
+            self.bodies.append(json.loads(cast(bytes, req.data)))
             self.headers.append({**req.headers, **req.unredirected_hdrs})
             item = self.script.pop(0)
         if isinstance(item, Exception):
@@ -94,12 +96,12 @@ class Clock:
         return self.t
 
 
-def reader(fake, cfg: QwenConfig | None = None, clock: Clock | None = None, **kw) -> readers.QwenReader:
+def reader(fake: Fake, cfg: QwenConfig | None = None, clock: Clock | None = None, **kw: Any) -> readers.QwenReader:
     clock = clock or Clock()
     return readers.QwenReader(cfg or QwenConfig(), api_key=KEY, opener=fake, sleep=clock.sleep, clock=clock, **kw)
 
 
-def test_prompt_is_one_candidate_with_the_rubric():
+def test_prompt_is_one_candidate_with_the_rubric() -> None:
     p = readers.one_prompt("check", "NAME: P.a\nTITLE: t")
     assert "entry for every candidate" not in p and "This request holds one candidate" in p
     assert '"recursive_def": false' in p and "## Signals" in p and "NAME: P.a" in p
@@ -107,7 +109,7 @@ def test_prompt_is_one_candidate_with_the_rubric():
     assert '"recursive_def"' not in readers.one_prompt("first", "NAME: P.a")
 
 
-def test_request_shape_and_thinking_per_role():
+def test_request_shape_and_thinking_per_role() -> None:
     fake = Fake(sse("<think>hm</think>", GOOD), sse(GOOD))
     r = reader(fake)
     assert set(r.read("first", BATCH, ["P.a"])) == {"P.a"}
@@ -121,24 +123,25 @@ def test_request_shape_and_thinking_per_role():
     h = {k.lower(): v for k, v in fake.headers[0].items()}
     assert h["authorization"] == "Bearer " + KEY and h["accept"] == "text/event-stream"
     assert KEY not in repr(r) and r.requests == {"first": 1, "check": 1}
-    off = reader(Fake(sse(GOOD)), QwenConfig(thinking={"first": "off", "check": "low"}))
+    off_fake = Fake(sse(GOOD))
+    off = reader(off_fake, QwenConfig(thinking={"first": "off", "check": "low"}))
     off.read("first", BATCH, ["P.a"])
-    assert off.opener.bodies[0]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert off_fake.bodies[0]["chat_template_kwargs"] == {"enable_thinking": False}
 
 
-def test_parsing_is_strict_and_accepts_a_keyed_object():
+def test_parsing_is_strict_and_accepts_a_keyed_object() -> None:
     assert readers.parse_one("<think>{x}</think>```json\n" + GOOD + "\n```", "P.a")["signals"] == [
         "finite",
         "short_chain",
         "standard",
     ]
-    assert readers.parse_one('{"P.a": ' + GOOD + "}", "P.a")["note"] == "simp"
+    assert readers.parse_one('{"P.a": ' + GOOD + "}", "P.a").get("note") == "simp"
     for bad in ("no json here", '{"signals": ["easy"]}', '{"signals": "finite"}', '{"signals": [], "trivial": "no"}'):
         with pytest.raises(readers.ReadingError):
             readers.parse_one(bad, "P.a")
 
 
-def test_a_malformed_answer_gets_one_repair():
+def test_a_malformed_answer_gets_one_repair() -> None:
     fake = Fake(sse("I think it is easy."), sse(GOOD))
     r = reader(fake)
     out = r.read("first", BATCH, ["P.a"])
@@ -148,14 +151,14 @@ def test_a_malformed_answer_gets_one_repair():
     assert [m["role"] for m in msgs] == ["user", "assistant", "user"] and "could not be read" in msgs[2]["content"]
 
 
-def test_twice_malformed_is_unreadable_never_a_default():
+def test_twice_malformed_is_unreadable_never_a_default() -> None:
     fake = Fake(sse('{"signals": ["easy"]}'), sse("still no"), sse(GOOD))
     r = reader(fake)
     out = r.read("first", BATCH, ["P.a", "P.b"])
     assert list(out) == ["P.b"] and "unreadable after one repair" in r.unreadable["P.a"]
 
 
-def test_busy_gateway_is_waited_out_then_read():
+def test_busy_gateway_is_waited_out_then_read() -> None:
     busy = "all nodes serving qwen3.8-27b-q3 are busy; try again shortly"
     fake = Fake(http_error(503, busy, "5"), http_error(503, busy), sse(GOOD))
     clock = Clock()
@@ -165,7 +168,7 @@ def test_busy_gateway_is_waited_out_then_read():
     assert clock.slept == [10.0, 20.0] and r.busy_waited_s == 30.0
 
 
-def test_busy_past_the_cap_is_a_clear_error():
+def test_busy_past_the_cap_is_a_clear_error() -> None:
     busy = "all nodes serving qwen3.8-27b-q3 are busy; try again shortly"
     fake = Fake(*[http_error(503, busy) for _ in range(20)])
     clock = Clock()
@@ -175,7 +178,7 @@ def test_busy_past_the_cap_is_a_clear_error():
     assert KEY not in str(e.value) and sum(clock.slept) == 100
 
 
-def test_transient_errors_are_retried_then_given_up():
+def test_transient_errors_are_retried_then_given_up() -> None:
     r = reader(Fake(http_error(502, "bad gateway"), sse(GOOD)))
     assert "P.a" in r.read("first", BATCH, ["P.a"]) and r.errors == {"HTTP 502": 1}
     r2 = reader(Fake(*[http_error(500, "oops") for _ in range(3)]))
@@ -187,23 +190,23 @@ def test_transient_errors_are_retried_then_given_up():
     assert clock.slept == [30.0]
 
 
-def test_a_refused_key_names_the_variable_not_the_key():
+def test_a_refused_key_names_the_variable_not_the_key() -> None:
     r = reader(Fake(http_error(401, "invalid key")))
     with pytest.raises(readers.ReaderUnavailable) as e:
         r.read("first", BATCH, ["P.a"])
     assert "P2M_QWEN_API_KEY" in str(e.value) and KEY not in str(e.value)
     with pytest.raises(readers.ReaderUnavailable, match="P2M_QWEN_API_KEY"):
         readers.QwenReader(QwenConfig(), env={})
-    assert readers.QwenReader(QwenConfig(key_env="MY_KEY"), env={"MY_KEY": KEY})._key == KEY
+    assert readers.QwenReader(QwenConfig(key_env="MY_KEY"), env={"MY_KEY": KEY})._key == KEY  # pyright: ignore[reportPrivateUsage] - the key the reader took is what is tested
 
 
-def test_jobs_read_at_once():
+def test_jobs_read_at_once() -> None:
     fake = Fake(sse(GOOD), sse(GOOD))
     r = reader(fake, QwenConfig(jobs=2))
     assert set(r.read("check", BATCH, ["P.a", "P.b"])) == {"P.a", "P.b"} and r.requests == {"check": 2}
 
 
-def test_against_a_local_server():
+def test_against_a_local_server() -> None:
     """The real urllib path: a streamed answer from a server on 127.0.0.1."""
     seen = {}
 
@@ -218,7 +221,7 @@ def test_against_a_local_server():
             for line in sse("<think>route</think>", GOOD[:20], GOOD[20:]):
                 self.wfile.write(line)
 
-        def log_message(self, *a):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the base class names it
             pass
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -230,12 +233,12 @@ def test_against_a_local_server():
         out = r.read("first", BATCH, ["P.b"])
     finally:
         srv.shutdown()
-    assert out["P.b"]["note"] == "simp" and seen["path"] == "/v1/chat/completions"
+    assert out["P.b"].get("note") == "simp" and seen["path"] == "/v1/chat/completions"
     assert seen["auth"] == "Bearer " + KEY and seen["body"]["thinking_budget_tokens"] == 1024
     assert r.usage["completion_tokens"] == 7
 
 
-def test_config_readers_per_role_and_the_environment():
+def test_config_readers_per_role_and_the_environment() -> None:
     from prove2me_agent.selection.config import Config
 
     c = Config.from_env({})

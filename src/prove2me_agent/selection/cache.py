@@ -24,15 +24,17 @@ import gzip
 import json
 import os
 from pathlib import Path
+from typing import Any, TypeGuard, cast
 
 from .facts import SubmissionsRule, out_value, sticky
+from .shapes import CacheData, Entry, KeyKind, Row
 
 VERSION = 1
 FILE = "lookup-cache.json.gz"
 MAX_AGE_H = {"defs": 30 * 24, "defs_unresolved": 48, "ns": 48, "subs": 14 * 24, "decomp": 14 * 24, "status": 14 * 24}
 
 
-def empty() -> dict:
+def empty() -> CacheData:
     return {"version": VERSION, "theorems": {}, "ns": {}, "defs": {}}
 
 
@@ -41,8 +43,8 @@ def hours_between(a: str, b: str) -> float:
 
 
 class Cache:
-    def __init__(self, rule: SubmissionsRule, path: Path | None = None, data: dict | None = None):
-        self.rule = rule
+    def __init__(self, rule: SubmissionsRule, path: Path | None = None, data: CacheData | None = None):
+        self.rule: SubmissionsRule = rule
         self.path = path
         self.data = data or empty()
 
@@ -65,7 +67,7 @@ class Cache:
             os.replace(tmp, self.path)
             self.data = data
 
-    def _newer(self, old: dict | None, new: dict, part: str) -> bool:
+    def _newer(self, old: Entry | None, new: Entry, part: str) -> bool:
         if old is None:
             return True
         o, n = sticky(part, old.get("v"), self.rule), sticky(part, new.get("v"), self.rule)
@@ -73,13 +75,14 @@ class Cache:
             return n
         return new["at"] >= old["at"]
 
-    def _merge(self, base: dict, other: dict) -> dict:
+    def _merge(self, base: CacheData, other: CacheData) -> CacheData:
         for tid, e in other.get("theorems", {}).items():
             b = base["theorems"].setdefault(tid, {})
             for part, rec in e.items():
                 if self._newer(b.get(part), rec, part):
                     b[part] = rec
-        for key in ("ns", "defs"):
+        keys: tuple[KeyKind, ...] = ("ns", "defs")
+        for key in keys:
             for k, rec in other.get(key, {}).items():
                 if self._newer(base[key].get(k), rec, key):
                     base[key][k] = rec
@@ -87,29 +90,31 @@ class Cache:
 
     # ------------------------------------------------------------------ parts
 
-    def get(self, tid: str, part: str) -> dict | None:
+    def get(self, tid: str, part: str) -> Entry | None:
         return self.data["theorems"].get(tid, {}).get(part)
 
-    def put(self, tid: str, part: str, v, at: str, src: str | None = None) -> None:
-        rec = {"v": v, "at": at, **({"src": src} if src else {})}
+    def put(self, tid: str, part: str, v: Any, at: str, src: str | None = None) -> None:
+        rec: Entry = {"v": v, "at": at}
+        if src:
+            rec["src"] = src
         e = self.data["theorems"].setdefault(tid, {})
         if self._newer(e.get(part), rec, part):
             e[part] = rec
 
-    def get_key(self, kind: str, key: str) -> dict | None:
+    def get_key(self, kind: KeyKind, key: str) -> Entry | None:
         return self.data[kind].get(key)
 
-    def put_key(self, kind: str, key: str, v, at: str) -> None:
-        rec = {"v": v, "at": at}
+    def put_key(self, kind: KeyKind, key: str, v: Any, at: str) -> None:
+        rec: Entry = {"v": v, "at": at}
         if self._newer(self.data[kind].get(key), rec, kind):
             self.data[kind][key] = rec
 
-    def statuses_from_rows(self, rows: list[dict], at: str, src: str) -> None:
+    def statuses_from_rows(self, rows: list[Row], at: str, src: str) -> None:
         for r in rows or []:
             if r.get("theorem_id") and r.get("status"):
                 self.put(r["theorem_id"], "status", r["status"], at, src)
 
-    def fresh(self, rec: dict | None, part: str, now: str) -> bool:
+    def fresh(self, rec: Entry | None, part: str, now: str) -> TypeGuard[Entry]:
         """May `rec` stand in for a live lookup at `now`? A sticky out fact always may."""
         if rec is None:
             return False
@@ -129,11 +134,11 @@ class Cache:
         return None
 
 
-def _read(path: Path) -> dict:
+def _read(path: Path) -> CacheData:
     if not path.exists():
         return empty()
     with gzip.open(path, "rt") as f:
         d = json.load(f)
     if d.get("version") != VERSION:
         raise SystemExit(f"lookup cache {path}: version {d.get('version')} (this code reads {VERSION})")
-    return {**empty(), **d}
+    return cast(CacheData, {**empty(), **d})  # the file's parts over the empty ones, as they were written
