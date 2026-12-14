@@ -26,7 +26,7 @@ import json
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, assert_never
 
@@ -91,6 +91,14 @@ class World:
     safe_text: SafeText
     log: Log
     sleep: Callable[[float], None] = time.sleep
+
+
+def step_world(w: World) -> World:
+    """The world of one task step (`after_run`, `assemble`, `closed_hole`): its ledger as a snapshot, so the step's
+    decisions read each object once (`ledger.Snapshot`). The snapshot lives as long as the step's call, no longer;
+    the step drops what it holds (`forget`) after each wait in which other hosts may have written: the outline's
+    extraction, a Lean check, a model call, a create's retry."""
+    return replace(w, led=w.led.snapshot())
 
 
 # ----------------------------------------------------------------------------- the model's files
@@ -223,6 +231,7 @@ def _create_one(w: World, q: B.Queue, t: Json) -> bool:
         wait = waits.pop(0)
         w.log(f"[{t['id']}] create: {why}; again in {wait:.0f} s")
         w.sleep(wait)
+        w.led.forget()  # what the step reads after this wait comes from the store again
 
 
 def create_tasks(w: World, tasks: list[Json]) -> list[str]:
@@ -539,6 +548,15 @@ def _outline_rules(w: World, spec: Spec, m: Mapping[str, Any], raw: Path) -> Non
         )
 
 
+def _extract(w: World, spec: Spec, lf: Json, text: str, out: Path) -> Json:
+    """The outline's extraction. It runs Lean for minutes and writes to the ledger itself, not through the step's
+    snapshot: what the step read before it is dropped."""
+    try:
+        return w.extract(spec, lf, text, out)
+    finally:
+        w.led.forget()
+
+
 def _accepted_outline(
     w: World, spec: Spec, lf: Json, raw: Path, dspec: Json, ask: P.Ask | None, out: Json
 ) -> list[Json]:
@@ -554,7 +572,7 @@ def _accepted_outline(
     pc: Json | None = None
     if v5.get("repair") and not probe:
         if not m:
-            m = {**w.extract(spec, lf, text, raw / "outline"), **plan}
+            m = {**_extract(w, spec, lf, text, raw / "outline"), **plan}
         busy, out["cancelled"] = siblings_kept(w, spec, m)
         if pre_on and ask is not None:
             m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
@@ -566,7 +584,7 @@ def _accepted_outline(
             m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
         m = RC.commit_outline(w.led, {**m, **plan}, spec)
     else:
-        m = {**w.extract(spec, lf, text, raw / "outline"), **plan}
+        m = {**_extract(w, spec, lf, text, raw / "outline"), **plan}
         if not m.get("rejected"):
             if pre_on and ask is not None:
                 m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
@@ -576,6 +594,7 @@ def _accepted_outline(
         out["precheck"] = {k: pc.get(k) for k in ("order", "judged", "asked", "model_s", "error") if k in pc}
         if spec.get("case_cap"):  # its model time counts in the leaf's budget
             B.record_precheck(spec, w.led, pc)
+    w.led.forget()  # the pre-check's model call took its time: the leaf's result is read from the store now
     res = None if probe else w.led.result(str(spec["trial"]), ST.ledger_leaf(spec))
     if res:  # another task proved (or disproved) the leaf while this outline ran: nothing more to start
         out.update(next="done", end=res.get("outcome"), by=res.get("task"))
@@ -666,6 +685,7 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
     `ask`: the step pre-check's model call (None: no pre-check). Returns the result's `score.v5` record."""
     v5 = ST.obj(spec.get("v5"))
     role, order = ST.role_of(spec), int(spec.get("order") or 0)
+    w = step_world(w)
     led = w.led
     final = ST.obj(st.get("final"))
     rounds = [ST.obj(r) for r in ST.items(st.get("rounds"))]
@@ -873,11 +893,13 @@ def assemble(spec: Spec, lf: Json, raw: Path, w: World) -> Json:
     ledger; a proof gets its explanation. {"outcome", "detail", "check_outcome", "fp" (the proof's imports, for its
     leaf.json), "next" (a failed assembly's decision: its repair, or the end; else None)}."""
     v5 = ST.obj(spec.get("v5"))
+    w = step_world(w)
     m = ST.manifest_of(w.led, spec, v5.get("gen"))
     asm = raw / "assembly"
     if m is None:
         return {"outcome": "no_manifest", "detail": None, "check_outcome": None, "fp": None, "next": None}
     r = A.assemble_leaf(lf, m, w.led, w.ops.check, asm, int(v5.get("attempt") or 1), E.now)
+    w.led.forget()  # Lean ran for minutes: the decision after a failed assembly reads the store as it is now
     fp: Json | None = None
     if r["outcome"] == "proved":
         text = (asm / "assembled.lean").read_text()
@@ -965,6 +987,8 @@ def reuse_at_start(w: World, spec: Spec, raw: Path) -> str | None:
     except Exception as e:  # noqa: BLE001 - a reuse try must never fail the task: the model runs instead
         w.log(f"[{spec['task']}] reuse at start: {type(e).__name__}: {w.safe_text(e, 200)}")
         return None
+    finally:
+        w.led.forget()  # Lean ran: what follows reads the store as it is now
     if ok:
         w.log(f"[{spec['task']}] reuse at start: the same statement's proof from another context checks here")
     return closed_by(w.led, spec) if ok else None
@@ -974,6 +998,7 @@ def closed_hole(spec: Spec, raw: Path, raw_ref: str, w: World) -> Json | None:
     """A hole task whose step the ledger has closed already (another task, the pre-pass, an import, a reuse) ends at
     its start, no model: outcome `closed`; the leaf's next tasks follow from the ledger as after any hole task. The
     result (without provenance), or None when the step is open."""
+    w = step_world(w)
     by = closed_by(w.led, spec) or reuse_at_start(w, spec, raw)
     if not by:
         return None

@@ -16,7 +16,9 @@ harness's fields. The machinery is the harness's (`aisathome_harness.checkpoint`
 the instance role's credentials); this module gives the layout and the keys.
 
 The hole ledger's write-once objects (`holes/ledger.py`) are written with `put_new`, which both stores here add to
-the harness's: S3's conditional put (`If-None-Match: *`), a folder's exclusive create.
+the harness's: S3's conditional put (`If-None-Match: *`), a folder's exclusive create. Its reads use `get_or_none`,
+one GET where S3 names the missing key (404 NoSuchKey); a role that may only list by prefix reads a missing key as
+403, as it reads a refusal, so there a listing says which of the two it was.
 
 The store's address is configuration: P2M_S3_BUCKET and P2M_S3_REGION (config part "store"), P2M_S3_ENDPOINT, or
 P2M_S3_DIR, a directory that stands in for the bucket (dry runs). The local layout is under P2M_WORK: `raw/` (the
@@ -42,7 +44,7 @@ from aisathome_harness import checkpoint as K
 from aisathome_harness.checkpoint import StoreError
 
 from prove2me_agent.runtime import config
-from prove2me_agent.runtime.holes.ledger import TMP_SUFFIX, create_once
+from prove2me_agent.runtime.holes.ledger import TMP_SUFFIX, create_once, list_dir
 
 if TYPE_CHECKING:
     from aisathome_harness.checkpoint import Store as Store  # re-exported for the type checker only
@@ -62,7 +64,21 @@ CONFLICT_WAIT_S = 0.5
 
 
 class S3Store(HA.S3Store):
-    """The harness's S3 store, with an atomic write-once."""
+    """The harness's S3 store, with an atomic write-once and a read that tells a missing key from a refusal."""
+
+    def get_or_none(self, key: str) -> bytes | None:
+        """One GET. 404 NoSuchKey: None. Any other 403 or 404 does not say whether the key is missing (a role that
+        may only list by prefix reads a missing key as 403): a listing of the key says, and when the key is listed,
+        or the listing is refused too, the error stands."""
+        try:
+            return self.get(key)
+        except StoreError as e:
+            said = str(e)
+            if said.startswith(f"GET {key}: HTTP 404 NoSuchKey"):
+                return None
+            if said.startswith((f"GET {key}: HTTP 403", f"GET {key}: HTTP 404")) and key not in self.list(key):
+                return None
+            raise
 
     def put_new(self, key: str, data: bytes) -> bool:
         """PUT with `If-None-Match: *`: S3 writes the object only if there is none (412 when there is: False). A PUT
@@ -84,14 +100,29 @@ class S3Store(HA.S3Store):
 
 
 class DirStore(K.DirStore):
-    """The harness's folder store, with an atomic write-once (an exclusive create)."""
+    """The harness's folder store, with an atomic write-once (an exclusive create), a read that answers None for a
+    missing key, and a listing that walks only the prefix's directory."""
 
-    def put_new(self, key: str, data: bytes) -> bool:
-        self.calls.append(("put_new", key))
+    def _file(self, key: str) -> Path:
         p = self.root / key
         if key.startswith("/") or ".." in key.split("/") or p.name.endswith(TMP_SUFFIX):
             raise StoreError(f"bad key {key!r}")
-        return create_once(p, data)
+        return p
+
+    def get_or_none(self, key: str) -> bytes | None:
+        self.calls.append(("get", key))
+        try:
+            return self._file(key).read_bytes()
+        except (FileNotFoundError, NotADirectoryError):  # no such file, or a file where the key has a folder
+            return None
+
+    def put_new(self, key: str, data: bytes) -> bool:
+        self.calls.append(("put_new", key))
+        return create_once(self._file(key), data)
+
+    def list(self, prefix: str) -> list[str]:
+        self.calls.append(("list", prefix))
+        return list_dir(self.root, prefix)
 
 
 def open_store(env: Mapping[str, str]) -> S3Store | DirStore:
