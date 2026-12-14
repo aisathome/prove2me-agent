@@ -241,7 +241,13 @@ def test_the_decision_asks_each_rule_until_one_refuses(tmp_path: Path) -> None:
     m = decided(extraction(tmp_path / "few", FakeLean(sigs=list(SIGS)), min_holes=3))
     assert m["rejected"]["rule"] == "too_few"
     m = decided(extraction(tmp_path / "off", FakeLean(sigs=list(SIGS)), min_holes=0))
-    assert m["rejected"] is None  # no gate for a task without `outline_min_holes`; a known-false step still refuses
+    assert m["rejected"] is None  # no gate for a task without `outline_min_holes`
+    # a step shown false before still refuses, with the gate off too
+    off = extraction(tmp_path / "off", FakeLean(sigs=list(SIGS)), min_holes=0)
+    key = str(next(r["key"] for r in m["holes"] if r.get("kind") == "lemma" and r.get("key")))
+    off.led.add_attempt(key, "t0-other-h01", {"task": "t0-other-h01", "outcome": "disproved", "failure": "false"})
+    m = decided(off)
+    assert m["rejected"] is not None and m["rejected"]["rule"] != "too_few"
     last = X.RoundAt(round=1, last=False)
     m = decided(extraction(tmp_path / "carry", FakeLean(sigs=list(SIGS)), "v23", round_at=last))
     assert m["rejected"]["rule"] == "hyp_carry" and m["rejected"]["holes"] == [0]

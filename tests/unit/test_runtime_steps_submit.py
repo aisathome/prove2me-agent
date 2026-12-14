@@ -219,6 +219,25 @@ def test_the_intent_is_written_and_synced_before_the_post(tmp_path: Path) -> Non
     assert out["verify_post"]["http"] == 200 and "secret" not in json.dumps(out)
 
 
+def test_the_sync_comes_before_the_post(tmp_path: Path) -> None:
+    order: list[str] = []
+
+    class Ordered(Prove2me):
+        def transport(
+            self, method: str, url: str, _h: dict[str, str], _b: bytes | None, _t: float
+        ) -> tuple[int, bytes]:
+            order.append("post")
+            return super().transport(method, url, _h, _b, _t)
+
+    def synced() -> bool:
+        order.append("sync")
+        return True
+
+    server = Ordered(tmp_path, [(200, {"submission_id": "s-1"})])
+    SB.post_under_intent(tmp_path, server.client(), PROOF, {}, sync=synced, sleep=nosleep, say=nolog, out_log=nolog)
+    assert order == ["sync", "post"]
+
+
 def test_no_post_without_a_synced_intent(tmp_path: Path) -> None:
     server = Prove2me(tmp_path, [])
     with pytest.raises(Transient, match="nothing posted"):
