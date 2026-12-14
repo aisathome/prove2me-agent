@@ -6,7 +6,9 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -36,12 +38,15 @@ sys.exit(a.get("code", 0))
 """
 
 
-def result(text: str, **kw) -> dict:
+def result(text: str, **kw: Any) -> dict[str, Any]:
     return {"out": {"type": "result", "subtype": "success", "is_error": False, "result": text, **kw}}
 
 
+Fake = tuple[Callable[..., None], Callable[[], list[Any]]]
+
+
 @pytest.fixture
-def fake(tmp_path, monkeypatch):
+def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
     """A fake `claude` on PATH; returns (set the answers, read the calls)."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -56,16 +61,16 @@ def fake(tmp_path, monkeypatch):
     for v in readers.CI_VARS:
         monkeypatch.delenv(v, raising=False)
 
-    def answers(*xs):
+    def answers(*xs: Any) -> None:
         script.write_text(json.dumps(list(xs)))
 
-    def calls():
+    def calls() -> list[Any]:
         return [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
 
     return answers, calls
 
 
-def test_it_refuses_an_automated_environment_unless_local(fake, monkeypatch):
+def test_it_refuses_an_automated_environment_unless_local(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(readers.ReaderUnavailable, match=r"no terminal is attached.*--local"):
         readers.ClaudeCodeReader(tty=False)
     monkeypatch.setenv("CI", "true")
@@ -76,12 +81,12 @@ def test_it_refuses_an_automated_environment_unless_local(fake, monkeypatch):
     assert readers.ClaudeCodeReader(tty=True).exe.endswith("/claude")
 
 
-def test_a_batch_is_one_headless_call_with_the_prompt_on_stdin(fake):
+def test_a_batch_is_one_headless_call_with_the_prompt_on_stdin(fake: Fake) -> None:
     answers, calls = fake
     answers(result("Here it is:\n```json\n" + json.dumps({"P.a": READING, "P.b": READING}) + "\n```"))
     r = readers.ClaudeCodeReader(model="opus", effort="max", local=True)
     out = r.read("check", BATCH, ["P.a", "P.b"])
-    assert set(out) == {"P.a", "P.b"} and out["P.a"]["note"] == "confirmed" and r.unreadable == {}
+    assert set(out) == {"P.a", "P.b"} and out["P.a"].get("note") == "confirmed" and r.unreadable == {}
     (c,) = calls()
     assert c["argv"] == [
         "-p",
@@ -100,7 +105,7 @@ def test_a_batch_is_one_headless_call_with_the_prompt_on_stdin(fake):
     assert r.requests == {"check": 1}
 
 
-def test_bad_entries_are_asked_once_more_then_unreadable(fake):
+def test_bad_entries_are_asked_once_more_then_unreadable(fake: Fake) -> None:
     answers, calls = fake
     answers(
         result(json.dumps({"P.a": READING, "P.b": {"signals": ["easy"]}})),
@@ -115,7 +120,7 @@ def test_bad_entries_are_asked_once_more_then_unreadable(fake):
     assert set(readers.ClaudeCodeReader(local=True).read("check", BATCH, ["P.a", "P.b"])) == {"P.a", "P.b"}
 
 
-def test_a_failed_command_stops_the_run(fake):
+def test_a_failed_command_stops_the_run(fake: Fake) -> None:
     answers, _ = fake
     answers({"out": {"type": "result", "is_error": True, "result": "Claude usage limit reached"}, "code": 1})
     with pytest.raises(readers.ReaderUnavailable, match="usage limit"):
@@ -125,13 +130,13 @@ def test_a_failed_command_stops_the_run(fake):
         readers.ClaudeCodeReader(local=True).read("check", BATCH, ["P.a"])
 
 
-def test_no_command_on_path(monkeypatch, tmp_path):
+def test_no_command_on_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(readers.ReaderUnavailable, match="no `claude` command"):
         readers.ClaudeCodeReader(local=True)
 
 
-def test_by_role_puts_qwen_first_and_claude_code_on_checks(fake):
+def test_by_role_puts_qwen_first_and_claude_code_on_checks(fake: Fake) -> None:
     answers, calls = fake
     answers(result(json.dumps({"P.b": READING})))
 
@@ -150,7 +155,7 @@ def test_by_role_puts_qwen_first_and_claude_code_on_checks(fake):
     assert readers.for_roles("recorded", "recorded", {}) is not rr and readers.label(rr, "check") == "recorded-check"
 
 
-def test_for_roles_builds_the_configured_backends(fake):
+def test_for_roles_builds_the_configured_backends(fake: Fake) -> None:
     from prove2me_agent.selection.config import QwenConfig
 
     r = readers.for_roles(

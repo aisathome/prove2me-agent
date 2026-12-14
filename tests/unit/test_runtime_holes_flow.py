@@ -21,6 +21,7 @@ from prove2me_agent.runtime.holes import budget as B
 from prove2me_agent.runtime.holes import decide as D
 from prove2me_agent.runtime.holes import explain as X
 from prove2me_agent.runtime.holes import extract as E
+from prove2me_agent.runtime.holes import ledger as HL
 from prove2me_agent.runtime.holes import precheck as P
 from prove2me_agent.runtime.holes import record as RC
 from prove2me_agent.runtime.holes import seed as SD
@@ -1173,3 +1174,162 @@ def test_the_in_place_free_retry_once_and_never_after_the_end(
     raw2 = model_raw(tmp_path, "r2", solution__lean="x")
     v5 = PA.after_run(rest_spec(m), {"slug": "ex"}, raw2, st, world(led, q2))
     assert v5["next"] == "done" and q2.created == [] and v5["cancelled"] == [f"{SKEL1}-h01"]
+
+
+# ----------------------------------------------------------------------------- a step's ledger snapshot
+
+
+class Counted(DirStore):
+    """A folder store that counts its reads."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.reads: list[str] = []
+
+    def get(self, key: str) -> bytes:
+        self.reads.append("get")
+        return super().get(key)
+
+    def get_or_none(self, key: str) -> bytes | None:
+        self.reads.append("get")
+        return super().get_or_none(key)
+
+    def list(self, prefix: str) -> list[str]:
+        self.reads.append("list")
+        return super().list(prefix)
+
+
+def test_a_decision_reads_each_ledger_object_once(tmp_path: Path) -> None:
+    st = Counted(tmp_path / "bucket")
+    led = Ledger(st, "env")
+    m = manifest(led, n=3)
+    keys = [r["key"] for r in m["holes"]]
+    end_hole(led, 0, "proved", proof="theorem solution := rfl")
+    attempt(led, keys[1], "a1", outcome="check_error", failure="infra", free_retry=True)
+    attempt(led, keys[1], "a2", outcome="refused", failure="sorry")
+    attempt(led, keys[2], "a3", outcome="check_error", failure="infra", free_retry=True)
+    st.reads.clear()
+    plain = D.advance(spec(), led, 4, record)
+    direct = len(st.reads)
+    st.reads.clear()
+    snap = led.snapshot()
+    assert D.advance(spec(), snap, 4, record) == plain and plain[0] is not None
+    once = len(st.reads)
+    # once: the leaf folder's listing, its manifest, its result and its runs' listing; per step its proof, its
+    # tries' listing and each try (3 + 3 + 4); the in-place key's tries' listing. Without the snapshot each call site
+    # reads its own (and before `get_or_none`, a listing came before each of those reads: 52)
+    assert (direct, once) == (50, 15)
+    st.reads.clear()
+    assert D.advance(spec(), snap, 4, record) == plain and st.reads == []  # the same step deciding again: no read
+
+
+def primed(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
+    """Every step's snapshot has read the leaf's result and its steps' proofs before the step begins, and each
+    `forget` is noted in `events`."""
+    step_world, forget = PA.step_world, HL.Snapshot.forget
+
+    def early(w: PA.World) -> PA.World:
+        w2 = step_world(w)
+        w2.led.result(TRIAL, LEAF)
+        for i in range(2):
+            w2.led.proof(row(1, i)["key"])
+        return w2
+
+    def noted(self: HL.Snapshot) -> None:
+        events.append("forget")
+        forget(self)
+
+    monkeypatch.setattr(PA, "step_world", early)
+    monkeypatch.setattr(HL.Snapshot, "forget", noted)
+
+
+def test_the_reserve_reads_the_ledger_again_after_the_gateway_listing(led: Ledger) -> None:
+    """A sibling that records its try and ends while the gateway is listed is in no listing: its minutes are read
+    from the store after the listing, not from what the step's snapshot held before it."""
+    manifest(led)
+    sp = spec(case_cap={"gpu_h": 1.0})
+    snap = led.snapshot()
+    key = str(row(1, 0)["key"])
+    assert snap.attempts(key) == []  # the step read the step's tries before the listing
+
+    class Ending(Queue):
+        def list(self, state: str = "", kind: str = "", exported: str = "") -> tuple[int, Any]:
+            led.add_attempt(key, f"{SKEL1}-h01", {"task": f"{SKEL1}-h01", "outcome": "failed"})
+            return super().list(state, kind, exported)
+
+    _, state = PA.with_reserve(world(snap, Ending()), sp)
+    assert state == "ok" and [a["task"] for a in snap.attempts(key)] == [f"{SKEL1}-h01"]
+
+
+def test_a_step_sees_what_the_extraction_wrote(led: Ledger, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    m = manifest(led, commit=False)
+    raw = outline_raw(tmp_path, None)
+
+    def extract(sp: Any, lf: Json, text: str, out: Path) -> Json:
+        for r in m["holes"]:  # the pre-pass closes both steps, in the ledger itself
+            led.put_proof(r["key"], {"text": "t", "task": SKEL1, "by": "prepass:simp"})
+        return m
+
+    primed(monkeypatch, [])
+    q = Queue()
+    w = dataclasses.replace(world(led, q), extract=extract)
+    v5 = PA.after_run(spec(), {"slug": "ex"}, raw, {"final": {"outcome": "outline"}, "rounds": []}, w)
+    assert v5["created"] == [f"{SKEL1}-asm"]  # not the steps' tasks: their proofs are read after the extraction
+
+
+def test_a_step_sees_a_result_made_during_its_pre_check(
+    led: Ledger, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = outline_raw(tmp_path, manifest(led, commit=False))
+
+    def ask(p: str) -> Json:  # another task proves the leaf while the model answers
+        led.put_result(TRIAL, LEAF, {"outcome": "proved", "task": "other"})
+        return {"text": "STEP 1: FINE\nSTEP 2: FINE", "usage": {}, "seconds": 60.0}
+
+    primed(monkeypatch, [])
+    q = Queue()
+    st: Json = {"final": {"outcome": "outline"}, "rounds": []}
+    v5 = PA.after_run(spec(), {"slug": "ex"}, raw, st, world(led, q), ask=ask)
+    assert (v5["next"], v5["end"], v5["by"]) == ("done", "proved", "other") and q.created == []
+
+
+def test_a_step_forgets_after_each_wait(led: Ledger, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    primed(monkeypatch, events)
+
+    class Slow(Checks):
+        def __call__(
+            self, lf: Json, text: str, out: Path, timeout: int | None = None, cpu_s: int | None = None
+        ) -> Json:
+            events.append("lean")
+            return super().__call__(lf, text, out, timeout, cpu_s)
+
+    class Busy(Queue):
+        def create(self, task: Json) -> tuple[int, Any]:
+            if "create" not in events:
+                events.append("create")
+                return 503, "busy"
+            return super().create(task)
+
+    def wait(s: float) -> None:
+        events.append("wait")
+
+    m = manifest(led)
+    prove_all(led, m)
+    w = dataclasses.replace(world(led, Busy(), Slow("compile_error")), sleep=wait)
+    r = PA.assemble(spec("asm", 1, f"{SKEL1}-asm", v5={"attempt": 1}), {"slug": "ex"}, tmp_path / "raw", w)
+    assert r["next"] is not None and r["next"]["created"] == [f"{SKEL1}-rest"]
+    assert events == ["lean", "forget", "create", "wait", "forget"]
+
+    def reuse(hl: Json, led_: Ledger, ops_: E.Ops, out: Path, task: str) -> bool:
+        events.append("lean")
+        return False
+
+    events.clear()
+    monkeypatch.setattr(E, "reuse", reuse)
+    led2 = Ledger(DirStore(tmp_path / "b2"), "env")
+    r0 = manifest(led2)["holes"][0]
+    led2.put_statement(r0["key"], {"sig_key": "sig0", "leaf": r0["leaf"]})
+    led2.put_statement("ffff" + "0" * 12, {"sig_key": "sig0"})
+    assert PA.closed_hole({**hole_spec(0), "hole_leaf": r0["leaf"]}, tmp_path / "c", "raw/c", world(led2)) is None
+    assert events == ["lean", "forget"]

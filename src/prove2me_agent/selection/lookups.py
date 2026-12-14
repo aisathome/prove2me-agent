@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import itertools
 from collections import Counter
+from typing import Any, Literal, TypedDict, TypeGuard, assert_never
 
 from . import api, lean
 from .cache import Cache
 from .facts import SUB_KEYS, detail_out, out_value
+from .shapes import Defs, Entry, Row, Snapshot, is_obj, or_empty, or_list
 from .store import utcnow
 
 DEF_FETCH_CAP = 6  # stop resolving a closure past this many modules (the limit is lean.MAX_CLOSURE)
@@ -68,10 +70,21 @@ NODE_KEYS = (
     "submission_id",
 )
 _UNKNOWN = object()
+TheoremPart = Literal["subs", "decomp"]
+
+
+class NotClean(TypedDict):
+    """A chosen row the shortlist refresh found no longer clean, and why."""
+
+    theorem_id: str
+    theorem_name: str
+    why: list[str]
+
+
 _RUNS = itertools.count(1)
 
 
-def empty_snapshot() -> dict:
+def empty_snapshot() -> Snapshot:
     return {
         "ns": {},
         "subs": {},
@@ -85,13 +98,13 @@ def empty_snapshot() -> dict:
     }
 
 
-def trim(row: dict) -> dict:
+def trim(row: Row) -> Row:
     return {k: row.get(k) for k in ROW_KEYS}
 
 
-def _missing(store: dict, key: str) -> bool:
+def _missing(store: dict[str, Any], key: str) -> bool:
     v = store.get(key)
-    return not isinstance(v, dict) or "error" in v
+    return not is_obj(v) or "error" in v
 
 
 class Lookups:
@@ -103,7 +116,7 @@ class Lookups:
         self,
         client: api.Client,
         cache: Cache,
-        defs: dict,
+        defs: Defs,
         rev: str,
         now: str | None = None,
         def_batch: int = DEF_BATCH,
@@ -111,9 +124,9 @@ class Lookups:
         self.c, self.cache, self.defs, self.rev = client, cache, defs, rev
         self._now = now
         self.def_batch = max(1, min(def_batch, DEF_BATCH))
-        self.counts: Counter = Counter()
+        self.counts: Counter[str] = Counter()
         self.failed_defs: dict[str, int] = {}  # failed this run: not cached, not asked again this run
-        self._ahead: list[dict] = []
+        self._ahead: list[Row] = []
         self._ahead_at: dict[str, int] = {}
         self._prefetched: set[str] = set()
         self._batch_asked: set[str] = set()
@@ -121,21 +134,21 @@ class Lookups:
     def now(self) -> str:
         return self._now or utcnow()
 
-    def _get(self, part: str, path: str):
+    def _get(self, part: str, path: str) -> tuple[int, Any]:
         code, d = self.c.get(path)
         self.counts[f"live:{part}"] += 1
         return code, d
 
-    def _fresh(self, rec: dict | None, part: str) -> bool:
+    def _fresh(self, rec: Entry | None, part: str) -> TypeGuard[Entry]:
         return self.cache.fresh(rec, part, self.now())
 
     @staticmethod
-    def _mark(snap: dict, part: str, key: str, at: str, src: str, run: str | None = None) -> None:
+    def _mark(snap: Snapshot, part: str, key: str, at: str, src: str, run: str | None = None) -> None:
         snap["fetched"].setdefault(part, {})[key] = {"at": at, "from": src, **({"run": run} if run else {})}
 
     # ------------------------------------------------------------------ the parts
 
-    def ns(self, ns: str, snap: dict) -> None:
+    def ns(self, ns: str, snap: Snapshot) -> None:
         if not ns or ns in snap["ns"]:
             return
         rec = self.cache.get_key("ns", ns)
@@ -147,7 +160,7 @@ class Lookups:
         code, d = self._get("ns", api.siblings_path(lean.ns_query(ns)))
         at = self.now()
         snap["ns"][ns] = (
-            {"total": d.get("total"), "rows": [trim(r) for r in d.get("theorems") or []]}
+            {"total": d.get("total"), "rows": [trim(r) for r in or_list(d.get("theorems"))]}
             if code == 200
             else {"error": code}
         )
@@ -156,7 +169,9 @@ class Lookups:
             self.cache.put_key("ns", ns, snap["ns"][ns], at)
             self.cache.statuses_from_rows(snap["ns"][ns]["rows"], at, "siblings query")
 
-    def _theorem_part(self, tid: str, snap: dict, part: str, force: bool = False, run: str | None = None) -> None:
+    def _theorem_part(
+        self, tid: str, snap: Snapshot, part: TheoremPart, force: bool = False, run: str | None = None
+    ) -> None:
         store = snap[part]
         if tid in store and not force:
             return
@@ -166,30 +181,40 @@ class Lookups:
             store[tid] = rec["v"]
             self._mark(snap, part, tid, rec["at"], "cache")
             return
-        path = api.submissions_path(tid) if part == "subs" else api.decompositions_path(tid)
+        match part:
+            case "subs":
+                path = api.submissions_path(tid)
+            case "decomp":
+                path = api.decompositions_path(tid)
+            case _:
+                assert_never(part)
         code, d = self._get(part, path)
         at = self.now()
         if code != 200:
             store[tid] = {"error": code}
-        elif part == "subs":
-            store[tid] = [{k: s.get(k) for k in SUB_KEYS} for s in d.get("submissions") or []]
         else:
-            store[tid] = d
+            match part:
+                case "subs":
+                    store[tid] = [{k: s.get(k) for k in SUB_KEYS} for s in or_list(d.get("submissions"))]
+                case "decomp":
+                    store[tid] = d
+                case _:
+                    assert_never(part)
         self._mark(snap, part, tid, at, "shortlist" if force else "live", run if force else None)
         if code == 200:
             self.cache.put(tid, part, store[tid], at)
 
-    def subs(self, tid: str, snap: dict, force: bool = False, run: str | None = None) -> None:
+    def subs(self, tid: str, snap: Snapshot, force: bool = False, run: str | None = None) -> None:
         self._theorem_part(tid, snap, "subs", force, run)
 
-    def decomp(self, tid: str, snap: dict, force: bool = False, run: str | None = None) -> None:
+    def decomp(self, tid: str, snap: Snapshot, force: bool = False, run: str | None = None) -> None:
         self._theorem_part(tid, snap, "decomp", force, run)
 
     # ------------------------------------------------------------------ definitions
 
     def _one_def(self, sl: str) -> int | None:
         """Ask one definition by exact name (the slug, then its dotted form). Returns a failed HTTP status, or None."""
-        bad = None
+        bad: int | None = None
         for name in dict.fromkeys([sl, sl.replace("_", ".")]):
             code, d = self._get("defs", api.definition_path(name))
             if code != 200:
@@ -197,7 +222,7 @@ class Lookups:
                 continue
             hits = [
                 x
-                for x in (d.get("definitions") or [])
+                for x in or_list(d.get("definitions"))
                 if lean.slug(x["definition_name"]) == sl
                 and x.get("mathlib_rev") == self.rev
                 and not x.get("deprecated_at")
@@ -210,11 +235,13 @@ class Lookups:
         self.defs[sl] = None
         return None
 
-    def walk_defs(self, r: dict) -> set[str]:
+    def walk_defs(self, r: Row) -> set[str]:
         """Resolve the closure of `r` into `self.defs`, stopping once it is out. Returns the slugs whose lookup
         failed."""
         self._prefetch_for(r)
-        todo, seen, failed = list(lean.imports(r.get("preamble") or "")), set(), set()
+        todo = list(lean.imports(r.get("preamble") or ""))
+        seen: set[str] = set()
+        failed: set[str] = set()
         while todo and len(seen) <= DEF_FETCH_CAP:
             if lean.closure_out(r, self.defs):
                 return failed
@@ -239,16 +266,17 @@ class Lookups:
                         failed.add(sl)
                         continue
                     self.cache.put_key("defs", sl, self.defs[sl], self.now())
-            if self.defs.get(sl):
-                todo += lean.imports(self.defs[sl].get("definition") or "")
+            known = self.defs.get(sl)
+            if known:
+                todo += lean.imports(known.get("definition") or "")
         return failed
 
-    def lookahead(self, rows: list[dict]) -> None:
+    def lookahead(self, rows: list[Row]) -> None:
         """The lookup order, so a candidate's definitions request also carries the next rows' unknown names."""
         self._ahead = list(rows)
         self._ahead_at = {r["theorem_id"]: k for k, r in enumerate(self._ahead)}
 
-    def _prefetch_for(self, r: dict) -> None:
+    def _prefetch_for(self, r: Row) -> None:
         if self.def_batch <= 1 or r["theorem_id"] in self._prefetched:
             return
         k = self._ahead_at.get(r["theorem_id"])
@@ -259,7 +287,7 @@ class Lookups:
         )
         self.prefetch_defs(window)
 
-    def _known(self, sl: str, view: dict):
+    def _known(self, sl: str, view: dict[str, Any]) -> Any:
         if sl in self.defs:
             return self.defs[sl]
         if sl not in view:
@@ -267,11 +295,11 @@ class Lookups:
             view[sl] = rec["v"] if self._fresh(rec, "defs") else _UNKNOWN
         return view[sl]
 
-    def prefetch_defs(self, rows: list[dict]) -> None:
+    def prefetch_defs(self, rows: list[Row]) -> None:
         """Resolve the unknown definitions of `rows`' closures level by level, `def_batch` names a request. The first
         row is the candidate being looked up: every request carries at least one of its names (later rows only fill
         it), and a request is made only while the client's cap also leaves room for the candidate's own walk."""
-        view: dict = {}
+        view: dict[str, Any] = {}
         own = rows[0]["theorem_id"] if rows else None
         now = self.now()
         rows = [x for x in rows if not self.cache.out_reason(x["theorem_id"], now)]
@@ -282,7 +310,9 @@ class Lookups:
             mine: set[str] = set()
             by_row: dict[str, list[str]] = {}
             for x in rows:
-                todo, seen, unknown = list(lean.imports(x.get("preamble") or "")), set(), []
+                todo = list(lean.imports(x.get("preamble") or ""))
+                seen: set[str] = set()
+                unknown: list[str] = []
                 while todo and len(seen) <= DEF_FETCH_CAP:
                     m = todo.pop()
                     if not m.startswith(lean.DEF_PREFIX):
@@ -322,17 +352,17 @@ class Lookups:
                 self._defs_batch(chunk, view)
         self._prefetched -= unasked
 
-    def _room(self, own: set) -> bool:
+    def _room(self, own: set[str]) -> bool:
         cap = getattr(self.c, "cap", None)
         return cap is None or cap - self.c.requests >= 1 + 2 * len(own) + LOOKUP_REST
 
-    def _defs_batch(self, chunk: list[str], view: dict) -> None:
+    def _defs_batch(self, chunk: list[str], view: dict[str, Any]) -> None:
         self._batch_asked.update(chunk)
         code, d = self._get("defs", api.definitions_batch_path(chunk, limit=DEF_BATCH_LIMIT))
-        if code != 200 or not isinstance(d, dict):
+        if code != 200 or not is_obj(d):
             self.counts["error:defs-batch"] += 1
             return
-        rows = d.get("definitions") or []
+        rows = or_list(d.get("definitions"))
         at = self.now()
         for sl in chunk:
             hits = [
@@ -350,7 +380,7 @@ class Lookups:
 
     # ------------------------------------------------------------------ one lookup
 
-    def _out(self, tid: str, snap: dict) -> bool:
+    def _out(self, tid: str, snap: Snapshot) -> bool:
         """Is the theorem known out (cache or snapshot)? Then copy what is known into the snapshot and count it."""
         rule = self.cache.rule
         why = self.cache.out_reason(tid, self.now())
@@ -364,7 +394,7 @@ class Lookups:
         st = self.cache.get(tid, "status")
         if st and out_value("status", st["v"], rule):
             cur = snap["detail"].get(tid)
-            keep = cur if isinstance(cur, dict) and "error" not in cur else {}
+            keep = cur if is_obj(cur) and "error" not in cur else {}
             if not keep or not detail_out(keep):
                 snap["detail"][tid] = {
                     **keep,
@@ -379,7 +409,7 @@ class Lookups:
         self.counts["skip:" + why.split(" ")[0]] += 1
         return True
 
-    def lookup(self, r: dict, snap: dict) -> None:
+    def lookup(self, r: Row, snap: Snapshot) -> None:
         tid, ns = r["theorem_id"], lean.namespace(r["theorem_name"])
         if self._out(tid, snap):
             return
@@ -398,7 +428,7 @@ class Lookups:
 
     # ------------------------------------------------------------------ the parent check (live, never cached)
 
-    def parent(self, row: dict, snap: dict) -> None:
+    def parent(self, row: Row, snap: Snapshot) -> None:
         """Detail (audits), missions, each mission's main theorem and graph, and a name-encoded parent."""
         tid = row["theorem_id"]
         if _missing(snap["detail"], tid):
@@ -411,16 +441,18 @@ class Lookups:
         if _missing(snap["missions"], tid):
             code, d = self._get("missions", api.missions_path(tid))
             snap["missions"][tid] = d if code == 200 else {"error": code}
-        for m in snap["missions"][tid].get("missions") or []:
-            mm = snap["mission_main"].get(m["id"])
+        for m in or_list(snap["missions"][tid].get("missions")):
+            mm: Any = snap["mission_main"].get(m["id"])  # an object when it is not missing
             if _missing(snap["mission_main"], m["id"]) or not mm.get("theorem_id"):
                 code, d = self._get("missions", api.mission_search_path(m["name"]))
                 if code != 200:
                     snap["mission_main"][m["id"]] = {"error": code}
                     continue
-                hit = next((x for x in (d.get("missions") or []) if x.get("id") == m["id"]), None) or {}
+                hit: dict[str, Any] = (
+                    next((x for x in or_list(d.get("missions")) if x.get("id") == m["id"]), None) or {}
+                )
                 # a mission row names its main theorem as `main_theorem`, or as the first of its `goals`
-                main = hit.get("main_theorem") or next(iter(hit.get("goals") or []), None) or {}
+                main: dict[str, Any] = hit.get("main_theorem") or next(iter(or_list(hit.get("goals"))), None) or {}
                 snap["mission_main"][m["id"]] = {
                     k: main.get(k) for k in ("theorem_id", "theorem_name", "status", "deprecated_at")
                 }
@@ -431,8 +463,8 @@ class Lookups:
                     {
                         "depth": g.get("depth"),
                         "warning": g.get("warning"),
-                        "nodes": [{k: n.get(k) for k in NODE_KEYS} for n in g.get("nodes") or []],
-                        "edges": g.get("edges") or [],
+                        "nodes": [{k: n.get(k) for k in NODE_KEYS} for n in or_list(g.get("nodes"))],
+                        "edges": or_list(g.get("edges")),
                     }
                     if code == 200
                     else {"error": code}
@@ -444,10 +476,10 @@ class Lookups:
 
     # ------------------------------------------------------------------ the shortlist refresh
 
-    def refresh(self, rows: list[dict], snap: dict) -> list[dict]:
+    def refresh(self, rows: list[Row], snap: Snapshot) -> list[NotClean]:
         """Status, submissions and decompositions of every chosen row fetched live now, whatever the cache holds,
         under one refresh id per row. Returns the rows that are no longer clean."""
-        bad = []
+        bad: list[NotClean] = []
         rule = self.cache.rule
         for r in rows:
             tid = r["theorem_id"]
@@ -473,7 +505,7 @@ class Lookups:
                 )
                 if w
             ]
-            why += [f"{p} lookup failed" for p in ("detail", "subs", "decomp") if "error" in (snap[p].get(tid) or {})]
+            why += [f"{p} lookup failed" for p in ("detail", "subs", "decomp") if "error" in or_empty(snap[p].get(tid))]
             if why:
                 bad.append({"theorem_id": tid, "theorem_name": r["theorem_name"], "why": why})
         return bad

@@ -7,11 +7,33 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
+from collections.abc import Collection
+from typing import TypedDict
 
 from . import api, screens
+from .shapes import Row
 
 MAX_PAGES = 60
 SCAN_HI = 40_000  # the offset bound of the bisection for the first page of the window
+
+
+class Scan(TypedDict):
+    """A window scan as `scan_window` returns it and scan.json.gz keeps it."""
+
+    asof: str
+    floor: str
+    young: str
+    first_offset: int
+    rows: list[Row]
+    complete: bool
+
+
+class Scanned(TypedDict):
+    """What the screens need of a scan (a migrated scan has no more)."""
+
+    asof: str
+    floor: str
+    rows: list[Row]
 
 
 def _t(s: str) -> dt.datetime:
@@ -26,7 +48,7 @@ def created_at(c: api.Client, rev: str, offset: int) -> dt.datetime:
     return _t(rows[0]["created_at"])
 
 
-def scan_window(c: api.Client, rev: str, floor: str, now: str, max_pages: int = MAX_PAGES, hi: int = SCAN_HI) -> dict:
+def scan_window(c: api.Client, rev: str, floor: str, now: str, max_pages: int = MAX_PAGES, hi: int = SCAN_HI) -> Scan:
     """Pages of open theorems from the first one older than two days down to `floor`. `complete` is False when it
     stopped early (page limit, an error): such a scan must not move the bound."""
     young = _t(now) - dt.timedelta(days=screens.MIN_AGE_DAYS)
@@ -39,12 +61,13 @@ def scan_window(c: api.Client, rev: str, floor: str, now: str, max_pages: int = 
             hi = mid
         else:
             lo = mid
-    rows, off, done = [], lo, False
+    rows: list[Row] = []
+    off, done = lo, False
     for _ in range(max_pages):
         code, d = c.get(api.open_theorems_path(rev, off))
         if code != 200:
             break
-        page = d.get("theorems") or []
+        page: list[Row] = d.get("theorems") or []
         if not page:
             done = True
             break
@@ -56,10 +79,14 @@ def scan_window(c: api.Client, rev: str, floor: str, now: str, max_pages: int = 
     return {"asof": now, "floor": floor, "young": young.isoformat(), "first_offset": lo, "rows": rows, "complete": done}
 
 
-def screen_window(scan: dict, rev: str, excluded, own_accounts: frozenset[str]) -> tuple[list[dict], dict]:
+def screen_window(
+    scan: Scanned, rev: str, excluded: Collection[str], own_accounts: frozenset[str]
+) -> tuple[list[Row], dict[str, int]]:
     """The window's rows (created since the floor) through the static screens: (passed rows, {reason: n})."""
     asof = _t(scan["asof"])
-    seen, passed, dropped = set(), [], Counter()
+    seen: set[str] = set()
+    passed: list[Row] = []
+    dropped: Counter[str] = Counter()
     for r in scan["rows"]:
         if r["theorem_id"] in seen or _t(r["created_at"]) < _t(scan["floor"]):
             continue
@@ -90,5 +117,5 @@ POOL_KEYS = (
 )
 
 
-def pool_row(r: dict) -> dict:
+def pool_row(r: Row) -> Row:
     return {**{k: r.get(k) for k in POOL_KEYS}, "prerank": screens.prerank(r)}

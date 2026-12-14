@@ -14,6 +14,10 @@ themselves are in the corpus, `selection/expected-detail/<trial>.json`; when a d
 diff the replay against them. The runtime's part is tests/runtime_corpus.py. See tests/regression/README.md.
 """
 
+# The replay's decisions, digests and diffs are JSON this file only walks (no fixed shape), so the checks on values
+# of unknown type are off here. Every other strict rule holds.
+# pyright: reportUnknownVariableType=false, reportUnknownArgumentType=false, reportUnknownMemberType=false
+
 from __future__ import annotations
 
 import contextlib
@@ -29,15 +33,17 @@ import urllib.error
 import urllib.request
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fakes import FakeClient
 
 from prove2me_agent.selection import checks
 from prove2me_agent.selection.cache import Cache
-from prove2me_agent.selection.pipeline import Run, skip_counts
+from prove2me_agent.selection.pipeline import Result, Run, skip_counts
 from prove2me_agent.selection.readers import RecordedReader
 from prove2me_agent.selection.settings import Settings
+from prove2me_agent.selection.shapes import Candidate
 from prove2me_agent.selection.state import State
 from prove2me_agent.selection.store import read_json
 
@@ -64,7 +70,7 @@ class Unavailable(Exception):
     """The corpus cannot be had here (offline, no access, no lock)."""
 
 
-def lock() -> dict:
+def lock() -> dict[str, Any]:
     return json.loads(LOCK.read_text())
 
 
@@ -88,7 +94,7 @@ def _get(url: str, token: str, accept: str) -> bytes:
         return r.read()
 
 
-def _download(lk: dict, dest: Path) -> None:
+def _download(lk: dict[str, Any], dest: Path) -> None:
     """The release asset into `dest`: from the public release, else over the API with a token, else with `gh`."""
     token = _token()
     try:
@@ -183,12 +189,12 @@ def trial(name: str) -> Path:
     return folder
 
 
-def expected(name: str) -> dict:
+def expected(name: str) -> dict[str, Any]:
     """The summary of what the replay of trial `name` must decide (in git)."""
     return read_json(EXPECTED / f"{name}.json")
 
 
-def converted(recorded: dict) -> dict:
+def converted(recorded: dict[str, Any]) -> dict[str, Any]:
     """A recording's settings in the current schema: the keys made required since it was recorded are added with
     the values the recorded run used (`ADDED_SINCE_RECORDED`). A key the recording does hold is kept as it is."""
     d = json.loads(json.dumps(recorded))
@@ -211,18 +217,18 @@ def settings_file(folder: Path, dest: Path) -> Path:
     return path
 
 
-def load(folder: Path, start: str):
+def load(folder: Path, start: str) -> tuple[Run, FakeClient, RecordedReader]:
     """A run on a trial's recorded inputs: (run, client, reader)."""
     settings = recorded_settings(folder)
     api = read_json(folder / "api.json.gz")
     cache = Cache(settings.rule, None, read_json(folder / "cache.json.gz"))
     client = FakeClient({"recheck": api["recheck"], "lookups": api["lookups"]}, api["definitions"])
     reader = RecordedReader(read_json(folder / "readings.json"))
-    run = Run(settings, State.load(folder), client, reader, cache, now=start, budget=10**6, log=lambda *a: None)
+    run = Run(settings, State.load(folder), client, reader, cache, now=start, budget=10**6, log=lambda _m: None)
     return run, client, reader
 
 
-def replay(name: str, folder: Path, start: str):
+def replay(name: str, folder: Path, start: str) -> tuple[Result, Run, FakeClient, RecordedReader]:
     """The recorded selection run again: (result, run, client, reader)."""
     run, client, reader = load(folder, start)
     client.phase = "recheck"
@@ -237,12 +243,12 @@ def replay(name: str, folder: Path, start: str):
     return run.result(stopped), run, client, reader
 
 
-def item_summary(x: dict) -> dict:
+def item_summary(x: Candidate) -> dict[str, Any]:
     """What the detail keeps of a candidate: its reading's outcome and the flags, no row text."""
-    rd = x["reading"] or {}
+    rd = x["reading"]
     return {
-        "checked": bool(rd.get("checked_by")),
-        "class": rd.get("class"),
+        "checked": bool(rd and rd["checked_by"]),
+        "class": rd["class"] if rd else None,
         "flags": x["flags"],
         "orphan": x["orphan"],
         "parent_checked": x["parent_checked"],
@@ -253,7 +259,7 @@ def item_summary(x: dict) -> dict:
     }
 
 
-def decisions(res: dict, run) -> dict:
+def decisions(res: Result, run: Run) -> dict[str, Any]:
     """A replay's decisions in full: the content of the corpus's expected-detail/<trial>.json (without `start`)."""
     rows = run.state.eligible(run.settings.per_ns, run.settings.per_ns_proven, run.settings.in_hand)
     return {
@@ -271,7 +277,7 @@ def decisions(res: dict, run) -> dict:
 # ----------------------------------------------------------------------------- the summary in git
 
 
-def canonical(key: str, value) -> bytes:
+def canonical(key: str, value: Any) -> bytes:
     """The serialisation a digest is taken of: compact JSON, keys sorted, UTF-8; the candidates sorted by id (their
     order is the lookup order, which `ranked` already pins down)."""
     if key == "items":
@@ -279,11 +285,11 @@ def canonical(key: str, value) -> bytes:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
 
 
-def digest(key: str, value) -> str:
+def digest(key: str, value: Any) -> str:
     return hashlib.sha256(canonical(key, value)).hexdigest()
 
 
-def counts(dec: dict) -> dict:
+def counts(dec: dict[str, Any]) -> dict[str, Any]:
     """The stage counts of a replay's decisions."""
     its = dec["items"]
     read = [x for x in its if x["class"]]
@@ -301,7 +307,7 @@ def counts(dec: dict) -> dict:
     }
 
 
-def summary(dec: dict) -> dict:
+def summary(dec: dict[str, Any]) -> dict[str, Any]:
     """What tests/expected/<trial>.json holds of a replay's decisions (besides `start` and recorded notes)."""
     return {
         "lane": dec["lane"],
@@ -313,10 +319,10 @@ def summary(dec: dict) -> dict:
     }
 
 
-def dump(o, width: int = 100) -> str:
+def dump(o: Any, width: int = 100) -> str:
     """JSON, one entry per line, except that a list or dict of plain values that fits on its line stays on it."""
 
-    def fmt(o, level: int, used: int) -> str:
+    def fmt(o: Any, level: int, used: int) -> str:
         one = json.dumps(o, ensure_ascii=False)
         if not isinstance(o, dict | list) or not o:
             return one
@@ -345,7 +351,7 @@ def _rel(p: Path) -> str:
         return str(p)
 
 
-def detail(name: str, key: str, want: str) -> tuple[dict | None, str]:
+def detail(name: str, key: str, want: str) -> tuple[dict[str, Any] | None, str]:
     """The full decisions of trial `name` whose `key` has the digest `want`, and where they are from: the corpus's
     expected-detail/, else update-expected's local copy. A detail with another digest is used if nothing better is
     there (and said so); (None, why) if there is none."""
@@ -380,7 +386,7 @@ def diff_ids(got: list[str], want: list[str], names: dict[str, str] | None = Non
     pg = {t: i for i, t in enumerate(got, 1)}
     pw = {t: i for i, t in enumerate(want, 1)}
 
-    def nm(t):
+    def nm(t: str) -> str:
         return f"{t} {names[t]}" if t in names else t
 
     entered = [t for t in got if t not in ws]
@@ -401,7 +407,7 @@ def diff_ids(got: list[str], want: list[str], names: dict[str, str] | None = Non
     return lines
 
 
-def diff_items(got: list[dict], want: list[dict], n: int = FIRST) -> list[str]:
+def diff_items(got: list[dict[str, Any]], want: list[dict[str, Any]], n: int = FIRST) -> list[str]:
     """How candidate list `got` differs from `want`, by id: who entered or left, whose fields changed (and how often
     each field did)."""
     g = {x["theorem_id"]: x for x in got}
@@ -417,7 +423,7 @@ def diff_items(got: list[dict], want: list[dict], n: int = FIRST) -> list[str]:
         per = Counter(k for ks in changed.values() for k in ks)
         lines.append("fields changed: " + ", ".join(f"{k} {c}" for k, c in per.most_common()))
 
-    def brief(x):
+    def brief(x: dict[str, Any]) -> str:
         return f"{x['theorem_id']} {x['theorem_name']} (class {x['class']}, usable {x['usable']})"
 
     _first(lines, "entered", [brief(g[t]) for t in entered], n)
@@ -434,7 +440,7 @@ def diff_items(got: list[dict], want: list[dict], n: int = FIRST) -> list[str]:
     return lines
 
 
-def diff_summary(got: dict, want: dict, at: str = "") -> list[str]:
+def diff_summary(got: dict[str, Any], want: dict[str, Any], at: str = "") -> list[str]:
     """How summary `got` differs from `want`, one line per changed value (`counts.classes.easy: 4 -> 5`); a list of
     names as the names that entered and left, or the new order."""
     lines = []
@@ -461,7 +467,7 @@ def diff_summary(got: dict, want: dict, at: str = "") -> list[str]:
     return lines
 
 
-def mismatch(name: str, key: str, dec: dict, exp: dict) -> str | None:
+def mismatch(name: str, key: str, dec: dict[str, Any], exp: dict[str, Any]) -> str | None:
     """None if the replay's `key` has the digest the summary names; else what differs, from the detail if found."""
     want, got = exp["digests"][key], digest(key, dec[key])
     if got == want:

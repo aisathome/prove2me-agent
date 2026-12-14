@@ -14,35 +14,45 @@ candidates) are compared by their sha256; on a mismatch the test lists what ente
 the full lists in the corpus's selection/expected-detail/. See tests/regression/README.md.
 """
 
+# The tests compare a replay's decisions with recorded JSON of no fixed shape, so the checks on values of unknown
+# type are off here. Every other strict rule holds.
+# pyright: reportUnknownVariableType=false, reportUnknownArgumentType=false, reportUnknownMemberType=false
+
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from typing import Any
 
 import pytest
 import recordings
+from fakes import FakeClient
 from recordings import trial as recording
 
 from prove2me_agent.selection import screens
-from prove2me_agent.selection.pipeline import skip_counts
+from prove2me_agent.selection.pipeline import Result, Run, skip_counts
+from prove2me_agent.selection.readers import RecordedReader
 from prove2me_agent.selection.settings import Settings, SettingsError
 from prove2me_agent.selection.store import read_json
 
+Replay = tuple[str, Result, Run, FakeClient, RecordedReader, dict[str, Any]]
+
 
 @pytest.fixture(scope="module", params=recordings.TRIALS)
-def replay(request):
+def replay(request: pytest.FixtureRequest) -> Replay:
     exp = recordings.expected(request.param)
     res, run, client, reader = recordings.replay(request.param, recording(request.param), exp["start"])
     return request.param, res, run, client, reader, exp
 
 
 @pytest.fixture(scope="module")
-def decisions(replay):
+def decisions(replay: Replay) -> dict[str, Any]:
     _, res, run, _, _, _ = replay
     return recordings.decisions(res, run)
 
 
 @pytest.mark.parametrize("name", recordings.TRIALS)
-def test_recorded_settings_lack_only_the_keys_added_since(name):
+def test_recorded_settings_lack_only_the_keys_added_since(name: str) -> None:
     # the conversion adds exactly the keys made required after the recording, and changes nothing it holds
     recorded = read_json(recording(name) / "settings.json")
     missing = sorted(set(recordings.ADDED_SINCE_RECORDED) - set(recorded["selection"]))
@@ -56,31 +66,31 @@ def test_recorded_settings_lack_only_the_keys_added_since(name):
     assert {k: conv["selection"][k] for k in recorded["selection"]} == recorded["selection"]
 
 
-def same_digest(trial, key, dec, exp):
+def same_digest(trial: str, key: str, dec: dict[str, Any], exp: dict[str, Any]) -> None:
     """The replay's `key` has the digest the summary names; else fail with what differs (from the corpus's detail)."""
     msg = recordings.mismatch(trial, key, dec, exp)
     if msg:
         pytest.fail(msg, pytrace=False)
 
 
-def test_eligible_pool(replay, decisions):
+def test_eligible_pool(replay: Replay, decisions: dict[str, Any]) -> None:
     trial, _, _, _, _, exp = replay
     same_digest(trial, "eligible", decisions, exp)  # its count: test_summary
 
 
-def test_prescreen_and_order(replay, decisions):
+def test_prescreen_and_order(replay: Replay, decisions: dict[str, Any]) -> None:
     trial, res, _, _, _, exp = replay
     same_digest(trial, "ranked", decisions, exp)
     assert res["ranking"]["prescreened"] == exp["prescreened"]
 
 
-def test_lookups_end_on_rows_and_every_request_was_recorded(replay):
+def test_lookups_end_on_rows_and_every_request_was_recorded(replay: Replay) -> None:
     _, res, _, client, _, _ = replay
     assert res["stopped"] == "rows"
     assert client.misses == []
 
 
-def test_skips(replay):
+def test_skips(replay: Replay) -> None:
     trial, res, _, _, _, exp = replay
     assert skip_counts(res["lookups"]) == exp["skips"]
     if trial == "t32":  # the rule change: the recorded run skipped 12 more as "submitted"
@@ -88,12 +98,12 @@ def test_skips(replay):
         assert exp["recorded_skips"] == {"closure": 27, "submitted": 12}
 
 
-def test_candidates(replay, decisions):
+def test_candidates(replay: Replay, decisions: dict[str, Any]) -> None:
     trial, _, _, _, _, exp = replay
     same_digest(trial, "items", decisions, exp)
 
 
-def test_summary(replay, decisions):
+def test_summary(replay: Replay, decisions: dict[str, Any]) -> None:
     """The whole summary but its digests, exactly: a changed count or name shows as one line each."""
     trial, _, _, _, _, exp = replay
     got = recordings.summary(decisions)
@@ -107,18 +117,18 @@ def test_summary(replay, decisions):
         )
 
 
-def test_lane(replay):
+def test_lane(replay: Replay) -> None:
     _, res, _, _, _, exp = replay
     assert [x["theorem_name"] for x in res["assign"]["default"]] == exp["lane"]
     assert len(res["usable"]) == exp["counts"]["usable"]
 
 
-def test_moderate_hard(replay):
+def test_moderate_hard(replay: Replay) -> None:
     _, res, _, _, _, exp = replay
     assert [x["theorem_name"] for x in res["moderate_hard"]] == exp["moderate_hard"]
 
 
-def test_expected_counts_match_the_recorded_runs():
+def test_expected_counts_match_the_recorded_runs() -> None:
     """The recorded runs' own numbers, so neither a new corpus nor update-expected can drift unnoticed. Needs only
     the summaries in git, so it runs without the recordings too."""
     t31 = recordings.expected("t31")
@@ -143,14 +153,14 @@ def test_expected_counts_match_the_recorded_runs():
         assert set(exp["digests"]) == set(recordings.DIGESTED)
 
 
-def test_a_digest_mismatch_names_what_changed():
+def test_a_digest_mismatch_names_what_changed() -> None:
     """The diff a digest mismatch prints: ids that entered, left or moved, candidates whose fields changed."""
     lines = recordings.diff_ids(["a", "c", "b", "e"], ["a", "b", "c", "d"], {"e": "E.thm"})
     assert lines[0] == "4 ids expected, 4 now: 1 entered, 1 left, 1 moved"
     assert "  e E.thm at 4" in lines and "  d was at 4" in lines
     assert lines[lines.index("moved (1):") + 1] in ("  b 2 -> 3", "  c 3 -> 2")
 
-    def item(t, **kw):
+    def item(t: str, **kw: Any) -> dict[str, Any]:
         return {"theorem_id": t, "theorem_name": t.upper(), "class": None, "usable": False, **kw}
 
     want = [item(f"x{k}") for k in range(15)]
@@ -170,7 +180,7 @@ def test_a_digest_mismatch_names_what_changed():
     ]
 
 
-def test_proposal_and_plans(replay):
+def test_proposal_and_plans(replay: Replay) -> None:
     _trial, res, run, _, _, exp = replay
     from prove2me_agent.selection import proposal
 
@@ -191,13 +201,13 @@ def test_proposal_and_plans(replay):
     assert "dry run" in proposal.markdown(sel)
 
 
-def test_cli_dry_run_writes_the_proposal(replay, tmp_path):
+def test_cli_dry_run_writes_the_proposal(replay: Replay, tmp_path: Path) -> None:
     _, res, run, _, _, exp = replay
     from prove2me_agent.selection import cli
     from prove2me_agent.selection.store import write_json
 
     out = {k: res[k] for k in ("stopped", "ranking", "ranked", "lookups", "requests", "assign", "moderate_hard")}
-    out["items"] = [cli._slim(x) for x in res["items"]]
+    out["items"] = [cli.slim(x) for x in res["items"]]
     out["usable"] = [x["theorem_id"] for x in res["usable"]]
     write_json(tmp_path / "result.json.gz", out, indent=None)
     fixture = recording(f"t{run.settings.trial}")
@@ -222,7 +232,7 @@ def test_cli_dry_run_writes_the_proposal(replay, tmp_path):
     assert (tmp_path / "dry-run" / "plans" / f"t{run.settings.trial}.json").exists()
 
 
-def test_prerank_matches_the_recorded_pool():
+def test_prerank_matches_the_recorded_pool() -> None:
     """The pre-rank of every candidate with its full text in trial 31's pool, as the research code computed it."""
     pool = read_json(recording("t31") / "pool.json.gz")
     full = [r for r in pool if "formal_statement" in r]

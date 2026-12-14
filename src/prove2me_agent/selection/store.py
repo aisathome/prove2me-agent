@@ -44,7 +44,7 @@ def read_json(path: Path, default: Any = None) -> Any:
     return json.loads(path.read_text())
 
 
-def read_jsonl(path: Path) -> list[dict]:
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     opener = gzip.open if path.suffix == ".gz" else open
@@ -52,7 +52,7 @@ def read_jsonl(path: Path) -> list[dict]:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def write_jsonl(path: Path, rows: list[dict]) -> None:
+def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
     text = "".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows)
     if path.suffix != ".gz":
         write_text(path, text)

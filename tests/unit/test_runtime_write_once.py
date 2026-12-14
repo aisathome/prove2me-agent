@@ -90,7 +90,12 @@ def test_a_lost_assembly_returns_the_record_written_first(tmp_path: Path, monkey
     m: Json = {"trial": "t9", "leaf": "p2m-abc123", "gen": 1}
     first: Json = {"outcome": "assembly_failed", "check_outcome": "refused", "detail": "first", "text": "x"}
     assert led.put_assembly("t9", "p2m-abc123", 1, first)
-    monkeypatch.setattr(A, "assembly_check", lambda *a: ("y", None, {"outcome": "proved", "axioms": []}))
+    proved: Json = {"outcome": "proved", "axioms": []}
+
+    def assembly_check(*_a: object) -> tuple[str, None, Json]:
+        return ("y", None, proved)
+
+    monkeypatch.setattr(A, "assembly_check", assembly_check)
     r = A.assemble_leaf({}, m, led, no_check, tmp_path / "out", 1, lambda: "now")
     assert r["outcome"] == "assembly_failed" and r["detail"] == "first" and r["attempt"] == 1
     r2 = A.assemble_leaf({}, m, led, no_check, tmp_path / "out2", 2, lambda: "now")

@@ -24,7 +24,11 @@ from prove2me_agent.runtime import submit as SB
 from prove2me_agent.runtime import task as TK
 from prove2me_agent.runtime.spec_types import ModelRun
 
-NOLOG = lambda _m: None  # noqa: E731
+
+def NOLOG(_m: object) -> None:
+    """A log that drops what it is given."""
+
+
 GW = "https://gateway.invalid"
 
 
@@ -50,7 +54,7 @@ def queue(fake: F.FakeGateway, key: Path) -> G.Queue:
 @pytest.fixture
 def results(fake: F.FakeGateway, key: Path) -> RS.Results:
     r = RS.Results(GW, key, "prove2me")
-    r._open = fake.open  # pyright: ignore[reportAttributeAccessIssue]
+    r._open = fake.open  # pyright: ignore[reportAttributeAccessIssue, reportPrivateUsage] - the fake stands in for the opener
     return r
 
 

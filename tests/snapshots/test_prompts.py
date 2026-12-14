@@ -15,19 +15,29 @@ from __future__ import annotations
 import json
 import re
 import sys
+import urllib.request
 from types import SimpleNamespace
-from typing import get_args
+from typing import Any, cast, get_args
 
 import pytest
+from syrupy.assertion import SnapshotAssertion
 from syrupy.extensions.single_file import SingleFileSnapshotExtension, WriteMode
 
 from prove2me_agent.selection import readers, rubric
 from prove2me_agent.selection.config import QwenConfig
+from prove2me_agent.selection.shapes import Readable, Reading
 
 KINDS: tuple[readers.Kind, ...] = get_args(readers.Kind)
 DEF = "def Foo.bar (n : Nat) : Nat := n + 1"
-ANSWER = {"signals": ["finite", "short_chain", "standard"], "note": "n", "trivial": False, "uncertain": False}
-ANSWER |= {"false_risk": False, "recursive_def": False, "recursive_note": "none"}
+ANSWER: dict[str, Any] = {
+    "signals": ["finite", "short_chain", "standard"],
+    "note": "n",
+    "trivial": False,
+    "uncertain": False,
+    "false_risk": False,
+    "recursive_def": False,
+    "recursive_note": "none",
+}
 
 
 class Text(SingleFileSnapshotExtension):
@@ -38,7 +48,7 @@ class Text(SingleFileSnapshotExtension):
 
 
 @pytest.fixture
-def snap(snapshot):
+def snap(snapshot: SnapshotAssertion) -> SnapshotAssertion:
     return snapshot.use_extension(Text)
 
 
@@ -51,14 +61,23 @@ def candidate(kind: readers.Kind) -> str:
         "preamble": "import Defs.Foo",
         "formal_statement": "theorem Foo.bar_pos (n : Nat) : 0 < Foo.bar n := sorry",
     }
-    reading = {"reader": "qwen-first", "class": "easy", "signals": ["finite", "short_chain", "standard"], "note": "n"}
-    reading |= {"trivial": False, "uncertain": False, "false_risk": False}
-    item = {"row": row, "closure": ["Foo.bar"], "reading": {"first": None, "check": reading}[kind]}
+    reading: Reading = {
+        "reader": "qwen-first",
+        "class": "easy",
+        "signals": ["finite", "short_chain", "standard"],
+        "note": "n",
+        "trivial": False,
+        "uncertain": False,
+        "false_risk": False,
+        "checked_by": None,
+    }
+    shown: dict[readers.Kind, Reading | None] = {"first": None, "check": reading}
+    item: Readable = {"row": row, "closure": ["Foo.bar"], "reading": shown[kind]}
     return readers.batch_text([item], {"Foo.bar": {"definition": DEF}}, kind)
 
 
-def qwen_request(kind: readers.Kind) -> dict:
-    sent: list[dict] = []
+def qwen_request(kind: readers.Kind) -> dict[str, Any]:
+    sent: list[dict[str, Any]] = []
 
     class Resp:
         def __init__(self):
@@ -67,15 +86,15 @@ def qwen_request(kind: readers.Kind) -> dict:
         def __enter__(self):
             return self
 
-        def __exit__(self, *a):
+        def __exit__(self, *a: Any):
             return False
 
         def __iter__(self):
             delta = {"choices": [{"delta": {"content": json.dumps(ANSWER)}, "finish_reason": "stop"}]}
             return iter([f"data: {json.dumps(delta)}\n\n".encode(), b"data: [DONE]\n\n"])
 
-    def opener(req, timeout):
-        sent.append(json.loads(req.data))
+    def opener(req: urllib.request.Request, timeout: float) -> Resp:
+        sent.append(json.loads(cast(bytes, req.data)))
         return Resp()
 
     reader = readers.QwenReader(QwenConfig(), api_key="sk-test-not-a-real-key", opener=opener)
@@ -87,7 +106,7 @@ def qwen_request(kind: readers.Kind) -> dict:
 def claude_code_request(kind: readers.Kind) -> tuple[list[str], str]:
     sent: list[tuple[list[str], str]] = []
 
-    def run(cmd, **kw):
+    def run(cmd: list[str], **kw: Any) -> SimpleNamespace:
         sent.append((cmd, kw["input"]))
         out = {"type": "result", "is_error": False, "result": json.dumps({"Foo.bar_pos": ANSWER})}
         return SimpleNamespace(returncode=0, stdout=json.dumps(out), stderr="")
@@ -99,8 +118,8 @@ def claude_code_request(kind: readers.Kind) -> tuple[list[str], str]:
     return ["claude", *cmd[1:]], prompt
 
 
-def anthropic_request(kind: readers.Kind) -> dict:
-    sent: list[dict] = []
+def anthropic_request(kind: readers.Kind) -> dict[str, Any]:
+    sent: list[dict[str, Any]] = []
     final = SimpleNamespace(
         stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps({"Foo.bar_pos": ANSWER}))]
     )
@@ -109,13 +128,13 @@ def anthropic_request(kind: readers.Kind) -> dict:
         def __enter__(self):
             return self
 
-        def __exit__(self, *a):
+        def __exit__(self, *a: Any):
             return False
 
         def get_final_message(self):
             return final
 
-    def stream(**kw):
+    def stream(**kw: Any):
         sent.append(kw)
         return Stream()
 
@@ -141,7 +160,7 @@ def prompts(kind: readers.Kind) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_qwen_request(kind, snap):
+def test_qwen_request(kind: readers.Kind, snap: SnapshotAssertion) -> None:
     body = qwen_request(kind)
     content = body.pop("messages")[0]["content"]
     assert snap(name="settings") == json.dumps(body, indent=2, sort_keys=True) + "\n"
@@ -149,14 +168,14 @@ def test_qwen_request(kind, snap):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_claude_code_request(kind, snap):
+def test_claude_code_request(kind: readers.Kind, snap: SnapshotAssertion) -> None:
     cmd, prompt = claude_code_request(kind)
     assert snap(name="command") == " ".join(json.dumps(c) if not c or " " in c else c for c in cmd) + "\n"
     assert snap(name="prompt") == prompt
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_anthropic_request(kind, snap):
+def test_anthropic_request(kind: readers.Kind, snap: SnapshotAssertion) -> None:
     kw = anthropic_request(kind)
     system, messages = kw.pop("system"), kw.pop("messages")
     assert snap(name="settings") == json.dumps(kw, indent=2, sort_keys=True) + "\n"
@@ -168,7 +187,7 @@ def test_anthropic_request(kind, snap):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_every_prompt_holds_its_own_brief_and_the_rubric_and_no_other_brief(kind):
+def test_every_prompt_holds_its_own_brief_and_the_rubric_and_no_other_brief(kind: readers.Kind) -> None:
     own = rubric.text(readers.brief_file(kind))
     others = [rubric.text(readers.brief_file(k)) for k in KINDS if k != kind]
     rubric_head = next(x for x in rubric.text("rubric.md").splitlines() if x.startswith("#"))
@@ -186,14 +205,14 @@ def test_every_prompt_holds_its_own_brief_and_the_rubric_and_no_other_brief(kind
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_no_prompt_has_an_unfilled_placeholder_or_a_missing_value(kind):
+def test_no_prompt_has_an_unfilled_placeholder_or_a_missing_value(kind: readers.Kind) -> None:
     for backend, text in prompts(kind).items():
         assert not re.search(r"\{[a-z_]+\}", text), backend  # a str.format field left unfilled
         assert "None" not in text, backend  # an f-string field that was missing
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_no_request_carries_a_licence_header(kind):
+def test_no_request_carries_a_licence_header(kind: readers.Kind) -> None:
     # the data files start with an SPDX comment for the repository's licence tooling; a reader is never sent it
     requests = {
         "qwen": json.dumps(qwen_request(kind)),
@@ -206,7 +225,7 @@ def test_no_request_carries_a_licence_header(kind):
         assert "<!--" not in text, backend
 
 
-def test_prompt_text_drops_only_the_comment_lines():
+def test_prompt_text_drops_only_the_comment_lines() -> None:
     for name in ("rubric.md", *(readers.brief_file(k) for k in KINDS)):
         raw = rubric.text(name)
         assert raw.startswith("<!-- SPDX-License-Identifier:")  # the test is about something
@@ -214,16 +233,16 @@ def test_prompt_text_drops_only_the_comment_lines():
         assert rubric.prompt_text(name) == "".join(kept), name
 
 
-def test_a_first_reading_sees_definitions_cut_and_a_check_sees_them_whole():
+def test_a_first_reading_sees_definitions_cut_and_a_check_sees_them_whole() -> None:
     long_def = "x" * (readers.FIRST_DEF_CHARS + 10)
-    item = {"row": {"theorem_name": "A", "formal_statement": "s"}, "closure": ["D"], "reading": None}
+    item: Readable = {"row": {"theorem_name": "A", "formal_statement": "s"}, "closure": ["D"], "reading": None}
     first = readers.batch_text([item], {"D": {"definition": long_def}}, "first")
     check = readers.batch_text([item], {"D": {"definition": long_def}}, "check")
     assert long_def not in first and long_def[: readers.FIRST_DEF_CHARS] in first
     assert long_def in check
 
 
-def test_every_kind_has_a_brief_and_an_answer_form():
+def test_every_kind_has_a_brief_and_an_answer_form() -> None:
     assert set(readers.ANSWER) == set(KINDS)
     for kind in KINDS:
         assert rubric.text(readers.brief_file(kind)).strip()
