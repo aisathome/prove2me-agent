@@ -521,3 +521,9 @@ def test_client_paces_backs_off_and_caps() -> None:
     with pytest.raises(api.BudgetSpent):
         capped.get("/x")
         capped.get("/y")
+
+
+def test_the_type_check_baseline_is_empty() -> None:
+    """No type error is tolerated: a baseline file with entries would hide the errors it lists."""
+    root = Path(__file__).resolve().parents[2]
+    assert json.loads((root / ".basedpyright" / "baseline.json").read_text()) == {"files": {}}
