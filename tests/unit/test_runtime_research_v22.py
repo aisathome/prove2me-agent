@@ -23,7 +23,7 @@ if os.environ.get("P2M_HARNESS_REQUIRED") != "1":
 import research_v22 as T
 from aisathome_harness import checkpoint as K
 
-from prove2me_agent.common.prove2me import SUBMIT, Prove2meClient, Transient
+from prove2me_agent.common.prove2me import KEY_REJECTED, SUBMIT, Prove2meClient, Transient
 from prove2me_agent.runtime import gateway as G
 from prove2me_agent.runtime import release as R
 from prove2me_agent.runtime import results as RS
@@ -50,6 +50,8 @@ DIFFERS: dict[tuple[str, str], str] = {
     ("pin_misses", "canary"): "a pin miss names both kinds the scaffold may be claimed as",
     ("gateway", "IdError"): "research's IdError is a ValueError; the package raises ValueError",
     ("submit_proof", "no-explanation"): "the reason names no research CLI option (--explanation, v8)",
+    ("client", "refresh-401"): "a refused key reads 'prove2me key expired or revoked' (KeyRejected), not 'prove2me "
+    "auth: HTTP 401', so it is easy to find in a log",
 }
 # Flaws research v22 has that the package fixes on purpose. No golden case reaches them, so the goldens are unchanged;
 # each has its test at the end of this file, where research would answer the other way: what -> the package's answer.
@@ -547,6 +549,8 @@ def test_client_policy(case: dict[str, Any]) -> None:
     except RuntimeError as e:
         got = {"runtime": str(e)}
     want = {k: case[k] for k in ("get", "token", "transient", "runtime") if k in case}
+    if want.get("runtime") == "prove2me auth: HTTP 401":  # DIFFERS client refresh-401
+        want["runtime"] = f"{KEY_REJECTED} (HTTP 401 on the token refresh)"
     assert got == want
     assert slept == case["slept"]
     assert c.requests == case["requests"]

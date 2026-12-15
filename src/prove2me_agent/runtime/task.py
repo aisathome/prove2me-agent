@@ -12,6 +12,10 @@ The route (research v22's):
 - a submit task: submit.run (no model, no Lean);
 - an assembly: the holes' newest proofs in the outline, then our full check (`Stages.assemble`); a proof gets its
   leaf.json and its submit task, a failed assembly its repair;
+- every model task (an assembly too) whose leaf is no longer open on prove2me (Proved by anyone, deprecated, or our
+  own submission standing; `leaf_open`) ends `closed_elsewhere` at its start, and the leaf's other queued tasks are
+  cancelled; a calibration leaf, a probe, a bench and a resumed task (its model ran already) are not checked, and a
+  status that cannot be read lets the task run;
 - a hole: closed already (by another task, or by a proof the index reuses) ends it at once;
 - every model task: the checkpoint restored when the store's is newer; the leaf; its round caps; the PII screen; the
   index (outline and rest tasks); the gateway's engine build; the rounds (a checkpoint after each); the holes' next
@@ -41,6 +45,7 @@ from aisathome_harness import worker as HW
 
 from prove2me_agent.runtime import config, release
 from prove2me_agent.runtime import gateway as G
+from prove2me_agent.runtime import leaf_open as LO
 from prove2me_agent.runtime import results as R
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime import store as S
@@ -242,6 +247,7 @@ class Child:
     stages: Stages
     log: Log = say
     queue: G.Queue | None = None
+    open_check: LO.OpenCheck | None = None
 
     def paths(self, spec: T.RunSpec) -> S.Paths:
         return S.Paths.of(self.work, str(spec["task"]), str(spec["date"]))
@@ -365,6 +371,82 @@ def pii_result(spec: T.ModelRun, raw_ref: str, hits: int) -> Json:
     }
 
 
+def closed_row(spec: T.ModelRun, st: LO.Standing, why: str, cancelled: list[str]) -> Json:
+    """The run record of a task that ended at its start because its leaf is no longer open (not scored)."""
+    v5: Mapping[str, Any] = spec.get("v5") or {}
+    return {
+        "id": spec["task"],
+        "leaf": spec["leaf"],
+        "trial": spec["trial"],
+        "group": spec["group"],
+        "theorem": spec["theorem"],
+        "outcome": "closed_elsewhere",
+        "scored": False,
+        "proved_in_round": None,
+        "rounds": 0,
+        "round_outcomes": [],
+        "holes_by_round": [],
+        "steps": 0,
+        "model_min": 0,
+        "awake_min": 0,
+        "first_write_step": None,
+        "builds": 0,
+        "lean_queries": 0,
+        "library_search_share": None,
+        "long_turns": 0,
+        "gateway_errors": 0,
+        "detail": why[:300],
+        "race": st.record(),
+        "v5": {
+            "role": v5.get("role"),
+            "gen": v5.get("gen"),
+            "next": "done",
+            "end": "closed_elsewhere",
+            "created": [],
+            "cancelled": cancelled,
+        },
+    }
+
+
+def closed_at_start(c: Child, spec: T.ModelRun, prov: Json) -> Json | None:
+    """The result of a task whose leaf is no longer open on prove2me (`leaf_open`), after the leaf's other queued
+    tasks are cancelled; None when the task runs: no check here, the task exempt or resumed, the leaf open, or its
+    status not read."""
+    if c.open_check is None:
+        return None
+    p = c.paths(spec)
+    if (p.raw / "rounds.json").exists():  # a resumed task: its model ran already
+        return None
+    try:
+        st = c.open_check.check(spec)
+    except Exception as e:  # noqa: BLE001 - the check is a saving, never a reason for the task to fail
+        c.log(f"[{spec['task']}] open check failed ({type(e).__name__}: {HQ.safe_text(e, 200)}); the task runs")
+        return None
+    if st is None or st.verdict == "open":
+        return None
+    why = HQ.safe_text(st.why(spec["theorem"]), 300)
+    c.log(f"[{spec['task']}] {why}: the task ends without the model")
+    cancelled = LO.cancel_queued(c.queue, spec, why, c.log) if c.queue is not None else []
+    p.raw.mkdir(parents=True, exist_ok=True)
+    (p.raw / "closed_elsewhere.json").write_text(json.dumps({**st.record(), "cancelled": cancelled}, indent=1) + "\n")
+    raw_ref = c.raw_ref(p.raw)
+    res: Json = {
+        "outcome": "closed_elsewhere",
+        "checks_passed": False,
+        "score": closed_row(spec, st, why, cancelled),
+        "steps": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "model_min": 0,
+        "awake_min": 0,
+        "raw_ref": raw_ref,
+    }
+    res = stamp(res, prov, p.raw)
+    sync_evidence(c, spec, "closed_elsewhere")  # the evidence the result's raw_ref names
+    return res
+
+
 def assembly_row(spec: T.ModelRun, r: Mapping[str, Any]) -> Json:
     v5: Mapping[str, Any] = spec["v5"]
     return {
@@ -422,6 +504,9 @@ def run_task(c: Child, spec: T.RunSpec, submit: Callable[[Json], Json] | None = 
     spec = cast(T.ModelRun, spec)  # every other task is a model task
     need_pins(c, spec)
     prov = release.provenance(c.env)
+    closed = closed_at_start(c, spec, prov)
+    if closed is not None:
+        return closed
     role = role_of(spec)
     if role == "asm":
         return stamp(run_assembly(c, spec), prov)
@@ -661,7 +746,10 @@ def child(env: Mapping[str, str], stages: Stages | None = None, log: Log = say) 
     """The child of this runner's configuration."""
     host = config.host(env)
     st = S.open_store(env) if (config.tuning(env, "P2M_S3_DIR") or env.get("P2M_S3_BUCKET", "").strip()) else None
-    return Child(env, host.work, st, stages or NoStages(), log=log, queue=G.Queue.from_env(env))
+    queue = G.Queue.from_env(env)
+    oc = config.open_check(env)
+    check = LO.OpenCheck(host.work, oc.api_base, queue, oc.cache_s, log=log) if oc is not None else None
+    return Child(env, host.work, st, stages or NoStages(), log=log, queue=queue, open_check=check)
 
 
 def submit_runner(c: Child, switch: SU.Switch, api_base: str, key: Callable[[], str]) -> Callable[[Json], Json]:
