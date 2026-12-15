@@ -39,7 +39,7 @@ def NOLOG(_m: object) -> None:
     """A log that drops what it is given."""
 
 
-def lane_tree(d: Path, commit: str = "b" * 40, extra: str | None = "v24", rel: Json | None = None) -> Path:
+def lane_tree(d: Path, commit: str = "b" * 40, extra: str | None = "v99", rel: Json | None = None) -> Path:
     """A package release as a runner holds it: RELEASE.json (this release's, plus scaffold `extra` claimed as
     p2m-v17), a stand-in child (`__main__.py`, PROBE) and deploy/site."""
     r: Json = rel if rel is not None else {**R.make(commit), "layout": "package"}
@@ -133,19 +133,19 @@ def test_each_lane_claims_and_checks_by_its_own_release(tmp_path: Path) -> None:
     v17, canary = t.lanes
     assert (v17.code, v17.runs, v17.kinds) == (None, None, ("p2m-v17",))
     assert canary.code == tmp_path / "rel" and canary.kinds == ("p2m-v18",)
-    assert canary.runs is not None and "v24" in canary.runs.scaffolds and canary.runs.commit == "b" * 40
+    assert canary.runs is not None and "v99" in canary.runs.scaffolds and canary.runs.commit == "b" * 40
     assert t.kinds == ["p2m-v17", "p2m-v18"]
     assert t.runs_for("p2m-v18") is canary.runs and t.runs_for("p2m-v17") is R.runs() and t.runs_for(None) is R.runs()
-    # a v24 task (a scaffold only the canary's release has) passes on the canary lane, not on the worker's own
-    spec = {"v": 2, "scaffold": "v24", "pins": {**PINS, "scaffold": "v24", "kind": "p2m-v18"}}
+    # a v99 task (a scaffold only the canary's release has) passes on the canary lane, not on the worker's own
+    spec = {"v": 2, "scaffold": "v99", "pins": {**PINS, "scaffold": "v99", "kind": "p2m-v18"}}
     assert W.pin_misses(spec, "0.4.2", t.runs_for("p2m-v18")) == []
-    assert "scaffold 'v24' is not registered" in W.pin_misses(spec, "0.4.2", t.runs_for("p2m-v17"))[0]
-    assert "scaffold 'v24' is not registered" in W.pin_misses(spec, "0.4.2")[0]
+    assert "scaffold 'v99' is not registered" in W.pin_misses(spec, "0.4.2", t.runs_for("p2m-v17"))[0]
+    assert "scaffold 'v99' is not registered" in W.pin_misses(spec, "0.4.2")[0]
     # the slot gate's label check, by the kind's lane
-    lab = {"labels": {"scaffold": "v24"}}
+    lab = {"labels": {"scaffold": "v99"}}
     assert W.runnable_label({**lab, "kind": "p2m-v18"}, tmp_path, t) is None
-    assert W.runnable_label({**lab, "kind": "p2m-v17"}, tmp_path, t) == "scaffold v24 is not in this release"
-    assert W.runnable_label({**lab, "kind": "p2m-v18"}, tmp_path) == "scaffold v24 is not in this release"
+    assert W.runnable_label({**lab, "kind": "p2m-v17"}, tmp_path, t) == "scaffold v99 is not in this release"
+    assert W.runnable_label({**lab, "kind": "p2m-v18"}, tmp_path) == "scaffold v99 is not in this release"
 
 
 def test_a_lane_whose_release_does_not_load_is_left_out_and_the_others_stay(tmp_path: Path) -> None:
@@ -218,7 +218,7 @@ def test_the_worker_runs_a_canary_tasks_child_from_the_lanes_tree(
         log=NOLOG,
     )
     assert w.kinds == ["p2m-v17", "p2m-v18"]
-    spec = {"v": 2, "leaf": "N01", "trial": "t90", "scaffold": "v24", "pins": {**PINS, "kind": "p2m-v18"}}
+    spec = {"v": 2, "leaf": "N01", "trial": "t90", "scaffold": "v99", "pins": {**PINS, "kind": "p2m-v18"}}
     w.spec_of({"id": "t90-a", "kind": "p2m-v18", "spec": spec})
     w.checkpoint({"task": "t90-a", "spec": spec})
     got = json.loads(probe.read_text())
@@ -250,12 +250,12 @@ def test_spec_of_and_start_read_the_lanes_release(tmp_path: Path) -> None:
         harness_version="0.4.2",
         log=NOLOG,
     )
-    v24: Json = {"v": 2, "leaf": "N01", "trial": "t90", "scaffold": "v24", "pins": {**PINS, "scaffold": "v24"}}
-    # claimed as p2m-v17 (the worker's own lane): this release has no v24, so it is given back
-    w.start({"id": "t1", "kind": "p2m-v17", "spec": v24}, "l1")
-    assert c.fails and "scaffold 'v24' is not registered" in c.fails[0][3]
+    v99: Json = {"v": 2, "leaf": "N01", "trial": "t90", "scaffold": "v99", "pins": {**PINS, "scaffold": "v99"}}
+    # claimed as p2m-v17 (the worker's own lane): this release has no v99, so it is given back
+    w.start({"id": "t1", "kind": "p2m-v17", "spec": v99}, "l1")
+    assert c.fails and "scaffold 'v99' is not registered" in c.fails[0][3]
     # the lane's release's spec versions decide what the worker hands its child
-    assert w.spec_of({"id": "t2", "kind": "p2m-v18", "spec": {**v24, "pins": {**v24["pins"], "kind": "p2m-v18"}}})
+    assert w.spec_of({"id": "t2", "kind": "p2m-v18", "spec": {**v99, "pins": {**v99["pins"], "kind": "p2m-v18"}}})
 
 
 def test_a_held_canary_task_whose_lane_is_gone_is_given_back_never_run_on_another_release(tmp_path: Path) -> None:
