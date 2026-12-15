@@ -12,10 +12,10 @@ The route (research v22's):
 - a submit task: submit.run (no model, no Lean);
 - an assembly: the holes' newest proofs in the outline, then our full check (`Stages.assemble`); a proof gets its
   leaf.json and its submit task, a failed assembly its repair;
-- every model task (an assembly too) whose leaf is no longer open on prove2me (Proved by anyone, deprecated, or our
-  own submission standing; `leaf_open`) ends `closed_elsewhere` at its start, and the leaf's other queued tasks are
-  cancelled; a calibration leaf, a probe, a bench and a resumed task (its model ran already) are not checked, and a
-  status that cannot be read lets the task run;
+- every model task (an assembly too) whose leaf is no longer open on prove2me (Proved by anyone, deprecated, or a submit
+  task of ours queued or running; `leaf_open`) ends `closed_elsewhere` at its start, and the leaf's other queued tasks
+  are cancelled; a calibration leaf, a probe, a bench and a resumed task (its model ran already) are not checked, and
+  a status that cannot be read lets the task run;
 - a hole: closed already (by another task, or by a proof the index reuses) ends it at once;
 - every model task: the checkpoint restored when the store's is newer; the leaf; its round caps; the PII screen; the
   index (outline and rest tasks); the gateway's engine build; the rounds (a checkpoint after each); the holes' next

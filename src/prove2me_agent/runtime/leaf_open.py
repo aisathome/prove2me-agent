@@ -3,7 +3,7 @@
 
 Other provers close leaves while ours wait in the queue, and nothing else looks between a leaf's posting and its
 submit task. A leaf is no longer open when prove2me shows its theorem with a status other than Open (Proved by anyone,
-or deprecated), or when a submit task of ours on it is queued, running, or ended accepted or pending. A task of such a
+or deprecated), or when a submit task of ours on it is queued or running. A task of such a
 leaf ends `closed_elsewhere` at its start, without the model, and the leaf's other queued tasks are cancelled, closed
 by it (`cancel_queued`).
 
@@ -42,7 +42,6 @@ from prove2me_agent.runtime.release import SUBMIT_KIND
 USER_AGENT = "prove2me-agent-open-check/0.1"
 TIMEOUT_S = 20.0  # one search request; a slow answer is not worth holding a claimed task for
 OPEN = "open"  # prove2me's status word for an open theorem, compared lower-case
-OURS_DONE = ("accepted", "pending")  # a finished submit task of ours whose submission still stands
 OPEN_STATES = ("queued", "leased")
 CACHE_DIR = Path("queue") / "leaf-open"
 LEAF_ID = re.compile(r"p2m-([0-9a-f]{6,8})")
@@ -147,14 +146,11 @@ def theorem_status(
     return {"error": "not found", "http": code}
 
 
-def _outcome(t: Mapping[str, Any]) -> str:
-    res: Any = t.get("result")
-    return str(t.get("outcome") or (cast(Json, res).get("outcome") if isinstance(res, dict) else "") or "")
-
-
 def our_submission(q: B.Queue, leaf_id: str) -> str | None:
-    """Our submit task on the leaf that is queued, running, or ended accepted or pending, or None. Raises OSError
-    when the gateway cannot be reached, and RuntimeError when it answers anything but 200."""
+    """Our submit task on the leaf that is queued or running, or None. A finished one never counts: an accepted
+    submission shows as Proved on prove2me, and a task's `pending` outcome stays when prove2me later rejects the
+    submission, so it would close an open leaf for good. Raises OSError when the gateway cannot be reached, and
+    RuntimeError when it answers anything but 200."""
     code, body = q.list(kind=SUBMIT_KIND)
     if code != 200:
         raise RuntimeError(f"submit tasks: list HTTP {code}")
@@ -162,7 +158,7 @@ def our_submission(q: B.Queue, leaf_id: str) -> str | None:
         labels: Any = t.get("labels") or {}
         if not isinstance(labels, dict) or cast(Json, labels).get("leaf") != leaf_id:
             continue
-        if t.get("state") in OPEN_STATES or (t.get("state") == "done" and _outcome(t) in OURS_DONE):
+        if t.get("state") in OPEN_STATES:
             return str(t.get("id"))
     return None
 
