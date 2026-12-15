@@ -45,6 +45,11 @@
     "stray_action_watch",
     "step_continuation",
     "resume",
+    "stop_loss",
+    "depth_first",
+    "sibling_reserve_min",
+    "step_order",
+    "outline_cap",
     "post"
   ],
   "properties": {
@@ -705,7 +710,9 @@
           "additionalProperties": false,
           "required": [
             "total_gpu_h",
-            "proved_frac"
+            "proved_frac",
+            "riskiest_min",
+            "max_left"
           ],
           "properties": {
             "total_gpu_h": {
@@ -716,6 +723,23 @@
               "type": "number",
               "exclusiveMinimum": 0,
               "maximum": 1
+            },
+            "riskiest_min": {
+              "type": "number",
+              "minimum": 0,
+              "description": "v24: the riskiest step's proof counts for the extension only when its task took at least this many model minutes (0: any)"
+            },
+            "max_left": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              ],
+              "description": "v24: `proved_frac` holds only with at most this many steps left (null: any)"
             }
           }
         }
@@ -825,6 +849,62 @@
               "type": "integer",
               "minimum": 0,
               "description": "characters of Lean's first errors a failed step's try keeps, for the next trial's outline"
+            }
+          }
+        }
+      ]
+    },
+    "stop_loss": {
+      "type": "boolean",
+      "description": "v24: a leaf ends when its first step run in the trial fails with no file to continue from, a step gets no second try from an empty file, and no outline is written again from nothing (each stop a leaf_stop line)"
+    },
+    "depth_first": {
+      "type": "boolean",
+      "description": "v24: a leaf's follow-up tasks are created at its trial's band, ahead of every leaf's first task"
+    },
+    "sibling_reserve_min": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "v24: model minutes kept for each untried sibling step before a task is funded past its round 1 (0: none)"
+    },
+    "step_order": {
+      "enum": [
+        "outline",
+        "shortest"
+      ],
+      "description": "the order a decision's steps are created and funded in after the riskiest: the outline's (v22, v23) or the shortest statement first (v24)"
+    },
+    "outline_cap": {
+      "description": "v24: the leaf's first outline's caps at most (its children keep the plan's), and a repair outline's minutes (null: the plan's caps)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "first_min",
+            "fix_rounds",
+            "fix_min",
+            "repair_min"
+          ],
+          "properties": {
+            "first_min": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "fix_rounds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fix_min": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "repair_min": {
+              "type": "integer",
+              "minimum": 1
             }
           }
         }

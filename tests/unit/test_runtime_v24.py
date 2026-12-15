@@ -14,8 +14,12 @@ from prove2me_agent.runtime import scaffold, spec
 
 Json = dict[str, Any]
 
-# v24's own keys: each one declared off (false or null) by v22 and v23
-V24_KEYS = {"budget_exit_message", "stray_action_watch", "step_continuation", "resume"}
+# v24's own keys: each one declared off (false, null, 0 or the earlier order) by v22 and v23; and the extension's
+# values v24 changes
+V24_KEYS = {"budget_exit_message", "stray_action_watch", "step_continuation", "resume"} | {
+    *("stop_loss", "depth_first", "sibling_reserve_min", "step_order", "outline_cap")
+}
+CHANGED = {"extension"}
 # the step execution's switches (session, rounds, watches): booleans, read as `Scaffold.<name>`
 STEP_SWITCHES = ("budget_exit_message", "stray_action_watch", "step_continuation")
 
@@ -26,7 +30,7 @@ STEP_SWITCHES = ("budget_exit_message", "stray_action_watch", "step_continuation
 def test_v24_is_v23_with_its_features_on() -> None:
     d23, d24 = scaffold.declaration("v23"), scaffold.declaration("v24")
     assert set(d23) == set(d24)
-    assert {k for k in d23 if d23[k] != d24[k]} == {"scaffold"} | V24_KEYS
+    assert {k for k in d23 if d23[k] != d24[k]} == {"scaffold"} | V24_KEYS | CHANGED
     assert scaffold.load("v24").scaffold == "v24"
 
 

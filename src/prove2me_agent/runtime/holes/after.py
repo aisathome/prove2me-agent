@@ -712,7 +712,7 @@ def _outline_refused(
     refused = ST.obj(ST.obj(ck.get("salvage")).get("refused"))
     if refused.get("rule") == "main_replaced" and refused.get("detail"):
         rej = {"text": refused["detail"]}  # salvage made `solution` one hole; the next outline is told so
-    stop = D.outline_retry_stop(dspec, w.led)
+    stop = D.outline_retry_stop(dspec, w.led) or D.refused_outline_stop(dspec)
     hist = rejected_rows(st, int(v5.get("gen") or 1), str(ST.obj(rej).get("text") or why))
     tasks = [] if stop else TK.skeleton_retry(spec, int(spec.get("order") or 0), why, w.record, rej, history=hist)
     out.update(rejected=outcome, **({"next": "done", **stop} if stop else {}))

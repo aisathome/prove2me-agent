@@ -42,7 +42,20 @@ Rule = Literal[
 ]
 RULES: tuple[Rule, ...] = get_args(Rule)
 # why a leaf stopped, as `leaf_stop` records it
-StopWhy = Literal["all_proved", "false", "cap", "give_back", "budget", "outlines", "assembly", "refused", "other"]
+StopWhy = Literal[
+    "all_proved",
+    "false",
+    "cap",
+    "give_back",
+    "budget",
+    "outlines",
+    "assembly",
+    "refused",
+    "first_step_failed",  # v24's stop-loss (`decide.stop_loss`)
+    "unseeded_retry",
+    "unseeded_outline",
+    "other",
+]
 STOP_WHYS: tuple[StopWhy, ...] = get_args(StopWhy)
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -117,5 +130,11 @@ def stop_why(d: Mapping[str, Any]) -> StopWhy:
             return "assembly"
         case "refused":
             return "refused"
+        case "first_step_failed":
+            return "first_step_failed"
+        case "unseeded_retry":
+            return "unseeded_retry"
+        case "unseeded_outline":
+            return "unseeded_outline"
         case _:  # dispatch: ok (any other end is recorded as it is, in the line's `outcome`)
             return "other"
