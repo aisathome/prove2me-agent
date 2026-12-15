@@ -196,6 +196,9 @@
   "second_try": {"mode": "ab", "minutes": 15, "seed": "v23-ab-1"},
   "rule_log": true,
   "depth_gate": {"minutes": 13, "max_lemmas": 2},
+  "budget_exit_message": false,
+  "stray_action_watch": false,
+  "step_continuation": false,
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,

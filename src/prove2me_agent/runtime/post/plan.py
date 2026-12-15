@@ -207,7 +207,7 @@ def _limits(opt: Callable[[str], Any], i: int) -> Json:
 
 def _scaffold(name: str) -> scaffold.Scaffold:
     match name:
-        case "v22" | "v23":
+        case "v22" | "v23" | "v24":
             return scaffold.load(name)
         case _:
             raise PlanError(f"plan: scaffold {name!r}; this runtime runs {', '.join(scaffold.SCAFFOLDS)}")

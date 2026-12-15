@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 import runtime_after_corpus as RAC
+import runtime_scaffold_oracle as OR
 
 
 @pytest.fixture(scope="module")
@@ -38,3 +39,16 @@ def test_the_summary_says_every_case_is_research_v22s() -> None:
     want = RAC.expected()
     assert want["scaffold"] == "v22" and want["same_as_research"] == want["counts"]["cases"]
     assert sum(want["counts"]["roles"].values()) == want["counts"]["cases"]
+
+
+# ----------------------------------------------------------------------------- the later scaffolds (the oracle)
+
+
+def test_v23_decides_every_recorded_task_as_before(doc: RAC.Json, tmp_path: Path) -> None:
+    """Under v23, each case's ledger writes, created tasks (their orders and specs) and cancels are what they were
+    when v23 was the newest scaffold (tests/expected/runtime-after-v23.json)."""
+    got = OR.digests(OR.decided(doc, tmp_path, "v23"))
+    want = OR.expected_v23()
+    assert want["scaffold"] == "v23"
+    moved = sorted(k for k in want["cases"] if got.get(k) != want["cases"][k])
+    assert set(got) == set(want["cases"]) and not moved, f"v23 decides {len(moved)} cases otherwise: {moved[:5]}"

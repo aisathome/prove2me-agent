@@ -128,9 +128,9 @@ The texts, the contract, the session, its watches, the rounds and the check are 
 
 | rule | reason |
 |---|---|
-| a task spec must validate against `data/task-spec.schema.json` (version 2, scaffold v22 or v23) or the task is refused before any work | a runner that guesses a missing field runs a different experiment than the one posted |
+| a task spec must validate against `data/task-spec.schema.json` (version 2, scaffold v22, v23 or v24) or the task is refused before any work | a runner that guesses a missing field runs a different experiment than the one posted |
 | the spec's `pins` (harness, claim kind, scaffold, spec version, statement index) must match the runner, or the task is given back | a task run with another harness or index is not comparable, and another runner may have the right one |
-| two scaffolds, v22 and v23 (v22 with the features below on); each declares every feature, on or off, and the declaration is validated against `data/scaffold.schema.json` at load | a default or an inherited setting is how a run silently used another version's texts |
+| three scaffolds, v22, v23 (v22 with the features below on) and v24 (v23 with its own on); each declares every feature, on or off, and the declaration is validated against `data/scaffold.schema.json` at load | a default or an inherited setting is how a run silently used another version's texts |
 | every text a scaffold's messages are rendered from is pinned in its declaration by file and sha256 (`texts`); loading fails when a pinned file is missing, is not named `<name>.md` or `<name>.vN.md`, or has another sha256, and rendering fails for a name the scaffold does not pin | a text edited under a scaffold that shipped with it would run another experiment under the same name |
 | a template is a file under `data/prompts/`; a missing field or an extra field raises | a message with a hole in it, or with another task's text, must stop the run, not reach the model |
 | a later scaffold that changes a text adds a sibling file (`outline-first-edit.v23.md`) and its own declaration pointing at it, with a new id for that message in `messages`; the old file stays as long as a shipped scaffold pins it | a shipped scaffold keeps sending the words it was measured with, and a run's record still says which text was read |
@@ -254,6 +254,15 @@ inputs, outcome; each leaf's end writes a `leaf_stop` line with why it stopped.
 | past the leaf's case cap, up to `extension.total_gpu_h` (3.5) in all for the newest outline's open steps only, when exactly one step is open, at least `proved_frac` of the steps are proved, or the riskiest step is proved; never for a new outline (`extension`). Only a step this trial's hole or in-place task proved counts as proved; a step the outline's pre-pass closed (or a reused proof) is neither proved nor open, so no extension holds at an outline's end. The lemmas arm A cuts a step into count as that one step | a leaf that close is the cheapest to finish; a blanket cap raise funds leaves that are not moving. A step the pre-pass closed costs no task and says nothing about how hard the rest is. The cut is the same step's second try: the extension that funded it funds its lemmas |
 | a step's second try is chosen by a seeded coin per step (`second_try`): arm A, a short repair outline that cuts the step into smaller lemmas with the first try's notes; arm B, a fresh task that starts from the first try's last file and notes; both capped at `second_try.minutes` (15), arm A without a pre-check; arm B pins the try it continues (`seed_from`). The other arm runs, recorded as forced, when the coin's cannot (A: no room for a repair, another step's split repair pending, or a step an accepted repair kept; B: the first try kept no file); with neither, a plain retry | a blank second try repeats the first; the coin makes the two arms comparable across trials |
 | a first outline that took under `depth_gate.minutes` (13) with at most `max_lemmas` (2) lemmas is logged (`depth_gate`, measurement only) | shallow outlines may predict failure; measured before any rule acts on it |
+
+## Scaffold v24 (declared features; v22 and v23 declare each one off)
+
+v24 is v23 with the keys below turned on; v22 and v23 declare each one off, so their tasks run exactly as before
+(`tests/regression/test_runtime_after.py` holds v23's decisions on every recorded task).
+
+| rule | reason |
+|---|---|
+| the step execution's switches: the thinking budget's exit message in the model's own voice (`budget_exit_message`), a watch that gives the goal back after steps off the workspace, Lean and the check (`stray_action_watch`), a step that ends its box with a compiling file continued from that file (`step_continuation`) | a cut in the thinking or a session that wanders loses work the step had; a restart from an empty file repeats it |
 
 ## Messages (`prompts.py`, `data/prompts/`)
 
