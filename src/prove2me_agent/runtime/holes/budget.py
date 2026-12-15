@@ -20,6 +20,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Protocol, cast
 
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import extract as E
 from prove2me_agent.runtime.holes import rules as RL
 from prove2me_agent.runtime.holes import state as ST
@@ -27,7 +28,7 @@ from prove2me_agent.runtime.holes.assemble import rest_key
 from prove2me_agent.runtime.holes.ledger import Ledger
 
 Json = dict[str, Any]
-Spec = Mapping[str, Any]
+Spec = T.Spec
 Log = Callable[[str], None]
 
 # the assembly runs no model: its spec role (v5.role) and its gateway role (release.NO_MODEL_ROLES)
@@ -67,7 +68,7 @@ def leaf_events(spec: Spec, led: Ledger, leaf: str) -> list[Json]:
     of its outlines (this trial's and this leaf's: the ledger is shared by statement) and each outline task's end
     (`runs/`), plus the running tasks' minutes so far (the spec's `inflight`). `proved`: a step proved by a model of
     this leaf (the pre-pass, imports and reuse record no attempt)."""
-    trial, alias = spec["trial"], spec.get("leaf")
+    trial, alias = spec["trial"], spec["leaf"]
     keys: dict[str, tuple[str, int]] = {}
     for mm in led.manifests(str(trial), leaf):
         for r in ST.rows_of(mm):
@@ -364,13 +365,18 @@ def full_cap_min(spec: Spec) -> float:
     return min(full, r) if r is not None else full
 
 
+def _uncut(spec: Spec) -> Spec:
+    """The spec without its own cut (`reserve_min` null: never posted, read by `full_cap_min` only)."""
+    return cast(Spec, {**spec, "reserve_min": None})
+
+
 def clamp(spec: Spec, cap_min: float, floor_min: float) -> Json:
     """The spec with its caps cut to `cap_min` model minutes in all: the fix rounds kept when round 1 still gets
     `floor_min`, else none and round 1 the whole cap. `reserve_min` records the cap. A cut keeps the plan's caps in
     `leaf_caps`, so the task's children start from those, not from its cut ones."""
     c = dict(ST.obj(spec.get("caps")))
     out: Json = {}
-    if cap_min < full_cap_min({**spec, "reserve_min": None}):
+    if cap_min < full_cap_min(_uncut(spec)):
         fixes = fix_total(spec) * float(c.get("fix_minutes") or 0)
         room = cap_min - precheck_min(spec)  # an outline's pre-check stays reserved
         if room - fixes >= floor_min:
@@ -427,7 +433,7 @@ def live_siblings(client: Queue | None, spec: Spec, log: Log, ended: Iterable[st
         log(f"[{spec.get('task')}] reserve: gateway unreachable ({type(e).__name__})")
         return None
     out: list[Json] = []
-    fallback = full_cap_min({**spec, "reserve_min": None})
+    fallback = full_cap_min(_uncut(spec))
     for t in {str(t["id"]): t for t in rows}.values():
         sp: object = t.get("spec")
         if not ST.obj(sp):
@@ -440,7 +446,7 @@ def live_siblings(client: Queue | None, spec: Spec, log: Log, ended: Iterable[st
         sd = ST.obj(sp)
         if sd and ST.obj(sd.get("v5")).get("role") in NO_MODEL_ROLES:
             continue
-        cap = full_cap_min(sd) if sd and sd.get("caps") else fallback
+        cap = full_cap_min(cast(T.ModelSpec, sd)) if sd and sd.get("caps") else fallback
         out.append(
             {
                 "id": t["id"],
@@ -505,7 +511,7 @@ def record_cancelled(spec: Spec, led: Ledger, rv: Json, cancelled: Iterable[str]
     return out
 
 
-def record_precheck(spec: Spec, led: Ledger, pc: Mapping[str, Any] | None) -> bool:
+def record_precheck(spec: T.ModelRun, led: Ledger, pc: Mapping[str, Any] | None) -> bool:
     """An outline's step pre-check model time into the leaf's ledger (an outline run of its own, `<task>-precheck`)."""
     s = float(ST.obj(pc).get("model_s") or 0)
     if s <= 0:
@@ -581,13 +587,13 @@ def allot(spec: Spec, tasks: list[Json], led: Ledger, leaf: str, log: Log) -> tu
     out: list[Json] = []
     rec: list[Json] = []
     for t in tasks:
-        sp = ST.obj(t.get("spec"))
+        sp = cast(T.ModelSpec, ST.obj(t.get("spec")))
         if ST.obj(sp.get("v5")).get("role") in NO_MODEL_ROLES or t.get("id") in live:
             out.append(t)
             continue
         on_ext = bool(ext) and task_on_extension(t)
         avail = free if on_ext else free - ext_min  # only the newest outline's open steps draw on the extension
-        a = min(full_cap_min({**sp, "reserve_min": None}), avail)
+        a = min(full_cap_min(_uncut(sp)), avail)
         if a < floor_min:
             rec.append({"task": t["id"], "deferred": True})
             continue

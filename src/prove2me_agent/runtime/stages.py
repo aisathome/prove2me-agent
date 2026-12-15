@@ -36,6 +36,7 @@ from prove2me_agent.runtime import config, leafrow, lean_env, prepare, prompts, 
 from prove2me_agent.runtime import gateway as G
 from prove2me_agent.runtime import index as PI
 from prove2me_agent.runtime import leaf as LF
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime import statement_index as SI
 from prove2me_agent.runtime import store as S
 from prove2me_agent.runtime.check import lean as L
@@ -101,7 +102,7 @@ class RunnerStages:
     toolchain: LeanToolchain
     harness_host: HarnessHost
     sandbox_of: Callable[[Json, Path, Path, Path], TaskSandbox]
-    ask_of: Callable[[Endpoint, Mapping[str, Any]], PC.Ask]
+    ask_of: Callable[[Endpoint, T.ModelRun], PC.Ask]
     probe_of: Callable[[Endpoint], Callable[[], bool]]
     export_get: SI.Get | None = None  # the Formalpedia export's fetch (None: the public repository)
     log: Log = print
@@ -134,7 +135,7 @@ class RunnerStages:
             rec = container.Recipe(image=host.image, knowledge=runner.KNOWLEDGE)
             return container.Sandbox(rec, lh.host, runner.sandbox_key(lf), tree, home, state, "", None, "")
 
-        def ask_of(ep: Endpoint, spec: Mapping[str, Any]) -> PC.Ask:
+        def ask_of(ep: Endpoint, spec: T.ModelRun) -> PC.Ask:
             cfg = ST.scaffold_of(spec).step_precheck
             return PC.ask_gateway(ep.base_url, ep.key_file, ep.model, cfg, G.task_headers(str(spec["task"])))
 
@@ -160,7 +161,7 @@ class RunnerStages:
 
     # ------------------------------------------------------------------------- the task's places and parts
 
-    def paths(self, spec: Mapping[str, Any]) -> S.Paths:
+    def paths(self, spec: T.ModelRun) -> S.Paths:
         return S.Paths.of(self.work, str(spec["task"]), str(spec["date"]))
 
     def raw_ref(self, raw: Path) -> str:
@@ -170,10 +171,10 @@ class RunnerStages:
         """The selection's definitions (raw/<selection>/mirror, from its bundle)."""
         return S.raw_root(self.work) / selection / "mirror"
 
-    def ledger(self, spec: Mapping[str, Any]) -> HL.Ledger:
+    def ledger(self, spec: T.ModelRun) -> HL.Ledger:
         return HL.Ledger(self.ledger_store, lean_env.env_key(), prefix=HL.prefix_of(spec))
 
-    def scaffold(self, spec: Mapping[str, Any]) -> Scaffold:
+    def scaffold(self, spec: T.ModelRun) -> Scaffold:
         """The scaffold the task runs: the one its spec names (ScaffoldError for one this package does not know)."""
         return ST.scaffold_of(spec)
 
@@ -186,16 +187,16 @@ class RunnerStages:
             self._ctx[key] = SI.context(self.work, self.index_path, self.export_get)
         return self._ctx[key]
 
-    def index(self, spec: Mapping[str, Any]) -> PI.Index:
+    def index(self, spec: T.ModelRun) -> PI.Index:
         """The index the check's and the holes' lookups use: the published one for a spec with `index`, when here."""
         ctx = self.ctx() if spec.get("index") else None
         return SI.PublishedIndex(ctx) if ctx is not None else PI.NoIndex()
 
-    def checker(self, spec: Mapping[str, Any]) -> V.Checker:
+    def checker(self, spec: T.ModelRun) -> V.Checker:
         """The check of the task's files: its selection's definitions, its scaffold's limits."""
         return lean_env.checker(self.lean_of(self.mirror(str(spec["selection"]))), self.work, self.scaffold(spec))
 
-    def ops(self, spec: Mapping[str, Any]) -> X.Ops:
+    def ops(self, spec: T.ModelRun) -> X.Ops:
         return O.checker_ops(self.checker(spec))
 
     def capacity(self, queue: G.Queue | None) -> Callable[[ST.Spec], Json | None]:
@@ -224,13 +225,13 @@ class RunnerStages:
 
         return cap
 
-    def world(self, spec: Mapping[str, Any], queue: G.Queue | None, log: Log) -> HA.World:
+    def world(self, spec: T.ModelRun, queue: G.Queue | None, log: Log) -> HA.World:
         ck = self.checker(spec)
         ops = O.checker_ops(ck)
         led = self.ledger(spec)
         index = self.index(spec)
 
-        def extract(sp: ST.Spec, lf: Json, text: str, out: Path) -> Json:
+        def extract(sp: T.ModelRun, lf: Json, text: str, out: Path) -> Json:
             """The outline's extraction at its task's end, when its rounds left no manifest of this text: the
             scaffold's extraction features as in a round, and as after the last round (no round is left to fix a
             text the hypothesis carry would send back)."""
@@ -265,7 +266,7 @@ class RunnerStages:
             log=log,
         )
 
-    def round_check(self, spec: Json, lf: Json, tree: Path, raw: Path, at: X.RoundAt) -> Json:
+    def round_check(self, spec: T.ModelRun, lf: Json, tree: Path, raw: Path, at: X.RoundAt) -> Json:
         """Our check of the model's tree as it is (a round's verdict), with the leaf as prepare left it; `at`: the
         round's number and whether it is the task's last."""
         v5 = ST.obj(spec.get("v5"))
@@ -287,7 +288,7 @@ class RunnerStages:
 
     # ------------------------------------------------------------------------- task.Stages
 
-    def leaf(self, spec: Json, full: bool) -> Json:
+    def leaf(self, spec: T.ModelRun, full: bool) -> Json:
         base = LF.selection_leaf(S.raw_root(self.work), str(spec["selection"]), str(spec["leaf"]))
         lf = LF.task_leaf(spec, base, self.ledger(spec) if full else None, full)
         if full:
@@ -310,16 +311,16 @@ class RunnerStages:
     def remove(self, path: Path) -> None:
         self.lean_env.remove_state(path)
 
-    def pii_hits(self, spec: Json, lf: Json) -> int:
+    def pii_hits(self, spec: T.ModelRun, lf: Json) -> int:
         raw = self.paths(spec).raw
         text = prompts.first_prompt(self.scaffold(spec), LF.prompt_leaf(lf, raw), PII_STEPS, PII_MINUTES).text
         return len(LF.pii_hits(lf, self.mirror(str(spec["selection"])), text))
 
-    def closed_hole(self, spec: Json, client: G.Queue | None, log: Log) -> Json | None:
+    def closed_hole(self, spec: T.ModelRun, client: G.Queue | None, log: Log) -> Json | None:
         raw = self.paths(spec).raw
         return HA.closed_hole(spec, raw, self.raw_ref(raw), self.world(spec, client, log))
 
-    def index_leaf(self, spec: Json, lf: Json, raw: Path, raw_ref: str, log: Log) -> tuple[Json | None, Json]:
+    def index_leaf(self, spec: T.ModelRun, lf: Json, raw: Path, raw_ref: str, log: Log) -> tuple[Json | None, Json]:
         if not spec.get("index"):
             return None, lf
         pinned = bool(ST.obj(spec.get("pins")).get("statement_index"))
@@ -332,7 +333,7 @@ class RunnerStages:
         runner.wait_for_gateway(self.probe_of(ep))
 
     def task_run(
-        self, spec: Json, lf: Json, raw: Path, ep: Endpoint, room: Callable[[], object] | None, log: Log
+        self, spec: T.ModelRun, lf: Json, raw: Path, ep: Endpoint, room: Callable[[], object] | None, log: Log
     ) -> runner.TaskRun:
         """The session's run of a model task: the first prompt from the leaf as prepare leaves it (its seed, its
         imports), prepare, our check of each round, and the task's folders."""
@@ -396,32 +397,34 @@ class RunnerStages:
             log=log,
         )
 
-    def run_rounds(self, spec: Json, lf: Json, raw: Path, ep: Endpoint, room: Callable[[], object], log: Log) -> Json:
+    def run_rounds(
+        self, spec: T.ModelRun, lf: Json, raw: Path, ep: Endpoint, room: Callable[[], object], log: Log
+    ) -> Json:
         return runner.run_rounds(self.task_run(spec, lf, raw, ep, room, log))
 
     def after_run(
-        self, spec: Json, lf: Json, raw: Path, state: Json, client: G.Queue | None, ep: Endpoint, log: Log
+        self, spec: T.ModelRun, lf: Json, raw: Path, state: Json, client: G.Queue | None, ep: Endpoint, log: Log
     ) -> Json | None:
         ask = self.ask_of(ep, spec)
         return HA.after_run(spec, lf, raw, state, self.world(spec, client, log), ask=ask)
 
-    def leaf_row(self, spec: Json, lf: Json, raw: Path, state: Json) -> tuple[Json, str]:
+    def leaf_row(self, spec: T.ModelRun, lf: Json, raw: Path, state: Json) -> tuple[Json, str]:
         return leafrow.leaf_row(lf, raw)
 
     def outline_cost(self, raw: Path) -> Json | None:
         return leafrow.outline_cost(raw, loop_guard.is_edit)
 
-    def assemble(self, spec: Json, lf: Json, raw: Path, client: G.Queue | None, log: Log) -> Json:
+    def assemble(self, spec: T.ModelRun, lf: Json, raw: Path, client: G.Queue | None, log: Log) -> Json:
         return HA.assemble(spec, lf, raw, self.world(spec, client, log))
 
-    def _sandbox(self, spec: Json, lf: Json) -> TaskSandbox:
+    def _sandbox(self, spec: T.ModelRun, lf: Json) -> TaskSandbox:
         p = self.paths(spec)
         return self.sandbox_of(lf, p.tree, p.run / "home", p.run / "state")
 
-    def drop_sandbox(self, spec: Json, lf: Json) -> None:
+    def drop_sandbox(self, spec: T.ModelRun, lf: Json) -> None:
         self._sandbox(spec, lf).drop()
 
-    def stop_sandbox(self, spec: Json, lf: Json) -> None:
+    def stop_sandbox(self, spec: T.ModelRun, lf: Json) -> None:
         self._sandbox(spec, lf).stop()
 
     def recheck(self, leaf: Mapping[str, Any], solution: Path, out: Path) -> Mapping[str, Any]:

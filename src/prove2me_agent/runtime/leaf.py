@@ -28,6 +28,7 @@ from typing import Any, cast
 from prove2me_agent.common import pii
 from prove2me_agent.runtime import index as I
 from prove2me_agent.runtime import prompts as P
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import extract as E
 from prove2me_agent.runtime.holes import ledger as L
 from prove2me_agent.runtime.holes import seed as SD
@@ -36,7 +37,6 @@ from prove2me_agent.runtime.prepare import DROPPED, drop_fp
 from prove2me_agent.runtime.task import GiveBack
 
 Json = dict[str, Any]
-Spec = Mapping[str, Any]
 MIN_HOLES = 2  # an outline's fewest steps when the spec names none
 ROLE: dict[str, P.Role] = {"skeleton": "outline", "hole": "hole", "rest": "rest"}  # spec role -> prompt role
 
@@ -64,7 +64,7 @@ def _ledger(led: L.Ledger | None) -> L.Ledger:
     return led
 
 
-def task_leaf(spec: Spec, base: Json, led: L.Ledger | None, full: bool) -> Json:
+def task_leaf(spec: T.ModelRun, base: Json, led: L.Ledger | None, full: bool) -> Json:
     """The leaf as the task runs it. `base` is its selection leaf; `led` the hole ledger (read only when `full`).
     GiveBack when what the leaf needs from the ledger is not there (yet)."""
     v5 = ST.obj(spec.get("v5"))
@@ -88,7 +88,8 @@ def task_leaf(spec: Spec, base: Json, led: L.Ledger | None, full: bool) -> Json:
         lf["v15_claim_exit"] = False  # the statement was claimed false before: a claim no longer ends the task
     if spec.get("ledger_isolate"):  # an isolated plan's task: a ledger of its own
         lf["ledger_prefix"] = L.prefix_of(spec)
-    if spec.get("outline_min_holes") is not None:
+    # the schema requires the key; a spec without it still gets MIN_HOLES below, as before the key was required
+    if spec.get("outline_min_holes") is not None:  # pyright: ignore[reportUnnecessaryComparison] - see above
         lf["outline_min_holes"] = spec["outline_min_holes"]
     try:
         if role == "skeleton":

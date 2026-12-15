@@ -28,8 +28,9 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, assert_never
+from typing import Any, assert_never, cast
 
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import assemble as A
 from prove2me_agent.runtime.holes import budget as B
 from prove2me_agent.runtime.holes import decide as D
@@ -43,7 +44,7 @@ from prove2me_agent.runtime.holes import tasks as TK
 from prove2me_agent.runtime.holes.ledger import Ledger
 
 Json = dict[str, Any]
-Spec = Mapping[str, Any]
+Spec = T.ModelRun  # this module runs after a claimed task's rounds: its spec has the worker's `task` and `date`
 Log = Callable[[str], None]
 SafeText = Callable[[object, int], str]
 # an outline's extraction when its round's manifest is not there: (spec, leaf, text, out folder) -> its manifest,
@@ -329,16 +330,16 @@ def siblings_kept(w: World, spec: Spec, m: Mapping[str, Any]) -> tuple[set[str],
 # ----------------------------------------------------------------------------- the reserve
 
 
-def with_reserve(w: World, spec: Spec) -> tuple[Json, str]:
+def with_reserve(w: World, spec: Spec) -> tuple[Spec, str]:
     """The spec the leaf's decisions read, with the leaf's live siblings and their caps (`reserve`), and the state:
     "off" (no case budget), "ok", or "unknown" (the gateway could not be read: no model task may be created now)."""
     if B.budget_min(spec) is None:
-        return dict(spec), "off"
+        return cast(Spec, dict(spec)), "off"
     rv = B.reserve_view(w.queue, spec, w.log, w.led)
     # the gateway was listed after the ledger was read: a sibling that ended in between is in neither. What the
     # decision counts as spent is read from the store again, after the listing (its end is there before it leaves).
     w.led.forget()
-    return ({**spec, "reserve": rv}, "ok") if rv is not None else (dict(spec), "unknown")
+    return (cast(Spec, {**spec, "reserve": rv}), "ok") if rv is not None else (cast(Spec, dict(spec)), "unknown")
 
 
 def fund(
@@ -358,7 +359,7 @@ def fund(
     gone = list(cancelled)
     rv = ST.obj(spec.get("reserve"))
     B.record_cancelled(spec, w.led, rv, gone)
-    aspec = {**spec, "reserve": B.without(rv, gone)}
+    aspec = cast(Spec, {**spec, "reserve": B.without(rv, gone)})
     tasks, rec = B.allot(aspec, tasks, w.led, ST.ledger_leaf(spec), w.log)
     out: Json = {"allotted": rec} if rec else {}
     if B.stranded(aspec, tasks, rec):
@@ -561,7 +562,7 @@ def _extract(w: World, spec: Spec, lf: Json, text: str, out: Path) -> Json:
 
 
 def _accepted_outline(
-    w: World, spec: Spec, lf: Json, raw: Path, dspec: Json, ask: P.Ask | None, out: Json
+    w: World, spec: Spec, lf: Json, raw: Path, dspec: Spec, ask: P.Ask | None, out: Json
 ) -> list[Json]:
     v5 = ST.obj(spec.get("v5"))
     order = int(spec.get("order") or 0)
@@ -651,7 +652,7 @@ def write_explanation(spec: Spec, lf: Mapping[str, Any], raw: Path, text: str, l
 
 
 def _outline_refused(
-    w: World, spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], dspec: Json, out: Json
+    w: World, spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], dspec: Spec, out: Json
 ) -> list[Json]:
     v5 = ST.obj(spec.get("v5"))
     final = ST.obj(st.get("final"))
@@ -710,15 +711,15 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
             )
     if not probe:
         ceiling_lines(led, spec, rounds)
-    dspec: Json = dict(spec)  # the spec the leaf's decisions read
+    dspec = cast(Spec, dict(spec))  # the spec the leaf's decisions read
     if not probe:  # the leaf's running tasks' live model minutes count in the budgets
         fl = B.inflight_minutes(w.queue, spec, w.log)
         if fl is not None:
-            dspec = {**spec, "inflight": fl}
+            dspec = cast(Spec, {**spec, "inflight": fl})
             out["inflight"] = fl
     dspec, rstate = with_reserve(w, dspec)
     if rstate == "ok":
-        rv = ST.obj(dspec["reserve"])
+        rv = ST.obj(dspec["reserve"])  # pyright: ignore[reportTypedDictNotRequiredAccess] - "ok": with_reserve set it
         out["reserve"] = {"reserved_min": rv["reserved_min"], "live": [ST.obj(r)["id"] for r in ST.items(rv["live"])]}
     match role:
         case "skeleton":
@@ -770,7 +771,7 @@ def _leaf_result(w: World, spec: Spec, lf: Json, raw: Path, outcome: str, out: J
 
 
 def _skeleton_end(
-    w: World, spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], dspec: Json, ask: P.Ask | None, out: Json
+    w: World, spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], dspec: Spec, ask: P.Ask | None, out: Json
 ) -> list[Json]:
     final = ST.obj(st.get("final"))
     outcome = final.get("outcome")
@@ -800,7 +801,7 @@ def _skeleton_end(
 
 
 def _hole_end(
-    w: World, spec: Spec, raw: Path, rounds: list[Json], final: Json, dspec: Json, order: int, out: Json
+    w: World, spec: Spec, raw: Path, rounds: list[Json], final: Json, dspec: Spec, order: int, out: Json
 ) -> list[Json]:
     v5 = ST.obj(spec.get("v5"))
     outcome = final.get("outcome")
@@ -855,7 +856,7 @@ def _hole_end(
 
 
 def _rest_end(
-    w: World, spec: Spec, lf: Json, raw: Path, rounds: list[Json], final: Json, dspec: Json, order: int, out: Json
+    w: World, spec: Spec, lf: Json, raw: Path, rounds: list[Json], final: Json, dspec: Spec, order: int, out: Json
 ) -> list[Json]:
     outcome = str(final.get("outcome") or "not run")
     sol, log_f = raw / "solution.lean", raw / "check.log"

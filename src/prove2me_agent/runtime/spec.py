@@ -4,7 +4,8 @@
 `data/task-spec.schema.json` is the contract (version 2, scaffolds v22 and v23). A spec that does not validate is
 refused before any work, with every error named. The poster can run the same check before it posts (`p2m-runtime spec
 check FILE`).
-`Spec` is the typed part the runtime routes on; the rest of the spec is read by the stage that owns it.
+`Spec` is the typed part the runtime routes on; the rest of the spec is read by the stage that owns it, through the
+types in `spec_types` (the schema's shape, key for key).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from typing import Any, Literal, assert_never, cast
 
 from jsonschema import Draft202012Validator
 
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.scaffold import ScaffoldName
 
 SPEC_VERSION = 2
@@ -47,7 +49,7 @@ class Spec:
     theorem: str
     scaffold: ScaffoldName
     caps: Caps | None  # None for a submit task, which runs no model
-    raw: dict[str, Any]  # the whole validated spec, for the stage that reads the rest
+    raw: T.PostedSpec  # the whole validated spec, for the stage that reads the rest
 
 
 @functools.cache
@@ -83,11 +85,11 @@ def _best(e: Any) -> list[Any]:
     return fewest[:8]
 
 
-def _role(doc: dict[str, Any]) -> TaskRole:
+def _role(doc: T.PostedSpec) -> TaskRole:
     if doc.get("role") == "submit":  # dispatch: ok (only a submit spec has a top-level role; the schema checked it)
         return "submit"
-    v5 = cast(dict[str, Any], doc["v5"])
-    match v5["role"]:
+    role = str(cast(T.ModelSpec, doc)["v5"]["role"])  # as a str: the last case names a role outside the contract
+    match role:
         case "skeleton":
             return "outline"
         case "hole":
@@ -115,14 +117,14 @@ def check(doc: object) -> Spec:
     errs = errors(doc)
     if errs:
         raise SpecError("the task spec breaks the contract:\n" + "\n".join(errs))
-    d = cast(dict[str, Any], doc)
+    d = cast(T.PostedSpec, doc)
     role = _role(d)
     caps: Caps | None
     match role:
         case "submit":
             caps = None
         case "outline" | "hole" | "rest" | "assembly":
-            c = cast(dict[str, int], d["caps"])
+            c = cast(T.ModelSpec, d)["caps"]
             caps = Caps(
                 steps=c["steps"],
                 minutes=c["minutes"],

@@ -14,7 +14,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -24,6 +24,7 @@ from prove2me_agent.runtime import prompts as P
 from prove2me_agent.runtime import scaffold
 from prove2me_agent.runtime.holes import seed as SD
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
+from prove2me_agent.runtime.spec_types import ModelRun
 from prove2me_agent.runtime.task import GiveBack
 
 Json = dict[str, Any]
@@ -480,7 +481,7 @@ def test_selection_leaf(tmp_path: Path) -> None:
         LF.selection_leaf(tmp_path, "2026-01-01", "N99")
 
 
-def spec(role: str | None, **kw: Any) -> Json:
+def spec(role: str | None, **kw: Any) -> ModelRun:
     s: Json = {
         "trial": TRIAL,
         "leaf": ALIAS,
@@ -493,7 +494,7 @@ def spec(role: str | None, **kw: Any) -> Json:
     }
     if role:
         s["v5"] = {"role": role, "gen": 1}
-    return {**s, **kw}
+    return cast(ModelRun, {**s, **kw})
 
 
 @pytest.fixture

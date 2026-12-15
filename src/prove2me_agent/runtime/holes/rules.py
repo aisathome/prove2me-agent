@@ -18,12 +18,13 @@ import re
 from collections.abc import Mapping
 from typing import Any, Literal, get_args
 
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes.extract import now
 from prove2me_agent.runtime.holes.ledger import Ledger
 
 Json = dict[str, Any]
-Spec = Mapping[str, Any]
+Spec = T.Spec
 FORMAT = 1
 Rule = Literal[
     "source_extract",  # a hole cut out by its source text (item 1)
@@ -78,7 +79,7 @@ def write(
         "hole": hole,
         "inputs": dict(inputs),
         "outcome": outcome if isinstance(outcome, str) else dict(outcome),
-        "scaffold": spec.get("scaffold"),
+        "scaffold": spec["scaffold"],
         "at": now(),
     }
     led.st.put(led.prefix + "/".join(("leaves", trial, leaf, "rules", _name(tid, rule, hole))), _dumps(rec))

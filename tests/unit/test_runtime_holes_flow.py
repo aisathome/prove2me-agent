@@ -10,7 +10,7 @@ import dataclasses
 import json
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -28,6 +28,7 @@ from prove2me_agent.runtime.holes import seed as SD
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes import tasks as TK
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger, prefix_of
+from prove2me_agent.runtime.spec_types import ModelRun
 
 Json = dict[str, Any]
 LEAF = "p2m-abc123"
@@ -46,24 +47,27 @@ def base_text(n: int) -> str:
     return f"import Mathlib\n\n{blocks}theorem solution (n : ℕ) : n + 0 = 0 + n := by\n  simp\n"
 
 
-def spec(role: str = "skeleton", gen: int = 1, task: str = SKEL1, **kw: Any) -> Json:
+def spec(role: str = "skeleton", gen: int = 1, task: str = SKEL1, **kw: Any) -> ModelRun:
     v5: Json = {"role": role, "gen": gen, "task": task, **kw.pop("v5", {})}
-    return {
-        "v": 2,
-        "scaffold": "v22",
-        "trial": TRIAL,
-        "leaf": "N01",
-        "leaf_id": LEAF,
-        "group": "g1",
-        "theorem": "Ex.thm",
-        "selection": "sel1",
-        "order": 4,
-        "task": task,
-        "date": "2000-01-01",
-        "caps": {"steps": 90, "minutes": 60, "fix_rounds": 2, "fix_steps": 40, "fix_minutes": 20},
-        "v5": v5,
-        **kw,
-    }
+    return cast(
+        ModelRun,
+        {
+            "v": 2,
+            "scaffold": "v22",
+            "trial": TRIAL,
+            "leaf": "N01",
+            "leaf_id": LEAF,
+            "group": "g1",
+            "theorem": "Ex.thm",
+            "selection": "sel1",
+            "order": 4,
+            "task": task,
+            "date": "2000-01-01",
+            "caps": {"steps": 90, "minutes": 60, "fix_rounds": 2, "fix_steps": 40, "fix_minutes": 20},
+            "v5": v5,
+            **kw,
+        },
+    )
 
 
 def row(gen: int, i: int, **kw: Any) -> Json:
@@ -83,7 +87,7 @@ def row(gen: int, i: int, **kw: Any) -> Json:
     }
 
 
-def manifest(led: Ledger, gen: int = 1, n: int = 2, commit: bool = True, sp: Json | None = None, **kw: Any) -> Json:
+def manifest(led: Ledger, gen: int = 1, n: int = 2, commit: bool = True, sp: ModelRun | None = None, **kw: Any) -> Json:
     rows: list[Json] = kw.pop("holes", None) or [row(gen, i) for i in range(n)]
     m: Json = {
         "v": 1,
@@ -123,7 +127,9 @@ def record(
     hole_key: str | None = None,
     hole_index: int | None = None,
 ) -> Json:
-    outline = gen is not None and tid != ST.skel_id(spec, gen)  # an outline's own record has no outline label
+    outline = gen is not None and tid != ST.skel_id(
+        cast(ModelRun, spec), gen
+    )  # an outline's own record has no outline label
     labels: Json = {"trial": spec["trial"], **({"outline": str(gen)} if outline else {})}
     out: Json = {"id": tid, "title": title, "order": order, "role": role, "spec": spec, "labels": labels}
     for k, v in (("parent", parent), ("retry_of", retry_of), ("replaces", replaces), ("hole_key", hole_key)):
@@ -245,8 +251,8 @@ def test_ids_limits_and_the_ledger_layout(led: Ledger) -> None:
     assert prefix_of({"trial": "bench-x", "ledger_isolate": True}) == "holes/bench/bench-x/"
     assert prefix_of({"trial": "t9"}) == "holes/"
     with pytest.raises(scaffold.ScaffoldError):
-        ST.scaffold_of({"scaffold": "v1"})
-    assert ST.role_of({"v5": {"role": "hole"}}) == "hole" and ST.role_of({}) is None
+        ST.scaffold_of(cast(ModelRun, {"scaffold": "v1"}))
+    assert ST.role_of(cast(ModelRun, {"v5": {"role": "hole"}})) == "hole" and ST.role_of(cast(ModelRun, {})) is None
     m = manifest(led)
     assert led.manifests(TRIAL, LEAF)[0]["gen"] == 1 and led.manifests(TRIAL, "p2m-000000") == []
     assert led.trials() == [TRIAL] and led.manifests_under(TRIAL, LEAF)[0]["task"] == SKEL1
@@ -304,13 +310,13 @@ def test_an_outline_whose_steps_are_closed_goes_to_the_assembly(led: Ledger) -> 
     tasks = D.first_tasks(spec(), m, led, 4, record)
     assert ids(tasks) == [f"{SKEL1}-asm"] and tasks[0]["order"] == 4
     assert tasks[0]["labels"][TK.HOLE_STATES] == "1=prepass:simp 2=known:Nat.x"
-    assert TK.asm_order({"order": 4, "leaf_group": "x"}, 4) == 4
+    assert TK.asm_order(cast(ModelRun, {"order": 4, "leaf_group": "x"}), 4) == 4
 
 
 # ----------------------------------------------------------------------------- after a hole task
 
 
-def hole_spec(i: int, gen: int = 1, att: int = 1, **kw: Any) -> Json:
+def hole_spec(i: int, gen: int = 1, att: int = 1, **kw: Any) -> ModelRun:
     tid = ST.hole_task_id(f"{TRIAL}-{LEAF}-s{gen}", i, att)
     return spec("hole", gen, tid, v5={"index": i, "attempt": att, "key": row(gen, i)["key"]}, **kw)
 
@@ -403,7 +409,7 @@ def test_the_stall_fields() -> None:
 # ----------------------------------------------------------------------------- the in-place task
 
 
-def rest_spec(m: Json, att: int = 1, **v5: Any) -> Json:
+def rest_spec(m: Json, att: int = 1, **v5: Any) -> ModelRun:
     tid = f"{SKEL1}-rest" + (f"-a{att}" if att > 1 else "")
     return spec("rest", 1, tid, v5={"key": A.rest_key(m), **({"attempt": att} if att > 1 else {}), **v5})
 
@@ -496,7 +502,7 @@ def test_a_proved_assembly_and_its_explanation(led: Ledger, tmp_path: Path) -> N
     d, tasks = D.advance(hole_spec(1), led, 4, record)
     assert d is not None and d["next"] == "assemble" and ids(tasks) == [f"{SKEL1}-asm"]
     sp = tasks[0]["spec"]
-    r = PA.assemble({**sp, "task": f"{SKEL1}-asm"}, {"slug": "ex"}, tmp_path / "raw", world(led))
+    r = PA.assemble(cast(ModelRun, {**sp, "task": f"{SKEL1}-asm"}), {"slug": "ex"}, tmp_path / "raw", world(led))
     assert r["outcome"] == "proved" and r["next"] is None and r["fp"] is None
     asm = led.assembly(TRIAL, LEAF, 1) or {}
     assert asm["outcome"] == "proved" and "simp" in asm["text"]
@@ -634,7 +640,9 @@ def test_the_reserve_trims_a_task_to_fit_and_the_round_plan_follows() -> None:
     c = B.clamp(sp, 120.0, 15.0)
     assert c["reserve_min"] == 120 and c["caps"]["minutes"] == 40
     assert c["leaf_caps"] == sp["caps"]  # its children start from the plan's caps, not the cut ones
-    assert B.clamp(c, 100.0, 15.0)["leaf_caps"] == sp["caps"] and "leaf_caps" not in B.clamp(sp, 1000.0, 15.0)
+    assert B.clamp(cast(ModelRun, c), 100.0, 15.0)["leaf_caps"] == sp["caps"] and "leaf_caps" not in B.clamp(
+        sp, 1000.0, 15.0
+    )
     tight = B.clamp(sp, 30.0, 15.0)
     assert tight["caps"]["fix_rounds"] == 0 and tight["caps"]["minutes"] == 30
     assert B.fit_rounds(4, 2, 60, 20, None) == (4, 2, True)
@@ -931,7 +939,7 @@ def test_a_hole_task_that_ends_the_leaf_cancels_the_outlines_tasks(led: Ledger, 
     manifest(led, n=2, gen=3)
     s3 = f"{TRIAL}-{LEAF}-s3"
     q = Queue([{"id": f"{s3}-h01", "state": "leased"}, {"id": f"{s3}-h02", "state": "queued"}])
-    sp = {**hole_spec(1, gen=3), "repair_depth": 2}
+    sp = cast(ModelRun, {**hole_spec(1, gen=3), "repair_depth": 2})
     raw = model_raw(tmp_path, "h", solution_neg__lean="theorem solution_neg := by decide")
     v5 = PA.after_run(sp, {"slug": "ex"}, raw, {"final": {"outcome": "disproved"}, "rounds": []}, world(led, q))
     assert v5["failure"] == "false" and v5["next"] == "done"

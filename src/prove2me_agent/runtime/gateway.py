@@ -23,12 +23,13 @@ import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import Any, Literal, assert_never
+from typing import Any, Literal, assert_never, cast
 
 from aisathome_harness import queue as HQ
 from aisathome_harness import slotgate as SG
 
 from prove2me_agent.runtime import config
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.release import NO_MODEL_ROLES, SUBMIT_KIND, model_kinds, scaffold_kind, scaffold_of
 
 MAX_NEEDS = 64  # the gateway's maxTaskNeeds
@@ -123,7 +124,7 @@ def bundle_label(bid: object) -> str | None:
     return bid[len("sha256-") :][:12] if isinstance(bid, str) and bid.startswith("sha256-") else None
 
 
-def labels(spec: Mapping[str, Any], gen: int | None = None, hole_index: int | None = None) -> dict[str, str]:
+def labels(spec: T.Spec, gen: int | None = None, hole_index: int | None = None) -> dict[str, str]:
     """A task's public labels (strings; the gateway's checkLabels): trial, leaf id, alias, group, scaffold, lane,
     rubric class and id, the selection (a spec made with `selection_label`), the bundle's 12 hex, the outline and hole
     numbers, `repair: assembly` for an assembly repair."""
@@ -158,7 +159,7 @@ def gateway_hole_id(key: str) -> str:
 
 
 def typed_fields(
-    spec: Mapping[str, Any],
+    spec: T.Spec,
     role: SpecRole,
     *,
     gen: int | None = None,
@@ -194,7 +195,7 @@ def task_record(
     spec: Json, tid: str, title: str, order: int, role: SpecRole, max_tries: int | None = None, **rel: Any
 ) -> Json:
     """A model task as `create` takes it."""
-    tf = typed_fields(spec, role, **rel)
+    tf = typed_fields(cast(T.ModelSpec, spec), role, **rel)
     return {
         "id": tid,
         "kind": tf.pop("kind"),

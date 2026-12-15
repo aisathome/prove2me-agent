@@ -22,15 +22,16 @@ from collections.abc import Mapping
 from typing import Any, Literal, assert_never, cast, get_args
 
 from prove2me_agent.runtime import scaffold as S
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import text as H
 from prove2me_agent.runtime.holes.assemble import rest_key
 from prove2me_agent.runtime.holes.ledger import Ledger
 
 Json = dict[str, Any]
-Spec = Mapping[str, Any]
+Spec = T.Spec
 Status = Literal["proved", "false", "failed", "open", "inplace"]
 RestStatus = Literal["proved", "failed", "open", "none"]
-SpecRole = Literal["skeleton", "hole", "rest", "asm"]  # a holes task's role (`v5.role`)
+SpecRole = T.SpecRole  # a holes task's role (`v5.role`)
 Next = Literal["wait", "retry", "start", "rest", "assemble", "asm_repair", "reskeleton", "done"]
 NEXTS: tuple[Next, ...] = get_args(Next)
 
@@ -79,7 +80,7 @@ def items(x: object) -> list[Any]:
     return cast(list[Any], x) if isinstance(x, list) else []
 
 
-def role_of(spec: Mapping[str, Any]) -> SpecRole | None:
+def role_of(spec: Spec) -> SpecRole | None:
     """The task's holes role (`v5.role`), or None for a task outside the holes."""
     r = obj(spec.get("v5")).get("role")
     match r:

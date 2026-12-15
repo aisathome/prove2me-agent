@@ -16,13 +16,14 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import assemble as A
 from prove2me_agent.runtime.holes import extract as E
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes.ledger import Ledger
 
 Json = dict[str, Any]
-Spec = Mapping[str, Any]
+Spec = T.Spec
 
 # a hole try's outcome -> its failure kind (an outcome not listed is its own kind)
 FAILURE = {
@@ -202,7 +203,7 @@ def record_hole(
         "steps": sum(int(r.get("steps") or 0) for r in rounds),
         "model_min": _minutes(rounds),
         "model": spec.get("model") or "agent",
-        "scaffold": spec.get("scaffold"),
+        "scaffold": spec["scaffold"],
         "at": E.now(),
     }
     if v5.get("mode"):
@@ -333,7 +334,7 @@ def record_result(led: Ledger, spec: Spec, outcome: str, text: str | None, check
         "trial": spec["trial"],
         "leaf": spec["leaf"],
         "leaf_id": spec.get("leaf_id"),
-        "scaffold": spec.get("scaffold"),
+        "scaffold": spec["scaffold"],
         "text": text,
         "at": E.now(),
         "check": {k: ck.get(k) for k in (*CHECK_FIELDS, "target", "file")},
