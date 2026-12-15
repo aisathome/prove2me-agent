@@ -196,6 +196,17 @@ class FixRounds:
     minutes: int
 
 
+# A switch a declaration may turn on before the module that runs it is built: a plan of a scaffold that turns one on
+# is not posted (`post.plan`), so no trial records one scaffold's name over another's behaviour. The change that
+# builds a switch takes its name out.
+UNBUILT: frozenset[str] = frozenset({"budget_exit_message", "stray_action_watch", "step_continuation"})
+
+
+def unbuilt(s: Scaffold) -> list[str]:
+    """The switches `s` turns on that no module runs yet (`UNBUILT`), sorted."""
+    return sorted(k for k in UNBUILT if getattr(s, k))
+
+
 @dataclass(frozen=True, kw_only=True)
 class Post:
     """What a poster reads to make a leaf's first (outline) task (`post/`): the statement index export the scaffold

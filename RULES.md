@@ -258,7 +258,9 @@ inputs, outcome; each leaf's end writes a `leaf_stop` line with why it stopped.
 ## Scaffold v24 (declared features; v22 and v23 declare each one off)
 
 v24 is v23 with the keys below turned on; v22 and v23 declare each one off, so their tasks run exactly as before
-(`tests/regression/test_runtime_after.py` holds v23's decisions on every recorded task).
+(`tests/regression/test_runtime_after.py` holds v23's decisions on every recorded task). A switch turned on before
+the module that runs it is built is listed in `scaffold.UNBUILT`, and a plan of a scaffold that turns one on is not
+posted: no trial records v24 over v23's behaviour.
 
 | rule | reason |
 |---|---|

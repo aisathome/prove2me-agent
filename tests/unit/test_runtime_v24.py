@@ -54,3 +54,13 @@ def test_a_task_spec_may_name_v24() -> None:
         spec.check(doc)
     doc["pins"]["scaffold"] = "v24"
     assert spec.check(doc).scaffold == "v24"
+
+
+def test_a_plan_of_a_scaffold_with_an_unbuilt_switch_is_not_posted() -> None:
+    from prove2me_agent.runtime.post import plan as PP
+
+    assert scaffold.unbuilt(scaffold.load("v23")) == []
+    assert scaffold.unbuilt(scaffold.load("v24")) == sorted(scaffold.UNBUILT)
+    assert PP._scaffold("v23").scaffold == "v23"  # pyright: ignore[reportPrivateUsage] - the plan's scaffold check
+    with pytest.raises(PP.PlanError, match="not built yet"):
+        PP._scaffold("v24")  # pyright: ignore[reportPrivateUsage] - the plan's scaffold check
