@@ -209,9 +209,12 @@ def test_exempt_tasks_ask_nothing(tmp_path: Path, kw: Json, why: str) -> None:
         (task("t90-p2m-0a1b2c-submit-aa", "leased", "p2m-submit"), "our_submission"),
         (
             {**task("t90-p2m-0a1b2c-submit-aa", "done", "p2m-submit"), "result": {"outcome": "pending"}},
-            "our_submission",
+            "open",  # a pending outcome stays after a later rejection
         ),
-        ({**task("t90-p2m-0a1b2c-submit-aa", "done", "p2m-submit"), "outcome": "accepted"}, "our_submission"),
+        (
+            {**task("t90-p2m-0a1b2c-submit-aa", "done", "p2m-submit"), "outcome": "accepted"},
+            "open",
+        ),  # Proved on prove2me tells it
         ({**task("t90-p2m-0a1b2c-submit-aa", "done", "p2m-submit"), "result": {"outcome": "rejected"}}, "open"),
         ({**task("t90-p2m-ffffff-submit-aa", "queued", "p2m-submit"), "labels": {"leaf": "p2m-ffffff"}}, "open"),
     ],
