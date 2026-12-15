@@ -16,6 +16,11 @@ How a GET that prove2me did not answer usefully (429, 5xx) is retried is the cal
   5, 20, 60, 180 and 300 s (a 429's Retry-After lengthens the wait), then raise `Transient`; a quarter second after
   every answered GET. The token refresh is retried the same way.
 
+An API key that prove2me refuses (HTTP 401 on the token refresh: keys expire, and can be revoked) raises `KeyRejected`,
+whose message begins "prove2me key expired or revoked", and the client's log gets the same line, under either policy:
+it is never retried, and it reads the same in every log. A GET answered 401 with a token in hand is logged with those
+words too, and answered to the caller as before.
+
 `post` sends one request and never retries: the one POST of a proof is its caller's (runtime.submit), which must
 tell "never sent" from "may have reached prove2me".
 
@@ -47,6 +52,13 @@ Exhausted = Literal["stop", "transient"]
 
 class StopRun(RuntimeError):
     """prove2me answered 429 or 5xx on every try of a GET (policy `SELECTION`): the run stops."""
+
+
+KEY_REJECTED = "prove2me key expired or revoked"
+
+
+class KeyRejected(RuntimeError):
+    """prove2me refused the API key (HTTP 401 on the token refresh)."""
 
 
 class BudgetSpent(RuntimeError):
@@ -218,6 +230,10 @@ class Prove2meClient:
         for i, wait in enumerate(tries):
             try:
                 ans = self._refresh_once()
+                if ans[0] == 401:
+                    msg = f"{KEY_REJECTED} (HTTP 401 on the token refresh)"
+                    self._say(msg)
+                    raise KeyRejected(msg)
                 if ans[0] == 200:
                     d = json.loads(ans[1])
                     tok = {"access_token": d["access_token"], "expires_at": d.get("expires_at") or 0}
@@ -271,6 +287,8 @@ class Prove2meClient:
                 why = type(e).__name__
             else:
                 if code != 429 and code < 500:
+                    if code == 401:
+                        self._say(f"GET {path.split('?')[0]}: HTTP 401 ({KEY_REJECTED}, or its token refused)")
                     return code, {"error": ans[1][:300].decode(errors="replace")}
                 why = f"HTTP {code}"
                 if code == 429:

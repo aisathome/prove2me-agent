@@ -226,6 +226,7 @@ TUNING: dict[str, str] = {
     "P2M_BUILD_SLOTS": "",  # the host's Lean build slots (1-8); slot files above it are removed at start
     "P2M_BUILD_MIN_FREE_GB": "",  # a Lean build waits for this much available memory; unset: the harness's
     "P2M_WARM_EVERY_S": "300",  # the first model worker's periodic Mathlib warm-up; 0: off
+    "P2M_OPEN_CHECK_S": "1800",  # a model task's check that its leaf is open on prove2me: the cache per leaf; 0: off
     "P2M_WARM": "1",  # the Mathlib warm-up (before a session, and the periodic one): 1 or 0
     "P2M_JAIL_IMAGE": "",  # the image of the jail every Lean run on a model's text uses; unset: P2M_IMAGE
     "P2M_JAIL_USER": "",  # the jail's uid:gid (never root, never the worker's); unset: the harness's
@@ -388,3 +389,27 @@ def lean(env: Mapping[str, str], work: Path) -> LeanConfig:
         defs_cache=defs_cache,
         warm=warm in ON,
     )
+
+
+# ----------------------------------------------------------------------------- the open check (leaf_open.py)
+
+
+@dataclass(frozen=True, kw_only=True)
+class OpenCheckConfig:
+    api_base: str  # prove2me's API base (P2M_API_BASE, with its default): the public search is under it
+    cache_s: float  # P2M_OPEN_CHECK_S
+
+
+def open_check(env: Mapping[str, str]) -> OpenCheckConfig | None:
+    """The open check's settings, None when P2M_OPEN_CHECK_S is 0 (off). ConfigError for a malformed value. It reads
+    no key: the public search needs none."""
+    bad: list[str] = []
+    cache_s = _number(env, bad, "P2M_OPEN_CHECK_S", 0)
+    base = env.get("P2M_API_BASE", "").strip() or DEFAULTS["P2M_API_BASE"]
+    if not base.startswith(("https://", "http://")):
+        bad.append("P2M_API_BASE is not a URL")
+    if bad:
+        raise ConfigError("open check configuration: " + "; ".join(bad))
+    if not cache_s:
+        return None
+    return OpenCheckConfig(api_base=base.rstrip("/"), cache_s=cache_s)

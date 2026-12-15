@@ -251,19 +251,24 @@ def created_fields(w: World, tasks: list[Json]) -> Json:
     return {"created": made, **({"create_failed": failed} if failed else {})}
 
 
-def _cancel(w: World, q: B.Queue, tid: str, why: str, by: str) -> bool:
+def cancel(q: B.Queue, tid: str, why: str, by: str, log: Log) -> bool:
+    """Cancel the open task `tid`, closed by the task `by`; whether the gateway did."""
     try:
         code, _ = q.call("POST", q._t(tid) + "/cancel", {"reason": why, "closed_by": by})  # pyright: ignore[reportPrivateUsage] - the queue client's task path
         if code == 400:  # a gateway without closed_by on cancel
             code, _ = q.cancel(tid, why)
     except OSError as e:
-        w.log(f"[{tid}] cancel: gateway unreachable ({type(e).__name__})")
+        log(f"[{tid}] cancel: gateway unreachable ({type(e).__name__})")
         return False
     if code == 200:
-        w.log(f"[{tid}] cancelled ({why})")
+        log(f"[{tid}] cancelled ({why})")
         return True
-    w.log(f"[{tid}] cancel: HTTP {code}")
+    log(f"[{tid}] cancel: HTTP {code}")
     return False
+
+
+def _cancel(w: World, q: B.Queue, tid: str, why: str, by: str) -> bool:
+    return cancel(q, tid, why, by, w.log)
 
 
 def _listed(w: World, spec: Spec, states: Iterable[str], what: str) -> list[str] | None:

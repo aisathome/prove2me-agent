@@ -226,6 +226,7 @@ never ignored):
 | `P2M_BUILD_SLOTS` | unset | the host's Lean build slots (1-8) |
 | `P2M_WARM_EVERY_S` | 300 | the first model worker's Mathlib warm-up; 0: off |
 | `P2M_WARM` | 1 | the Mathlib warm-up (before a session, and the periodic one); 0: off |
+| `P2M_OPEN_CHECK_S` | 1800 | a model task's check at its start that its leaf is still open on prove2me (public search, no key): how long one answer per leaf is kept; 0: off |
 | `P2M_BUILD_MIN_FREE_GB` | the harness's | a Lean build waits for this much available memory |
 | `P2M_JAIL_IMAGE`, `P2M_JAIL_USER` | `P2M_IMAGE`, the harness's | the jail every Lean run on a model's text uses: its image, its uid:gid |
 | `P2M_JAIL_MEMORY_GB` | 3/4 of memory, at least 8 | the jail's memory limit |

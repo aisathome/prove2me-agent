@@ -18,6 +18,7 @@ from aisathome_harness import checkpoint as K
 from aisathome_harness import worker as HW
 from aisathome_harness.project import ProjectStatus, Status
 
+from prove2me_agent.runtime import leaf_open as LO
 from prove2me_agent.runtime import release as R
 from prove2me_agent.runtime import task as TK
 from prove2me_agent.runtime.holes import state as ST
@@ -266,6 +267,86 @@ def test_pins_and_missing_stages(tmp_path: Path) -> None:
     assert not (tmp_path / "gone").exists()
 
 
+class OpenFake:
+    """The gateway's queue for the open check: our submit tasks (none) and the leaf's queued tasks; cancels kept."""
+
+    def __init__(self, tasks: list[Json]) -> None:
+        self.tasks = tasks
+        self.cancelled: list[str] = []
+
+    def list(self, state: str = "", kind: str = "", exported: str = "") -> tuple[int, Any]:
+        return 200, {
+            "tasks": [t for t in self.tasks if (not state or t["state"] == state) and (not kind or t["kind"] == kind)]
+        }
+
+    def call(self, method: str, path: str = "", body: Json | None = None) -> tuple[int, Any]:
+        self.cancelled.append(path.split("/")[1])
+        return 200, {}
+
+    @staticmethod
+    def _t(task: str) -> str:
+        return "/" + task
+
+
+def open_child(tmp_path: Path, stages: Any, status: str, queue: OpenFake | None = None) -> tuple[TK.Child, list[str]]:
+    """A child whose open check reads `status` from a faked public search ('' : no answer is expected)."""
+    urls: list[str] = []
+    body = {"theorems": [{"id": "0a1b2c3d-0000-4000-8000-000000000000", "theorem_name": "Foo.bar", "status": status}]}
+
+    def transport(method: str, url: str, headers: dict[str, str], b: bytes | None, timeout: float) -> tuple[int, bytes]:
+        urls.append(url)
+        assert status, "no lookup expected"
+        return 200, json.dumps(body).encode()
+
+    c = child(tmp_path, stages)
+    c.queue = cast(Any, queue)
+    c.open_check = LO.OpenCheck(
+        tmp_path / "work", "https://p2m.invalid/api/v1", cast(Any, queue), 1800, transport=transport
+    )
+    return c, urls
+
+
+@pytest.mark.parametrize("role", ["skeleton", "hole", "rest", "asm"])
+def test_a_leaf_closed_elsewhere_ends_the_task_at_its_start(tmp_path: Path, role: str) -> None:
+    q = OpenFake(
+        [
+            {"id": "t90-p2m-0a1b2c-s1-h03", "state": "queued", "kind": "p2m-v17", "labels": {"leaf": "p2m-0a1b2c"}},
+            {"id": "t90-p2m-0a1b2c-s1-h04", "state": "leased", "kind": "p2m-v17", "labels": {"leaf": "p2m-0a1b2c"}},
+        ]
+    )
+    stages = FakeStages()
+    c, urls = open_child(tmp_path, stages, "Proved", q)
+    res = TK.run_task(c, spec_of(v5={"role": role, "gen": 1}))
+    assert stages.calls == [] and len(urls) == 1  # no stage ran: no Lean, no model
+    assert res["outcome"] == "closed_elsewhere" and res["checks_passed"] is False and res["model_min"] == 0
+    sc = res["score"]
+    assert sc["scored"] is False and sc["detail"] == "closed elsewhere: Foo.bar is Proved on prove2me"
+    assert sc["race"]["verdict"] == "closed_elsewhere" and sc["v5"]["end"] == "closed_elsewhere"
+    assert sc["v5"]["cancelled"] == ["t90-p2m-0a1b2c-s1-h03"] == q.cancelled  # the running one finishes
+    assert "provenance" in sc
+    raw = tmp_path / "work" / "raw" / "2030-01-02" / "t90-p2m-0a1b2c-s1"
+    assert json.loads((raw / "closed_elsewhere.json").read_text())["status"] == "Proved"
+    assert any(k.startswith("evidence/t90-p2m-0a1b2c-s1/") for k in K.DirStore(tmp_path / "store").list(""))
+
+
+def test_an_open_leaf_runs_and_a_resumed_or_calibration_task_is_not_checked(tmp_path: Path) -> None:
+    stages = FakeStages()
+    c, urls = open_child(tmp_path, stages, "Open")
+    res = TK.run_task(c, spec_of(v5={"role": "skeleton", "gen": 1}))
+    assert res["outcome"] == "proved" and "run_rounds" in stages.calls and len(urls) == 1
+    stages = FakeStages()
+    c, urls = open_child(tmp_path / "b", stages, "")
+    raw = tmp_path / "b" / "work" / "raw" / "2030-01-02" / "t90-p2m-0a1b2c-s1"
+    raw.mkdir(parents=True)
+    (raw / "rounds.json").write_text("{}")  # a resumed task: its model ran already
+    assert TK.run_task(c, spec_of(v5={"role": "skeleton", "gen": 1}))["outcome"] == "proved" and urls == []
+    c, urls = open_child(tmp_path / "c", FakeStages(), "")
+    res = TK.run_task(c, spec_of(v5={"role": "skeleton", "gen": 1}, group="calibration"))
+    assert res["outcome"] == "proved" and urls == []
+    c, urls = open_child(tmp_path / "d", FakeStages(), "")  # the check itself breaks: the task runs (fail open)
+    assert TK.run_task(c, spec_of(v5={"role": "skeleton", "gen": 1}))["outcome"] == "proved" and len(urls) == 1
+
+
 def test_role_of() -> None:
     assert ST.role_of(cast(ModelRun, {"v5": {"role": "hole"}})) == "hole"
     assert ST.role_of(cast(ModelRun, {"v5": {"role": "other"}})) is None
@@ -391,6 +472,9 @@ def test_child_of_config(tmp_path: Path) -> None:
     }
     c = TK.child(env, log=NOLOG)
     assert isinstance(c.store, K.DirStore) and c.queue is not None and isinstance(c.stages, TK.NoStages)
+    assert c.open_check is not None and c.open_check.queue is c.queue and c.open_check.cache_s == 1800
+    assert c.open_check.api_base == "https://prove2.me/api/v1"
+    assert TK.child({**env, "P2M_OPEN_CHECK_S": "0"}, log=NOLOG).open_check is None
     assert c.endpoint() == TK.Endpoint("https://gateway.invalid/v1", Path("/nonexistent/model.key"), "deep")
     active = lambda: ProjectStatus(Status.ACTIVE, agreement="on file")  # noqa: E731
     assert callable(TK.submit_runner(c, active, "https://p2m.invalid/api/v1", lambda: "k"))
