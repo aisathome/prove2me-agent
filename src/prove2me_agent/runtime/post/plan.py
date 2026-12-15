@@ -213,141 +213,240 @@ def _scaffold(name: str) -> scaffold.Scaffold:
             raise PlanError(f"plan: scaffold {name!r}; this runtime runs {', '.join(scaffold.SCAFFOLDS)}")
 
 
-def tasks(plan: Json, root: Path, allow_pii: bool = False) -> Tasks:
-    """The plan's tasks (validated with `load` first) from the selections and the registry under `root`."""
+@dataclass(frozen=True, kw_only=True)
+class PlanSettings:
+    """What a plan says for all its blocks: the trial, its scaffold, the band of a trial t<N> (or of the trial a
+    bench is paired with), and what every task's spec and record copy."""
+
+    trial: str
+    sc: scaffold.Scaffold
+    band: int | None
+    lanes: Json
+    submit_auto: bool
+    max_tries: Any  # as the plan gives it (None: the default)
+    created_by: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class Block:
+    """One block of a plan, checked: its own settings over its lane's entry over the plan's, and what the scaffold
+    gives where none of them says."""
+
+    group: str
+    selection: str
+    lane: str | None
+    leaves: list[str]  # as the plan names them: ids or aliases
+    classes: dict[str, str]
+    rubric: object
+    order: int
+    thinking_budget: Any
+    caps: Json  # round 1 and the fix rounds
+    index: bool
+    outline_min_holes: Any
+    limits: Json
+    pins: Json
+    case_cap: Json | None
+    probe: bool
+
+
+def plan_settings(plan: Json) -> PlanSettings:
+    """The plan's own settings; PlanError for a trial id or a scaffold this runtime does not take."""
     trial_id = str(plan["trial"])
     if not TRIAL_RE.match(trial_id):
         raise PlanError(f"plan: trial {trial_id!r} must be 1-16 of a-z, 0-9, '.', '-' (e.g. t4)")
-    sc = _scaffold(str(plan["scaffold"]))
-    submit = plan.get("submit", "off")
-    reg = Registry(root / "leaves.jsonl")
-    band = trial_band(trial_id) or trial_band(str(plan.get("paired_with") or ""))
+    return PlanSettings(
+        trial=trial_id,
+        sc=_scaffold(str(plan["scaffold"])),
+        band=trial_band(trial_id) or trial_band(str(plan.get("paired_with") or "")),
+        lanes=cast(Json, plan.get("lanes") or {}),
+        submit_auto=plan.get("submit", "off") == "auto",
+        max_tries=plan.get("max_tries"),
+        created_by=plan.get("created_by") or DEFAULT_CREATOR,
+    )
+
+
+def ledger_isolate(plan: Json, trial_id: str) -> bool:
+    """Whether the plan's tasks keep a ledger of their own; PlanError for a trial t<N>."""
     iso = plan.get("ledger_isolate")
     if iso and trial_band(trial_id) is not None:
         raise PlanError("plan: ledger_isolate is for benches, not for a trial t<N> (its proofs serve later trials)")
-    lanes = cast(Json, plan.get("lanes") or {})
+    return bool(iso)
+
+
+def _order(b: Json, i: int, band: int | None) -> int:
+    """The block's order: its own (else its place in the plan), within the trial's band when there is one."""
+    order = int(b.get("order", i))
+    if band is None:
+        return order
+    if not 0 <= order < BAND - 1:
+        raise PlanError(f"plan block {i}: order {order}: 0-{BAND - 2} within a trial's band")
+    return band + 1 + order
+
+
+def block_settings(plan: Json, ps: PlanSettings, i: int, b: Json) -> Block:
+    """Block `i` of the plan, checked without reading a file; PlanError names the first setting that is wrong."""
+    sc = ps.sc
+    lane_cfg = cast(Json, ps.lanes.get(str(b.get("lane"))) or {})
+
+    def opt(k: str) -> Any:
+        return b.get(k, lane_cfg.get(k, plan.get(k)))
+
+    def or_scaffold(k: str, own: int) -> Any:
+        return own if opt(k) is None else opt(k)
+
+    group, snap = str(b.get("group") or ""), str(b.get("selection") or "")
+    if not GROUP_RE.match(group) or not SELECTION_RE.match(snap):
+        raise PlanError(
+            f"plan block {i}: group (a-z, 0-9, -) and selection (raw/<selection>/selection.json) are required"
+        )
+    lane = cast(str | None, b.get("lane"))
+    if lane is not None and (lane == "calibration") != (group == "calibration"):
+        raise PlanError(
+            f"plan block {i}: lane {lane!r} with group {group!r}: the calibration lane is the calibration group"
+        )
+    classes = cast(dict[str, str], b.get("classes") or {})
+    rubric = b.get("rubric")
+    leaves = [str(x) for x in cast(list[Any], b["leaves"])]
+    if any(c not in RUBRIC_CLASSES for c in classes.values()) or set(classes) - set(leaves):
+        raise PlanError(f"plan block {i}: classes must map the block's leaves to one of {RUBRIC_CLASSES}")
+    if rubric is not None and not RUBRIC_ID_RE.match(str(rubric)):
+        raise PlanError(f"plan block {i}: rubric {rubric!r}: the rubric's 12-hex id")
+    order = _order(b, i, ps.band)
+    tb = opt("thinking_budget")
+    if tb is not None and not (tb == -1 or 0 <= tb <= MAX_THINKING_BUDGET):
+        raise PlanError(f"plan block {i}: thinking_budget must be -1 or 0..{MAX_THINKING_BUDGET}")
+    index = bool(opt("index")) or sc.post.index  # a plan turns the index on; off is the scaffold's to say
+    omh = opt("outline_min_holes")
+    if omh is not None and not _int_at_least(omh, 1):
+        raise PlanError(f"plan block {i}: outline_min_holes must be a whole number >= 1")
+    limits = _limits(opt, i)
+    return Block(
+        group=group,
+        selection=snap,
+        lane=lane,
+        leaves=leaves,
+        classes=classes,
+        rubric=rubric,
+        order=order,
+        thinking_budget=tb,
+        caps={
+            "steps": or_scaffold("steps", sc.post.round1.steps),
+            "minutes": or_scaffold("minutes", sc.post.round1.minutes),
+            "fix_rounds": or_scaffold("fix_rounds", sc.post.fix.rounds),
+            "fix_steps": or_scaffold("fix_steps", sc.post.fix.steps),
+            "fix_minutes": or_scaffold("fix_minutes", sc.post.fix.minutes),
+        },
+        index=index,
+        outline_min_holes=omh,
+        limits=limits,
+        pins=plan_pins(plan, sc, index),
+        case_cap=cast(Json | None, b.get("case_cap", plan.get("case_cap"))),
+        probe=bool(opt("probe")),
+    )
+
+
+def block_leaves(root: Path, reg: Registry, blk: Block) -> list[Json]:
+    """The block's leaves from its selection, in the plan's order (a leaf named by its id is found by the alias the
+    registry gives it there)."""
+    names = [reg.alias_in(n, blk.selection) if LEAF_ID_RE.match(n) else n for n in blk.leaves]
+    return selection_leaves(root, blk.selection, names)
+
+
+def pii_note(lf: Json, hits: list[Json]) -> str:
+    """Why a leaf with personal data in its first prompt or definitions is left out."""
+    return (
+        f"{lf['id']}: the gateway would refuse it as personal data ({len(hits)} hits, e.g. "
+        f"{hits[0]['kind']} in {hits[0]['in']})"
+    )
+
+
+def _within_case_cap(spec: Json, cap: Json, sc: scaffold.Scaffold) -> Json:
+    """The spec with the leaf's case cap, and its first outline cut to the cap's budget when it has one."""
+    spec["case_cap"] = {**cap, "from_gen": 1}
+    gpu_h = cap.get("gpu_h")
+    if gpu_h:
+        budget = float(gpu_h) * 60  # the first outline within the leaf's budget
+        if budget < full_cap_min(spec, sc):
+            return clamp(spec, budget, sc.reserve_min_task_min, sc)
+    return spec
+
+
+def leaf_spec(ps: PlanSettings, blk: Block, lf: Json, lid: str, tid: str, *, allow_pii: bool, isolate: bool) -> Json:
+    """The spec of a leaf's first task, its keys in the research poster's order."""
+    spec: Json = {
+        "v": SPEC_VERSION,
+        "trial": ps.trial,
+        "leaf": lf["id"],
+        "selection": blk.selection,
+        "group": blk.group,
+        "leaf_group": lf.get("group"),
+        "theorem": lf["theorem_name"],
+        "scaffold": ps.sc.scaffold,
+        "thinking_budget": blk.thinking_budget,
+        "allow_pii": allow_pii,
+        "caps": dict(blk.caps),
+    }
+    if blk.lane is not None:
+        spec["lane"] = blk.lane
+    # by leaf id or by alias
+    cls = blk.classes.get(lid) if lid in blk.classes else blk.classes.get(str(lf["id"]))
+    if cls:
+        spec["rubric_class"] = cls
+    if blk.rubric:
+        spec["rubric"] = blk.rubric
+    spec.update(order=blk.order, v5={"role": "skeleton", "gen": 1, "task": tid}, **blk.limits)
+    if blk.outline_min_holes is not None:
+        spec["outline_min_holes"] = blk.outline_min_holes
+    if blk.case_cap is not None:
+        spec = _within_case_cap(spec, blk.case_cap, ps.sc)
+    if isolate:
+        spec["ledger_isolate"] = True
+    if blk.probe:
+        spec["probe"] = True
+    if blk.lane == "continuation":  # its outlines are offered the leaf's earlier trials' record
+        spec["carry"] = True
+    if blk.index:
+        spec["index"] = True
+    spec.update(leaf_id=lid, pins=blk.pins, max_tries=int(ps.max_tries or 2), selection_label=True)
+    if ps.band is not None:
+        spec["band"] = ps.band
+    if ps.submit_auto:
+        spec["submit"] = "auto"
+    return spec
+
+
+def first_task(ps: PlanSettings, blk: Block, lf: Json, spec: Json, tid: str) -> Json:
+    """The gateway's record of a leaf's first (outline) task."""
+    lane = f", {blk.lane} lane" if blk.lane else ""
+    title = gateway.safe_text(f"prove2me {ps.trial} {lf['id']} ({blk.group}{lane})", 200)
+    t = gateway.task_record(spec, tid, title, blk.order, "skeleton", gen=1)
+    return {**t, "created_by": ps.created_by}
+
+
+def tasks(plan: Json, root: Path, allow_pii: bool = False) -> Tasks:
+    """The plan's tasks (validated with `load` first) from the selections and the registry under `root`."""
+    ps = plan_settings(plan)
+    reg = Registry(root / "leaves.jsonl")
+    isolate = ledger_isolate(plan, ps.trial)
     out: list[Json] = []
     left: list[str] = []
     pii: list[tuple[str, str]] = []
     seen: set[str] = set()
-    plan_cap = plan.get("case_cap")
     for i, b in enumerate(cast(list[Json], plan["blocks"])):
-        cap = cast(Json | None, b.get("case_cap", plan_cap))
-        lane_cfg = cast(Json, lanes.get(str(b.get("lane"))) or {})
-
-        def opt(k: str, b: Json = b, lane_cfg: Json = lane_cfg) -> Any:
-            return b.get(k, lane_cfg.get(k, plan.get(k)))
-
-        group, snap = str(b.get("group") or ""), str(b.get("selection") or "")
-        if not GROUP_RE.match(group) or not SELECTION_RE.match(snap):
-            raise PlanError(
-                f"plan block {i}: group (a-z, 0-9, -) and selection (raw/<selection>/selection.json) are required"
-            )
-        lane = cast(str | None, b.get("lane"))
-        if lane is not None and (lane == "calibration") != (group == "calibration"):
-            raise PlanError(
-                f"plan block {i}: lane {lane!r} with group {group!r}: the calibration lane is the calibration group"
-            )
-        classes = cast(dict[str, str], b.get("classes") or {})
-        rubric = b.get("rubric")
-        leaves = [str(x) for x in cast(list[Any], b["leaves"])]
-        if any(c not in RUBRIC_CLASSES for c in classes.values()) or set(classes) - set(leaves):
-            raise PlanError(f"plan block {i}: classes must map the block's leaves to one of {RUBRIC_CLASSES}")
-        if rubric is not None and not RUBRIC_ID_RE.match(str(rubric)):
-            raise PlanError(f"plan block {i}: rubric {rubric!r}: the rubric's 12-hex id")
-        order = int(b.get("order", i))
-        if band is not None:
-            if not 0 <= order < BAND - 1:
-                raise PlanError(f"plan block {i}: order {order}: 0-{BAND - 2} within a trial's band")
-            order = band + 1 + order
-        tb = opt("thinking_budget")
-        if tb is not None and not (tb == -1 or 0 <= tb <= MAX_THINKING_BUDGET):
-            raise PlanError(f"plan block {i}: thinking_budget must be -1 or 0..{MAX_THINKING_BUDGET}")
-        fix_rounds = sc.post.fix.rounds if opt("fix_rounds") is None else opt("fix_rounds")
-        fix_steps = sc.post.fix.steps if opt("fix_steps") is None else opt("fix_steps")
-        fix_minutes = sc.post.fix.minutes if opt("fix_minutes") is None else opt("fix_minutes")
-        index = bool(opt("index")) or sc.post.index  # a plan turns the index on; off is the scaffold's to say
-        omh = opt("outline_min_holes")
-        if omh is not None and not _int_at_least(omh, 1):
-            raise PlanError(f"plan block {i}: outline_min_holes must be a whole number >= 1")
-        limits = _limits(opt, i)
-        pins = plan_pins(plan, sc, index)
-        names = [reg.alias_in(n, snap) if LEAF_ID_RE.match(n) else n for n in leaves]
-        for lf in selection_leaves(root, snap, names):
-            lid = reg.leaf_ref(lf, snap)
-            tid = outline_task(trial_id, lid)
+        blk = block_settings(plan, ps, i, b)
+        for lf in block_leaves(root, reg, blk):
+            lid = reg.leaf_ref(lf, blk.selection)
+            tid = outline_task(ps.trial, lid)
             if tid in seen:
                 raise PlanError(f"plan: leaf {lf['id']} twice")
             seen.add(tid)
-            hits = pii_hits(sc, lf, root / "raw" / snap / "mirror")
+            hits = pii_hits(ps.sc, lf, root / "raw" / blk.selection / "mirror")
             if hits and not allow_pii:
-                left.append(
-                    f"{lf['id']}: the gateway would refuse it as personal data ({len(hits)} hits, e.g. "
-                    f"{hits[0]['kind']} in {hits[0]['in']})"
-                )
-                pii.append((snap, str(lf["id"])))
+                left.append(pii_note(lf, hits))
+                pii.append((blk.selection, str(lf["id"])))
                 continue
-            steps = sc.post.round1.steps if opt("steps") is None else opt("steps")
-            minutes = sc.post.round1.minutes if opt("minutes") is None else opt("minutes")
-            spec: Json = {
-                "v": SPEC_VERSION,
-                "trial": trial_id,
-                "leaf": lf["id"],
-                "selection": snap,
-                "group": group,
-                "leaf_group": lf.get("group"),
-                "theorem": lf["theorem_name"],
-                "scaffold": sc.scaffold,
-                "thinking_budget": tb,
-                "allow_pii": bool(hits),
-                "caps": {
-                    "steps": steps,
-                    "minutes": minutes,
-                    "fix_rounds": fix_rounds,
-                    "fix_steps": fix_steps,
-                    "fix_minutes": fix_minutes,
-                },
-            }
-            if lane is not None:
-                spec["lane"] = lane
-            cls = classes.get(lid) if lid in classes else classes.get(str(lf["id"]))  # by leaf id or by alias
-            if cls:
-                spec["rubric_class"] = cls
-            if rubric:
-                spec["rubric"] = rubric
-            spec.update(order=order, v5={"role": "skeleton", "gen": 1, "task": tid}, **limits)
-            if omh is not None:
-                spec["outline_min_holes"] = omh
-            if cap is not None:
-                spec["case_cap"] = {**cap, "from_gen": 1}
-                gpu_h = cap.get("gpu_h")
-                if gpu_h:
-                    budget = float(gpu_h) * 60  # the first outline within the leaf's budget
-                    if budget < full_cap_min(spec, sc):
-                        spec = clamp(spec, budget, sc.reserve_min_task_min, sc)
-            if iso:
-                spec["ledger_isolate"] = True
-            if opt("probe"):
-                spec["probe"] = True
-            if lane == "continuation":  # its outlines are offered the leaf's earlier trials' record
-                spec["carry"] = True
-            if index:
-                spec["index"] = True
-            title = gateway.safe_text(
-                f"prove2me {trial_id} {lf['id']} ({group}{', ' + lane + ' lane' if lane else ''})", 200
-            )
-            spec.update(
-                leaf_id=lid,
-                pins=pins,
-                max_tries=int(plan.get("max_tries") or 2),
-                selection_label=True,
-            )
-            if band is not None:
-                spec["band"] = band
-            if submit == "auto":
-                spec["submit"] = "auto"
-            t = gateway.task_record(spec, tid, title, order, "skeleton", gen=1)
-            out.append({**t, "created_by": plan.get("created_by") or DEFAULT_CREATOR})
+            spec = leaf_spec(ps, blk, lf, lid, tid, allow_pii=bool(hits), isolate=isolate)
+            out.append(first_task(ps, blk, lf, spec, tid))
     out.sort(key=lambda t: int(t["order"]))  # stable: within an order, the plan's sequence
     return Tasks(out, left, pii)
 

@@ -57,8 +57,9 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol, cast
+from typing import Any, Literal, Protocol, assert_never, cast
 
 from aisathome_harness import aws as HA
 from aisathome_harness import queue as HQ
@@ -541,6 +542,302 @@ def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+@dataclass(frozen=True, kw_only=True)
+class Proof:
+    """What a submission posts, read from the task's folder and passed by every check that needs no request."""
+
+    theorem_id: str
+    theorem_name: str
+    solution: bytes
+    explanation: str
+    imports: list[Json]  # the proved Formalpedia imports the solution uses
+    statement: str  # the theorem's statement in our mirror
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """Why nothing is posted, and submit.json's `code` for it."""
+
+    code: int
+    reason: str
+
+
+# What prove2me shows of the theorem and its imports just before a post (`standing`).
+Standing = Literal["import_not_proved", "closed_elsewhere", "not_open", "open"]
+
+
+def _refused(say: Log, code: int, reason: str) -> Json:
+    say(f"refused: {reason}")
+    return {"submitted": False, "result": "refused", "reason": reason, "code": code}
+
+
+def earlier_record(d: Path, dry_run: bool) -> Json | None:
+    """submit.json of an earlier run in this folder. A dry run reads none (and writes none)."""
+    f = d / "submit.json"
+    return json.loads(f.read_text()) if f.exists() and not dry_run else None
+
+
+def settled_before(prev: Json | None) -> Json | None:
+    """The result an earlier run's record ends with, when its submission has a final verdict; None for no record,
+    nothing submitted, or a verdict still pending."""
+    done = result_of({**prev, "result": None}) if prev and prev.get("submitted") else None
+    if not (prev and done and done != "pending"):
+        return None
+    return {
+        **prev,
+        "result": done,
+        "code": 0 if done == "accepted" else 5,
+        **({"reason": verdict_text(prev.get("verdict"))} if done in ("rejected", "error") else {}),
+    }
+
+
+def lost_post(d: Path, prev: Json | None, dry_run: bool) -> Json | None:
+    """The result of a run that finds an intent and no submission id: a POST may have reached prove2me before a
+    stop, so this run ends `error` and posts nothing. None when there is no such intent."""
+    prev_post: Mapping[str, Any] = (prev or {}).get("verify_post") or {}
+    posted = bool(prev and prev.get("submitted") and prev_post.get("submission_id"))
+    if posted or not (d / INTENT).exists() or dry_run:
+        return None
+    return {
+        "submitted": None,
+        "result": "error",
+        "code": 4,
+        "reason": "a post may have reached prove2me before a stop (submit-intent.json, no submission id): "
+        "check the account's submissions; nothing is posted again",
+    }
+
+
+def read_proof(d: Path, raw_root: Path, say: Log) -> Proof | Refusal:
+    """The folder's proof, behind the checks that need no request, in this order: never the Codex control, an
+    explanation, no `sorry` and no platform import other than a proved Formalpedia one, every import credited, a
+    mirror that holds the theorem's statement."""
+    leaf: Json = json.loads((d / "leaf.json").read_text())
+    why = codex_control(d, leaf)
+    if why:
+        return Refusal(2, f"the Codex ceiling control is never submitted ({why})")
+    tid, name = leaf["theorem_id"], leaf["theorem_name"]
+    solution = (d / "solution.lean").read_bytes()
+    ex = d / "explanation.md"
+    if not ex.exists():
+        return Refusal(2, f"no explanation ({ex}; the proof task writes explanation.md beside a proof)")
+    say(f"explanation: {ex}")
+    expl = ex.read_text()
+    imports, unknown = platform_imports(solution.decode(), leaf.get("fp"))
+    if has_sorry(solution.decode()) or unknown:
+        return Refusal(
+            2,
+            "solution has sorry or imports a platform theorem that is not a proved Formalpedia import"
+            + (f" ({', '.join(unknown)})" if unknown else ""),
+        )
+    missing = credits_missing(expl, imports)
+    if missing:
+        return Refusal(
+            2, 'the explanation does not credit each import ("uses <name> by <author>"): ' + ", ".join(missing)
+        )
+    try:
+        mdir, mwhy = mirror_for(leaf, raw_root)
+    except FileNotFoundError as e:
+        return Refusal(2, str(e))
+    say(f"mirror: {mdir} ({mwhy})")
+    ours = statement_of((mdir / theorem_file(name)).read_text())
+    return Proof(
+        theorem_id=tid, theorem_name=name, solution=solution, explanation=expl, imports=imports, statement=ours
+    )
+
+
+def write_record(d: Path, out: Mapping[str, Any], sync: Callable[[], bool] | None) -> None:
+    """submit.json: the record without this run's `result`, `reason` and `code`; then the sync."""
+    keep = {k: v for k, v in out.items() if k not in ("result", "reason", "code")}
+    (d / "submit.json").write_text(json.dumps(keep, indent=1) + "\n")
+    if sync:
+        sync()
+
+
+def submission_id(out: Mapping[str, Any]) -> str | None:
+    """The submission the record's POST made, or None: nothing was submitted yet."""
+    vp: Mapping[str, Any] = out.get("verify_post") or {}
+    return vp.get("submission_id") if out.get("submitted") else None
+
+
+def look_before(c: Prove2meClient, proof: Proof, out: Json, out_log: Log) -> Json:
+    """The requests before a post: the theorem as prove2me shows it now (returned; the record's `before`) and its
+    word on each import (`imports`). An earlier look's findings leave the record first."""
+    out["at"] = _now()
+    for k in ("closed_elsewhere", "seen_status"):  # an earlier preflight's: this one reads the status again
+        out.pop(k, None)
+    st, th = c.get(f"/theorems/{proof.theorem_id}")
+    t: Json = th.get("theorem", th)
+    live = statement_of(str(t.get("formal_statement", "")) + " := by")  # the field holds no proof
+    out["before"] = {
+        "http": st,
+        "status": t.get("status"),
+        "mathlib_rev": t.get("mathlib_rev"),
+        "statement_matches_mirror": bool(live) and live == proof.statement,
+    }
+    out_log(json.dumps(out["before"]))
+    out["imports"] = [import_proved(c, str(i["name"])) for i in proof.imports]
+    if proof.imports:
+        out_log(json.dumps(out["imports"]))
+    return t
+
+
+def standing(before: Mapping[str, Any], t: Mapping[str, Any], imports: list[Json]) -> Standing:
+    """What `look_before` found, as one word: an import that is not Proved now; the theorem closed by someone else
+    (our statement, our environment, a status other than Open); not open to us for any other reason (no answer, no
+    status, another environment, another statement); or open."""
+    if not all(x["ok"] for x in imports):
+        return "import_not_proved"
+    st = before["http"]
+    same_env = t.get("mathlib_rev") in (None, ENV)
+    ours = before["statement_matches_mirror"]
+    if st == 200 and t.get("status") and str(t["status"]).lower() != "open" and same_env and ours:
+        return "closed_elsewhere"
+    if st != 200 or str(t.get("status", "")).lower() != "open" or not same_env or not ours:
+        return "not_open"
+    return "open"
+
+
+def stopped_before_post(out: Json, t: Mapping[str, Any], found: Standing, say: Log) -> bool:
+    """True when what prove2me shows ends the run before any post, with the record's result saying why."""
+    match found:
+        case "import_not_proved":
+            out.update(
+                _refused(
+                    say, 3, "an imported platform theorem is not Proved (or deprecated, or another environment) now"
+                )
+            )
+            return True
+        case "closed_elsewhere":
+            out["closed_elsewhere"] = {"status": t["status"], "at": out["at"]}
+            out.update(
+                submitted=False,
+                result="closed_elsewhere",
+                code=7,
+                seen_status=t["status"],
+                reason=f"closed elsewhere: prove2me shows the theorem {t['status']} before our post; nothing posted",
+            )
+            say(out["reason"])
+            return True
+        case "not_open":
+            out.update(
+                _refused(
+                    say,
+                    3,
+                    f"theorem not open (status {t.get('status')}, HTTP {out['before']['http']}), other environment, "
+                    "or statement changed",
+                )
+            )
+            return True
+        case "open":
+            return False
+        case _:
+            assert_never(found)
+
+
+def write_intent(d: Path, solution: bytes) -> None:
+    """submit-intent.json: a POST of this solution is about to be made."""
+    intent = {"at": _now(), "solution_sha256": hashlib.sha256(solution).hexdigest()}
+    (d / INTENT).write_text(json.dumps(intent) + "\n")
+
+
+def clear_intent(d: Path) -> None:
+    """The intent withdrawn: only where it is certain that nothing was posted."""
+    (d / INTENT).unlink(missing_ok=True)
+
+
+def post_under_intent(
+    d: Path,
+    c: Prove2meClient,
+    proof: Proof,
+    out: Json,
+    *,
+    sync: Callable[[], bool] | None,
+    sleep: Callable[[float], None],
+    say: Log,
+    out_log: Log,
+) -> tuple[int, str | None]:
+    """The one POST: (its HTTP status as `post_verify` gives it, the submission id or None), the answer in the
+    record's `verify_post`. Each try keeps this order, and no step moves:
+
+    1. the token, so that prove2me not answering its refresh is Transient with no intent left behind;
+    2. the intent, written;
+    3. the intent, synced to where another host looks: if that fails the intent is withdrawn and the run is
+       Transient, with nothing posted;
+    4. the POST.
+
+    Then: a submission id, or an answer that may mean it was sent (-1), ends the tries with the intent in place; a
+    POST that was certainly not made (never sent, or HTTP 429) withdraws the intent and is tried again after each of
+    POST_WAIT_S; any other answer ends the tries (the caller withdraws the intent for a 4xx: `post_failed`). The
+    caller saves the record right after."""
+    st: int = 0
+    sid: str | None = None
+    for wait in (*POST_WAIT_S, None):
+        c.token()
+        write_intent(d, proof.solution)
+        if sync and sync() is False:
+            clear_intent(d)
+            raise Transient("the submit intent could not be saved to the store; nothing posted")
+        st, r = post_verify(c, proof.theorem_id, proof.solution, proof.explanation)
+        out["verify_post"] = {"http": st, **r}
+        out_log(json.dumps(out["verify_post"])[:400])
+        sid = r.get("submission_id")
+        if sid or st == -1:
+            break  # posted, or perhaps posted: never again
+        if st in (0, 429) and wait is not None:
+            clear_intent(d)  # not posted: the next try may post
+            say(f"POST /verify: {'not sent' if st == 0 else 'HTTP 429'}; again in {wait:g} s")
+            sleep(wait)
+            continue
+        break
+    return st, sid
+
+
+def post_failed(d: Path, st: int) -> Json:
+    """The result of a POST that gave no submission id. A 4xx is prove2me's refusal: nothing was posted, and the
+    intent is withdrawn. After anything else the post may have reached prove2me, and the intent stays."""
+    refused_by_p2m = 400 <= st < 500  # prove2me said no (4xx): nothing was posted
+    if refused_by_p2m:
+        clear_intent(d)
+    return {
+        "result": "error",
+        "code": 4,
+        "reason": (
+            f"POST /verify: HTTP {st}, refused by prove2me"
+            if refused_by_p2m
+            else f"the post may have reached prove2me (HTTP {st}, no submission id): check the "
+            "account's submissions; nothing is posted again"
+        ),
+    }
+
+
+def await_verdict(
+    c: Prove2meClient,
+    sid: str,
+    out: Json,
+    *,
+    polls: int,
+    poll_s: float,
+    sleep: Callable[[float], None],
+    out_log: Log,
+) -> None:
+    """The submission's verdict, polled at most `polls` times: the record's `verdict` once it is not PENDING."""
+    for _ in range(polls):
+        sleep(poll_s)
+        st, v = c.get(f"/verify?submission_id={sid}")
+        if v.get("status") and v["status"] != "PENDING":
+            out["verdict"] = {"http": st, **v}
+            break
+    out_log(json.dumps(out.get("verdict", {"status": f"still PENDING after {polls * poll_s / 60:.0f} min"}))[:600])
+
+
+def conclude(out: Json) -> None:
+    """The record's `result` and `code` from its verdict, and prove2me's words as the `reason` of a rejection."""
+    res = result_of(out)
+    out.update(result=res, code=0 if res == "accepted" else 5)
+    if res in ("rejected", "error") and verdict_text(out.get("verdict")):
+        out["reason"] = verdict_text(out["verdict"])
+
+
 def submit_proof(
     d: Path,
     *,
@@ -557,186 +854,61 @@ def submit_proof(
     """The checks, then (not `dry_run`) the POST and the verdict; submit.json's record with `result`, `reason` (for
     refused, closed_elsewhere and error) and `code`. Writes `d`/submit.json once a request was made; `sync()` after
     each state file (False before the POST: nothing posted, Transient). Raises Transient when prove2me did not answer
-    a GET after its retries."""
+    a GET after its retries.
+
+    The order of the state files is what keeps a proof from being posted twice, on this host or another:
+
+        an earlier run's record or intent  ->  that run's result, or `error`: nothing is posted
+        the checks, the theorem and its imports as prove2me shows them now
+        the intent, written and synced     (`post_under_intent`)
+        the POST
+        submit.json, written and synced    with the submission id, before the verdict is waited for
+        the verdict
+        submit.json, written and synced    again, whatever ended the run after a request was made
+    """
     say = log
-
-    def refused(code: int, reason: str, rec: Json | None = None) -> Json:
-        say(f"refused: {reason}")
-        return {**(rec or {}), "submitted": False, "result": "refused", "reason": reason, "code": code}
-
-    prev: Json | None = (
-        json.loads((d / "submit.json").read_text()) if (d / "submit.json").exists() and not dry_run else None
-    )
-    done = result_of({**prev, "result": None}) if prev and prev.get("submitted") else None
-    if prev and done and done != "pending":
-        say(f"already submitted: {done} ({d / 'submit.json'})")
-        return {
-            **prev,
-            "result": done,
-            "code": 0 if done == "accepted" else 5,
-            **({"reason": verdict_text(prev.get("verdict"))} if done in ("rejected", "error") else {}),
-        }
-    prev_post: Mapping[str, Any] = (prev or {}).get("verify_post") or {}
-    posted = bool(prev and prev.get("submitted") and prev_post.get("submission_id"))
-    if not posted and (d / INTENT).exists() and not dry_run:
-        return {
-            "submitted": None,
-            "result": "error",
-            "code": 4,
-            "reason": "a post may have reached prove2me before a stop (submit-intent.json, no submission id): "
-            "check the account's submissions; nothing is posted again",
-        }
-    leaf: Json = json.loads((d / "leaf.json").read_text())
-    why = codex_control(d, leaf)
-    if why:
-        return refused(2, f"the Codex ceiling control is never submitted ({why})")
-    tid, name = leaf["theorem_id"], leaf["theorem_name"]
-    solution = (d / "solution.lean").read_bytes()
-    ex = d / "explanation.md"
-    if not ex.exists():
-        return refused(2, f"no explanation ({ex}; the proof task writes explanation.md beside a proof)")
-    say(f"explanation: {ex}")
-    expl = ex.read_text()
-    imports, unknown = platform_imports(solution.decode(), leaf.get("fp"))
-    if has_sorry(solution.decode()) or unknown:
-        return refused(
-            2,
-            "solution has sorry or imports a platform theorem that is not a proved Formalpedia import"
-            + (f" ({', '.join(unknown)})" if unknown else ""),
-        )
-    missing = credits_missing(expl, imports)
-    if missing:
-        return refused(
-            2, 'the explanation does not credit each import ("uses <name> by <author>"): ' + ", ".join(missing)
-        )
-    try:
-        mdir, mwhy = mirror_for(leaf, raw_root)
-    except FileNotFoundError as e:
-        return refused(2, str(e))
-    say(f"mirror: {mdir} ({mwhy})")
-    ours = statement_of((mdir / theorem_file(name)).read_text())
+    prev = earlier_record(d, dry_run)
+    settled = settled_before(prev)
+    if settled is not None:
+        say(f"already submitted: {settled['result']} ({d / 'submit.json'})")
+        return settled
+    lost = lost_post(d, prev, dry_run)
+    if lost is not None:
+        return lost
+    proof = read_proof(d, raw_root, say)
+    if isinstance(proof, Refusal):
+        return _refused(say, proof.code, proof.reason)
     c = client
-    out: Json = prev or {"leaf": d.name, "theorem_id": tid, "theorem_name": name, "at": _now()}
+    out: Json = prev or {
+        "leaf": d.name,
+        "theorem_id": proof.theorem_id,
+        "theorem_name": proof.theorem_name,
+        "at": _now(),
+    }
 
     def save() -> None:
         if not dry_run:
-            keep = {k: v for k, v in out.items() if k not in ("result", "reason", "code")}
-            (d / "submit.json").write_text(json.dumps(keep, indent=1) + "\n")
-            if sync:
-                sync()
+            write_record(d, out, sync)
 
     try:
-        vp: Mapping[str, Any] = out.get("verify_post") or {}
-        sid: str | None = vp.get("submission_id") if out.get("submitted") else None
+        sid = submission_id(out)
         if not sid:
-            out["at"] = _now()
-            for k in ("closed_elsewhere", "seen_status"):  # an earlier preflight's: this one reads the status again
-                out.pop(k, None)
-            st, th = c.get(f"/theorems/{tid}")
-            t: Json = th.get("theorem", th)
-            live = statement_of(str(t.get("formal_statement", "")) + " := by")  # the field holds no proof
-            out["before"] = {
-                "http": st,
-                "status": t.get("status"),
-                "mathlib_rev": t.get("mathlib_rev"),
-                "statement_matches_mirror": bool(live) and live == ours,
-            }
-            out_log(json.dumps(out["before"]))
-            out["imports"] = [import_proved(c, str(i["name"])) for i in imports]
-            if imports:
-                out_log(json.dumps(out["imports"]))
-            if not all(x["ok"] for x in out["imports"]):
-                out.update(
-                    refused(3, "an imported platform theorem is not Proved (or deprecated, or another environment) now")
-                )
-                return out
-            same_env = t.get("mathlib_rev") in (None, ENV)
-            if (
-                st == 200
-                and t.get("status")
-                and str(t["status"]).lower() != "open"
-                and same_env
-                and out["before"]["statement_matches_mirror"]
-            ):
-                out["closed_elsewhere"] = {"status": t["status"], "at": out["at"]}
-                out.update(
-                    submitted=False,
-                    result="closed_elsewhere",
-                    code=7,
-                    seen_status=t["status"],
-                    reason=f"closed elsewhere: prove2me shows the theorem {t['status']} before our post; "
-                    "nothing posted",
-                )
-                say(out["reason"])
-                return out
-            if (
-                st != 200
-                or str(t.get("status", "")).lower() != "open"
-                or not same_env
-                or not out["before"]["statement_matches_mirror"]
-            ):
-                out.update(
-                    refused(
-                        3,
-                        f"theorem not open (status {t.get('status')}, HTTP {st}), other environment, or "
-                        "statement changed",
-                    )
-                )
+            t = look_before(c, proof, out, out_log)
+            if stopped_before_post(out, t, standing(out["before"], t, out["imports"]), say):
                 return out
             if dry_run:
                 out.update(submitted=False, result="dry_run", code=0)
                 out_log("dry run: all checks passed, nothing submitted")
                 return out
-            st, r = 0, {}
-            for wait in (*POST_WAIT_S, None):
-                # the token first: prove2me not answering its refresh is Transient with no intent left behind
-                c.token()
-                intent = {"at": _now(), "solution_sha256": hashlib.sha256(solution).hexdigest()}
-                (d / INTENT).write_text(json.dumps(intent) + "\n")
-                if sync and sync() is False:  # the intent must be where another host looks, or no POST
-                    (d / INTENT).unlink(missing_ok=True)
-                    raise Transient("the submit intent could not be saved to the store; nothing posted")
-                st, r = post_verify(c, tid, solution, expl)
-                out["verify_post"] = {"http": st, **r}
-                out_log(json.dumps(out["verify_post"])[:400])
-                sid = r.get("submission_id")
-                if sid or st == -1:
-                    break  # posted, or perhaps posted: never again
-                if st in (0, 429) and wait is not None:
-                    (d / INTENT).unlink(missing_ok=True)  # not posted: the next try may post
-                    say(f"POST /verify: {'not sent' if st == 0 else 'HTTP 429'}; again in {wait:g} s")
-                    sleep(wait)
-                    continue
-                break
+            st, sid = post_under_intent(d, c, proof, out, sync=sync, sleep=sleep, say=say, out_log=out_log)
             out["submitted"] = bool(sid)
             if not sid:
-                refused_by_p2m = 400 <= st < 500  # prove2me said no (4xx): nothing was posted
-                if refused_by_p2m:
-                    (d / INTENT).unlink(missing_ok=True)
-                out.update(
-                    result="error",
-                    code=4,
-                    reason=(
-                        f"POST /verify: HTTP {st}, refused by prove2me"
-                        if refused_by_p2m
-                        else f"the post may have reached prove2me (HTTP {st}, no submission id): check the "
-                        "account's submissions; nothing is posted again"
-                    ),
-                )
+                out.update(post_failed(d, st))
                 save()
                 return out
             save()  # the submission id is recorded before the wait
-        for _ in range(polls):
-            sleep(poll_s)
-            st, v = c.get(f"/verify?submission_id={sid}")
-            if v.get("status") and v["status"] != "PENDING":
-                out["verdict"] = {"http": st, **v}
-                break
-        out_log(json.dumps(out.get("verdict", {"status": f"still PENDING after {polls * poll_s / 60:.0f} min"}))[:600])
-        res = result_of(out)
-        out.update(result=res, code=0 if res == "accepted" else 5)
-        if res in ("rejected", "error") and verdict_text(out.get("verdict")):
-            out["reason"] = verdict_text(out["verdict"])
+        await_verdict(c, sid, out, polls=polls, poll_s=poll_s, sleep=sleep, out_log=out_log)
+        conclude(out)
         return out
     finally:
         out["requests"] = c.requests

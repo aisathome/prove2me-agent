@@ -545,6 +545,173 @@ def recent(days: int = RECENT_DAYS, now: dt.datetime | None = None) -> str:
     return ((now or dt.datetime.now(dt.UTC)) - dt.timedelta(days=days)).strftime("%Y-%m-%d")
 
 
+@dataclass(frozen=True, kw_only=True)
+class Evidence:
+    """What reconcile reads of one submit task: its evidence folder (None: not in the store), its submit.json (None:
+    none there), the leaf its labels name and the proof task it belongs to."""
+
+    d: Path | None
+    record: Json | None
+    leaf: Leaf | None
+    parent: str | None
+
+    def body(self, record: Json, log: Log) -> Json | None:
+        """The gateway's result body for `record` (this task's submit.json, or it with a verdict read since)."""
+        return result_body(self.d, record, self.leaf, task=self.parent, log=log) if self.d else None
+
+
+def read_evidence(t: Mapping[str, Any], fetch: Callable[[str], Path | None]) -> Evidence:
+    """The submit task's evidence, fetched."""
+    lb: Json = t.get("labels") or {}
+    d = fetch(t["id"])
+    s = json.loads((d / "submit.json").read_text()) if d and (d / "submit.json").exists() else None
+    leaf = Leaf(str(lb["leaf"]), None) if lb.get("leaf") else None
+    return Evidence(d=d, record=s, leaf=leaf, parent=t.get("parent") or None)
+
+
+def without_record(t: Mapping[str, Any], ev: Evidence, have: Mapping[str, Json], row: Json) -> int:
+    """The row of a task with no submission to post (no evidence, no submit.json, nothing submitted). 1 when that
+    is wrong: the queue says the task submitted, and the gateway has no result for it."""
+    row["action"] = "no evidence" if ev.d is None else "not submitted"
+    if ev.d is not None and ev.record is None:
+        row["why"] = "no submit.json"
+    if t.get("outcome") not in SUBMITTED_OUTCOMES:
+        return 0
+    if on_gateway(t, have):
+        row["why"] = "; ".join(x for x in (row["why"], "its result is on the gateway") if x)
+        return 0
+    why = f"the queue says {t['outcome']}, and no result is on the gateway"
+    row["why"] = "; ".join(x for x in (row["why"], why) if x)
+    return 1
+
+
+def verdict_now(
+    body: Json,
+    old: Mapping[str, Any] | None,
+    verdict: Callable[[str], Json] | None,
+    rebuilt: Callable[[Json], Json | None],
+) -> tuple[Json, str | None]:
+    """A pending record whose result is not final on the gateway either: prove2me is asked for the verdict now
+    (`verdict`; None: not asked), and a final one gives the body again (`rebuilt(verdict)`). (the body to go on
+    with, why the verdict could not be read or None)."""
+    if not (body["state"] == "pending" and (old is None or old.get("state") == "pending") and verdict is not None):
+        return body, None
+    try:
+        v = verdict(body["external_id"])
+        if v and str(v.get("status")).upper() != "PENDING":
+            body = rebuilt(v) or body
+    except Exception as e:  # noqa: BLE001 - the pending result is still posted; the run counts it
+        return body, f"verdict not read ({type(e).__name__}: {str(e)[:100]})"
+    return body, None
+
+
+def planned(
+    body: Mapping[str, Any], old: Mapping[str, Any] | None, marker: Mapping[str, Any] | None, unread: str | None
+) -> tuple[Action, str | None]:
+    """`plan_update`'s action for a record, and why: its own reason, then the runner's failed post (its marker),
+    then a verdict that could not be read."""
+    action, why = plan_update(body, old)
+    if marker and not marker.get("posted"):
+        failed = f"the runner's post failed: {str(marker.get('error') or '')[:200]}"
+        why = "; ".join(x for x in (why, failed) if x)
+    if unread:
+        why = "; ".join(x for x in (why, unread) if x)
+    return action, why
+
+
+def send(
+    gw: Results,
+    body: Json,
+    old: Json | None,
+    action: Literal["post", "update", "relink"],
+    rid: str,
+    row: Json,
+    have: dict[str, Json],
+    sleep: Callable[[float], None],
+    out: Log,
+) -> int:
+    """The action's POST, retried: the row says what was done, and `have` holds the gateway's result `rid` as it is
+    now. 1 when the POST failed."""
+    code, r, _n, err = post_with_retry(gw, update_body(body, old, action), sleep, out)
+    if code not in (200, 201):
+        row.update(action="failed", why=err or f"HTTP {code} {err_of(r)[:200]}")
+        return 1
+    have[rid] = {**(old or {}), **(r.get("result") or {})}
+    match action:
+        case "post":
+            row["action"] = "posted"
+        case "update":
+            row["action"] = "updated"
+        case "relink":
+            row["action"] = "relinked"
+        case _:
+            assert_never(action)
+    return 0
+
+
+def reconcile_task(
+    gw: Results,
+    t: Json,
+    row: Json,
+    have: dict[str, Json],
+    *,
+    fetch: Callable[[str], Path | None],
+    verdict: Callable[[str], Json] | None,
+    sleep: Callable[[float], None],
+    out: Log,
+) -> int:
+    """One submit task against the gateway: its row filled in, its result posted when the gateway's is missing,
+    still pending or linked otherwise. Returns how much is left wrong (0; 1 for each of: a verdict not read, a POST
+    that failed, a submission the gateway lacks, a record that does not read). Never raises: one task's record
+    never stops the others."""
+    wrong = 0
+    try:
+        ev = read_evidence(t, fetch)
+        body = ev.body(ev.record, out) if ev.record else None
+        if body is None or ev.d is None or ev.record is None:
+            return without_record(t, ev, have, row)
+        record = ev.record
+        rid = result_id(SOURCE, body["external_id"])
+        old = have.get(rid)
+        body, unread = verdict_now(body, old, verdict, lambda v: ev.body({**record, "verdict": v}, out))
+        row.update(item=body["item"], campaign=body.get("campaign"), state=body["state"], result=rid)
+        action, why = planned(body, old, read_marker(ev.d), unread)
+        if unread:
+            wrong += 1
+        row.update(action=action, why=why)
+        match action:
+            case "post" | "update" | "relink":
+                wrong += send(gw, body, old, action, rid, row, have, sleep, out)
+            case "ok" | "differs":
+                pass
+            case _:
+                assert_never(action)
+    except Exception as e:  # noqa: BLE001 - one task's record never stops the others
+        wrong += 1
+        row.update(action="error", why=f"{type(e).__name__}: {str(e)[:200]}")
+    return wrong
+
+
+def _row(t: Mapping[str, Any]) -> Json:
+    """A submit task's row before its record is read."""
+    lb: Json = t.get("labels") or {}
+    row: Json = {"task": t["id"], "campaign": lb.get("campaign"), "item": lb.get("leaf"), "state": None}
+    row.update(action=None, why=None)
+    return row
+
+
+def report(rows: list[Json], counts: Mapping[str, int], bad: int, since: str, out: Log) -> None:
+    """A line per row that is not plainly ok, then the run's summary."""
+    for r in rows:
+        if r["action"] != "ok" or r.get("why"):
+            out(
+                f"{r['task']}: {r['item'] or '?'} {r['state'] or '-'}: {r['action']}"
+                + (f" ({r['why']})" if r["why"] else "")
+            )
+    summary = ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+    out(f"reconcile: {len(rows)} submit task(s) since {since}: {summary}" + (f"; {bad} left wrong" if bad else ""))
+
+
 def reconcile(
     gw: Results,
     *,
@@ -564,69 +731,13 @@ def reconcile(
     rows: list[Json] = []
     bad = 0
     for t in todo:
-        lb: Json = t.get("labels") or {}
-        row: Json = {"task": t["id"], "campaign": lb.get("campaign"), "item": lb.get("leaf"), "state": None}
-        row.update(action=None, why=None)
+        row = _row(t)
         rows.append(row)
-        try:
-            d = fetch(t["id"])
-            s = json.loads((d / "submit.json").read_text()) if d and (d / "submit.json").exists() else None
-            leaf = Leaf(str(lb["leaf"]), None) if lb.get("leaf") else None
-            body = result_body(d, s, leaf, task=t.get("parent") or None, log=out) if (d and s) else None
-            if body is None or d is None or s is None:
-                row["action"] = "no evidence" if d is None else "not submitted"
-                if d is not None and s is None:
-                    row["why"] = "no submit.json"
-                if t.get("outcome") in SUBMITTED_OUTCOMES:
-                    if on_gateway(t, have):
-                        row["why"] = "; ".join(x for x in (row["why"], "its result is on the gateway") if x)
-                    else:
-                        bad += 1
-                        why = f"the queue says {t['outcome']}, and no result is on the gateway"
-                        row["why"] = "; ".join(x for x in (row["why"], why) if x)
-                continue
-            rid = result_id(SOURCE, body["external_id"])
-            old = have.get(rid)
-            unread = None
-            if body["state"] == "pending" and (old is None or old.get("state") == "pending") and verdict is not None:
-                try:
-                    v = verdict(body["external_id"])
-                    if v and str(v.get("status")).upper() != "PENDING":
-                        body = result_body(d, {**s, "verdict": v}, leaf, task=t.get("parent") or None, log=out) or body
-                except Exception as e:  # noqa: BLE001 - the pending result is still posted; the run counts it
-                    unread = f"verdict not read ({type(e).__name__}: {str(e)[:100]})"
-            row.update(item=body["item"], campaign=body.get("campaign"), state=body["state"], result=rid)
-            action, why = plan_update(body, old)
-            mk = read_marker(d)
-            if mk and not mk.get("posted"):
-                why = "; ".join(x for x in (why, f"the runner's post failed: {str(mk.get('error') or '')[:200]}") if x)
-            if unread:
-                bad += 1
-                why = "; ".join(x for x in (why, unread) if x)
-            row.update(action=action, why=why)
-            if action not in ("post", "update", "relink"):
-                continue
-            code, r, _n, err = post_with_retry(gw, update_body(body, old, action), sleep, out)
-            if code in (200, 201):
-                have[rid] = {**(old or {}), **(r.get("result") or {})}
-                row["action"] = {"post": "posted", "update": "updated", "relink": "relinked"}[action]
-            else:
-                bad += 1
-                row.update(action="failed", why=err or f"HTTP {code} {err_of(r)[:200]}")
-        except Exception as e:  # noqa: BLE001 - one task's record never stops the others
-            bad += 1
-            row.update(action="error", why=f"{type(e).__name__}: {str(e)[:200]}")
+        bad += reconcile_task(gw, t, row, have, fetch=fetch, verdict=verdict, sleep=sleep, out=out)
     counts: dict[str, int] = {}
     for r in rows:
         counts[r["action"]] = counts.get(r["action"], 0) + 1
-    for r in rows:
-        if r["action"] != "ok" or r.get("why"):
-            out(
-                f"{r['task']}: {r['item'] or '?'} {r['state'] or '-'}: {r['action']}"
-                + (f" ({r['why']})" if r["why"] else "")
-            )
-    summary = ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
-    out(f"reconcile: {len(rows)} submit task(s) since {since}: {summary}" + (f"; {bad} left wrong" if bad else ""))
+    report(rows, counts, bad, since, out)
     return {"rows": rows, "counts": counts, "bad": bad}
 
 
