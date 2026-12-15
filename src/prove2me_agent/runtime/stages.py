@@ -326,6 +326,10 @@ class RunnerStages:
         pinned = bool(ST.obj(spec.get("pins")).get("statement_index"))
         return SI.index_leaf(spec, lf, raw, raw_ref, self.ctx(), self.ops(spec), log, pinned)
 
+    def adopt_outline(self, spec: T.ModelRun, lf: Json, client: G.Queue | None, log: Log) -> Json | None:
+        raw = self.paths(spec).raw
+        return HA.adopt_outline(spec, lf, raw, self.raw_ref(raw), self.world(spec, client, log))
+
     def leaf_imports(self, lf: Json, raw: Path) -> Json:
         return LF.leaf_imports(lf, raw)
 

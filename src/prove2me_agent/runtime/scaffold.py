@@ -208,6 +208,17 @@ def unbuilt(s: Scaffold) -> list[str]:
 
 
 @dataclass(frozen=True, kw_only=True)
+class Resume:
+    """v24: a leaf an earlier trial ran starts from that trial's record (`holes/resume.py`): the earlier outline with
+    the most steps a model proved is adopted when it has at least `min_proved` of them and no false step; else a
+    fresh outline is told which steps failed and why. A failed step's try keeps Lean's first errors (`errors_max`
+    characters) for it."""
+
+    min_proved: int
+    errors_max: int
+
+
+@dataclass(frozen=True, kw_only=True)
 class Post:
     """What a poster reads to make a leaf's first (outline) task (`post/`): the statement index export the scaffold
     runs on, whether a leaf is looked up in it when the plan does not say, and round 1's and the fix rounds' caps
@@ -258,6 +269,7 @@ class Scaffold:
     budget_exit_message: bool  # the thinking budget's exit message in the model's own voice
     stray_action_watch: bool  # steps in a row off the workspace, Lean and the check get the goal back
     step_continuation: bool  # a step that ends its box with a compiling file is continued from it, not restarted
+    resume: Resume | None
     post: Post
 
 
@@ -338,6 +350,7 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         budget_exit_message=doc["budget_exit_message"],
         stray_action_watch=doc["stray_action_watch"],
         step_continuation=doc["step_continuation"],
+        resume=Resume(**rs) if (rs := doc["resume"]) is not None else None,
         post=Post(
             statement_index=doc["post"]["statement_index"],
             index=doc["post"]["index"],

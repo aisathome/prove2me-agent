@@ -265,6 +265,9 @@ posted: no trial records v24 over v23's behaviour.
 | rule | reason |
 |---|---|
 | the step execution's switches: the thinking budget's exit message in the model's own voice (`budget_exit_message`), a watch that gives the goal back after steps off the workspace, Lean and the check (`stray_action_watch`), a step that ends its box with a compiling file continued from that file (`step_continuation`) | a cut in the thinking or a session that wanders loses work the step had; a restart from an empty file repeats it |
+| resume from the ledger (`resume`, `holes/resume.py`): a leaf's first outline starts from the earlier trial's outline with the most steps a model proved. With at least `min_proved` of them, no false step and the same statement and environment it is **adopted**: no failed step, no model (the outline is extracted again under this trial, the dry assembly included, and its open steps start; a refusal falls back to a fresh outline); failed steps, a **repair** of it (the failed steps replaced, the proved ones kept with their proofs). Else a **fresh** outline, told which steps failed and why (each one's notes and Lean's first errors, or why it is false). Every outline carries what earlier trials found (`carry`). The leaf (`v24_resume`), its manifest (`resume`, `statement_sha256`) and the rule line `resume` record what was adopted | a retried leaf that starts from nothing pays again for the steps it proved; one told nothing repeats the step that failed |
+| a failed step's try keeps Lean's first errors (`resume.errors_max` characters) | the next trial's outline is told why the step failed, not only that it did |
+| an earlier trial's proof of a step counts as progress for the extension (`budget.task_proved`) | an adopted outline's proved steps are this leaf's progress |
 
 ## Messages (`prompts.py`, `data/prompts/`)
 

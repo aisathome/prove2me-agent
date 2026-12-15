@@ -52,3 +52,15 @@ def test_v23_decides_every_recorded_task_as_before(doc: RAC.Json, tmp_path: Path
     assert want["scaffold"] == "v23"
     moved = sorted(k for k in want["cases"] if got.get(k) != want["cases"][k])
     assert set(got) == set(want["cases"]) and not moved, f"v23 decides {len(moved)} cases otherwise: {moved[:5]}"
+
+
+def test_v24_decides_every_recorded_task_as_v23_does(doc: RAC.Json, tmp_path: Path) -> None:
+    """Under v24, each case decides as under v23: the same tasks (orders and specs), cancels and records, but for
+    what v24 adds to a record (a manifest's statement hash, a failed try's Lean errors). The recorded tasks carry no
+    resume: their leaves predate it."""
+    v23, v24 = OR.decided(doc, tmp_path, "v23"), OR.decided(doc, tmp_path / "v24", "v24")
+    off = OR.unexplained(v23, v24)
+    assert not off, f"v24 decides {len(off)} cases otherwise: {off[:5]}"
+    added = [k for k in v23 if v24[k] != v23[k]]
+    assert added  # the statement hashes and the errors are there
+    assert not [k for k, v in v24.items() if "error" in v]

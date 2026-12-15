@@ -100,7 +100,7 @@ def task_leaf(spec: T.ModelRun, base: Json, led: L.Ledger | None, full: bool) ->
             if v5.get("rejected_history"):
                 lf["v16_rejected"] = v5["rejected_history"]
             if full:
-                lf.update(SD.outline_fields(spec, _ledger(led)))
+                lf.update(SD.outline_fields(spec, _ledger(led), base))
         if role == "rest" and full:
             lf.update(SD.rest_fields(spec, _ledger(led)))
         if role == "hole" and full:  # v23 arm B: the try it continues (its file, and its notes for the prompt)

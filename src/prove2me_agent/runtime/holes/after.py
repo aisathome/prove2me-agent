@@ -38,6 +38,7 @@ from prove2me_agent.runtime.holes import explain as X
 from prove2me_agent.runtime.holes import extract as E
 from prove2me_agent.runtime.holes import precheck as P
 from prove2me_agent.runtime.holes import record as RC
+from prove2me_agent.runtime.holes import resume as RS
 from prove2me_agent.runtime.holes import rules as RL
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes import tasks as TK
@@ -557,6 +558,35 @@ def _outline_rules(w: World, spec: Spec, m: Mapping[str, Any], raw: Path) -> Non
         )
 
 
+def reused_steps(led: Ledger, m: Mapping[str, Any]) -> list[int]:
+    """v24 (`resume`): the outline's lemma steps that start proved by a model's proof (an earlier trial's, reused by
+    their statement key), not by the pre-pass."""
+    return [int(r["index"]) for r in ST.rows_of(m) if r.get("kind") == "lemma" and ST.model_proved(led, r)]
+
+
+def resume_line(w: World, spec: Spec, lf: Mapping[str, Any], out: Mapping[str, Any]) -> Json | None:
+    """v24 (`resume`): the leaf's first outline's `resume` line: what the leaf took from the earlier trial (the
+    leaf's `v24_resume`: the mode, the earlier outline, its proved, failed and false steps, the checks) and what came
+    of it (the outline accepted or not, its steps, the steps reused with their proofs, `adopted` without a model)."""
+    rs = ST.obj(lf.get("v24_resume"))
+    if not rs:
+        return None
+    return RL.write(
+        w.led,
+        spec,
+        "resume",
+        inputs=rs,
+        outcome={
+            "mode": rs.get("mode"),
+            "accepted": ST.manifest_of(w.led, spec, 1) is not None,
+            "steps": out.get("holes"),
+            "reused": out.get("reused") or [],
+            "adopted": bool(out.get("adopted")),
+            **({"fallback": rs["fallback"]} if rs.get("fallback") else {}),
+        },
+    )
+
+
 def _extract(w: World, spec: Spec, lf: Json, text: str, out: Path) -> Json:
     """The outline's extraction. It runs Lean for minutes and writes to the ledger itself, not through the step's
     snapshot: what the step read before it is dropped."""
@@ -575,6 +605,7 @@ def _accepted_outline(
     text = (raw / "solution.lean").read_text()
     plan: Json = {"plan": (raw / "PLAN.md").read_text(errors="replace")} if (raw / "PLAN.md").exists() else {}
     m = RC.cached_outline(raw / "outline", text)
+    own = RS.manifest_fields(spec, lf)  # v24: the statement hash and the resume record ({} before v24)
     busy: set[str] = set()
     # v23: the second try's arm A (a split repair) has no pre-check, so both arms get the same model minutes
     pre_on = not probe and ask is not None and not ST.obj(v5.get("repair")).get("split")
@@ -587,18 +618,20 @@ def _accepted_outline(
             m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
         rep = ST.obj(v5.get("repair"))
         split: Json = {"split": {"from_gen": rep.get("from_gen"), "steps": rep["split"]}} if rep.get("split") else {}
-        m = RC.commit_outline(w.led, {**m, **plan, "kept_running": sorted(busy), **split}, spec)
+        m = RC.commit_outline(w.led, {**m, **plan, "kept_running": sorted(busy), **split, **own}, spec)
     elif m:
         if pre_on and ask is not None:
             m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
-        m = RC.commit_outline(w.led, {**m, **plan}, spec)
+        m = RC.commit_outline(w.led, {**m, **plan, **own}, spec)
     else:
         m = {**_extract(w, spec, lf, text, raw / "outline"), **plan}
         if not m.get("rejected"):
             if pre_on and ask is not None:
                 m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
-            m = RC.commit_outline(w.led, m, spec)
+            m = RC.commit_outline(w.led, {**m, **own}, spec)
     out.update(holes=m["n"], lemmas=m["lemmas"], inplace=m["inplace"])
+    if lf.get("v24_resume") and not m.get("rejected"):  # v24: the steps the resumed outline kept with their proofs
+        out["reused"] = reused_steps(w.led, m)
     if pc is not None:
         out["precheck"] = {k: pc.get(k) for k in ("order", "judged", "asked", "model_s", "error") if k in pc}
         if spec.get("case_cap"):  # its model time counts in the leaf's budget
@@ -751,6 +784,7 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
             assert_never(role)
     if role == "skeleton" and not probe:  # after the outline's end: its extraction there may accept a text too
         hyp_lines(led, spec, raw)
+        resume_line(w, spec, lf, out)
     tasks, frec = fund(w, dspec, rstate, tasks, ST.strs(out.get("cancelled")))
     if frec:
         out["reserve"] = {**ST.obj(out.get("reserve")), **{k: v for k, v in frec.items() if k != "stranded"}}
@@ -818,6 +852,12 @@ def _hole_end(
     extra: Json = {"release": w.release} if spec.get("v") == SPEC_V2 else {}
     if ST.scaffold_of(spec).second_try.mode == "ab":  # v23: a try keeps its file and notes for arm B
         extra.update(RC.hole_keep(spec, outcome, sol.read_text() if sol.exists() else None, notes_head(raw)))
+    rs = RS.config(spec)
+    if rs is not None and rs.errors_max and outcome not in ("proved", "disproved"):  # v24: for the next trial
+        log_f = raw / "check.log"
+        errs = A.lean_error_text(log_f.read_text(errors="replace"), rs.errors_max) if log_f.exists() else ""
+        if errs:
+            extra["errors"] = errs
     rec = RC.record_hole(
         w.led,
         spec,
@@ -1065,3 +1105,105 @@ def closed_hole(spec: Spec, raw: Path, raw_ref: str, w: World) -> Json | None:
         "awake_min": 0,
         "raw_ref": raw_ref,
     }
+
+
+# ----------------------------------------------------------------------------- an outline adopted without a model
+
+
+def adopt_outline(spec: Spec, lf: Json, raw: Path, raw_ref: str, w: World) -> Json | None:
+    """v24 (`resume`, mode `adopt`): the leaf's first outline task takes the earlier trial's outline without a model.
+    Its text is extracted again here, under this trial (each step compiled alone, the pre-pass, the dry assembly),
+    committed as this trial's first outline, and its open steps start as after any accepted outline (no step
+    pre-check: it is a model call). The result (without provenance), or None when the model runs instead: the leaf's
+    resume is not `adopt`, the task ran its model already (a resume), or the extraction refuses the text or keeps
+    fewer steps proved by a model than `resume.min_proved`. Then the leaf's resume becomes `fresh` (`fallback`
+    says why) and the task runs on the fresh outline's prompt, which the leaf already has."""
+    rs = ST.obj(lf.get("v24_resume"))
+    cfg = RS.config(spec)
+    if cfg is None or rs.get("mode") != "adopt":
+        return None
+    done = raw / "adopted.json"
+    if done.exists():  # the task ran again after it adopted the outline: the same result, nothing created twice
+        return cast(Json, json.loads(done.read_text())["result"])
+    if (raw / "rounds.json").exists():  # resumed after its model ran: it goes on as the model's outline
+        lf["v24_resume"] = {**rs, "mode": "fresh", "fallback": "model_ran"}
+        return None
+    w = step_world(w)
+    src = ST.obj(rs.get("from"))
+    have = w.led.manifests(str(src.get("trial")), ST.ledger_leaf(spec))
+    old = next((x for x in have if x.get("gen") == src.get("gen")), None)
+    raw.mkdir(parents=True, exist_ok=True)
+
+    def fall_back(why: str, m: Mapping[str, Any] | None = None) -> None:
+        lf["v24_resume"] = {**rs, "mode": "fresh", "fallback": why}
+        resume_line(w, spec, lf, {"holes": None, "reused": reused_steps(w.led, m) if m else []})
+        w.log(f"[{spec['task']}] resume: the earlier outline is not adopted ({why}); the model writes a fresh one")
+
+    if not old or not old.get("outline"):
+        fall_back("no_outline")
+        return None
+    m = _extract(w, spec, lf, str(old["outline"]), raw / "outline")
+    reused = reused_steps(w.led, m)
+    if m.get("rejected"):
+        fall_back("refused", m)
+        return None
+    if len(reused) < cfg.min_proved:
+        fall_back("proofs_lost", m)
+        return None
+    m = RC.commit_outline(w.led, {**m, **RS.manifest_fields(spec, lf)}, spec)
+    RC.record_outline_run(w.led, spec, {"outcome": "outline"}, [])
+    _outline_rules(w, spec, m, raw)
+    out: Json = {"role": "skeleton", "gen": 1, "adopted": True, "reused": reused}
+    out.update(holes=m["n"], lemmas=m["lemmas"], inplace=m["inplace"])
+    dspec, rstate = with_reserve(w, spec)
+    order = int(spec.get("order") or 0)
+    tasks = D.first_tasks(dspec, m, w.led, order, w.record, capacity=w.capacity(spec))
+    if not tasks and spec.get("case_cap"):
+        c = B.case_cap_hit(dspec, w.led, ST.ledger_leaf(spec), m, {"next": "start"})
+        if c:
+            out.update(next="done", cap=c)
+    tasks, frec = fund(w, dspec, rstate, tasks)
+    if frec:
+        out["reserve"] = frec
+    out.update(created_fields(w, tasks))
+    resume_line(w, spec, lf, out)
+    leaf_stop(w, spec, out)
+    w.log(f"[{spec['task']}] resume: adopted {src.get('task')} ({len(reused)} steps proved); no model task")
+    row: Json = {
+        "id": spec["task"],
+        "leaf": spec["leaf"],
+        "trial": spec["trial"],
+        "group": spec["group"],
+        "theorem": spec["theorem"],
+        "outcome": "adopted",
+        "scored": False,
+        "proved_in_round": None,
+        "rounds": 0,
+        "round_outcomes": [],
+        "holes_by_round": [],
+        "steps": 0,
+        "model_min": 0,
+        "awake_min": 0,
+        "first_write_step": None,
+        "builds": 0,
+        "lean_queries": 0,
+        "library_search_share": None,
+        "long_turns": 0,
+        "gateway_errors": 0,
+        "detail": None,
+        "v5": out,
+    }
+    res: Json = {
+        "outcome": "adopted",
+        "checks_passed": False,
+        "score": row,
+        "steps": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "model_min": 0,
+        "awake_min": 0,
+        "raw_ref": raw_ref,
+    }
+    done.write_text(json.dumps({"resume": lf["v24_resume"], "result": res, "at": E.now()}, indent=1) + "\n")
+    return res

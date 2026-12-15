@@ -158,9 +158,11 @@ def lemma_budget(spec: Spec, led: Ledger, leaf: str, reskeleton: bool) -> Json |
 def task_proved(spec: Spec, led: Ledger, key: str) -> bool:
     """v23: a step proved by one of this trial's hole tasks (a `proved` attempt of this trial in the ledger), not by
     an outline's pre-pass, by a proof reused at extraction or by an earlier trial: what the extension counts as
-    progress."""
+    progress. v24 (`resume`): a step an earlier trial's hole task proved counts too, so an adopted outline's proved
+    steps are progress."""
+    earlier = ST.scaffold_of(spec).resume is not None
     return bool(led.proof(key)) and any(
-        a.get("outcome") == "proved" and a.get("trial") == spec["trial"] for a in led.attempts(key)
+        a.get("outcome") == "proved" and (earlier or a.get("trial") == spec["trial"]) for a in led.attempts(key)
     )
 
 
