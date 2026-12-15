@@ -258,6 +258,56 @@ def test_spec_of_and_start_read_the_lanes_release(tmp_path: Path) -> None:
     assert w.spec_of({"id": "t2", "kind": "p2m-v18", "spec": {**v24, "pins": {**v24["pins"], "kind": "p2m-v18"}}})
 
 
+def test_a_held_canary_task_whose_lane_is_gone_is_given_back_never_run_on_another_release(tmp_path: Path) -> None:
+    """After a restart the claimed kind is lost: a held task pinned p2m-v18, on a table without the canary lane, has no
+    lane (never the scaffold's own kind's lane), and is given back without a child run or a new checkpoint."""
+    only_v17 = W.read_lane_table(table(tmp_path, lane("v17", "p2m-v17")), tmp_path, log=NOLOG, harness_version="0.4.2")
+    spec: Json = {"v": 2, "leaf": "N01", "trial": "t90", "scaffold": "v22", "pins": {**PINS, "kind": "p2m-v18"}}
+    assert only_v17.lane_of(None, spec) is None
+    assert only_v17.lane_of(None, {**spec, "pins": PINS}) is only_v17.lanes[0]
+    assert only_v17.lane_of(None, {k: v for k, v in spec.items() if k != "pins"}) is only_v17.lanes[0]
+
+    class Client:
+        def __init__(self) -> None:
+            self.fails: list[tuple[Any, ...]] = []
+
+        def fail(self, *a: Any, **k: Any) -> tuple[int, Json]:
+            self.fails.append((*a, k))
+            return 200, {"state": "queued"}
+
+    c, runs = Client(), list[list[str]]()
+    w = W.Worker(
+        c,
+        "w-1",
+        tmp_path / "state",
+        work=tmp_path / "work",
+        child=["false"],
+        submit=False,
+        lanes=only_v17,
+        store=None,
+        harness_version="0.4.2",
+        log=NOLOG,
+    )
+
+    def no_child(cmd: list[str], **_k: Any) -> Any:
+        runs.append(cmd)
+        raise AssertionError("a child ran")
+
+    w.popen = no_child
+
+    def child_run(cmd: list[str], **_k: Any) -> Any:
+        runs.append(cmd)
+        return type("R", (), {"returncode": 0})()
+
+    w.run = child_run
+    rec: Json = {"task": "t90-a", "lease": "l1", "spec": spec, "phase": "running"}
+    w.hold(rec)
+    w.execute(rec)
+    assert [(f[0], f[2], f[-1]) for f in c.fails] == [("t90-a", "l1", {"requeue": True})]
+    assert [cmd[-2] for cmd in runs] == ["cleanup-task"]  # no run-task, no checkpoint-task
+    assert w.held() == []
+
+
 # ----------------------------------------------------------------------------- the poster's kind and smoke set
 
 

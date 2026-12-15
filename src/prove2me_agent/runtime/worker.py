@@ -165,12 +165,14 @@ class LaneTable:
         return self.runs_of(self.by_kind.get(kind) if isinstance(kind, str) else None)
 
     def lane_of(self, kind: str | None, spec: Mapping[str, Any] | None = None) -> Lane | None:
-        """The lane of a task: by the kind it was claimed as, else by its spec's pinned kind or its scaffold's."""
+        """The lane of a task: by the kind it was claimed as, else by its spec's pinned kind; its scaffold's kind only
+        when the spec pins none. A task pinned to a kind no lane here claims has no lane (a held task resumed after a
+        restart whose table lost that kind's lane must not run on another lane's release)."""
         spec = spec or {}
         pins: Mapping[str, Any] = spec.get("pins") or {}
         cands: list[str | None] = [kind, pins.get("kind")]
         sc = release.scaffold_of(spec.get("scaffold"))
-        if sc is not None:
+        if sc is not None and not pins.get("kind"):
             cands.append(release.scaffold_kind(sc))
         for k in cands:
             if k and k in self.by_kind:
@@ -664,6 +666,12 @@ class Worker(HW.Worker):
             self.popen, self.run = popen, run
 
     def execute(self, rec: Json) -> None:
+        spec: Json = rec.get("spec") or {}
+        pins: Mapping[str, Any] = spec.get("pins") or {}
+        pinned = pins.get("kind")
+        if self.lanes is not None and pinned and spec.get("role") != "submit" and self.task_lane(rec) is None:
+            self.lane_gone(rec, str(pinned))
+            return
         env = self.task_env(rec)
         if env:
             lane = self.task_lane(rec)
@@ -673,6 +681,18 @@ class Worker(HW.Worker):
             )
         with self._lane(env):
             super().execute(rec)
+
+    def lane_gone(self, rec: Json, kind: str) -> None:
+        """A held task (resumed after a restart) pinned to a kind no lane of this table claims any more: back to the
+        queue as it is (its last checkpoint stands; none is taken on another release), and no longer held here, so a
+        runner whose table has that kind's lane resumes it."""
+        tid = rec["task"]
+        self.log(f"[{tid}] its kind {kind} has no lane here any more; given back without running it")
+        if isinstance(self.gate, SG.SlotGate):
+            self.gate.skip[tid] = self.clock.time() + SKIP_S
+        self.give_back(rec, save=False)
+        self.release(tid)
+        self.cleanup(rec)
 
     def checkpoint(self, rec: Json) -> None:
         with self._lane(self.task_env(rec)):
