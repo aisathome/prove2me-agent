@@ -118,6 +118,8 @@ def cmd_post(a: argparse.Namespace) -> int:
         no_bundle=a.no_bundle,
         show_spec=a.show_spec,
         json_out=a.json,
+        kind=a.kind,
+        only=tuple(x.strip() for x in (a.only or "").split(",") if x.strip()),
     )
     return PC.run(o, PC.Services.from_env(os.environ))
 
@@ -283,6 +285,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--show-spec", action="store_true", help="dry run: print the first task in full")
     p.add_argument("--json", type=Path, help="write the tasks, as they would be sent, to this file")
+    p.add_argument(
+        "--kind", help="queue and pin every task as this kind (a lane's claim kind, e.g. the canary kind p2m-v18)"
+    )
+    p.add_argument("--only", help="post these leaves' tasks only (a smoke set): leaf ids or names, comma-separated")
     p.set_defaults(fn=cmd_post)
     p = sub.add_parser("render", help="render a message")
     p.add_argument("what", choices=("prompt", "fix", "nudge"))
