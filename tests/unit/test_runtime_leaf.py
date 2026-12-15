@@ -530,8 +530,9 @@ def test_task_leaf_outline(led: Ledger, monkeypatch: pytest.MonkeyPatch) -> None
     s = spec("skeleton", v5=v5, ledger_isolate=True)
     seen: list[tuple[Any, Ledger]] = []
 
-    def fields(sp: Any, lg: Ledger) -> Json:
+    def fields(sp: Any, lg: Ledger, lf: Json) -> Json:
         seen.append((sp, lg))
+        assert lf["theorem_name"]  # the selection's leaf, for v24's resume
         return {"seed_text": "outline", "v13_repair": {"from_gen": 1}}
 
     monkeypatch.setattr(SD, "outline_fields", fields)
