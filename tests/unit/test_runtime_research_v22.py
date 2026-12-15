@@ -37,15 +37,15 @@ def NOLOG(_m: object) -> None:
     """A log that drops what it is given."""
 
 
-# What the package answers differently on purpose: (golden, case) -> why. The package runs scaffolds v22 and v23 only
-# and ships no research CLI.
+# What the package answers differently on purpose: (golden, case) -> why. The package runs scaffolds v22, v23 and v24
+# only and ships no research CLI.
 DIFFERS: dict[tuple[str, str], str] = {
-    ("runnable_label", "v21"): "research registers older scaffolds; this release runs v22 and v23 only",
+    ("runnable_label", "v21"): "research registers older scaffolds; this release runs v22, v23 and v24 only",
     (
         "lane_table",
         "kinds",
     ): "the log names this release's kinds (the scaffolds' and the canary's), not research's list",
-    ("release", "scaffolds"): "the release runs v23 too (research has no v23)",
+    ("release", "scaffolds"): "the release runs v23 and v24 too (research has neither)",
     ("release", "canary"): "both scaffolds may be claimed as the canary kind p2m-v18 (opt-in), research's v18 kind",
     ("pin_misses", "canary"): "a pin miss names both kinds the scaffold may be claimed as",
     ("gateway", "IdError"): "research's IdError is a ValueError; the package raises ValueError",
@@ -488,7 +488,7 @@ def test_release_eligibility() -> None:
     kinds = ["p2m-v17", "p2m-v18"]  # DIFFERS release canary
     assert R.eligibility() == {
         **g["eligibility"],
-        "scaffolds": ["v22", "v23"],
+        "scaffolds": ["v22", "v23", "v24"],
         "model_kinds": kinds,
         "opt_in_kinds": kinds,
     }

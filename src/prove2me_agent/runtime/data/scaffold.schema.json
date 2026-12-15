@@ -41,13 +41,17 @@
     "second_try",
     "rule_log",
     "depth_gate",
+    "budget_exit_message",
+    "stray_action_watch",
+    "step_continuation",
     "post"
   ],
   "properties": {
     "scaffold": {
       "enum": [
         "v22",
-        "v23"
+        "v23",
+        "v24"
       ],
       "description": "the scaffold's name; a task spec names it"
     },
@@ -784,6 +788,18 @@
           }
         }
       ]
+    },
+    "budget_exit_message": {
+      "type": "boolean",
+      "description": "v24: the thinking budget's exit message in the model's own voice (the step execution's; false: the engine's own)"
+    },
+    "stray_action_watch": {
+      "type": "boolean",
+      "description": "v24: steps in a row that touch neither the workspace, Lean nor the check get the goal back (false: no such watch)"
+    },
+    "step_continuation": {
+      "type": "boolean",
+      "description": "v24: a step that ends its box with a compiling file is continued from that file, not restarted (false: v23's rounds and second tries)"
     },
     "post": {
       "type": "object",

@@ -170,8 +170,10 @@ def record(spec: Json, tid: str, title: str, order: int, role: ST.SpecRole, **re
     return {"id": tid, "title": title, "order": order, "spec": spec, "labels": {}, **rel}
 
 
-def replay(case: Json, tmp: Path) -> Json:
-    """The package's after stage on one case: {"writes", "next"}, as the expectation has them."""
+def replay(case: Json, tmp: Path, as_scaffold: str | None = None) -> Json:
+    """The package's after stage on one case: {"writes", "next"}, as the expectation has them. `as_scaffold`: the
+    case decided under that scaffold instead of the recorded one's (`SAME_AS`), and the result has every created
+    task's gateway record too (`tasks`: its id, order and spec)."""
     store = Store(tmp / "bucket")
     for k, t in cast(Json, case["ledger"]).items():
         store.put(k, str(t).encode())
@@ -218,7 +220,9 @@ def replay(case: Json, tmp: Path) -> Json:
     spec = cast(ModelRun, case["spec"])
     real_now, real_scaffold = E.now, ST.scaffold_of
     E.now = lambda: str(case["stamp"])
-    ST.scaffold_of = lambda sp: ST._scaffold(SAME_AS[str(sp["scaffold"])])  # pyright: ignore[reportPrivateUsage]
+    ST.scaffold_of = lambda sp: ST._scaffold(  # pyright: ignore[reportPrivateUsage]
+        cast(Any, as_scaffold or SAME_AS[str(sp["scaffold"])])
+    )
     try:
         if case["role"] == "asm":
             PA.assemble(spec, cast(Json, case["leaf"]), raw, w)
@@ -245,12 +249,15 @@ def replay(case: Json, tmp: Path) -> Json:
             row["caps"] = {"steps": c.get("steps"), "minutes": c.get("minutes"), "fix_rounds": c.get("fix_rounds")}
         if t["id"] in known:
             nxt[str(t["id"])] = row
-    return {
+    out: Json = {
         "writes": writes,
         "next": [nxt[k] for k in sorted(nxt)],
         "created": created,
         "cancelled": sorted(set(q.cancelled)),
     }
+    if as_scaffold is not None:
+        out["tasks"] = [{"id": t["id"], "order": t["order"], "spec": t.get("spec")} for t in q.created]
+    return out
 
 
 def expected_of(case: Json) -> Json:

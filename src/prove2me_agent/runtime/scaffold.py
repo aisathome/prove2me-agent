@@ -4,9 +4,9 @@
 A scaffold is a JSON file under `data/scaffolds/`, checked against `data/scaffold.schema.json` when it is loaded:
 every key is required and no other key is allowed, so a setting can never come from a default in code. Its `texts`
 pin every text its messages are rendered from by file and sha256; loading reads them and fails when one is missing or
-changed (`templates.load`). The package knows two scaffolds, v22 and v23; v23 is v22 plus the features its declaration
-turns on (each one a key that v22 declares off). RULES.md (part "Runtime") gives the reason for each setting; the code
-names the setting.
+changed (`templates.load`). The package knows three scaffolds, v22, v23 and v24; each later one is the one before plus
+the features its declaration turns on (each one a key that the earlier ones declare off). RULES.md (part "Runtime")
+gives the reason for each setting; the code names the setting.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import jsonschema
 from prove2me_agent.runtime import templates
 from prove2me_agent.runtime.templates import MESSAGE_KINDS, MessageKind, Texts
 
-ScaffoldName = Literal["v22", "v23"]
+ScaffoldName = Literal["v22", "v23", "v24"]
 SCAFFOLDS: tuple[ScaffoldName, ...] = get_args(ScaffoldName)
 
 
@@ -243,6 +243,10 @@ class Scaffold:
     second_try: SecondTry
     rule_log: bool  # every v23 rule that fires writes a line to the leaf's ledger (`holes/rules.py`)
     depth_gate: DepthGate | None
+    # v24's step execution (session, rounds, watches; each off before v24)
+    budget_exit_message: bool  # the thinking budget's exit message in the model's own voice
+    stray_action_watch: bool  # steps in a row off the workspace, Lean and the check get the goal back
+    step_continuation: bool  # a step that ends its box with a compiling file is continued from it, not restarted
     post: Post
 
 
@@ -257,6 +261,8 @@ def _file(name: ScaffoldName) -> str:
             return "v22.json"
         case "v23":
             return "v23.json"
+        case "v24":
+            return "v24.json"
         case _:
             assert_never(name)
 
@@ -318,6 +324,9 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         ),
         rule_log=doc["rule_log"],
         depth_gate=DepthGate(**dg) if (dg := doc["depth_gate"]) is not None else None,
+        budget_exit_message=doc["budget_exit_message"],
+        stray_action_watch=doc["stray_action_watch"],
+        step_continuation=doc["step_continuation"],
         post=Post(
             statement_index=doc["post"]["statement_index"],
             index=doc["post"]["index"],
