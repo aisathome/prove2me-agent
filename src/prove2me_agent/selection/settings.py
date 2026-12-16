@@ -44,10 +44,15 @@ class SelectionSettings(TypedDict):
     platform_broken: dict[str, str]
 
 
+class LaneAb(TypedDict):
+    scaffold: str  # the other scaffold of an A/B within the lane's plan
+
+
 class LaneSettings(TypedDict):
     scaffold: str
     case_cap_gpu_h: float
     pins: NotRequired[dict[str, str]]
+    ab: NotRequired[LaneAb]
 
 
 class CalibrationLaneSettings(TypedDict):

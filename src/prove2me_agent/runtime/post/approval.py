@@ -4,7 +4,8 @@
 A trial t<N> (N >= 21) is posted only under its settings file (the research runtime's trials/tN.json, schema
 p2m-trial/1, or the selection's own, p2m-selection/1): the file must be there, carry an approval line (`approved`,
 null until the trial is approved), and the plan must be made from it: the plan's settings as the file's `plan`, its
-scaffold, case cap and pins those of the default lane (or of a split's arm) or of the moderate-hard leaves. A block or
+scaffold, case cap and pins those of the default lane (or of a split's arm) or of the moderate-hard leaves, and its A/B
+(`ab`, its other scaffold) the lane's (`lanes.<lane>.ab`), none when the lane has none. A block or
 a lane entry may not change an approved setting, and a block's own case cap may only be tighter. The poster refuses
 every other plan: a trial before 21, a bench, a paired run's bench (post those with the research runtime).
 """
@@ -45,7 +46,8 @@ def _from_selection(d: Json) -> Json:
     lanes = cast(Json, d["lanes"])
 
     def lane(x: Json) -> Json:
-        return {"scaffold": x["scaffold"], "case_cap_gpu_h": x["case_cap_gpu_h"], "pins": dict(x.get("pins") or {})}
+        out = {"scaffold": x["scaffold"], "case_cap_gpu_h": x["case_cap_gpu_h"], "pins": dict(x.get("pins") or {})}
+        return {**out, **({"ab": x["ab"]} if x.get("ab") else {})}
 
     return {
         "trial": d["trial"],
@@ -130,6 +132,12 @@ def plan_mismatch(plan: Json, d: Json) -> list[str]:
                 + "; a plan made before the split is refused"
             )
     out += _overrides(plan, settings, cap)
+    matched = lane if as_lane else mh if as_mh else None
+    if matched is not None:  # an A/B within the plan is the lane's approved one, and a lane with one gets it
+        want_ab = cast(Json, matched.get("ab") or {}).get("scaffold")
+        got_ab = cast(Json, plan.get("ab") or {}).get("scaffold")
+        if want_ab != got_ab:
+            out.append(f"ab: plan {got_ab!r}, settings {want_ab!r} (the A/B's other scaffold)")
     if not (as_lane or as_mh or as_cand):
         out.append(
             f"scaffold {plan.get('scaffold')} cap {cap}: neither the lane's ({lane['scaffold']}, "

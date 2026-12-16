@@ -492,3 +492,67 @@ def test_a_selection_whose_bundle_would_carry_a_leaf_left_out_is_not_published(t
     lines.clear()
     assert PC.run(opts(plan, allow_pii=True), no_services(), lines.append) == 0
     assert sum(x.startswith("would add ") for x in lines) == 20
+
+
+# ----------------------------------------------------------------------------- a plan's A/B
+
+
+def test_an_ab_splits_the_plans_leaves_within_their_strata(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    plan = P.load(root / "plans" / "t35-mh.json")
+    ids = [str(b["leaves"][0]) for b in plan["blocks"]]
+    strata = {lid: ("retried" if k < 8 else "new") for k, lid in enumerate(ids)}
+    plan["ab"] = {"scaffold": "v22", "seed": "t35-ab", "strata": strata}
+    out = P.tasks(plan, root).tasks
+    arms = [t["spec"]["ab"] for t in out]
+    assert len(out) == 20 and sum(a["arm"] == "ab" for a in arms) == 10
+    for stratum, n in (("retried", 8), ("new", 12)):
+        mine = [a for a in arms if a["stratum"] == stratum]
+        assert len(mine) == n and sum(a["arm"] == "ab" for a in mine) == n // 2
+    for t in out:
+        sp, a = t["spec"], t["spec"]["ab"]
+        assert sp["scaffold"] == sp["pins"]["scaffold"] == a["scaffold"] == ("v22" if a["arm"] == "ab" else "v23")
+        assert a["seed"] == "t35-ab"
+    again = P.tasks(plan, root).tasks
+    assert [t["spec"]["ab"] for t in again] == arms  # seeded: the same split every time
+    other = P.tasks({**plan, "ab": {**plan["ab"], "seed": "t35-ab-2"}}, root).tasks
+    assert [t["spec"]["ab"]["arm"] for t in other] != [a["arm"] for a in arms]
+    plain = P.tasks(P.load(root / "plans" / "t35-mh.json"), root).tasks
+    assert all("ab" not in t["spec"] for t in plain)
+
+
+def test_the_arms_differ_by_at_most_one_leaf() -> None:
+    leaves = [(f"p2m-{k:06x}", "abc"[k % 3]) for k in range(13)]
+    arms = P.ab_arms(leaves, "s")
+    assert abs(sum(a == "ab" for a in arms.values()) - sum(a == "main" for a in arms.values())) <= 1
+    for st in "abc":
+        mine = [arms[lid] for lid, s in leaves if s == st]
+        assert abs(mine.count("ab") - mine.count("main")) <= 1
+    assert P.ab_arms([], "s") == {}
+
+
+def test_an_ab_needs_another_scaffold_and_the_settings_approval(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    plan = P.load(root / "plans" / "t35-mh.json")
+    with pytest.raises(P.PlanError, match="is the plan's own"):
+        P.plan_settings({**plan, "ab": {"scaffold": "v23", "seed": "s"}})
+    with pytest.raises(P.PlanError, match="this runtime runs"):
+        P.plan_settings({**plan, "ab": {"scaffold": "v9", "seed": "s"}})
+    ab_plan = {**plan, "ab": {"scaffold": "v22", "seed": "s"}}
+    settings = root / "trials" / "t35.json"
+    why = A.unapproved(ab_plan, settings)
+    assert why is not None and "ab: plan 'v22', settings None" in why
+    edit(settings, lambda d: d["lanes"]["moderate_hard"].update(ab={"scaffold": "v22"}))
+    assert A.unapproved(ab_plan, settings) is None
+    why = A.unapproved(plan, settings)  # the settings split the lane: a plan without its A/B is refused
+    assert why is not None and "ab: plan None, settings 'v22'" in why
+
+
+def test_the_calibration_lane_is_never_split() -> None:
+    plan: Json = {"trial": "t35", "scaffold": "v23", "blocks": [], "pins": {"statement_index": "627eb1723e31"}}
+    ps = P.plan_settings(plan)
+    cal = P.block_settings(
+        plan, ps, 0, {"group": "calibration", "lane": "calibration", "selection": "2000-01-01", "leaves": []}
+    )
+    lane = P.block_settings(plan, ps, 1, {"group": "open", "lane": "default", "selection": "2000-01-01", "leaves": []})
+    assert not P.ab_split(cal) and P.ab_split(lane)

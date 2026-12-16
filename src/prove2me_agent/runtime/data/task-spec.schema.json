@@ -444,6 +444,18 @@
         "carry": {
           "type": "boolean"
         },
+        "ab": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["arm", "scaffold", "stratum", "seed"],
+          "description": "a plan's A/B: the leaf's arm (main: the plan's scaffold; ab: the other), its stratum and the seed",
+          "properties": {
+            "arm": {"enum": ["main", "ab"]},
+            "scaffold": {"type": "string"},
+            "stratum": {"type": "string"},
+            "seed": {"type": "string"}
+          }
+        },
         "formalpedia_gate": {
           "type": "object"
         },

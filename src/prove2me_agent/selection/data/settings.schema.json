@@ -102,7 +102,8 @@
       "properties": {
         "scaffold": {"type": "string"},
         "case_cap_gpu_h": {"type": "number", "exclusiveMinimum": 0},
-        "pins": {"type": "object", "additionalProperties": {"type": "string"}}
+        "pins": {"type": "object", "additionalProperties": {"type": "string"}},
+        "ab": {"type": "object", "additionalProperties": false, "required": ["scaffold"], "properties": {"scaffold": {"type": "string", "pattern": "^v[0-9]+$"}}, "description": "an A/B within the lane's plan: the other scaffold its leaves are split with"}
       },
       "description": "The keys every lane has. Each lane that uses it closes itself with unevaluatedProperties: false."
     }

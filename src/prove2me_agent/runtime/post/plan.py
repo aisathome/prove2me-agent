@@ -14,7 +14,9 @@ The statement index is not looked up here: a leaf's first task is gated by the w
 
 from __future__ import annotations
 
+import dataclasses
 import functools
+import hashlib
 import json
 import math
 import re
@@ -22,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from jsonschema import Draft202012Validator
 
@@ -217,12 +219,23 @@ def _scaffold(name: str) -> scaffold.Scaffold:
 
 
 @dataclass(frozen=True, kw_only=True)
+class AbPlan:
+    """A plan's A/B (`ab`): its leaves but the calibration lane's split between the plan's scaffold (arm `main`) and
+    `sc` (arm `ab`), randomised by `seed` within each stratum (`strata`: leaf id or alias -> stratum)."""
+
+    sc: scaffold.Scaffold
+    seed: str
+    strata: dict[str, str]
+
+
+@dataclass(frozen=True, kw_only=True)
 class PlanSettings:
     """What a plan says for all its blocks: the trial, its scaffold, the band of a trial t<N> (or of the trial a
     bench is paired with), and what every task's spec and record copy."""
 
     trial: str
     sc: scaffold.Scaffold
+    ab: AbPlan | None = None
     band: int | None
     lanes: Json
     submit_auto: bool
@@ -257,9 +270,16 @@ def plan_settings(plan: Json) -> PlanSettings:
     trial_id = str(plan["trial"])
     if not TRIAL_RE.match(trial_id):
         raise PlanError(f"plan: trial {trial_id!r} must be 1-16 of a-z, 0-9, '.', '-' (e.g. t4)")
+    sc = _scaffold(str(plan["scaffold"]))
+    ab = cast(Json | None, plan.get("ab"))
+    if ab is not None and ab["scaffold"] == sc.scaffold:
+        raise PlanError(f"plan ab: scaffold {sc.scaffold!r} is the plan's own; an A/B needs another")
     return PlanSettings(
         trial=trial_id,
-        sc=_scaffold(str(plan["scaffold"])),
+        sc=sc,
+        ab=AbPlan(sc=_scaffold(str(ab["scaffold"])), seed=str(ab["seed"]), strata=dict(ab.get("strata") or {}))
+        if ab is not None
+        else None,
         band=trial_band(trial_id) or trial_band(str(plan.get("paired_with") or "")),
         lanes=cast(Json, plan.get("lanes") or {}),
         submit_auto=plan.get("submit", "off") == "auto",
@@ -374,7 +394,56 @@ def _within_case_cap(spec: Json, cap: Json, sc: scaffold.Scaffold) -> Json:
     return spec
 
 
-def leaf_spec(ps: PlanSettings, blk: Block, lf: Json, lid: str, tid: str, *, allow_pii: bool, isolate: bool) -> Json:
+# ----------------------------------------------------------------------------- a plan's A/B
+
+ArmName = Literal["main", "ab"]
+
+
+def ab_arms(leaves: list[tuple[str, str]], seed: str) -> dict[str, ArmName]:
+    """Each leaf's arm, from (leaf, stratum) pairs: within each stratum its leaves in the order of a hash of the seed,
+    the stratum and the leaf, then main and ab in turn; an odd stratum's extra leaf alternates between the arms from
+    one stratum to the next, so the arms differ by at most one leaf in all and in each stratum."""
+    by: dict[str, list[str]] = {}
+    for lid, stratum in leaves:
+        by.setdefault(stratum, []).append(lid)
+    out: dict[str, ArmName] = {}
+    flip = 0
+    for stratum in sorted(by):
+        ls = sorted(by[stratum], key=lambda x: hashlib.sha256(f"{seed}\0{stratum}\0{x}".encode()).hexdigest())
+        for k, lid in enumerate(ls):
+            out[lid] = "main" if (k + flip) % 2 == 0 else "ab"
+        flip ^= len(ls) % 2
+    return out
+
+
+def ab_stratum(ab: AbPlan, lid: str, alias: str) -> str:
+    """The leaf's stratum in the plan's A/B, by its id or by its alias ("" when the plan names none)."""
+    return ab.strata.get(lid, ab.strata.get(alias, ""))
+
+
+def ab_split(blk: Block) -> bool:
+    """A block whose leaves an A/B splits: every block but the calibration lane's (it keeps its own scaffold)."""
+    return blk.lane != "calibration" and blk.group != "calibration"
+
+
+def ab_settings(plan: Json, ps: PlanSettings, ab: AbPlan) -> tuple[Json, PlanSettings]:
+    """The plan and its settings as the A/B's other arm runs them: its scaffold, the plan's pins but the scaffold."""
+    pins = {k: v for k, v in cast(Json, plan.get("pins") or {}).items() if k != "scaffold"}
+    other = {**plan, "scaffold": ab.sc.scaffold, "pins": pins}
+    return other, dataclasses.replace(ps, sc=ab.sc, ab=None)
+
+
+def leaf_spec(
+    ps: PlanSettings,
+    blk: Block,
+    lf: Json,
+    lid: str,
+    tid: str,
+    *,
+    allow_pii: bool,
+    isolate: bool,
+    ab: Json | None = None,
+) -> Json:
     """The spec of a leaf's first task, its keys in the research poster's order."""
     spec: Json = {
         "v": SPEC_VERSION,
@@ -408,6 +477,8 @@ def leaf_spec(ps: PlanSettings, blk: Block, lf: Json, lid: str, tid: str, *, all
         spec["probe"] = True
     if blk.lane == "continuation":  # its outlines are offered the leaf's earlier trials' record
         spec["carry"] = True
+    if ab is not None:  # the plan's A/B: the leaf's arm, recorded in every task of the leaf
+        spec["ab"] = ab
     if blk.index:
         spec["index"] = True
     spec.update(leaf_id=lid, pins=blk.pins, max_tries=int(ps.max_tries or 2), selection_label=True)
@@ -435,6 +506,7 @@ def tasks(plan: Json, root: Path, allow_pii: bool = False) -> Tasks:
     left: list[str] = []
     pii: list[tuple[str, str]] = []
     seen: set[str] = set()
+    todo: list[tuple[int, Json, Block, Json, str, str, bool]] = []
     for i, b in enumerate(cast(list[Json], plan["blocks"])):
         blk = block_settings(plan, ps, i, b)
         for lf in block_leaves(root, reg, blk):
@@ -448,8 +520,25 @@ def tasks(plan: Json, root: Path, allow_pii: bool = False) -> Tasks:
                 left.append(pii_note(lf, hits))
                 pii.append((blk.selection, str(lf["id"])))
                 continue
-            spec = leaf_spec(ps, blk, lf, lid, tid, allow_pii=bool(hits), isolate=isolate)
-            out.append(first_task(ps, blk, lf, spec, tid))
+            todo.append((i, b, blk, lf, lid, tid, bool(hits)))
+    ab = ps.ab
+    strata = (
+        {lid: ab_stratum(ab, lid, str(lf["id"])) for _, _, blk, lf, lid, _, _ in todo if ab_split(blk)} if ab else {}
+    )
+    arms = ab_arms(sorted(strata.items()), ab.seed) if ab else {}
+    other = ab_settings(plan, ps, ab) if ab else None
+    for i, b, blk, lf, lid, tid, hit in todo:
+        arm = arms.get(lid)
+        rec: Json | None = None
+        lps, lblk = ps, blk
+        if ab is not None and arm is not None:
+            rec = {"arm": arm, "scaffold": ps.sc.scaffold, "stratum": strata[lid], "seed": ab.seed}
+            if arm == "ab" and other is not None:
+                lps = other[1]
+                lblk = block_settings(other[0], lps, i, b)
+                rec["scaffold"] = lps.sc.scaffold
+        spec = leaf_spec(lps, lblk, lf, lid, tid, allow_pii=hit, isolate=isolate, ab=rec)
+        out.append(first_task(lps, lblk, lf, spec, tid))
     out.sort(key=lambda t: int(t["order"]))  # stable: within an order, the plan's sequence
     return Tasks(out, left, pii)
 
