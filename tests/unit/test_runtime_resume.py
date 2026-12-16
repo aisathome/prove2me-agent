@@ -363,6 +363,18 @@ def test_an_outline_the_extraction_refuses_falls_back_to_the_model(led: Ledger, 
     assert ST.manifest_of(led, spec_(), 1) is None
 
 
+def test_a_stored_outline_the_scan_refuses_is_never_compiled(led: Ledger, tmp_path: Path) -> None:
+    manifest(led, outline=OUTLINE + '\nrun_cmd Lean.logInfo "x"\n')  # forbidden code that runs as it compiles
+    prove(led, 0)
+    lf = adopt_lf(led)
+    assert PA.adopt_outline(spec_(), lf, tmp_path / "raw", "ref", world(led, Queue())) is None  # no extraction
+    assert lf["v24_resume"]["mode"] == "fresh" and lf["v24_resume"]["fallback"] == "scan"
+    (line,) = rules(led, "resume")
+    assert line["outcome"]["accepted"] is False and line["outcome"]["fallback"] == "scan"
+    assert ST.manifest_of(led, spec_(), 1) is None
+    assert PA.outline_refusals(lf, OUTLINE) == []
+
+
 def test_adopt_only_runs_for_the_adopt_mode_and_before_the_model(led: Ledger, tmp_path: Path) -> None:
     manifest(led)
     prove(led, 0)
