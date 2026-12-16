@@ -280,6 +280,8 @@ def test_a_split_arm_must_be_marked(tmp_path: Path) -> None:
     cand["blocks"] = [{**plan["blocks"][-1], "arm": "candidate"}]
     assert A.unapproved(cand, root / "trials" / "t35.json") is None
     assert A.candidate_pins("v21") is None
+    why = A.unapproved({**cand, "ab": {"scaffold": "v24", "seed": "s"}}, root / "trials" / "t35.json")
+    assert why is not None and "ab: plan 'v24', settings None" in why  # the candidate arm's A/B is not approved
 
 
 def test_a_task_that_breaks_the_spec_contract_is_never_posted(tmp_path: Path) -> None:

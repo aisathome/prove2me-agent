@@ -132,8 +132,10 @@ def plan_mismatch(plan: Json, d: Json) -> list[str]:
                 + "; a plan made before the split is refused"
             )
     out += _overrides(plan, settings, cap)
-    matched = lane if as_lane else mh if as_mh else None
-    if matched is not None:  # an A/B within the plan is the lane's approved one, and a lane with one gets it
+    # an A/B within the plan is the lane's approved one, and a lane with one gets it; a split's candidate arm is a
+    # default-lane plan too, so its A/B needs the lane's approval as well
+    matched = lane if as_lane or as_cand else mh if as_mh else None
+    if matched is not None:
         want_ab = cast(Json, matched.get("ab") or {}).get("scaffold")
         got_ab = cast(Json, plan.get("ab") or {}).get("scaffold")
         if want_ab != got_ab:
