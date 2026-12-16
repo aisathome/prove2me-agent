@@ -400,6 +400,10 @@ def leaf_spec(ps: PlanSettings, blk: Block, lf: Json, lid: str, tid: str, *, all
     spec.update(order=blk.order, v5={"role": "skeleton", "gen": 1, "task": tid}, **blk.limits)
     if blk.outline_min_holes is not None:
         spec["outline_min_holes"] = blk.outline_min_holes
+    if ps.sc.outline_cap is not None:  # v24: the first outline's own caps; its children keep the plan's
+        cut = ps.sc.outline_cap.cut(cast(Json, spec["caps"]), ps.sc.outline_cap.first_min)
+        if cut != spec["caps"]:
+            spec.update(leaf_caps=spec["caps"], caps=cut)
     if blk.case_cap is not None:
         spec = _within_case_cap(spec, blk.case_cap, ps.sc)
     if isolate:

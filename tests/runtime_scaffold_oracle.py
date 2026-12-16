@@ -80,9 +80,93 @@ def without_v24(result: Json) -> Json:
     return {**result, "writes": writes}
 
 
-def unexplained(v23: dict[str, Json], v24: dict[str, Json]) -> list[str]:
-    """The cases where v24's result differs from v23's in more than what v24 adds to the records."""
-    return sorted(k for k in v23 if without_v24(v24[k]) != without_v24(v23[k]))  # an in-place try keeps errors too
+# the rule lines v24's rules change (the extension's, the second try's arms, the leaf's stop line)
+V24_RULES = frozenset({"extension", "ab_arm", "ab_result", "leaf_stop"})
+# v24's stop-loss reasons (`decide.stop_loss`)
+V24_STOPS = frozenset({"first_step_failed", "unseeded_retry", "unseeded_outline"})
+# what v24's budget rules change in a task's spec (the sibling reserve, the extension, the outline caps)
+BUDGET_FIELDS = frozenset({"caps", "leaf_caps", "reserve_min"})
+
+
+def _rule_of(key: str) -> str | None:
+    parts = key.split("/")
+    if len(parts) < 2 or parts[-2] != "rules":
+        return None
+    return next((r for r in sorted(V24_RULES, key=len, reverse=True) if f"-{r}" in parts[-1]), "other")
+
+
+def _v24_stop(result: Json) -> bool:
+    return any(
+        cast(Json, w["rec"]).get("rule") == "leaf_stop"
+        and cast(Json, cast(Json, w["rec"]).get("outcome") or {}).get("why") in V24_STOPS
+        for w in cast(list[Json], result["writes"])
+        if isinstance(w["rec"], dict)
+    )
+
+
+def _arm_b(result: Json) -> bool:
+    return any(
+        isinstance(w["rec"], dict)
+        and cast(Json, w["rec"]).get("rule") == "ab_arm"
+        and cast(Json, cast(Json, w["rec"]).get("outcome") or {}).get("arm") == "B"
+        for w in cast(list[Json], result["writes"])
+    )
+
+
+def differences(case: Json, v23: Json, v24: Json) -> list[str]:
+    """What in v24's result of `case` no v24 rule explains (empty: every difference from v23's is one of v24's):
+    - a record other than v24's own fields (`V24_FIELDS`) or the lines of the rules v24 changes (`V24_RULES`);
+    - a task both create with another order than its trial's band (`depth_first`) or other spec fields than the
+      budget's (`BUDGET_FIELDS`: the sibling reserve, the extension, the outline caps);
+    - a task only one of them creates that is no model task of the leaf, or a new outline v23 makes that v24 does
+      not without a v24 stop line or arm B instead (`stop_loss`); a step task is funded or not by the budget's order
+      (`step_order`, the reserve) only under a case cap;
+    - other cancels without a v24 stop line."""
+    a, b = without_v24(v23), without_v24(v24)
+    if a == b:
+        return []
+    if "error" in a or "error" in b:
+        return [f"error: {a.get('error') or b.get('error')}"]
+    out: list[str] = []
+    wa = {str(w["key"]): w["rec"] for w in cast(list[Json], a["writes"])}
+    wb = {str(w["key"]): w["rec"] for w in cast(list[Json], b["writes"])}
+    for k in sorted(set(wa) | set(wb)):
+        if wa.get(k) != wb.get(k) and _rule_of(k) not in V24_RULES:
+            out.append(f"record {k}")
+    ta = {str(x["id"]): x for x in cast(list[Json], a["tasks"])}
+    tb = {str(x["id"]): x for x in cast(list[Json], b["tasks"])}
+    for i in sorted(set(ta) & set(tb)):
+        sa, sb = cast(Json, ta[i]["spec"]), cast(Json, tb[i]["spec"])
+        if ta[i]["order"] != tb[i]["order"] and tb[i]["order"] != sb.get("band"):
+            out.append(f"order {i}")
+        moved = {f for f in set(sa) | set(sb) if sa.get(f) != sb.get(f)} - BUDGET_FIELDS
+        if moved:
+            out.append(f"spec {i}: {sorted(moved)}")
+    capped = bool(cast(Json, case["spec"]).get("case_cap"))
+    for i in sorted(set(ta) ^ set(tb)):
+        x = ta.get(i) or tb[i]
+        role = cast(Json, cast(Json, x["spec"]).get("v5") or {}).get("role")
+        match role:
+            case "skeleton":
+                if i in ta and not (_v24_stop(b) or _arm_b(b)):
+                    out.append(f"outline {i} dropped")
+                elif i in tb:
+                    out.append(f"outline {i} added")
+            case "hole" | "rest":
+                if not (capped or _v24_stop(b) or (_arm_b(b) and i in tb)):
+                    out.append(f"task {i}")
+            case _:  # dispatch: ok (an assembly v24 creates or not is no rule of v24's)
+                out.append(f"task {i} ({role})")
+    if a["cancelled"] != b["cancelled"] and not _v24_stop(b):
+        out.append("cancels")
+    return out
+
+
+def unexplained(doc: Json, v23: dict[str, Json], v24: dict[str, Json]) -> dict[str, list[str]]:
+    """The cases where v24's result differs from v23's in what no v24 rule explains (`differences`)."""
+    cases = {str(c.get("case") or c.get("task")): c for c in cast(list[Json], doc["cases"])}
+    out = {k: differences(cases[k], v23[k], v24[k]) for k in v23}
+    return {k: v for k, v in out.items() if v}
 
 
 def expected_v23() -> Json:

@@ -12,6 +12,7 @@ gives the reason for each setting; the code names the setting.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import resources
 from typing import Any, Literal, assert_never, get_args
@@ -167,6 +168,8 @@ class Extension:
 
     total_gpu_h: float
     proved_frac: float
+    riskiest_min: float  # v24: the riskiest step's proof counts only when its task took this many model minutes
+    max_left: int | None  # v24: `proved_frac` counts only with at most this many steps left (None: any)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -205,6 +208,30 @@ UNBUILT: frozenset[str] = frozenset({"budget_exit_message", "stray_action_watch"
 def unbuilt(s: Scaffold) -> list[str]:
     """The switches `s` turns on that no module runs yet (`UNBUILT`), sorted."""
     return sorted(k for k in UNBUILT if getattr(s, k))
+
+
+@dataclass(frozen=True, kw_only=True)
+class OutlineCap:
+    """v24: the leaf's first outline's caps at most (`first_min` model minutes in round 1, `fix_rounds` fix rounds of
+    `fix_min`), set when its task is posted; its children keep the plan's caps (`leaf_caps`). A repair outline's
+    round 1 at most `repair_min`."""
+
+    first_min: int
+    fix_rounds: int
+    fix_min: int
+    repair_min: int
+
+    def cut(self, caps: Mapping[str, Any], minutes: int) -> dict[str, Any]:
+        """`caps` with round 1 at most `minutes`, the fix rounds at most `fix_rounds` of at most `fix_min`."""
+        return {
+            **caps,
+            "minutes": min(int(caps.get("minutes") or minutes), minutes),
+            "fix_rounds": min(int(caps.get("fix_rounds") or 0), self.fix_rounds),
+            "fix_minutes": min(int(caps.get("fix_minutes") or self.fix_min), self.fix_min),
+        }
+
+
+StepOrder = Literal["outline", "shortest"]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -270,6 +297,12 @@ class Scaffold:
     stray_action_watch: bool  # steps in a row off the workspace, Lean and the check get the goal back
     step_continuation: bool  # a step that ends its box with a compiling file is continued from it, not restarted
     resume: Resume | None
+    # v24's leaf rules (holes/decide.py, holes/budget.py, holes/tasks.py, post/plan.py; each off before v24)
+    stop_loss: bool  # a failed first step with no file to continue from ends the leaf; no unseeded retry or outline
+    depth_first: bool  # a leaf's follow-up tasks at its trial's band, ahead of every first task
+    sibling_reserve_min: int  # kept for each untried sibling before a task is funded past its round 1
+    step_order: StepOrder  # after the riskiest: the outline's order, or the shortest statement first
+    outline_cap: OutlineCap | None
     post: Post
 
 
@@ -351,6 +384,11 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         stray_action_watch=doc["stray_action_watch"],
         step_continuation=doc["step_continuation"],
         resume=Resume(**rs) if (rs := doc["resume"]) is not None else None,
+        stop_loss=doc["stop_loss"],
+        depth_first=doc["depth_first"],
+        sibling_reserve_min=doc["sibling_reserve_min"],
+        step_order=doc["step_order"],
+        outline_cap=OutlineCap(**oc) if (oc := doc["outline_cap"]) is not None else None,
         post=Post(
             statement_index=doc["post"]["statement_index"],
             index=doc["post"]["index"],

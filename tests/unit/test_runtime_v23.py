@@ -661,7 +661,7 @@ def test_the_extension_for_the_riskiest_or_half(led: Ledger) -> None:
     prove(led, 1)  # the riskiest step (`-- riskiest`)
     assert (B.extension(sp, led, LEAF) or {})["why"] == "riskiest_proved"
     d = copy.deepcopy(scaffold.declaration("v23"))
-    d["extension"] = {"total_gpu_h": 3.5, "proved_frac": 0.3}
+    d["extension"] = {**d["extension"], "proved_frac": 0.3}
     sc = scaffold.from_dict(d)
     ST._scaffold.cache_clear()  # pyright: ignore[reportPrivateUsage]
 
