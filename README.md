@@ -124,7 +124,8 @@ turned on; a task runs the scaffold its spec names; every rule and its reason is
   (`tests/regression/test_runtime_v22.py`);
 - the **worker** on a runner: it claims tasks from the AIs@home gateway (the kinds its lane table claims, `p2m-submit`
   for the submit worker), skips what this release cannot run (pins, selection, trial bundle), runs each task in a
-  child (`run-task`, under the lane's image and index), checkpoints it and gives it back on a stop;
+  child (`run-task`, under the lane's image and index, and the lane's own release when the table names one),
+  checkpoints it and gives it back on a stop;
 - the **store**: checkpoints (`ckpt/<trial>/<task>/latest|previous`), evidence (`evidence/<task>/`) and trial
   bundles (`env/trial/sha256-<hex>/bundle.tar`) in an S3 bucket, or a folder for dry runs;
 - the **submit task**: our checks, the POST to prove2me, the verdict, the result on the gateway, a retry of a
@@ -174,6 +175,7 @@ p2m-runtime scaffold show                 # the declaration, as loaded and check
 p2m-runtime spec check spec.json          # check a task spec against the contract
 p2m-runtime post ROOT/plans/t35.json --dry-run   # a plan's tasks, built and checked, nothing posted
 p2m-runtime post ROOT/plans/t35.json      # post them (configuration parts gateway and store)
+p2m-runtime post ROOT/plans/t36.json --kind p2m-v18 --only p2m-a6ee9d   # a smoke set on the canary lane
 p2m-runtime render prompt leaf.json       # a task's first prompt (the input format: prompts.leaf_from_json)
 p2m-runtime render fix fix.json           # a fix-round message
 p2m-runtime render nudge resume-gateway   # a nudge, with sample values

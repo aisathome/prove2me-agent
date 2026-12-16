@@ -16,8 +16,10 @@ and its licence and rule files, DEPLOYED (the commit), RELEASE-FILES (`sha256  p
 from outside must give the same key: the runner fetches the environment RELEASE.json names and its code looks for its
 own.
 
-Features (RELEASE.json `features`): `lane_table` (a model worker reads the runner's lane table) and `submit_switch`
-(the submit lock reads the operator's switch, submit.py `ssm_switch`, at each submission; no project file).
+Features (RELEASE.json `features`): `lane_table` (a model worker reads the runner's lane table), `submit_switch` (the
+submit lock reads the operator's switch, submit.py `ssm_switch`, at each submission; no project file) and `lane_code`
+(a lane of the table may name another release's tree, `code`: the worker checks that lane's tasks against the tree's
+RELEASE.json, `runs_at`, and runs their children from it, so two releases serve a runner side by side).
 
 Every run record carries `provenance()`: the release (RELEASE.json beside the code, else the git checkout's commit),
 the harness (version and, from an archive, its commit), the engine build the node reported, and the worker settings
@@ -38,8 +40,10 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from prove2me_agent.runtime import scaffold as SC
 
@@ -47,7 +51,7 @@ FORMAT = 1
 PACKAGE_FORMAT = 1
 LAYOUT = "package"
 SPEC_VERSIONS = (2,)
-FEATURES = ("lane_table", "submit_switch")
+FEATURES = ("lane_table", "submit_switch", "lane_code")
 SCAFFOLDS: tuple[SC.ScaffoldName, ...] = SC.SCAFFOLDS  # the scaffolds a task may name (its spec and its pins)
 SUBMIT_KIND = "p2m-submit"
 CANARY_KIND = "p2m-v18"  # a model kind of every scaffold: a task queued under it goes to the canary lanes only
@@ -179,13 +183,110 @@ def make(commit: str, ref: str | None = None, date: str | None = None, made_at: 
         "spec_versions": list(SPEC_VERSIONS),
         "features": list(FEATURES),
         "scaffolds": {
-            name: {"kind": sc.claim_kind, "frozen": True, "spec": SPEC_VERSIONS[-1], "harness_min": sc.harness_min}
+            name: {
+                "kind": sc.claim_kind,
+                "kinds": scaffold_kinds(name),
+                "frozen": True,
+                "spec": SPEC_VERSIONS[-1],
+                "harness_min": sc.harness_min,
+            }
             for name in SCAFFOLDS
             for sc in (SC.load(name),)
         },
         "eligibility": eligibility(),
         "made_at": made_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
+
+
+# ----------------------------------------------------------------------------- what a release runs
+
+
+@dataclass(frozen=True)
+class Runs:
+    """What a release runs, as a worker's claim rule and pin check read it: this release's (`runs`) or, for a lane on
+    another release, that tree's RELEASE.json (`runs_at`). `scaffolds`: each scaffold and the kinds its tasks may be
+    queued and claimed as (its claim kind first)."""
+
+    commit: str | None
+    spec_versions: tuple[int, ...]
+    scaffolds: Mapping[str, tuple[str, ...]]
+    model_kinds: tuple[str, ...]
+    opt_in_kinds: tuple[str, ...]
+    harness_min: str
+
+
+@cache
+def runs() -> Runs:
+    """This release's."""
+    return Runs(
+        commit=None,
+        spec_versions=SPEC_VERSIONS,
+        scaffolds={name: tuple(scaffold_kinds(name)) for name in SCAFFOLDS},
+        model_kinds=tuple(model_kinds()),
+        opt_in_kinds=tuple(sorted(OPT_IN_KINDS)),
+        harness_min=harness_min(),
+    )
+
+
+def _strs(v: object, what: str) -> tuple[str, ...]:
+    xs: list[object] = cast(list[object], v) if isinstance(v, list) else []
+    if not (isinstance(v, list) and all(isinstance(x, str) and x for x in xs)):
+        raise ValueError(f"RELEASE.json {what} is not a list of names")
+    return tuple(cast(list[str], xs))
+
+
+def runs_at(tree: Path) -> Runs:
+    """The release of the package tree `tree` (a runner package: RELEASE.json with layout `package`, its src/), read
+    from its RELEASE.json; ValueError (why) when it is not one. A scaffold's kinds are its entry's `kinds`, else (a
+    release from before they were listed) its claim kind and the model kinds no scaffold claims as its own (the canary
+    kind)."""
+    tree = Path(tree)
+    try:
+        r: object = json.loads((tree / "RELEASE.json").read_text())
+    except (OSError, ValueError) as e:
+        raise ValueError(f"no readable RELEASE.json ({type(e).__name__})") from None
+    if not isinstance(r, dict):
+        raise ValueError("RELEASE.json is not an object")
+    rel = cast(Json, r)
+    if rel.get("layout") != LAYOUT:
+        raise ValueError(f"layout {rel.get('layout')!r}, not {LAYOUT}")
+    if not (tree / "src" / "prove2me_agent" / "runtime" / "__main__.py").is_file():
+        raise ValueError("no src/prove2me_agent/runtime/__main__.py")
+    e: object = rel.get("eligibility")
+    if not isinstance(e, dict):
+        raise ValueError("RELEASE.json has no eligibility")
+    el = cast(Json, e)
+    have = _strs(el.get("model_kinds"), "eligibility.model_kinds")
+    opt_in = _strs(el.get("opt_in_kinds"), "eligibility.opt_in_kinds")
+    specs: object = el.get("spec_versions")
+    vs: list[object] = cast(list[object], specs) if isinstance(specs, list) else []
+    if not (vs and all(type(v) is int for v in vs)):
+        raise ValueError("RELEASE.json eligibility.spec_versions is not a list of versions")
+    entries: object = rel.get("scaffolds")
+    if not (isinstance(entries, dict) and entries):
+        raise ValueError("RELEASE.json lists no scaffolds")
+    ents = cast(Json, entries)
+    own: set[object] = {cast(Json, x).get("kind") for x in ents.values() if isinstance(x, dict)}
+    shared = tuple(k for k in have if k not in own)
+    scaffolds: dict[str, tuple[str, ...]] = {}
+    for name, x in ents.items():
+        ent: Json = cast(Json, x) if isinstance(x, dict) else {}
+        kind = ent.get("kind")
+        if not (isinstance(kind, str) and kind in have):
+            raise ValueError(f"RELEASE.json scaffold {str(name)[:20]}: kind {str(kind)[:20]!r} is not a model kind")
+        kinds = _strs(ent["kinds"], f"scaffold {name} kinds") if "kinds" in ent else (kind, *shared)
+        scaffolds[name] = tuple(dict.fromkeys(kinds))
+    hm = str(rel.get("harness_min") or "0.0.0")
+    version(hm)
+    commit = rel.get("commit")
+    return Runs(
+        commit=commit if isinstance(commit, str) else None,
+        spec_versions=tuple(cast(list[int], vs)),
+        scaffolds=scaffolds,
+        model_kinds=have,
+        opt_in_kinds=opt_in,
+        harness_min=hm,
+    )
 
 
 # ----------------------------------------------------------------------------- the runner package
