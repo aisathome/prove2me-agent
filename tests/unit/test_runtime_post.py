@@ -558,6 +558,8 @@ def test_the_calibration_lane_is_never_split() -> None:
     )
     lane = P.block_settings(plan, ps, 1, {"group": "open", "lane": "default", "selection": "2000-01-01", "leaves": []})
     assert not P.ab_split(cal) and P.ab_split(lane)
+
+
 def test_preserve_thinking_is_a_bench_arm_a_plan_may_set() -> None:
     """Off unless the plan, a lane or a block says so; a spec carries it only when on (the task spec's schema takes
     it), so a plan without it makes the same specs as before."""
