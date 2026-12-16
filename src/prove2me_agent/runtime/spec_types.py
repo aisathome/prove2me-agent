@@ -163,6 +163,7 @@ class _ModelFields(TypedDict):
     probe: NotRequired[bool]
     carry: NotRequired[bool]
     ab: NotRequired[AbArm]  # a plan's A/B: the leaf's arm
+    preserve_thinking: NotRequired[bool]
     formalpedia_gate: NotRequired[AnyJson]
     band: NotRequired[int]
     submit: NotRequired[Literal["auto"]]

@@ -158,17 +158,25 @@ def lemma_budget(spec: Spec, led: Ledger, leaf: str, reskeleton: bool) -> Json |
 def task_proved(spec: Spec, led: Ledger, key: str) -> bool:
     """v23: a step proved by one of this trial's hole tasks (a `proved` attempt of this trial in the ledger), not by
     an outline's pre-pass, by a proof reused at extraction or by an earlier trial: what the extension counts as
-    progress."""
+    progress. v24 (`resume`): a step an earlier trial's hole task proved counts too, so an adopted outline's proved
+    steps are progress."""
+    earlier = ST.scaffold_of(spec).resume is not None
     return bool(led.proof(key)) and any(
-        a.get("outcome") == "proved" and a.get("trial") == spec["trial"] for a in led.attempts(key)
+        a.get("outcome") == "proved" and (earlier or a.get("trial") == spec["trial"]) for a in led.attempts(key)
     )
+
+
+def proof_min(led: Ledger, key: str) -> float:
+    """v24: the model minutes of the task that proved the step (or the in-place task's gaps), 0 when none did."""
+    return max((float(a.get("model_min") or 0) for a in led.attempts(key) if a.get("outcome") == "proved"), default=0)
 
 
 def extension(spec: Spec, led: Ledger, leaf: str) -> Json | None:
     """v23 (`extension`): the minutes past the plan's case cap (up to `total_gpu_h` in all) the newest outline's open
     steps may use, and why: {"min", "why", "gen", "left", "proved", "steps"}. It holds when no step is false, at least
     one is proved, and exactly one step is left (the in-place task counts as one: `last_step`), at least
-    `proved_frac` of the steps are proved (`proved_frac`), or the riskiest step is (`riskiest_proved`). Only a step a
+    `proved_frac` of the steps are proved (`proved_frac`; v24: with at most `max_left` steps left), or the riskiest
+    step is (`riskiest_proved`; v24: by a task of at least `riskiest_min` model minutes). Only a step a
     hole or in-place task proved counts as proved (`task_proved`); a step closed otherwise (the outline's pre-pass, a
     reused proof) is neither proved nor left, so the extension is never granted at an outline's end. The lemmas the
     second try's arm A cut one step into (an outline with `split`: its lemmas not in the outline it repairs) count as
@@ -201,15 +209,12 @@ def extension(spec: Spec, led: Ledger, leaf: str) -> Json | None:
         return None
     rk = ST.riskiest(m)
     rk_proved = bool(rk and ((rk[0] == "rest" and rest == "proved") or (rk[0] == "hole" and rk[1] in by_task)))
-    why = (
-        "last_step"
-        if left == 1
-        else "proved_frac"
-        if proved >= cfg.proved_frac * steps
-        else "riskiest_proved"
-        if rk_proved
-        else None
-    )
+    if rk and rk_proved and cfg.riskiest_min:  # v24: a riskiest step proved in a few minutes is no progress
+        rows = {int(r["index"]): r for r, _ in lem}
+        key = rest_key(dict(m)) if rk[0] == "rest" else str(rows[int(rk[1] or 0)]["key"])
+        rk_proved = proof_min(led, key) >= cfg.riskiest_min
+    frac = proved >= cfg.proved_frac * steps and (cfg.max_left is None or left <= cfg.max_left)
+    why = "last_step" if left == 1 else "proved_frac" if frac else "riskiest_proved" if rk_proved else None
     if why is None:
         return None
     extra = (cfg.total_gpu_h - float(cap["gpu_h"])) * 60
@@ -573,10 +578,54 @@ def reserve_hit(spec: Spec, led: Ledger, leaf: str, extra: float = 0.0) -> Json 
     }
 
 
+def untried(spec: Spec, led: Ledger, leaf: str, live: Iterable[str]) -> set[str]:
+    """v24 (`sibling_reserve_min`): the newest outline's steps no task has tried and none works on ("<index>", and
+    "rest" for its in-place gaps): the siblings a task funded past its round 1 leaves minutes for."""
+    ms = led.manifests(str(spec["trial"]), leaf)
+    if not ms:
+        return set()
+    m = ms[-1]
+    skel = ST.skel_id(spec, int(m["gen"]))
+    busy = list(live)
+    out: set[str] = set()
+    for r in ST.rows_of(m):
+        if r.get("kind") != "lemma" or led.proof(str(r["key"])):
+            continue
+        hid = ST.hole_task_id(skel, int(r["index"]))
+        tried = [a for a in led.attempts(str(r["key"])) if not a.get("free_retry")]
+        if not tried and not any(x == hid or x.startswith(hid + "-") for x in busy):
+            out.add(str(r["index"]))
+    rk = rest_key(dict(m)) if m.get("inplace") else None
+    if rk and not led.proof(rk) and not led.attempts(rk) and not any(x.startswith(f"{skel}-rest") for x in busy):
+        out.add("rest")
+    return out
+
+
+def _step_of(t: Mapping[str, Any]) -> str | None:
+    v5 = ST.obj(ST.obj(t.get("spec")).get("v5"))
+    match v5.get("role"):
+        case "hole":
+            return str(v5.get("index"))
+        case "rest":
+            return "rest"
+        case _:  # dispatch: ok (an outline or assembly is no sibling step)
+            return None
+
+
+def sibling_keep(spec: Spec, t: Mapping[str, Any], waiting: set[str]) -> float:
+    """v24: the minutes a step's task leaves for its untried siblings (`sibling_reserve_min` each); 0 for an outline."""
+    own = _step_of(t)
+    per = ST.scaffold_of(spec).sibling_reserve_min
+    if own is None or not per:
+        return 0.0
+    return float(per * len(waiting - {own}))
+
+
 def allot(spec: Spec, tasks: list[Json], led: Ledger, leaf: str, log: Log) -> tuple[list[Json], list[Json]]:
     """The decision's new tasks funded in order from the free budget: each model task's caps cut to what is left
     (`clamp`), a task the budget cannot give `min_task_min` minutes left out (deferred); assemblies and tasks already
-    live pass as they are. Returns (the tasks to create, the record of each)."""
+    live pass as they are. v24 (`sibling_reserve_min`): a step's task gets more than its round 1 only from what is
+    left after its untried siblings' reserve (`kept_min`). Returns (the tasks to create, the record of each)."""
     ext = extension(spec, led, leaf)
     ext_min = float(ext["min"]) if ext else 0.0
     free = free_min(spec, led, leaf, ext_min)
@@ -584,6 +633,7 @@ def allot(spec: Spec, tasks: list[Json], led: Ledger, leaf: str, log: Log) -> tu
         return tasks, []
     floor_min = min_task_min(spec)
     live = {str(ST.obj(r).get("id")) for r in ST.items(ST.obj(spec.get("reserve")).get("live"))}
+    waiting: set[str] = untried(spec, led, leaf, live) if ST.scaffold_of(spec).sibling_reserve_min else set()
     out: list[Json] = []
     rec: list[Json] = []
     for t in tasks:
@@ -594,11 +644,16 @@ def allot(spec: Spec, tasks: list[Json], led: Ledger, leaf: str, log: Log) -> tu
         on_ext = bool(ext) and task_on_extension(t)
         avail = free if on_ext else free - ext_min  # only the newest outline's open steps draw on the extension
         a = min(full_cap_min(_uncut(sp)), avail)
+        keep = sibling_keep(spec, t, waiting)
+        if keep:  # v24: past its round 1 only with the untried siblings' minutes kept
+            box = min(float(ST.obj(sp.get("caps")).get("minutes") or 0), avail)
+            a = min(a, max(box, avail - keep))
         if a < floor_min:
             rec.append({"task": t["id"], "deferred": True})
             continue
         out.append({**t, "spec": clamp(sp, a, floor_min)})
-        rec.append({"task": t["id"], "min": math.floor(a)})
+        rec.append({"task": t["id"], "min": math.floor(a), **({"kept_min": keep} if keep else {})})
+        waiting.discard(_step_of(t) or "")  # funded now: its minutes are out of `free` already
         if on_ext and ext and a > free - ext_min:  # this task uses minutes past the plan's case cap
             rec[-1]["extension"] = ext["why"]
             RL.write(

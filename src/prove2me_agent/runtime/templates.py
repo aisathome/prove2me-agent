@@ -36,8 +36,11 @@ MessageKind = Literal[
     "write-again",
     "churn-nudge",
     "go-on",
+    "stray-nudge",
 ]
 MESSAGE_KINDS: tuple[MessageKind, ...] = get_args(MessageKind)
+# the kinds a scaffold declares only when it sends them (v24's stray-action message): v22 and v23 never do
+OPTIONAL_KINDS: frozenset[MessageKind] = frozenset(("stray-nudge",))
 
 
 class TemplateError(ValueError):

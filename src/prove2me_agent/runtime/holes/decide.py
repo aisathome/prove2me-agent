@@ -448,7 +448,11 @@ def ab_split(spec: Spec, m: Mapping[str, Any], led: Ledger, d: Json) -> Json:
     depth = _repair_room(spec) if m.get("outline") else None
     pending = _split_pending(spec, led, rows, due)
     why: Json = {"repair_room": depth is not None, "split_pending": pending}
-    arms = _arms(spec, m, led, rows, due, depth is not None and not pending, why)
+    loss = ST.scaffold_of(spec).stop_loss
+    if loss:  # v24: no re-cut before the leaf has progress in this trial (the first step's failure ends it)
+        why["progress"] = trial_progress(spec, led)
+    can_a = depth is not None and not pending and (not loss or bool(why.get("progress")))
+    arms = _arms(spec, m, led, rows, due, can_a, why, prefer_b=loss)
     a_steps = [i for i in due if arms[str(i)]["arm"] == "A"]
     if not a_steps:
         return {**d, "ab": arms}
@@ -477,17 +481,28 @@ def ab_start(spec: Spec, m: Mapping[str, Any], led: Ledger, holes: list[int]) ->
 
 
 def _arms(
-    spec: Spec, m: Mapping[str, Any], led: Ledger, rows: Mapping[int, Json], due: list[int], can_a: bool, why: Json
+    spec: Spec,
+    m: Mapping[str, Any],
+    led: Ledger,
+    rows: Mapping[int, Json],
+    due: list[int],
+    can_a: bool,
+    why: Json,
+    prefer_b: bool = False,
 ) -> Json:
     """Each due step's arm by its coin, or the other arm when the coin's cannot run (`forced`), or `blank`; one
-    `ab_arm` line each."""
+    `ab_arm` line each. `prefer_b` (v24's `stop_loss`): no coin, arm B (the try's file continued) when the try kept
+    a file, else arm A, else `blank` (which v24 never runs: `stop_loss`)."""
     sc = ST.scaffold_of(spec).second_try
     arms: Json = {}
     for i in due:
         coin: Arm = ab_coin(spec, str(rows[i]["key"]))
         first = _scored(led, rows[i])[0]
         can: dict[str, bool] = {"A": can_a, "B": bool(first.get("last_text"))}
-        arm = coin if can[coin] else next((x for x in ("B", "A") if can[x]), "blank")
+        if prefer_b:
+            arm = next((x for x in ("B", "A") if can[x]), "blank")
+        else:
+            arm = coin if can[coin] else next((x for x in ("B", "A") if can[x]), "blank")
         arms[str(i)] = {"arm": arm, "coin": coin, "forced": arm != coin, "from": first.get("task")}
         RL.write(
             led,
@@ -505,6 +520,60 @@ def _arms(
             outcome={"arm": arm, "forced": arm != coin, "minutes": sc.minutes},
         )
     return arms
+
+
+# ----------------------------------------------------------------------------- v24's stop-loss
+
+
+def trial_progress(spec: Spec, led: Ledger) -> bool:
+    """A step of the leaf proved by a task of this trial (any of its outlines; the in-place task too): an earlier
+    trial's proof, the pre-pass or a reuse is no progress of this trial's."""
+    trial = spec["trial"]
+    for m in led.manifests(str(trial), ST.ledger_leaf(spec)):
+        keys = [str(r["key"]) for r in ST.rows_of(m) if r.get("kind") == "lemma" and r.get("key")]
+        if m.get("inplace") and m.get("base") and m.get("env"):
+            keys.append(A.rest_key(dict(m)))
+        for k in keys:
+            if led.proof(k) and any(a.get("outcome") == "proved" and a.get("trial") == trial for a in led.attempts(k)):
+                return True
+    return False
+
+
+def _stopped(d: Json, outcome: str) -> Json:
+    kept = {k: v for k, v in d.items() if k not in STOP_DROPS}
+    return {**kept, "next": "done", "outcome": outcome, "stopped": d["next"]}
+
+
+def stop_loss(spec: Spec, led: Ledger, d: Json) -> Json:
+    """v24 (`stop_loss`): new model work on a failed step only from something to continue (RULES.md, "Scaffold
+    v24"). The decision becomes the leaf's end when
+    - its first step run in this trial failed and nothing continues it (`first_step_failed`): no step proved by a task
+      of this trial, and the decision is a repair outline or a retry with no file kept;
+    - a step's second try would start from an empty file (`unseeded_retry`): its arm is `blank` and nothing else of
+      the decision or of the leaf runs (with a live sibling the decision waits; the step gets no second try);
+    - a new outline would be written from nothing (`unseeded_outline`): a new outline that is no repair.
+    Unchanged before v24."""
+    if not ST.scaffold_of(spec).stop_loss or d.get("next") not in ("reskeleton", "retry"):
+        return d
+    progress = trial_progress(spec, led)
+    if d["next"] == "reskeleton":
+        rep = ST.obj(d.get("repair"))
+        if not rep:
+            return _stopped(d, "unseeded_outline")
+        return d if progress or rep.get("split") else _stopped(d, "first_step_failed")
+    arms = ST.obj(d.get("ab"))
+    blank = {int(i) for i, a in arms.items() if ST.obj(a).get("arm") == "blank"}
+    if not blank:
+        return d
+    holes = [i for i in ST.ints(d.get("holes")) if i not in blank]
+    if not progress:
+        return _stopped(d, "first_step_failed")
+    if holes or d.get("v17_rest") or d.get("rest_attempt"):
+        return {**d, "holes": holes, "unseeded": sorted(blank)}
+    rv = spec.get("reserve")
+    if not isinstance(rv, dict) or ST.items(ST.obj(cast(object, rv)).get("live")):  # a sibling runs, or unknown
+        return {**d, "next": "wait", "holes": [], "unseeded": sorted(blank)}
+    return {**_stopped(d, "unseeded_retry"), "unseeded": sorted(blank)}
 
 
 # ----------------------------------------------------------------------------- the budget gates
@@ -555,6 +624,15 @@ def outline_retry_stop(spec: Spec, led: Ledger) -> Json | None:
     return {"outcome": "case_cap", "cap": c} if c else None
 
 
+def refused_outline_stop(spec: Spec) -> Json | None:
+    """v24 (`stop_loss`): an outline task that wrote no accepted outline gets no new one (it would start from
+    nothing): {"outcome", "end": "unseeded_outline"}; None before v24. A gateway's lost outline still gets its free
+    one (`after._skeleton_end`)."""
+    if not ST.scaffold_of(spec).stop_loss:
+        return None
+    return {"outcome": "unseeded_outline", "end": "unseeded_outline"}
+
+
 # ----------------------------------------------------------------------------- the decisions
 
 
@@ -586,6 +664,7 @@ def advance(spec: Spec, led: Ledger, order: int, rec: TK.TaskRecord) -> tuple[Js
     d = adjust(sp, m, st, rest, led, d)
     d = resume_deferred(sp, m, st, led, d)
     d = ab_split(sp, m, led, d)
+    d = stop_loss(sp, led, d)
     d = gates(sp, m, led, leaf, d)
     res = led.result(str(sp["trial"]), str(m["leaf"]))
     if res:

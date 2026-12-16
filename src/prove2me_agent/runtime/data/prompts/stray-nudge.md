@@ -1,0 +1,1 @@
+Your last tool call (`{action}`) is not part of this task: no one answers questions here, and nothing outside the workspace and `~/NOTES.md` needs changing. Back to the task: {goal} Take the next step of your plan for it.

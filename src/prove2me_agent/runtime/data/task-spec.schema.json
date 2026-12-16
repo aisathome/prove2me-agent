@@ -456,6 +456,10 @@
             "seed": {"type": "string"}
           }
         },
+        "preserve_thinking": {
+          "type": "boolean",
+          "description": "a bench arm: the chat template keeps earlier turns' thinking in the prompt (absent: off)"
+        },
         "formalpedia_gate": {
           "type": "object"
         },

@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, assert_never, cast, get_args
 
-from prove2me_agent.runtime import prompts, watches
+from prove2me_agent.runtime import prompts, steps, watches
 from prove2me_agent.runtime.prompts import Fixable, Message, Role
 from prove2me_agent.runtime.scaffold import Scaffold
 from prove2me_agent.runtime.spec import Caps
@@ -98,13 +98,16 @@ class RoundHost(Protocol):
 @dataclass(frozen=True, kw_only=True)
 class RoundPlan:
     """The task's fix rounds: how many at most, the plan's own number (`base`: the rounds beyond it run only while the
-    file improves; None: no extra rounds), each one's caps, and whether a round the endpoint consumed runs again."""
+    file improves; None: no extra rounds), each one's caps, and whether a round the endpoint consumed runs again.
+    `continuation` (v24's `step_continuation`): the one round after round 1 is the continuation from round 1's file,
+    sent only when that file compiles with `sorry`s left; its caps are set from the task's budget after round 1."""
 
     fix_rounds: int
     base: int | None
     fix_steps: int
     fix_minutes: int
     infra_retry: bool
+    continuation: bool = False  # optional by design: only v24's hole and in-place tasks have one
 
     @property
     def total(self) -> int:
@@ -113,11 +116,21 @@ class RoundPlan:
 
 def round_plan(sc: Scaffold, caps: Caps, role: Role) -> RoundPlan:
     """The spec's fix rounds; a hole or in-place task with any gets `fix_while_falling.extra` more, each only while
-    Lean's errors plus the `sorry`s left fell in the round before."""
+    Lean's errors plus the `sorry`s left fell in the round before. v24 (`step_continuation`): a hole or in-place task
+    with any gets one round instead, the continuation (at most `steps.CONTINUE_MAX_MIN` minutes)."""
     extra = 0
     base: int | None = None
     match role:
         case "hole" | "rest":
+            if caps.fix_rounds >= 1 and steps.switches(sc).continuation:
+                return RoundPlan(
+                    fix_rounds=1,
+                    base=None,
+                    fix_steps=caps.fix_steps,
+                    fix_minutes=steps.CONTINUE_MAX_MIN,
+                    infra_retry=True,
+                    continuation=True,
+                )
             if caps.fix_rounds >= 1:
                 base, extra = caps.fix_rounds, sc.fix_while_falling_extra
         case "outline":
@@ -340,6 +353,30 @@ class Verdict:
         return {"outcome": self.outcome, "detail": self.detail, "unscored": self.unscored, **self.data}
 
 
+def step_records(raw: Path, rm: Json, n: int) -> Json:
+    """v24: round n's step records counted (`steps.write_step_records`, with the exit message and thinking budget the
+    requests carried, from the run record's model options), its stray-watch firing, and round 1's box."""
+    mo = obj(rm.get("model_options"))
+    tb = mo.get("thinking_budget_tokens")
+    ours = mo.get("reasoning_budget_message")
+    out: Json = {
+        "step_budget": steps.write_step_records(
+            raw,
+            ours if isinstance(ours, str) else None,
+            steps.budget_tokens(tb if isinstance(tb, int) and not isinstance(tb, bool) else None),
+            n,
+        )
+    }
+    segs: list[object] = list(rm.get("segments") or [])
+    sn = next((obj(s)["stray_nudge"] for s in segs if obj(s).get("stray_nudge")), None)
+    if sn:
+        out["stray_nudge"] = sn
+    box = steps.box_record(raw) if n == 1 else None
+    if box:
+        out["box"] = box
+    return out
+
+
 def verdict(raw: Path, rm: Json, res: Json, n: int, sc: Scaffold, host: RoundHost) -> Verdict:
     """The verdict on round n (`rm`: its run record; `res`: our check's result on its files). Raises Pause when the
     round waited for the endpoint as long as it may."""
@@ -365,6 +402,8 @@ def verdict(raw: Path, rm: Json, res: Json, n: int, sc: Scaffold, host: RoundHos
     rr = next((obj(s)["reread_nudge"] for s in segs if obj(s).get("reread_nudge")), None)
     if rr:
         rec["reread_nudge"] = rr
+    if steps.switches(sc).any:  # v24: what the measurement plan reads, per step and per round
+        rec.update(step_records(raw, rm, n))
     why = not_the_models(raw, rm, rec, n, sc)
     if why:  # not the model's result: unscored, and the harness runs the round once more
         rec.update(unscored="infra", unscored_why=why)
@@ -463,6 +502,10 @@ def feedback(
     the task stops there."""
     if rec["outcome"] not in FIXABLE:
         return None
+    if rp.continuation:  # v24: one continuation from a compiling file with `sorry`s left, else the task ends
+        if n != 1 or not steps.continuation_due(rec):
+            return None
+        return prompts.continuation_message(sc, fix_input(rec, n, rp, task, ()))
     if rec.get("false_exit"):
         return None  # the claimed-false exit ends the task (the claim goes to the next outline)
     if obj(rec.get("progress")).get("no_progress"):

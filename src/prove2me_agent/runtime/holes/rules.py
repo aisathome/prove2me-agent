@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The rule log: one machine-readable line per firing of a v23 rule, in the leaf's ledger folder (RULES.md, "The
-rule log").
+"""The rule log: one machine-readable line per firing of a v23 or v24 rule, in the leaf's ledger folder (RULES.md,
+"The rule log").
 
     holes/leaves/<trial>/<leaf>/rules/<task>-<rule>[-<hole>].json
 
@@ -38,10 +38,24 @@ Rule = Literal[
     "ab_result",  # how the arm's task ended (item 5)
     "depth_gate",  # a fast, shallow first outline (item 7)
     "leaf_stop",  # why the leaf stopped (item 6)
+    "resume",  # v24: what the leaf's first outline took from an earlier trial's (`resume`)
 ]
 RULES: tuple[Rule, ...] = get_args(Rule)
 # why a leaf stopped, as `leaf_stop` records it
-StopWhy = Literal["all_proved", "false", "cap", "give_back", "budget", "outlines", "assembly", "refused", "other"]
+StopWhy = Literal[
+    "all_proved",
+    "false",
+    "cap",
+    "give_back",
+    "budget",
+    "outlines",
+    "assembly",
+    "refused",
+    "first_step_failed",  # v24's stop-loss (`decide.stop_loss`)
+    "unseeded_retry",
+    "unseeded_outline",
+    "other",
+]
 STOP_WHYS: tuple[StopWhy, ...] = get_args(StopWhy)
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -116,5 +130,11 @@ def stop_why(d: Mapping[str, Any]) -> StopWhy:
             return "assembly"
         case "refused":
             return "refused"
+        case "first_step_failed":
+            return "first_step_failed"
+        case "unseeded_retry":
+            return "unseeded_retry"
+        case "unseeded_outline":
+            return "unseeded_outline"
         case _:  # dispatch: ok (any other end is recorded as it is, in the line's `outcome`)
             return "other"

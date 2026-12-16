@@ -52,3 +52,17 @@ def test_v23_decides_every_recorded_task_as_before(doc: RAC.Json, tmp_path: Path
     assert want["scaffold"] == "v23"
     moved = sorted(k for k in want["cases"] if got.get(k) != want["cases"][k])
     assert set(got) == set(want["cases"]) and not moved, f"v23 decides {len(moved)} cases otherwise: {moved[:5]}"
+
+
+def test_v24_decides_every_recorded_task_as_v23_does(doc: RAC.Json, tmp_path: Path) -> None:
+    """Under v24, each case decides as under v23 but where a v24 rule explains the difference
+    (`runtime_scaffold_oracle.differences`): the fields v24 adds to its records, a follow-up's order at its trial's
+    band, the budget's caps and funding order, the stop-loss's stops and arm B for arm A. The recorded tasks carry no
+    resume: their leaves predate it."""
+    v23, v24 = OR.decided(doc, tmp_path, "v23"), OR.decided(doc, tmp_path / "v24", "v24")
+    off = OR.unexplained(doc, v23, v24)
+    assert not off, f"v24 decides {len(off)} cases otherwise: {sorted(off.items())[:3]}"
+    assert not [k for k, v in v24.items() if "error" in v]
+    moved = [k for k in v23 if OR.without_v24(v24[k]) != OR.without_v24(v23[k])]
+    stops = [k for k in moved if OR._v24_stop(v24[k])]  # pyright: ignore[reportPrivateUsage] - the oracle's own test
+    assert moved and stops  # v24's rules do decide otherwise: the order, the budget, the stops

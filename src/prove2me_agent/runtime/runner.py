@@ -24,6 +24,7 @@ reasons for the rules this module applies.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -43,7 +44,7 @@ from aisathome_harness.lean.toolchain import LeanToolchain
 from aisathome_harness.sandbox import container
 
 from prove2me_agent.common import pii
-from prove2me_agent.runtime import lean_text, prepare, prompts, rounds, scaffold, session, watches
+from prove2me_agent.runtime import lean_text, prepare, prompts, rounds, scaffold, session, steps, watches
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.check import lean as L
 from prove2me_agent.runtime.check import outline as O
@@ -360,6 +361,8 @@ def round_plan(t: TaskRun) -> rounds.RoundPlan:
     reserve = t.spec.get("reserve_min")  # optional by design: only a funded task has a reserve
     if reserve is None:
         return rp
+    if rp.continuation:  # v24: the continuation's caps come from the budget after round 1 (`continuation_caps`)
+        return dataclasses.replace(rp, infra_retry=False)
     n, base, retry = budget.fit_rounds(rp.fix_rounds, rp.base, caps.minutes, caps.fix_minutes, reserve)
     return rounds.RoundPlan(
         fix_rounds=n, base=base, fix_steps=rp.fix_steps, fix_minutes=rp.fix_minutes, infra_retry=retry
@@ -390,6 +393,26 @@ def session_plan(t: TaskRun) -> SessionPlan:
         claim_exit=t.lf.get("v15_claim_exit") is not False,
         seed_text=seed_text(t.lf, t.raw),
         thinking_budget=t.spec["thinking_budget"],
+        preserve_thinking=preserve_thinking(t.spec),
+    )
+
+
+def preserve_thinking(spec: T.ModelRun) -> bool:
+    """The spec's bench arm that keeps earlier turns' thinking in the prompt (optional by design: off when absent)."""
+    return spec.get("preserve_thinking") is True
+
+
+def continuation_caps(t: TaskRun, rec: Json) -> steps.ContinuationCaps | None:
+    """v24: the continuation round's caps after round 1 (`rec`): what the task's budget leaves (the leaf's budget rules,
+    `holes.budget.full_cap_min`: round 1 and its rounds, or the funded reserve when lower) after round 1's model
+    minutes, at most `steps.CONTINUE_MAX_MIN`; None under the reserve's smallest task."""
+    caps = caps_of(t.spec)
+    return steps.continuation_caps(
+        budget.full_cap_min(t.spec),
+        float(rec.get("model_min") or 0),
+        caps.steps,
+        caps.minutes,
+        float(t.sc.reserve_min_task_min),
     )
 
 
@@ -469,7 +492,7 @@ def write_trial_json(t: TaskRun, rp: rounds.RoundPlan) -> bool:
     slug = str(t.lf["slug"])
     doc: Json = {
         **scaffold.declaration(t.sc.scaffold),
-        "model_options": session.model_options(t.sc, t.spec["thinking_budget"]),
+        "model_options": session.model_options(t.sc, t.spec["thinking_budget"], preserve_thinking(t.spec)),
         "fix_rounds": rp.fix_rounds,
         **({"fix_rounds_base": rp.base} if rp.base is not None else {}),
         "fix_steps": rp.fix_steps,
@@ -536,6 +559,7 @@ class Calls:
     rp: rounds.RoundPlan
     host: ResearchRoundHost
     facts: rounds.TaskFacts = field(init=False)
+    cont: steps.ContinuationCaps | None = field(init=False, default=None)  # v24: set when round 1's message is made
 
     def __post_init__(self) -> None:
         self.facts = task_facts(self.t)
@@ -563,6 +587,9 @@ class Calls:
         self._run(caps.minutes, caps.steps, resume=True, retry=True)
 
     def followup(self, msg: str) -> None:
+        if self.cont is not None:  # v24: the continuation, at the caps its message names
+            self._run(self.cont.minutes, self.cont.steps, followup=msg)
+            return
         self._run(self.rp.fix_minutes, self.rp.fix_steps, followup=msg)
 
     def check(self, rm: Json, n: int) -> Json:
@@ -576,11 +603,22 @@ class Calls:
         except rounds.Pause as e:
             raise HW.Pause(str(e)) from None
         # a follow-up that made no tool call never ran: a tooling problem, not the model's result
-        return {"round": n, **v.record(), "no_tool_calls": bool(rm.get("followup_no_tool_calls"))}
+        out = {"round": n, **v.record(), "no_tool_calls": bool(rm.get("followup_no_tool_calls"))}
+        if self.rp.continuation and n >= 2:  # v24: the continuation round, at the caps it ran with
+            out["continuation"] = {"minutes": rm.get("wall_cap_min"), "steps": rm.get("step_cap")}
+        return out
 
     def feedback(self, rec: Json, n: int, total: int) -> str | None:
         t = self.t
-        msg = rounds.feedback(t.raw, rec, n, t.sc, self.rp, self.facts, self.host)
+        rp = self.rp
+        if rp.continuation and n == 1 and steps.continuation_due(rec):
+            cc = continuation_caps(t, rec)
+            if cc is None:
+                t.log(f"[{t.raw.name}] no continuation: the task's budget has less than a task's minimum left")
+                return None
+            self.cont = cc
+            rp = dataclasses.replace(rp, fix_steps=cc.steps, fix_minutes=cc.minutes)
+        msg = rounds.feedback(t.raw, rec, n, t.sc, rp, self.facts, self.host)
         return msg.text if msg is not None else None
 
     def room(self) -> None:

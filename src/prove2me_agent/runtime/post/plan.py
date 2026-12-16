@@ -263,6 +263,7 @@ class Block:
     pins: Json
     case_cap: Json | None
     probe: bool
+    preserve_thinking: bool  # a bench arm (off unless the plan, the lane or the block says so)
 
 
 def plan_settings(plan: Json) -> PlanSettings:
@@ -365,6 +366,7 @@ def block_settings(plan: Json, ps: PlanSettings, i: int, b: Json) -> Block:
         pins=plan_pins(plan, sc, index),
         case_cap=cast(Json | None, b.get("case_cap", plan.get("case_cap"))),
         probe=bool(opt("probe")),
+        preserve_thinking=opt("preserve_thinking") is True,
     )
 
 
@@ -469,12 +471,18 @@ def leaf_spec(
     spec.update(order=blk.order, v5={"role": "skeleton", "gen": 1, "task": tid}, **blk.limits)
     if blk.outline_min_holes is not None:
         spec["outline_min_holes"] = blk.outline_min_holes
+    if ps.sc.outline_cap is not None:  # v24: the first outline's own caps; its children keep the plan's
+        cut = ps.sc.outline_cap.cut(cast(Json, spec["caps"]), ps.sc.outline_cap.first_min)
+        if cut != spec["caps"]:
+            spec.update(leaf_caps=spec["caps"], caps=cut)
     if blk.case_cap is not None:
         spec = _within_case_cap(spec, blk.case_cap, ps.sc)
     if isolate:
         spec["ledger_isolate"] = True
     if blk.probe:
         spec["probe"] = True
+    if blk.preserve_thinking:
+        spec["preserve_thinking"] = True
     if blk.lane == "continuation":  # its outlines are offered the leaf's earlier trials' record
         spec["carry"] = True
     if ab is not None:  # the plan's A/B: the leaf's arm, recorded in every task of the leaf

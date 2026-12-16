@@ -102,6 +102,9 @@ class FakeStages:
         self._rec("leaf_imports")
         return lf
 
+    def adopt_outline(self, spec: ModelRun, lf: Json, client: Any, log: Callable[[str], None]) -> Json | None:
+        return self._rec("adopt_outline")
+
     def wait_for_gateway(self, ep: TK.Endpoint) -> None:
         self._rec("wait_for_gateway")
 
@@ -219,6 +222,26 @@ def test_hole_closed_already(tmp_path: Path) -> None:
     assert res["outcome"] == "closed" and stages.calls == ["warm", "closed_hole"]
 
 
+class AdoptStages(FakeStages):
+    """A leaf whose first outline resumes an earlier trial's (v24's `resume`, mode `adopt`)."""
+
+    def leaf(self, spec: ModelRun, full: bool) -> Json:
+        return {**super().leaf(spec, full), "v24_resume": {"mode": "adopt"}}
+
+
+def test_an_adopted_outline_needs_no_model(tmp_path: Path) -> None:
+    sk: Json = {"role": "skeleton", "gen": 1}
+    stages = AdoptStages(adopt_outline={"outcome": "adopted", "score": {}})
+    res = TK.run_task(child(tmp_path, stages), spec_of(v5=sk))
+    assert res["outcome"] == "adopted" and "run_rounds" not in stages.calls and "adopt_outline" in stages.calls
+    fallback = AdoptStages(adopt_outline=None)  # the extraction refused it: the model writes the outline
+    TK.run_task(child(tmp_path, fallback), spec_of(task="t90-p2m-0a1b2c-s2", v5=sk))
+    assert "adopt_outline" in fallback.calls and "run_rounds" in fallback.calls
+    plain = FakeStages()
+    TK.run_task(child(tmp_path, plain), spec_of(task="t90-p2m-0a1b2c-s3", v5=sk))
+    assert "adopt_outline" not in plain.calls
+
+
 def test_assembly(tmp_path: Path) -> None:
     stages = FakeStages()
     res = TK.run_task(child(tmp_path, stages), spec_of(v5={"role": "asm", "gen": 2}))
@@ -251,6 +274,7 @@ def test_pins_and_missing_stages(tmp_path: Path) -> None:
         lambda: ns.closed_hole(NO_SPEC, None, NOLOG),
         lambda: ns.index_leaf(NO_SPEC, {}, tmp_path, "", NOLOG),
         lambda: ns.leaf_imports({}, tmp_path),
+        lambda: ns.adopt_outline(NO_SPEC, {}, None, NOLOG),
         lambda: ns.wait_for_gateway(TK.Endpoint("u", tmp_path, "m")),
         lambda: ns.run_rounds(NO_SPEC, {}, tmp_path, TK.Endpoint("u", tmp_path, "m"), lambda: None, NOLOG),
         lambda: ns.after_run(NO_SPEC, {}, tmp_path, {}, None, TK.Endpoint("u", tmp_path, "m"), NOLOG),
