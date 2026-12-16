@@ -199,6 +199,11 @@
         "go-on": {
           "type": "string",
           "pattern": "^p2m/[a-z-]+/v[0-9]+$"
+        },
+        "stray-nudge": {
+          "type": "string",
+          "pattern": "^p2m/[a-z-]+/v[0-9]+$",
+          "description": "v24: declared by a scaffold that sends the stray-action message (stray_action_watch), and only then"
         }
       },
       "description": "the id each message records, by kind: the research runtime's id for the same text, so session logs compare. A changed text gets a new id in a new scaffold"

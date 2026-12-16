@@ -153,6 +153,7 @@ class _ModelFields(TypedDict):
     ledger_isolate: NotRequired[bool]
     probe: NotRequired[bool]
     carry: NotRequired[bool]
+    preserve_thinking: NotRequired[bool]
     formalpedia_gate: NotRequired[AnyJson]
     band: NotRequired[int]
     submit: NotRequired[Literal["auto"]]

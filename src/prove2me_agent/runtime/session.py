@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, assert_never
 
-from prove2me_agent.runtime import prompts, watches
+from prove2me_agent.runtime import prompts, steps, watches
 from prove2me_agent.runtime.prompts import Message, Role
 from prove2me_agent.runtime.scaffold import ClaimNotes, Scaffold
 from prove2me_agent.runtime.watches import Host, OutlineRules
@@ -63,7 +63,7 @@ HOLD_PREEMPTED = True  # the egress forwarder holds the model's requests after a
 MAX_THINKING_BUDGET = 32768  # the gateway's limit for `thinking_budget_tokens` (-1: the node's own)
 OPENCODE_SERIES = "2.4."
 
-LoopKind = Literal["loop", "reread-nudge"]
+LoopKind = Literal["loop", "reread-nudge", "stray-nudge"]
 
 
 class SessionError(ValueError):
@@ -114,6 +114,17 @@ class FalseExit:
 
 
 @dataclass(frozen=True, kw_only=True)
+class StepPlan:
+    """v24's step execution in this session (`steps`): the stray-action watch with the request's thinking budget (a
+    step whose completion reaches it was cut; None: thinking off, no cut), and round 1's box (a hole or in-place
+    task)."""
+
+    stray_watch: bool
+    budget: int | None
+    box: bool
+
+
+@dataclass(frozen=True, kw_only=True)
 class SessionPlan:
     """Everything the harness's session for one task is set up with (one value per run; nothing here changes)."""
 
@@ -137,6 +148,7 @@ class SessionPlan:
     hole: HolePlan | None  # the hole and in-place tasks' watch
     false_exit: FalseExit | None  # a hole task whose statement was not claimed false before
     reread_repeats: int
+    step: StepPlan
 
 
 def awake_ceiling(sc: Scaffold, minutes: float) -> int:
@@ -153,22 +165,41 @@ def awake_ceiling(sc: Scaffold, minutes: float) -> int:
     return math.ceil(max(c.factor * cap, cap + c.plus_min) / cap - 1e-9)
 
 
-def model_options(sc: Scaffold, thinking_budget: int | None) -> dict[str, Any]:
-    """The scaffold's model options, with the spec's thinking budget when it sets one (-1: the node's own)."""
+def model_options(sc: Scaffold, thinking_budget: int | None, preserve_thinking: bool = False) -> dict[str, Any]:
+    """The scaffold's model options, with the spec's thinking budget when it sets one (-1: the node's own); v24's exit
+    message at the budget (`steps.budget_message`); and the chat template's `preserve_thinking` when the spec asks for
+    it (a bench arm: the earlier turns' thinking stays in the prompt across the harness's messages)."""
     opts = dict(sc.model_options)
     if thinking_budget is not None:
         if not (thinking_budget == -1 or 0 <= thinking_budget <= MAX_THINKING_BUDGET):
             raise SessionError(f"thinking_budget must be -1 or 0..{MAX_THINKING_BUDGET}, not {thinking_budget}")
         opts["thinking_budget_tokens"] = thinking_budget
+    try:
+        msg = steps.budget_message(sc)
+    except steps.StepError as e:
+        raise SessionError(str(e)) from None
+    if msg is not None:
+        opts["reasoning_budget_message"] = msg
+    if preserve_thinking:
+        opts["chat_template_kwargs"] = {"preserve_thinking": True}
     return opts
 
 
 def plan(
-    sc: Scaffold, *, role: Role, slug: str, claim_exit: bool, seed_text: str | None, thinking_budget: int | None
+    sc: Scaffold,
+    *,
+    role: Role,
+    slug: str,
+    claim_exit: bool,
+    seed_text: str | None,
+    thinking_budget: int | None,
+    preserve_thinking: bool = False,
 ) -> SessionPlan:
     """The session of a task of `role` on the statement `slug`. `claim_exit`: the hole's statement was not claimed
-    false before (the claimed-false exit is once per statement); `seed_text`: the file the task starts from."""
+    false before (the claimed-false exit is once per statement); `seed_text`: the file the task starts from;
+    `preserve_thinking`: the spec's bench arm (off unless it says so)."""
     sol, neg = prompts.solution_path(slug), prompts.disproof_path(slug)
+    sw = steps.switches(sc)
     outline: OutlinePlan | None = None
     hole: HolePlan | None = None
     false_exit: FalseExit | None = None
@@ -214,7 +245,7 @@ def plan(
         loop_guard=True,
         resume=prompts.resume(sc, "machine_stop"),
         first_edit=first,
-        model_options=model_options(sc, thinking_budget),
+        model_options=model_options(sc, thinking_budget, preserve_thinking),
         opencode_version=sc.opencode.version,
         keep_tokens=sc.opencode.keep_tokens,
         preempt_wait_cap_s=float(sc.preempt_wait_cap_min) * 60,
@@ -227,6 +258,11 @@ def plan(
         hole=hole,
         false_exit=false_exit,
         reread_repeats=sc.reread_repeats,
+        step=StepPlan(
+            stray_watch=sw.stray_watch,
+            budget=steps.budget_tokens(thinking_budget),
+            box=sw.continuation and role in ("hole", "rest"),
+        ),
     )
 
 
@@ -264,6 +300,10 @@ class TaskSession:
     loop_kind: LoopKind = field(init=False, default="loop")
     false_watch: watches.FalseClaimWatch | None = field(init=False, default=None)
     reread_watch: watches.RereadWatch | None = field(init=False, default=None)
+    stray_watch: steps.StrayWatch | None = field(init=False, default=None)
+    box_watch: steps.BoxWatch | None = field(init=False, default=None)
+    _box_checked: bool = field(init=False, default=False)
+    _stray_text: Message | None = field(init=False, default=None)
     _loop_saved: tuple[str, LoopKind] | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
@@ -282,6 +322,8 @@ class TaskSession:
             )
         size = events.stat().st_size if events.exists() else 0
         self.reread_watch = watches.RereadWatch(events, p.reread_repeats, size, self.host)
+        if p.step.stray_watch:  # v24
+            self.stray_watch = steps.StrayWatch(self.raw, events, size, p.step.budget, send=True, now=self.host.now())
 
     @property
     def events(self) -> Path:
@@ -298,6 +340,10 @@ class TaskSession:
                 return prompts.loop(self.plan.sc, signature, count)
             case "reread-nudge":
                 return prompts.reread(self.plan.sc, signature, count)
+            case "stray-nudge":
+                if self._stray_text is None:
+                    raise SessionError("the stray-action message is sent only after the stray watch fired")
+                return self._stray_text
             case _:
                 assert_never(self.loop_kind)
 
@@ -360,12 +406,12 @@ class TaskSession:
                 self.prompts.loop, self.loop_kind = self._loop_saved
                 self._loop_saved = None
             loopw: LoopWatch | None = kw.get("loop")
-            rr = (
-                self.reread_watch
-                if (self.reread_watch is not None and loopw is not None and loopw.signature is None)
-                else None
-            )
-            ws: list[watches.Watch] = [w for w in (self.false_watch, rr) if w is not None]
+            loop_free = loopw is not None and loopw.signature is None
+            rr = self.reread_watch if (self.reread_watch is not None and loop_free) else None
+            sw = self.stray_watch
+            if sw is not None:
+                sw.send = loop_free and sw.hit is None  # the loop message's slot; else the watch only records
+            ws: list[watches.Watch] = [w for w in (self.false_watch, self.step_box(), sw, rr) if w is not None]
             if not ws:
                 return run(cmd, raw, left, **kw)
             gate = watches.Gate(kw.get("nudge"), ws)
@@ -375,6 +421,21 @@ class TaskSession:
                 seg.pop("first_edit_nudge", None)
                 seg.update(timed_out=True, cap="false_exit", false_exit=True)
                 self.log("the step was claimed false and its disproof did not check in time; ending the session")
+            elif gate.fired is not None and gate.fired is self.box_watch and self.box_watch is not None:
+                seg.pop("first_edit_nudge", None)
+                seg.update(timed_out=True, cap="box", box=self.box_watch.fired)
+                self.log(f"round 1 reached its box ({self.box_watch.box_min:g} model minutes); ending it for our check")
+            elif gate.fired is not None and gate.fired is sw and sw is not None and seg.get("first_edit_nudge"):
+                assert loopw is not None and sw.hit is not None
+                seg.pop("first_edit_nudge", None)
+                loopw.signature, loopw.hit_at, loopw.repeats = f"stray {sw.hit['pattern']}", loopw.steps, 1
+                self._stray_text = prompts.stray_nudge(self.plan.sc, self.plan.role, self.plan.slug, sw.hit["action"])
+                self._loop_saved = (self.prompts.loop, self.loop_kind)
+                # the harness fills the loop text with `str.format`: the message's own braces are kept as they are
+                self.prompts.loop = self._stray_text.text.replace("{", "{{").replace("}", "}}")
+                self.loop_kind = "stray-nudge"
+                seg.update(loop_nudge=True, stray_nudge=sw.record())
+                self.log(f"the thinking was cut and the next call was off the task ({sw.hit['pattern']}): goal sent")
             elif gate.fired is not None and gate.fired is rr and rr is not None and seg.get("first_edit_nudge"):
                 assert loopw is not None and rr.signature is not None
                 seg.pop("first_edit_nudge", None)
@@ -386,6 +447,15 @@ class TaskSession:
             return seg
 
         return segment
+
+    def step_box(self) -> steps.BoxWatch | None:
+        """v24: round 1's box (a hole or in-place task), made at this call's first segment, when the harness has put
+        the round on record (a follow-up round's run.json names it, so none is made for one)."""
+        if not self._box_checked:
+            self._box_checked = True
+            if self.plan.step.box and steps.round_of(self.raw) == 1:
+                self.box_watch = steps.BoxWatch(self.raw, self.events, self.plan.targets[0], self.host)
+        return self.box_watch
 
     def _finishing(self, inner: Segment) -> Segment:
         """The outline's finish: when the outline watch stopped the segment for the green outline, the segment comes

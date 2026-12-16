@@ -259,8 +259,8 @@ inputs, outcome; each leaf's end writes a `leaf_stop` line with why it stopped.
 
 v24 is v23 with the keys below turned on; v22 and v23 declare each one off, so their tasks run exactly as before
 (`tests/regression/test_runtime_after.py` holds v23's decisions on every recorded task). A switch turned on before
-the module that runs it is built is listed in `scaffold.UNBUILT`, and a plan of a scaffold that turns one on is not
-posted: no trial records v24 over v23's behaviour.
+the module that runs it is built is listed in `scaffold.UNBUILT` (empty now: every v24 switch is built), and a plan
+of a scaffold that turns one on is not posted: no trial records v24 over v23's behaviour.
 
 | rule | reason |
 |---|---|
@@ -274,6 +274,12 @@ posted: no trial records v24 over v23's behaviour.
 | the step order (`step_order: shortest`, `tasks.step_rows`): the riskiest step first, then the shortest statement | progress is banked early for a resume |
 | the outline caps (`outline_cap`): a leaf's first outline at most 45 model minutes and one fix round of 15 (set by the poster; its children keep the plan's caps in `leaf_caps`), a repair outline 20 | first outlines over 45 minutes rarely led to a proof and are a third of the spend |
 | depth-first (`depth_first`, `tasks.child_order`): a leaf's follow-up tasks are created at its trial's band, before every leaf's first task | a started leaf otherwise queues behind the whole trial and its partial work waits for days |
+| every request carries our own `reasoning_budget_message` (`budget_exit_message`, `steps.budget_message`): on a new paragraph, first person, "I have to stop thinking now. I will take the next step of my plan right away, based on what I worked out above.", then a newline before `</think>` | the node's default is third person, glued onto the cut word, and says "answering": after a forced exit the model often answered a user who is not there, or probed its environment, instead of taking its next step |
+| a step whose completion reached the request's thinking budget (its thinking was cut) and that made an off-task tool call gets one short message naming the task's goal, in the loop message's slot, once per session call (`stray_action_watch`, `steps.StrayWatch`): a question, a skill, a model-list or provider probe, a node `fs` probe, a shell profile, proxy or git-config edit, a write under HOME other than `~/NOTES.md`, a bare `echo`/`whoami`. Every detection is recorded (`stray_watch.json`), sent or not | on recorded sessions the patterns, only after a cut, find 15 of 16 known off-task first actions and none of 968 other cut steps; without the cut condition they also flag normal steps (`echo $HOME`), so the watch waits for the cut. `git status` stays out: the resume message asks for it |
+| round 1 of a hole or in-place task is boxed at 50 model minutes, extended by 20 at a time while the solution file's `sorry` count fell over the last 20; at the box the round ends at a step that ran Lean, or 5 minutes later at any step, as a cap reached (`box`) (`step_continuation`, `steps.BoxWatch`) | long rounds that are still closing holes are the ones that prove; a round that has stopped moving spends the step's budget on the same failure |
+| a round 1 that ends with a compiling file and `sorry`s left (refused for `sorry` alone, our check's copy with goal stand-ins built and printed the goals) gets one continuation round in the same session: the goals by line, the instruction to state each gap as its own lemma and close them one at a time, at most `min(45, the task's budget less round 1's minutes)` (`holes.budget.full_cap_min`), with round 1's steps per minute; none under the reserve's smallest task. It replaces the fix rounds; any other round 1 ends the task (the leaf's second try decides what follows), and the attempt records the box and the continuation (`continuation`) | a second try from an empty file proved nothing in the recorded trials; fix rounds mostly went to tasks that failed. Repair in place, with the goals, is what the step had left |
+| per step, `step_budget.json` records whether the thinking was cut, which exit message the node forced (ours or its own), the stray watch's detection and the node's tier when the gateway reports one; each round's record counts them (`step_budget`) | the measurement plan reads the cut rate, the exit message and the stray firings per step |
+| `preserve_thinking` (the chat template keeps earlier turns' thinking) and a larger `thinking_budget` are plan settings for a bench's arms, off unless a plan says so | each changes the model's context or its cost; neither is a default before a bench measures it |
 
 ## Messages (`prompts.py`, `data/prompts/`)
 

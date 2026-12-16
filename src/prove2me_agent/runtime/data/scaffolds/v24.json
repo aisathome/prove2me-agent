@@ -16,7 +16,7 @@
     "first-edit": "p2m/first-edit/v3",
     "resume": "p2m/resume/v3",
     "loop": "p2m/loop/v1",
-    "fix": "p2m/fix/v3",
+    "fix": "p2m/fix/v24",
     "progress-nudge": "p2m/progress-nudge/v4",
     "outline-first-edit": "p2m/outline-first-edit/v7",
     "plan-nudge": "p2m/plan-nudge/v7",
@@ -24,7 +24,8 @@
     "reread-nudge": "p2m/reread-nudge/v15",
     "write-again": "p2m/write-again/v21",
     "churn-nudge": "p2m/churn-nudge/v21",
-    "go-on": "p2m/go-on/v21"
+    "go-on": "p2m/go-on/v21",
+    "stray-nudge": "p2m/stray-nudge/v24"
   },
   "texts": {
     "first-edit":                       {"file": "first-edit.md", "sha256": "69ec7a2db27300025e8ddf470ec8445e12eb8a13b61fc80c7cf6dde793ed1d89"},
@@ -159,7 +160,14 @@
     "fix/verdict-refused-offered":      {"file": "fix/verdict-refused-offered.md", "sha256": "624a361d578cbb16a915c37d59439b0c6e9023973883ece19f1af4f55a286544"},
     "fix/verdict-timeout":              {"file": "fix/verdict-timeout.md", "sha256": "5a209f902e8c281a293d039aa10cfe46e93c2eb4f02c8c29719b78dbc2216008"},
     "fix/verdict-type-mismatch":        {"file": "fix/verdict-type-mismatch.md", "sha256": "c0db9d921e5d0277c407718f45582689df11eb031a92bd722f6bab41f0a7e1e6"},
-    "fix/verdict-type-mismatch-neg":    {"file": "fix/verdict-type-mismatch-neg.md", "sha256": "27fefc802c1cc026bdf0cec63738b947efac810e7183344e4e5c0768a50b4185"}
+    "fix/verdict-type-mismatch-neg":    {"file": "fix/verdict-type-mismatch-neg.md", "sha256": "27fefc802c1cc026bdf0cec63738b947efac810e7183344e4e5c0768a50b4185"},
+    "budget-exit":                      {"file": "budget-exit.md", "sha256": "eae4d936948e6f31866b3c523f2c7534ee54374cd394674009531513285a5ce8"},
+    "stray-nudge":                      {"file": "stray-nudge.md", "sha256": "9685aeaf4d9c23ebead0c64b2dbc80f64cd80b7979c22692b28767b670180d71"},
+    "stray-goal-outline":               {"file": "stray-goal-outline.md", "sha256": "2e1b316d2092fc5634cedbe88320d10fff2cae90b99f7a040cd3b7d86f1e6eb2"},
+    "stray-goal-hole":                  {"file": "stray-goal-hole.md", "sha256": "885b2bb011d22d7751fc49cff192ad00aa8f91e8380ebcdf075f6422d9cf3439"},
+    "stray-goal-rest":                  {"file": "stray-goal-rest.md", "sha256": "94d9fa8883a77943aa28f7fb844d2922178ef810a18b57925c2714a3441f881c"},
+    "fix/continue-head":                {"file": "fix/continue-head.md", "sha256": "951798542eea9e343412f2a6ad9161a283be4789fb8ded9e64eabdf99fcf4db7"},
+    "fix/todo-continue":                {"file": "fix/todo-continue.md", "sha256": "28c0c4e47e2368c911518123d1bcaf903858be615a5b691ae045b3eb03ddc555"}
   },
   "session": {"first_edit_step": 8, "progress_steps": 20},
   "check": {"build_timeout_s": 1200, "error_lines": 40, "hole_lines": 40},

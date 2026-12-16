@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from prove2me_agent.runtime import spec_types as T
+from prove2me_agent.runtime import steps as STEPS
 from prove2me_agent.runtime.holes import assemble as A
 from prove2me_agent.runtime.holes import extract as E
 from prove2me_agent.runtime.holes import state as ST
@@ -162,6 +163,20 @@ def hole_keep(spec: Spec, outcome: object, text: str | None, notes: str | None) 
     return out
 
 
+def continuation_fields(spec: Spec, rounds: list[Json], outcome: str) -> Json | None:
+    """v24 (`step_continuation`): whether the try's round 1 hit its box and whether it was continued from its file, how
+    the continuation ended and its minutes (the leaf's stop rules read it); None for an earlier scaffold."""
+    if not STEPS.switches(ST.scaffold_of(spec)).continuation:
+        return None
+    first = rounds[0] if rounds else {}
+    cont = [r for r in rounds if r.get("continuation")]
+    return {
+        "box": first.get("cap") == "box",
+        "used": bool(cont),
+        **({"outcome": outcome, "proved": outcome == "proved", "model_min": cont[-1].get("model_min")} if cont else {}),
+    }
+
+
 def minutes(rounds: list[Json]) -> float:
     """The rounds' model minutes."""
     return _minutes(rounds)
@@ -198,7 +213,7 @@ def record_hole(
         "failure": None
         if out == "proved"
         else FAILURE.get(out, out),  # dispatch: ok (any other outcome is its own kind)
-        "time_cap": any(r.get("cap") == "time" for r in rounds),
+        "time_cap": any(r.get("cap") in ("time", "box") for r in rounds),  # v24's box is round 1's time cap
         "rounds": len(rounds),
         "steps": sum(int(r.get("steps") or 0) for r in rounds),
         "model_min": _minutes(rounds),
@@ -221,6 +236,9 @@ def record_hole(
             rec["said_session"] = session_text.strip()[: ST.SAID_MAX]
     if out == "compile_error":
         rec.update(stall_fields(rounds))
+    cont = continuation_fields(spec, rounds, out)
+    if cont is not None:
+        rec["continuation"] = cont
     if claim and out not in ("proved", "disproved"):
         keys = (
             "claim",

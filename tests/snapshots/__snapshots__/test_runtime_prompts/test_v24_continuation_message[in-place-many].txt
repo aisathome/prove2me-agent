@@ -1,0 +1,52 @@
+# fix (p2m/fix/v24)
+
+Our check of `Solutions/Sol_Toy_halves_add.lean` after round 1: it builds, with **39** `sorry` left, at lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 .... The next round continues from this file, in this session: keep everything that is proved, and do not start over.
+
+We compiled a copy of your file with each `sorry` replaced by a stand-in that prints Lean's goal there. The 39 goals it printed (hypotheses above `⊢`):
+
+```
+-- line 1
+⊢ True
+-- line 2
+⊢ True
+-- line 3
+⊢ True
+-- line 4
+⊢ True
+-- line 5
+⊢ True
+-- line 6
+⊢ True
+-- line 7
+⊢ True
+-- line 8
+⊢ True
+-- line 9
+⊢ True
+-- line 10
+⊢ True
+-- line 11
+⊢ True
+-- line 12
+⊢ True
+-- line 13
+⊢ True
+-- line 14
+⊢ True
+-- line 15
+⊢ True
+-- line 16
+⊢ True
+-- line 17
+⊢ True
+-- line 18
+⊢ True
+-- line 19
+⊢ True
+-- ... and 20 more (lines 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39)
+```
+
+State each remaining gap as its own lemma above `solution`: the goal printed above is its statement, with the hypotheses it uses. Prove it by `sorry` for now and use it where the gap was, then run `p2m-check` (shell `timeout: 900000`): the file must still build. Then prove the lemmas one at a time, **in `Solutions/Sol_Toy_halves_add.lean` itself**, running `p2m-check` after each.
+
+This round: at most 27 steps and 30 minutes of your own time. End by updating `~/NOTES.md`.
+
