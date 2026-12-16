@@ -4,6 +4,12 @@
 Nothing reaches the gateway or the store before every check has passed: the approval, the plan, every task's spec. A
 dry run makes the same tasks and bundles and posts nothing (it needs no configuration); `--json FILE` writes the tasks
 as they would be sent. The lines it prints are the research poster's (`would add ...`, `added ...`, `exists ...`).
+
+Routing (runners with a lane per release): `--kind K` queues and pins every task as K, one of the kinds its scaffold
+may be claimed as (its claim kind or the canary kind), so the lane that claims K, and the release that lane runs, takes
+it; its follow-up tasks keep the spec's pinned kind. `--only LEAF,...` posts those leaves' tasks only (a smoke set: the
+calibration leaf and the first leaves of the plan); posting the whole plan later adds the rest and answers `exists` for
+these. Neither changes what the approval covers: the approval is the plan's, the kind only where it runs.
 """
 
 from __future__ import annotations
@@ -15,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
-from prove2me_agent.runtime import config, gateway, spec
+from prove2me_agent.runtime import config, gateway, release, spec
 from prove2me_agent.runtime.post import approval as A
 from prove2me_agent.runtime.post import bundle as B
 from prove2me_agent.runtime.post import campaign as C
@@ -50,6 +56,8 @@ class Options:
     no_bundle: bool
     show_spec: bool
     json_out: Path | None
+    kind: str | None = None
+    only: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -110,6 +118,10 @@ def _run(o: Options, services: Services, out: Out) -> int:
         out(f"note: {why}; a real post refuses")
     built = P.tasks(plan, root, allow_pii=o.allow_pii)
     tasks = built.tasks
+    if o.only:
+        tasks = only_leaves(tasks, o.only)
+    if o.kind is not None:
+        tasks = pin_kind(tasks, o.kind)
     bundles: dict[str, B.Built] = {}
     if not o.no_bundle:
         # the trial's data travel as bundles (by content hash), not in the runner's release; a bundle holds its whole
@@ -158,7 +170,7 @@ def _run(o: Options, services: Services, out: Out) -> int:
         o.json_out.write_text(json.dumps(tasks, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     q = None if o.dry_run or not tasks else _open(services.queue, "the queue")
     for t in tasks:
-        line = P.line(t)
+        line = P.line(t) + (f"  kind {t['kind']}" if o.kind is not None else "")
         if q is None:
             out("would add " + line)
             continue
@@ -172,6 +184,36 @@ def _run(o: Options, services: Services, out: Out) -> int:
     if tasks and not o.dry_run:
         C.after_post(plan, tasks, _open(services.campaigns, "the campaigns"), Registry(root / "leaves.jsonl"), root)
     return 0
+
+
+def only_leaves(tasks: list[Json], leaves: tuple[str, ...]) -> list[Json]:
+    """The tasks of `leaves` (each a leaf's id or the name the plan gives it), in the plan's order; PlanError naming a
+    leaf the plan has no task for."""
+
+    def names(t: Json) -> set[str]:
+        sp: Json = t["spec"]
+        return {str(sp.get("leaf")), str(sp.get("leaf_id"))}
+
+    want = set(leaves)
+    got = [t for t in tasks if names(t) & want]
+    missing = want - {n for t in got for n in names(t)}
+    if missing:
+        raise P.PlanError(f"--only: no task of the plan for {', '.join(sorted(missing))}")
+    return got
+
+
+def pin_kind(tasks: list[Json], kind: str) -> list[Json]:
+    """Each task queued and pinned as `kind`; PlanError when a task's scaffold may not be claimed as it."""
+    out: list[Json] = []
+    for t in tasks:
+        sp: Json = t["spec"]
+        sc = release.scaffold_of(sp.get("scaffold"))
+        kinds = release.scaffold_kinds(sc) if sc is not None else []
+        if kind not in kinds:
+            may = " or ".join(kinds) or "no kind of this release"
+            raise P.PlanError(f"--kind {kind}: a task of scaffold {sp.get('scaffold')} is claimed as {may}")
+        out.append({**t, "kind": kind, "spec": {**sp, "pins": {**sp["pins"], "kind": kind}}})
+    return out
 
 
 def _open(make: Callable[[], T], what: str) -> T:

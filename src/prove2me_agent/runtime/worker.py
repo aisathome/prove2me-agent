@@ -3,11 +3,19 @@
 
 Held tasks first (this worker's, after a stop), then new claims, one task at a time, each in a child (`p2m-runtime
 run-task`). A model worker claims the kinds of the runner's lane table (P2M_LANE_TABLE, format 1: each lane's name,
-image, statement index and P2M_CLAIM_KINDS) and runs each task's children with its lane's image and index; the submit
-worker (instance `submit`) claims `p2m-submit` only. A model worker refuses a submit task and the submit worker every
-other.
+image, statement index and P2M_CLAIM_KINDS, and, optionally, `code`: the tree of the release that lane runs) and runs
+each task's children with its lane's image and index; the submit worker (instance `submit`) claims `p2m-submit` only.
+A model worker refuses a submit task and the submit worker every other.
 
-At a claim (`start`): a task whose pins this release cannot meet (its spec version, scaffold, kind or harness minimum)
+A lane on another release (`code`, the RELEASE.json feature `lane_code`): the lane claims what that release claims,
+its tasks' pins are checked against that release's RELEASE.json (`release.runs_at`), and their children run with that
+tree's src/ and locked dependencies (deploy/site) first on PYTHONPATH, in place of the worker's own (`lane_path`); the
+harness stays the runner's. A lane whose release does not load, or needs a newer harness, is left out (logged), the
+others stay. The claim, gates, checkpoints and give-backs stay the worker's own: the worker-to-child contract is the
+harness's (`run-task`, `checkpoint-task`, `cleanup-task` with the spec file) and the spec's version.
+
+At a claim (`start`): a task whose pins its lane's release cannot meet (its spec version, scaffold, kind or harness
+minimum)
 or whose selection's files it lacks is given back at once and passed over for an hour (12 hours for a selection that
 never arrives here); a task with a trial bundle gets its selection fetched and checked first (store.ensure_bundle),
 and one whose bundle cannot be fetched is given back and passed over for ten minutes. The child's spec gets the task
@@ -31,7 +39,7 @@ import threading
 import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
@@ -58,6 +66,7 @@ LANE_TABLE_FORMAT = 1
 LANE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 LANE_IMAGE_RE = re.compile(r"[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 LANE_KINDS_RE = re.compile(r"[a-z0-9-]+(,[a-z0-9-]+)*")
+LANE_PATH_MAX = 400
 SLOT_FILE = re.compile(r"slot\.(\d+)")
 
 Json = dict[str, Any]
@@ -78,17 +87,30 @@ def stamped(msg: str) -> None:
 
 @dataclass(frozen=True)
 class Lane:
+    """A lane: `code` is the tree of the release it runs when that is not the worker's own, `runs` that release's
+    rules (None: the worker's own release)."""
+
     name: str
     image: str
     statement_index: str | None
     claim_kinds: str
     kinds: tuple[str, ...] = ()
+    code: Path | None = None
+    runs: release.Runs | None = None
+
+
+def same_tree(a: Path, b: Path) -> bool:
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return False
 
 
 @dataclass
 class LaneTable:
-    """The runner's lanes as a kind -> (image, statement index) table. `lanes`: the usable ones, in the file's order;
-    `by_kind`: kind -> the first lane that claims it; `kinds`: what the worker claims, in the release's order."""
+    """The runner's lanes as a kind -> (image, statement index, release) table. `lanes`: the usable ones, in the file's
+    order; `by_kind`: kind -> the first lane that claims it; `kinds`: what the worker claims, in the worker's release's
+    order, then a lane release's own kinds."""
 
     lanes: list[Lane] = field(default_factory=list[Lane])
     by_kind: dict[str, Lane] = field(default_factory=dict[str, Lane])
@@ -96,49 +118,91 @@ class LaneTable:
     no_index: str = ""
 
     @classmethod
-    def of(cls, lanes: list[Lane], no_index: str, log: Log = _stderr) -> LaneTable:
+    def of(cls, lanes: list[Lane], no_index: str, log: Log = _stderr, harness_version: str | None = None) -> LaneTable:
         t = cls(no_index=no_index)
-        have = release.model_kinds()
+        mine = release.runs()
+        hv = harness_version if harness_version is not None else release.harness_version()
         for ln in lanes:
+            code, r = ln.code, mine
+            if code is not None and same_tree(code, release.CODE_ROOT):
+                code = None  # the worker's own tree: its own release
+            if code is not None:
+                why = None
+                try:
+                    r = release.runs_at(code)
+                    if release.version(hv) < release.version(r.harness_min):
+                        why = f"it needs harness {r.harness_min}, this runner has {hv}"
+                except ValueError as e:
+                    why = str(e)
+                if why:
+                    log(f"lane table: lane {ln.name}: the release at {code} does not load ({why}); left out")
+                    continue
             try:
-                got = release.claim_rule(have, release.OPT_IN_KINDS, ln.claim_kinds)
+                got = release.claim_rule(r.model_kinds, r.opt_in_kinds, ln.claim_kinds)
             except ValueError as e:
-                log(f"lane table: lane {ln.name} claims nothing in this release ({e}); left out")
+                log(f"lane table: lane {ln.name} claims nothing in {'its' if code else 'this'} release ({e}); left out")
                 continue
             for k in got:
                 if k in t.by_kind:
                     log(f"lane table: kind {k} of lane {ln.name} is lane {t.by_kind[k].name}'s")
-            own = Lane(
-                ln.name, ln.image, ln.statement_index, ln.claim_kinds, tuple(k for k in got if k not in t.by_kind)
+            own = replace(
+                ln, kinds=tuple(k for k in got if k not in t.by_kind), code=code, runs=r if code is not None else None
             )
             t.by_kind.update(dict.fromkeys(own.kinds, own))
             t.lanes.append(own)
         if not t.by_kind:
             raise ValueError("no lane of the table claims a kind of this release")
-        t.kinds = [k for k in have if k in t.by_kind]
+        order = dict.fromkeys([*mine.model_kinds, *(k for ln in t.lanes for k in ln.kinds)])
+        t.kinds = [k for k in order if k in t.by_kind]
         return t
 
+    def runs_of(self, lane: Lane | None) -> release.Runs:
+        """The rules of the release a lane runs (no lane: the worker's own)."""
+        return lane.runs if lane is not None and lane.runs is not None else release.runs()
+
+    def runs_for(self, kind: object) -> release.Runs:
+        """The rules of the release that runs tasks of `kind` here (a kind no lane claims: the worker's own)."""
+        return self.runs_of(self.by_kind.get(kind) if isinstance(kind, str) else None)
+
     def lane_of(self, kind: str | None, spec: Mapping[str, Any] | None = None) -> Lane | None:
-        """The lane of a task: by the kind it was claimed as, else by its spec's pinned kind or its scaffold's."""
+        """The lane of a task: by the kind it was claimed as, else by its spec's pinned kind; its scaffold's kind only
+        when the spec pins none. A task pinned to a kind no lane here claims has no lane (a held task resumed after a
+        restart whose table lost that kind's lane must not run on another lane's release)."""
         spec = spec or {}
         pins: Mapping[str, Any] = spec.get("pins") or {}
         cands: list[str | None] = [kind, pins.get("kind")]
         sc = release.scaffold_of(spec.get("scaffold"))
-        if sc is not None:
+        if sc is not None and not pins.get("kind"):
             cands.append(release.scaffold_kind(sc))
         for k in cands:
             if k and k in self.by_kind:
                 return self.by_kind[k]
         return None
 
-    def env(self, lane: Lane) -> dict[str, str]:
-        """The child's environment over the worker's: the lane's image and index, its name and kinds."""
-        return {
+    def env(self, lane: Lane, inherited: str | None = None) -> dict[str, str]:
+        """The child's environment over the worker's: the lane's image and index, its name and kinds, and for a lane on
+        another release its tree on the path (`lane_path` over `inherited`, the worker's PYTHONPATH)."""
+        out = {
             "P2M_LANE": lane.name,
             "P2M_IMAGE": lane.image,
             "P2M_STATEMENT_INDEX": lane.statement_index or self.no_index,
             "P2M_CLAIM_KINDS": lane.claim_kinds,
         }
+        if lane.code is not None:
+            out["PYTHONPATH"] = lane_path(lane.code, inherited)
+        return out
+
+
+def lane_path(code: Path, inherited: str | None, own: Path = release.CODE_ROOT) -> str:
+    """The PYTHONPATH of a child on the release at `code`: its src/ and its locked dependencies (deploy/site, when it
+    has them), then the worker's own path (`inherited`) without the worker's tree's src/ and deploy/site (the runner's
+    package.env puts them there), so the child imports the lane's code and the runner's harness."""
+    mine = {(Path(own) / "src").resolve(), (Path(own) / "deploy" / "site").resolve()}
+    keep = [p for p in (inherited or "").split(os.pathsep) if p and Path(p).resolve() not in mine]
+    code = Path(code)
+    site = code / "deploy" / "site"
+    first = [str(code / "src"), *([str(site)] if site.is_dir() else [])]
+    return os.pathsep.join(dict.fromkeys([*first, *keep]))
 
 
 def no_index(work: Path) -> str:
@@ -146,8 +210,8 @@ def no_index(work: Path) -> str:
     return str(Path(work) / "statement-index" / "none" / "index.sqlite")
 
 
-def read_lane_table(path: Path, work: Path, log: Log = _stderr) -> LaneTable:
-    """The table at `path`; ValueError (why) when it cannot be used."""
+def read_lane_table(path: Path, work: Path, log: Log = _stderr, harness_version: str | None = None) -> LaneTable:
+    """The table at `path`; ValueError (why) when it cannot be used. A lane whose release does not load is left out."""
     try:
         d: object = json.loads(Path(path).read_text())
     except (OSError, ValueError) as e:
@@ -159,6 +223,7 @@ def read_lane_table(path: Path, work: Path, log: Log = _stderr) -> LaneTable:
         if not isinstance(ln, dict):
             raise ValueError(f"lane table {path}: a lane that is not an object")
         name, image, idx, kinds = ln.get("name"), ln.get("image"), ln.get("statement_index"), ln.get("claim_kinds")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType] - JSON
+        code = cast(object, ln.get("code"))  # pyright: ignore[reportUnknownMemberType] - JSON
         if not (isinstance(name, str) and LANE_NAME_RE.fullmatch(name)):
             raise ValueError(f"lane table {path}: lane name {str(name)[:40]!r}")  # pyright: ignore[reportUnknownArgumentType]
         if not (isinstance(image, str) and LANE_IMAGE_RE.fullmatch(image)):
@@ -169,31 +234,36 @@ def read_lane_table(path: Path, work: Path, log: Log = _stderr) -> LaneTable:
             raise ValueError(f"lane table {path}: lane {name}: statement_index {str(idx)[:80]!r}")  # pyright: ignore[reportUnknownArgumentType]
         if not (isinstance(kinds, str) and LANE_KINDS_RE.fullmatch(kinds) and len(kinds) <= 200):
             raise ValueError(f"lane table {path}: lane {name}: claim_kinds {str(kinds)[:80]!r}")  # pyright: ignore[reportUnknownArgumentType]
-        lanes.append(Lane(name, image, idx, kinds))
-    return LaneTable.of(lanes, no_index(work), log=log)
+        if code is not None and not (
+            isinstance(code, str) and code.startswith("/") and "\n" not in code and len(code) < LANE_PATH_MAX
+        ):
+            raise ValueError(f"lane table {path}: lane {name}: code {str(code)[:80]!r}")
+        lanes.append(Lane(name, image, idx, kinds, code=Path(code) if isinstance(code, str) else None))
+    return LaneTable.of(lanes, no_index(work), log=log, harness_version=harness_version)
 
 
 # ----------------------------------------------------------------------------- what a claimed task needs here
 
 
-def pin_misses(spec: Mapping[str, Any], harness_version: str) -> list[str]:
-    """What of a claimed task's pins this release cannot meet ([]: all met): the spec version, the scaffold and its
-    kind, the harness minimum. The statement index is the child's check (a host's missing index gives it back)."""
-    if spec.get("v") not in release.SPEC_VERSIONS:
+def pin_misses(spec: Mapping[str, Any], harness_version: str, runs: release.Runs | None = None) -> list[str]:
+    """What of a claimed task's pins the release that runs it (`runs`: its lane's; default this one) cannot meet ([]:
+    all met): the spec version, the scaffold and its kind, the harness minimum. The statement index is the child's
+    check (a host's missing index gives it back)."""
+    r = runs or release.runs()
+    if spec.get("v") not in r.spec_versions:
         return [f"spec version {spec.get('v')!r} unknown to this release"]
     pins: Mapping[str, Any] = spec.get("pins") or {}
-    sc = release.scaffold_of(spec.get("scaffold"))
-    if sc is None:
-        runs = ", ".join(release.SCAFFOLDS)
-        return [f"scaffold {spec.get('scaffold')!r} is not registered (this release runs {runs})"]
-    kinds = release.scaffold_kinds(sc)
+    name = spec.get("scaffold")
+    kinds = r.scaffolds.get(name) if isinstance(name, str) else None
+    if kinds is None:
+        return [f"scaffold {name!r} is not registered (this release runs {', '.join(r.scaffolds)})"]
     out: list[str] = []
-    if pins.get("scaffold") != spec.get("scaffold") or pins.get("kind") not in kinds:
+    if pins.get("scaffold") != name or pins.get("kind") not in kinds:
         out.append(
             f"pins name scaffold {pins.get('scaffold')!r}, kind {pins.get('kind')!r}; this release runs "
-            f"{spec.get('scaffold')!r} as {' or '.join(map(repr, kinds))}"
+            f"{name!r} as {' or '.join(map(repr, kinds))}"
         )
-    if pins.get("spec") != 2:
+    if pins.get("spec") not in r.spec_versions:
         out.append(f"spec version {pins.get('spec')!r} in the pins")
     try:
         if release.version(harness_version) < release.version(pins.get("harness_min")):
@@ -242,11 +312,13 @@ def selection_misses(spec: Mapping[str, Any], root: Path) -> list[str]:
     return []
 
 
-def runnable_label(t: Mapping[str, Any], root: Path) -> str | None:
-    """From a task's public labels (the list has no spec): why this release cannot run it, or None."""
+def runnable_label(t: Mapping[str, Any], root: Path, lanes: LaneTable | None = None) -> str | None:
+    """From a task's public labels (the list has no spec): why the release that would run it (its kind's lane's, else
+    this one) cannot, or None."""
     lab: Mapping[str, Any] = t.get("labels") or {}
     sc, snap = lab.get("scaffold"), lab.get("selection")
-    if sc and release.scaffold_of(sc) is None:
+    r = lanes.runs_for(t.get("kind")) if lanes is not None else release.runs()
+    if sc and sc not in r.scaffolds:
         return f"scaffold {sc} is not in this release"
     if snap and not has_selection(snap, root) and not lab.get("bundle"):
         return f"selection {snap} is not in this release"
@@ -303,6 +375,7 @@ def slot_gate(
     kinds: list[str],
     root: Path,
     memory: Callable[[], str | None] | None,
+    lanes: LaneTable | None = None,
 ) -> SG.SlotGate:
     idle = wc.slot_idle_s
     return SG.SlotGate(
@@ -311,7 +384,7 @@ def slot_gate(
         stats=client.stats,
         worker=name,
         kinds=kinds,
-        runnable=lambda t: runnable_label(t, root),
+        runnable=lambda t: runnable_label(t, root, lanes),
         memory=memory,
         idle_s=idle,
         max_per_slot=wc.slot_max_per_slot if idle is not None else 2,
@@ -410,7 +483,7 @@ class Worker(HW.Worker):
             + ("; spot notices watched" if spot_watch else "")
             + (f"; submit worker ({release.SUBMIT_KIND} only)" if submit else "")
             + (
-                "; lanes " + ", ".join(f"{ln.name} ({','.join(ln.kinds)})" for ln in self.lanes.lanes)
+                "; lanes " + ", ".join(f"{ln.name} ({','.join(ln.kinds)}{lane_release(ln)})" for ln in self.lanes.lanes)
                 if self.lanes is not None
                 else ""
             )
@@ -455,10 +528,16 @@ class Worker(HW.Worker):
     def raw(self) -> Path:
         return S.raw_root(self.work)
 
+    def lane_runs(self, kind: object, spec: Mapping[str, Any]) -> release.Runs:
+        """The rules of the release a model task runs on: its lane's (by the kind claimed, else its pins), else ours."""
+        if self.lanes is None:
+            return release.runs()
+        return self.lanes.runs_of(self.lanes.lane_of(kind if isinstance(kind, str) else None, spec))
+
     def start(self, task: Json, lease: str) -> None:
         spec: Json = task.get("spec") or {}
         model = not (self.submit or spec.get("role") == "submit")
-        pins = pin_misses(spec, self.harness_version) if model else []
+        pins = pin_misses(spec, self.harness_version, self.lane_runs(task.get("kind"), spec)) if model else []
         if not pins and spec.get("bundle"):
             why = self.ensure_bundle(spec)
             if why:
@@ -528,7 +607,8 @@ class Worker(HW.Worker):
     def spec_of(self, task: Json) -> Json:
         """The child's spec: the task's, checked, with its id and evidence date (the checkpoint's, else this host's)."""
         spec: Json = dict(task.get("spec") or {})
-        if spec.get("v") not in release.SPEC_VERSIONS or not spec.get("leaf"):
+        known = self.lane_runs(task.get("kind"), spec).spec_versions if not self.submit else release.SPEC_VERSIONS
+        if spec.get("v") not in known or not spec.get("leaf"):
             raise HW.Refuse(f"spec version {spec.get('v')} unknown to this worker")
         is_submit = spec.get("role") == "submit"
         if is_submit != self.submit:
@@ -549,15 +629,20 @@ class Worker(HW.Worker):
     # Each child of a task runs with its lane's image and index: the harness starts the children through self.popen
     # (run-task) and self.run (checkpoint-task, cleanup-task) with the worker's environment; for the length of one call
     # below they get the lane's on top. A worker runs one task at a time.
+    def task_lane(self, rec: Json) -> Lane | None:
+        if self.lanes is None:
+            return None
+        return self.lanes.lane_of(self.claimed_kind.get(rec["task"]), rec.get("spec"))
+
     def task_env(self, rec: Json) -> dict[str, str] | None:
         if self.lanes is None:
             return None
-        tid = rec["task"]
-        lane = self.lanes.lane_of(self.claimed_kind.get(tid), rec.get("spec"))
+        lane = self.task_lane(rec)
         if lane is None:
+            tid = rec["task"]
             self.log(f"[{tid}] no lane of the table owns its kind; it runs with the worker's own image and index")
             return None
-        return self.lanes.env(lane)
+        return self.lanes.env(lane, os.environ.get("PYTHONPATH"))
 
     @contextmanager
     def _lane(self, env: dict[str, str] | None) -> Generator[None]:
@@ -581,14 +666,33 @@ class Worker(HW.Worker):
             self.popen, self.run = popen, run
 
     def execute(self, rec: Json) -> None:
+        spec: Json = rec.get("spec") or {}
+        pins: Mapping[str, Any] = spec.get("pins") or {}
+        pinned = pins.get("kind")
+        if self.lanes is not None and pinned and spec.get("role") != "submit" and self.task_lane(rec) is None:
+            self.lane_gone(rec, str(pinned))
+            return
         env = self.task_env(rec)
         if env:
+            lane = self.task_lane(rec)
             self.log(
                 f"[{rec['task']}] lane {env['P2M_LANE']}: image {env['P2M_IMAGE']}, index "
-                f"{Path(env['P2M_STATEMENT_INDEX']).parent.name}"
+                f"{Path(env['P2M_STATEMENT_INDEX']).parent.name}{lane_release(lane) if lane else ''}"
             )
         with self._lane(env):
             super().execute(rec)
+
+    def lane_gone(self, rec: Json, kind: str) -> None:
+        """A held task (resumed after a restart) pinned to a kind no lane of this table claims any more: back to the
+        queue as it is (its last checkpoint stands; none is taken on another release), and no longer held here, so a
+        runner whose table has that kind's lane resumes it."""
+        tid = rec["task"]
+        self.log(f"[{tid}] its kind {kind} has no lane here any more; given back without running it")
+        if isinstance(self.gate, SG.SlotGate):
+            self.gate.skip[tid] = self.clock.time() + SKIP_S
+        self.give_back(rec, save=False)
+        self.release(tid)
+        self.cleanup(rec)
 
     def checkpoint(self, rec: Json) -> None:
         with self._lane(self.task_env(rec)):
@@ -601,6 +705,14 @@ class Worker(HW.Worker):
         finally:
             if self.lanes is not None:
                 self.claimed_kind.pop(rec["task"], None)
+
+
+def lane_release(lane: Lane) -> str:
+    """`, release <commit12> (<tree>)` for a lane on another release; '' for one on the worker's own."""
+    if lane.code is None:
+        return ""
+    commit = (lane.runs.commit if lane.runs is not None else None) or "?"
+    return f", release {commit[:12]} ({lane.code})"
 
 
 def child_command() -> list[str]:
@@ -636,7 +748,7 @@ def build(
     gate: Callable[[], str | None] | None = None
     if not submit and lanes is not None:
         memory = SG.MemoryGate(wc.session_gb, wc.cache_reserve_gb)
-        gate = slot_gate(client, wc, wc.name, list(lanes.kinds), S.raw_root(host.work), memory)
+        gate = slot_gate(client, wc, wc.name, list(lanes.kinds), S.raw_root(host.work), memory, lanes)
     spot = wc.spot_watch if wc.spot_watch is not None else bool(env.get("P2M_S3_BUCKET", "").strip())
     name = wc.name
     w = Worker(
