@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, assert_never, cast
 
 from prove2me_agent.runtime import spec_types as T
+from prove2me_agent.runtime.check import scan as S
 from prove2me_agent.runtime.holes import assemble as A
 from prove2me_agent.runtime.holes import budget as B
 from prove2me_agent.runtime.holes import decide as D
@@ -1110,14 +1111,23 @@ def closed_hole(spec: Spec, raw: Path, raw_ref: str, w: World) -> Json | None:
 # ----------------------------------------------------------------------------- an outline adopted without a model
 
 
+def outline_refusals(lf: Json, text: str) -> list[str]:
+    """What the pre-compile scan refuses in an outline's text, `sorry` (its open steps) aside: the rule a model's
+    outline meets before it compiles (`check/outline.py`, `outline_shaped`)."""
+    fp = ST.obj(lf.get("fp")) or None
+    found = S.scan(text, str(lf.get("preamble") or ""), str(lf.get("formal_statement") or ""), fp)
+    return [why for why in found if why != "sorry"]
+
+
 def adopt_outline(spec: Spec, lf: Json, raw: Path, raw_ref: str, w: World) -> Json | None:
     """v24 (`resume`, mode `adopt`): the leaf's first outline task takes the earlier trial's outline without a model.
     Its text is extracted again here, under this trial (each step compiled alone, the pre-pass, the dry assembly),
     committed as this trial's first outline, and its open steps start as after any accepted outline (no step
     pre-check: it is a model call). The result (without provenance), or None when the model runs instead: the leaf's
-    resume is not `adopt`, the task ran its model already (a resume), or the extraction refuses the text or keeps
-    fewer steps proved by a model than `resume.min_proved`. Then the leaf's resume becomes `fresh` (`fallback`
-    says why) and the task runs on the fresh outline's prompt, which the leaf already has."""
+    resume is not `adopt`, the task ran its model already (a resume), the pre-compile scan refuses the stored text
+    (nothing compiles it then), or the extraction refuses the text or keeps fewer steps proved by a model than
+    `resume.min_proved`. Then the leaf's resume becomes `fresh` (`fallback` says why) and the task runs on the fresh
+    outline's prompt, which the leaf already has."""
     rs = ST.obj(lf.get("v24_resume"))
     cfg = RS.config(spec)
     if cfg is None or rs.get("mode") != "adopt":
@@ -1142,7 +1152,13 @@ def adopt_outline(spec: Spec, lf: Json, raw: Path, raw_ref: str, w: World) -> Js
     if not old or not old.get("outline"):
         fall_back("no_outline")
         return None
-    m = _extract(w, spec, lf, str(old["outline"]), raw / "outline")
+    text = str(old["outline"])
+    refused = outline_refusals(lf, text)
+    if refused:  # the ledger's text is scanned as a model's outline is, before anything compiles it
+        w.log(f"[{spec['task']}] resume: the scan refuses the earlier outline: {'; '.join(refused)}")
+        fall_back("scan")
+        return None
+    m = _extract(w, spec, lf, text, raw / "outline")
     reused = reused_steps(w.led, m)
     if m.get("rejected"):
         fall_back("refused", m)
