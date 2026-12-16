@@ -441,6 +441,7 @@ def test_the_settings_types_list_the_keys_the_schema_does() -> None:
         (settings.SelectionSettings, top["selection"]),
         (settings.LanesSettings, top["lanes"]),
         (settings.LaneSettings, lane),
+        (settings.LaneAb, lane["properties"]["ab"]),
         (settings.CalibrationLaneSettings, top["lanes"]["properties"]["calibration"]),
         (settings.CalibrationSettings, top["calibration"]),
         (settings.PlanSettings, top["plan"]),

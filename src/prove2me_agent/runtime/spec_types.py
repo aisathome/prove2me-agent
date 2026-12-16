@@ -50,6 +50,15 @@ class Pins(TypedDict):
     statement_index: str
 
 
+class AbArm(TypedDict):
+    """A plan's A/B: the leaf's arm (`main`: the plan's scaffold, `ab`: the other one), its stratum and the seed."""
+
+    arm: Literal["main", "ab"]
+    scaffold: str
+    stratum: str
+    seed: str
+
+
 class CaseCap(TypedDict):
     from_gen: int
     gpu_h: NotRequired[float]
@@ -153,6 +162,7 @@ class _ModelFields(TypedDict):
     ledger_isolate: NotRequired[bool]
     probe: NotRequired[bool]
     carry: NotRequired[bool]
+    ab: NotRequired[AbArm]  # a plan's A/B: the leaf's arm
     preserve_thinking: NotRequired[bool]
     formalpedia_gate: NotRequired[AnyJson]
     band: NotRequired[int]
