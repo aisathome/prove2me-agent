@@ -4,7 +4,8 @@ fields to set):
 
 - an outline task after the first (`outline_fields`): a repair starts from the outline it repairs (`seed_text`, and
   which steps to replace: `v13_repair`); every such outline gets what the leaf's earlier outlines found
-  (`v13_offered`), and so does the first outline of a continuation leaf (`carry`);
+  (`v13_offered`), and so does the first outline of a continuation leaf (`carry`); under v24's `resume` every outline
+  carries, and the leaf's first outline resumes an earlier trial's (`holes/resume.py`);
 - an in-place task (`rest_fields`): the outline's base file with the lemma blocks it must keep and the lines of its
   own `sorry`s; an assembly repair starts from the assembled file and Lean's errors instead; the in-place task's one
   more try (`seed_last`) from its last file, when that file kept the lemma blocks;
@@ -21,6 +22,7 @@ from typing import Any
 
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import assemble as A
+from prove2me_agent.runtime.holes import resume as RS
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes import tasks as TK
 from prove2me_agent.runtime.holes import text as H
@@ -34,21 +36,24 @@ class SeedMissing(Exception):
     """What the task's leaf needs from the ledger is not there (yet)."""
 
 
-def outline_fields(spec: Spec, led: Ledger) -> Json:
-    """An outline task's leaf fields from the leaf's earlier outlines ({} for a first outline that carries nothing)."""
+def outline_fields(spec: Spec, led: Ledger, lf: Mapping[str, Any] | None = None) -> Json:
+    """An outline task's leaf fields from the leaf's earlier outlines ({} for a first outline that carries nothing).
+    `lf`: the selection's leaf (its statement, for v24's resume)."""
     v5 = ST.obj(spec.get("v5"))
     gen = int(v5.get("gen") or 1)
-    carry = bool(spec.get("carry"))
+    carry = bool(spec.get("carry")) or RS.config(spec) is not None  # v24: every outline carries
     if gen == 1 and not carry:
         return {}
     out: Json = {"v13_carry": True} if carry else {}
+    out.update(RS.plan(spec, led, lf or {}))
     leaf = ST.ledger_leaf(spec)
     rep = ST.obj(v5.get("repair"))
     if rep:
         m = next((x for x in led.manifests(str(spec["trial"]), leaf) if x["gen"] == rep.get("from_gen")), None)
         if m and m.get("outline"):
             out.update(seed_text=m["outline"], v13_repair={**rep, "from_task": m.get("task")})
-    skip = {str(f["sig"]) for f in (ST.obj(x) for x in ST.items(v5.get("failed"))) if f.get("sig")}
+    shown = ST.items(v5.get("failed")) + ST.items(out.get("v5_failed"))  # in the prompt's failed steps already
+    skip = {str(f["sig"]) for f in (ST.obj(x) for x in shown) if f.get("sig")}
     off = TK.offered(led, spec, leaf, carry=carry, skip_sigs=skip, cap=ST.scaffold_of(spec).offer_proved_max)
     if any(off.values()):
         out["v13_offered"] = off

@@ -44,6 +44,7 @@
     "budget_exit_message",
     "stray_action_watch",
     "step_continuation",
+    "resume",
     "post"
   ],
   "properties": {
@@ -800,6 +801,34 @@
     "step_continuation": {
       "type": "boolean",
       "description": "v24: a step that ends its box with a compiling file is continued from that file, not restarted (false: v23's rounds and second tries)"
+    },
+    "resume": {
+      "description": "v24: a leaf an earlier trial ran starts from that trial's record: its outline adopted (with at least `min_proved` steps a model proved, no false step), else a fresh outline told which steps failed and why (null: off)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min_proved",
+            "errors_max"
+          ],
+          "properties": {
+            "min_proved": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "the earlier outline's steps a model proved, at least, to adopt it"
+            },
+            "errors_max": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "characters of Lean's first errors a failed step's try keeps, for the next trial's outline"
+            }
+          }
+        }
+      ]
     },
     "post": {
       "type": "object",

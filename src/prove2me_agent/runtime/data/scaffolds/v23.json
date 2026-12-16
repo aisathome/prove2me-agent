@@ -199,6 +199,7 @@
   "budget_exit_message": false,
   "stray_action_watch": false,
   "step_continuation": false,
+  "resume": null,
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,

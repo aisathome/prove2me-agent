@@ -125,6 +125,10 @@ class Stages(Protocol):
         """The index's word on an outline or rest task's leaf: (a result that ends the task, or None; the leaf)."""
         ...
 
+    def adopt_outline(self, spec: T.ModelRun, lf: Json, client: G.Queue | None, log: Log) -> Json | None:
+        """v24: the leaf's first outline adopted from an earlier trial without a model (its result), else None."""
+        ...
+
     def leaf_imports(self, lf: Json, raw: Path) -> Json:
         """The leaf's platform imports for this run (a dropped import stays dropped, the assembly's are added)."""
         ...
@@ -198,6 +202,9 @@ class NoStages:
 
     def index_leaf(self, spec: T.ModelRun, lf: Json, raw: Path, raw_ref: str, log: Log) -> tuple[Json | None, Json]:
         raise StageMissing("leaf")
+
+    def adopt_outline(self, spec: T.ModelRun, lf: Json, client: G.Queue | None, log: Log) -> Json | None:
+        raise StageMissing("holes")
 
     def leaf_imports(self, lf: Json, raw: Path) -> Json:
         raise StageMissing("leaf")
@@ -534,6 +541,13 @@ def run_task(c: Child, spec: T.RunSpec, submit: Callable[[Json], Json] | None = 
             sync_evidence(c, spec, "index")  # the evidence the result's raw_ref names
             return res
     lf = c.stages.leaf_imports(lf, raw)
+    resume: Mapping[str, Any] = lf.get("v24_resume") or {}
+    if role == "skeleton" and resume.get("mode") == "adopt":  # v24: the earlier trial's outline, without a model
+        adopted = c.stages.adopt_outline(spec, lf, c.queue, c.log)
+        if adopted:
+            res = stamp(adopted, prov, raw)
+            sync_evidence(c, spec, "adopted")  # the evidence the result's raw_ref names
+            return res
     ep = c.endpoint()
     c.stages.wait_for_gateway(ep)
     prov["engine"] = release.engine_build(ep.base_url, ep.key_file, ep.model)

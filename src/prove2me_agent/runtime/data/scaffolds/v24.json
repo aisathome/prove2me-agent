@@ -199,6 +199,7 @@
   "budget_exit_message": true,
   "stray_action_watch": true,
   "step_continuation": true,
+  "resume": {"min_proved": 1, "errors_max": 1500},
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,

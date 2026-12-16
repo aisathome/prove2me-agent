@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The rule log: one machine-readable line per firing of a v23 rule, in the leaf's ledger folder (RULES.md, "The
-rule log").
+"""The rule log: one machine-readable line per firing of a v23 or v24 rule, in the leaf's ledger folder (RULES.md,
+"The rule log").
 
     holes/leaves/<trial>/<leaf>/rules/<task>-<rule>[-<hole>].json
 
@@ -38,6 +38,7 @@ Rule = Literal[
     "ab_result",  # how the arm's task ended (item 5)
     "depth_gate",  # a fast, shallow first outline (item 7)
     "leaf_stop",  # why the leaf stopped (item 6)
+    "resume",  # v24: what the leaf's first outline took from an earlier trial's (`resume`)
 ]
 RULES: tuple[Rule, ...] = get_args(Rule)
 # why a leaf stopped, as `leaf_stop` records it

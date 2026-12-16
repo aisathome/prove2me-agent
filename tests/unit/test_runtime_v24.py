@@ -15,7 +15,7 @@ from prove2me_agent.runtime import scaffold, spec
 Json = dict[str, Any]
 
 # v24's own keys: each one declared off (false or null) by v22 and v23
-V24_KEYS = {"budget_exit_message", "stray_action_watch", "step_continuation"}
+V24_KEYS = {"budget_exit_message", "stray_action_watch", "step_continuation", "resume"}
 # the step execution's switches (session, rounds, watches): booleans, read as `Scaffold.<name>`
 STEP_SWITCHES = ("budget_exit_message", "stray_action_watch", "step_continuation")
 

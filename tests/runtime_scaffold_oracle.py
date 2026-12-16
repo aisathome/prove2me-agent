@@ -49,6 +49,42 @@ def digests(results: dict[str, Json]) -> dict[str, str]:
     return {k: digest(v) for k, v in sorted(results.items())}
 
 
+# what v24 adds to a record v23 writes too (holes/resume.py): a manifest's statement hash and resume record, a failed
+# try's Lean errors for the next trial
+V24_FIELDS: dict[str, frozenset[str]] = {
+    "manifest": frozenset({"statement_sha256", "resume"}),
+    "attempt": frozenset({"errors"}),
+    "": frozenset(),  # any other record: as v23 writes it
+}
+
+
+def _kind(key: str) -> str:
+    parts = key.split("/")
+    if parts[0] == "leaves" and parts[-1].startswith("gen"):
+        return "manifest"
+    return "attempt" if "attempts" in parts else ""
+
+
+def without_v24(result: Json) -> Json:
+    """`result` without what v24 adds to v23's records (`V24_FIELDS`): equal to v23's result where v24's rules did
+    not change a decision."""
+    if "error" in result:
+        return result
+    writes: list[Json] = []
+    for w in cast(list[Json], result["writes"]):
+        drop = V24_FIELDS[_kind(str(w["key"]))]
+        rec = w["rec"]
+        if isinstance(rec, dict) and drop:
+            rec = {k: v for k, v in cast(Json, rec).items() if k not in drop}
+        writes.append({**w, "rec": rec})
+    return {**result, "writes": writes}
+
+
+def unexplained(v23: dict[str, Json], v24: dict[str, Json]) -> list[str]:
+    """The cases where v24's result differs from v23's in more than what v24 adds to the records."""
+    return sorted(k for k in v23 if without_v24(v24[k]) != without_v24(v23[k]))  # an in-place try keeps errors too
+
+
 def expected_v23() -> Json:
     return cast(Json, json.loads((recordings.EXPECTED / V23).read_text(encoding="utf-8")))
 
