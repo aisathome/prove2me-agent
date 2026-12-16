@@ -20,7 +20,7 @@ from typing import Any, Literal, assert_never, get_args
 import jsonschema
 
 from prove2me_agent.runtime import templates
-from prove2me_agent.runtime.templates import MESSAGE_KINDS, MessageKind, Texts
+from prove2me_agent.runtime.templates import MESSAGE_KINDS, OPTIONAL_KINDS, MessageKind, Texts
 
 ScaffoldName = Literal["v22", "v23", "v24"]
 SCAFFOLDS: tuple[ScaffoldName, ...] = get_args(ScaffoldName)
@@ -202,7 +202,7 @@ class FixRounds:
 # A switch a declaration may turn on before the module that runs it is built: a plan of a scaffold that turns one on
 # is not posted (`post.plan`), so no trial records one scaffold's name over another's behaviour. The change that
 # builds a switch takes its name out.
-UNBUILT: frozenset[str] = frozenset({"budget_exit_message", "stray_action_watch", "step_continuation"})
+UNBUILT: frozenset[str] = frozenset()  # every switch a shipped scaffold declares is built
 
 
 def unbuilt(s: Scaffold) -> list[str]:
@@ -342,7 +342,11 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         harness_min=doc["harness_min"],
         opencode=Opencode(**doc["opencode"]),
         model_options=dict(doc["model_options"]),
-        messages={kind: doc["messages"][kind] for kind in MESSAGE_KINDS},
+        messages={
+            kind: doc["messages"][kind]
+            for kind in MESSAGE_KINDS
+            if kind in doc["messages"] or kind not in OPTIONAL_KINDS  # the schema requires every other kind
+        },
         texts=texts,
         session=Session(**doc["session"]),
         check=Check(**doc["check"]),

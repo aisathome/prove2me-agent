@@ -34,7 +34,7 @@ def test_the_corpus_covers_every_role_and_message_kind(doc: RC.Json) -> None:
     rec = doc["recorded"]
     assert {c["leaf"]["task"]["role"] for c in rec} == set(prompts.ROLES)
     kinds = {kind for which in RC.SETS for _, kind, _, _ in RC.items(doc, which)}
-    assert kinds == set(templates.MESSAGE_KINDS)
+    assert kinds == set(templates.MESSAGE_KINDS) - templates.OPTIONAL_KINDS  # v24 adds the stray nudge
     assert doc["scaffold"] == RC.expected()["scaffold"] == "v22"
 
 

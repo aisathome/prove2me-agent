@@ -53,7 +53,7 @@ def digests(results: dict[str, Json]) -> dict[str, str]:
 # try's Lean errors for the next trial
 V24_FIELDS: dict[str, frozenset[str]] = {
     "manifest": frozenset({"statement_sha256", "resume"}),
-    "attempt": frozenset({"errors"}),
+    "attempt": frozenset({"errors", "continuation"}),  # the try's Lean errors; its box and continuation (steps)
     "": frozenset(),  # any other record: as v23 writes it
 }
 

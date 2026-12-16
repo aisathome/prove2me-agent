@@ -28,6 +28,7 @@
     "lane": {"enum": ["default", "hard", "continuation", "calibration"]},
     "settings": {
       "thinking_budget": {"type": ["integer", "null"], "minimum": -1},
+      "preserve_thinking": {"type": "boolean", "description": "a bench arm: the chat template keeps earlier turns' thinking in the prompt (default off)"},
       "steps": {"type": "integer", "minimum": 1},
       "minutes": {"type": "integer", "minimum": 1},
       "fix_rounds": {"type": "integer", "minimum": 0},
@@ -43,6 +44,7 @@
     "outline_min_holes": {"type": "integer", "minimum": 1},
     "max_tries": {"type": "integer", "minimum": 1},
     "thinking_budget": {"$ref": "#/$defs/settings/thinking_budget"},
+    "preserve_thinking": {"$ref": "#/$defs/settings/preserve_thinking"},
     "steps": {"$ref": "#/$defs/settings/steps"},
     "minutes": {"$ref": "#/$defs/settings/minutes"},
     "fix_rounds": {"$ref": "#/$defs/settings/fix_rounds"},
@@ -64,6 +66,7 @@
           "additionalProperties": false,
           "properties": {
             "thinking_budget": {"$ref": "#/$defs/settings/thinking_budget"},
+            "preserve_thinking": {"$ref": "#/$defs/settings/preserve_thinking"},
             "steps": {"$ref": "#/$defs/settings/steps"},
             "minutes": {"$ref": "#/$defs/settings/minutes"},
             "fix_rounds": {"$ref": "#/$defs/settings/fix_rounds"},
@@ -115,6 +118,7 @@
           "skeletons": {"type": "integer", "minimum": 1},
           "hole_fix_rounds": {"type": "integer", "minimum": 0},
           "thinking_budget": {"$ref": "#/$defs/settings/thinking_budget"},
+          "preserve_thinking": {"$ref": "#/$defs/settings/preserve_thinking"},
           "steps": {"$ref": "#/$defs/settings/steps"},
           "minutes": {"$ref": "#/$defs/settings/minutes"},
           "fix_rounds": {"$ref": "#/$defs/settings/fix_rounds"},

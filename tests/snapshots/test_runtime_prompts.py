@@ -34,6 +34,7 @@ from syrupy.extensions.single_file import SingleFileSnapshotExtension, WriteMode
 
 from prove2me_agent.runtime import cli, prompts, scaffold, templates
 from prove2me_agent.runtime.holes import precheck
+from prove2me_agent.runtime.steps import budget_message
 
 
 class Text(SingleFileSnapshotExtension):
@@ -122,7 +123,7 @@ def test_the_snapshots_cover_every_role_and_message_kind() -> None:
     fix_roles = {str(f["role"]) for f in FIXES.values()}
     assert roles == fix_roles == set(prompts.ROLES)
     kinds = {"prompt", "fix"} | {cli.nudge(sc(), k, "Example_lemma").kind for k in cli.NUDGES}
-    assert kinds == set(templates.MESSAGE_KINDS)
+    assert kinds == set(templates.MESSAGE_KINDS) - templates.OPTIONAL_KINDS  # v24's own: test_v24_stray_nudge
 
 
 def all_messages() -> Iterator[Callable[[], object]]:
@@ -227,3 +228,95 @@ def test_v23_renders_v22s_prompts_with_its_own_message_id() -> None:
         "prompt/continue-notes",
         "prompt/start-continue",
     }
+
+
+# ----------------------------------------------------------------------------- v24: the step execution's messages
+
+
+@functools.cache
+def sc24() -> scaffold.Scaffold:
+    return scaffold.load("v24")
+
+
+V24_CONTINUATIONS = {
+    "one-goal": {
+        **FIXES["refused-holes-full-goals"],
+        "check": {**FIXES["refused-holes-full-goals"]["check"], "holes": rc.holes(1), "progress": rc.progress(1, [10])},
+        "minutes": 45,
+        "steps": 41,
+    },
+    "two-goals": {
+        **FIXES["refused-holes-full-goals"],
+        "check": {
+            **FIXES["refused-holes-full-goals"]["check"],
+            "holes": rc.holes(2),
+            "progress": rc.progress(2, [10, 11]),
+        },
+        "minutes": 45,
+        "steps": 41,
+    },
+    "in-place-many": {
+        **FIXES["refused-holes-many"],
+        "role": "rest",
+        "slug": rc.SLUG,
+        "check": {**FIXES["refused-holes-many"]["check"], "progress": rc.progress(39, list(range(1, 40)))},
+        "minutes": 30,
+        "steps": 27,
+    },
+}
+
+
+def v24_messages() -> Iterator[Callable[[], object]]:
+    yield functools.partial(budget_message, sc24())
+    for role in prompts.ROLES:
+        yield functools.partial(prompts.stray_nudge, sc24(), role, "Example_lemma", "question")
+    for f in V24_CONTINUATIONS.values():
+        yield functools.partial(prompts.continuation_message, sc24(), prompts.fix_from_json(f))
+
+
+def test_v24_budget_exit_message(snap: SnapshotAssertion) -> None:
+    """The text the node forces before `</think>` when a v24 request's thinking budget runs out (shown with its
+    newlines as `\\n`, then as the model sees it)."""
+    msg = budget_message(sc24())
+    assert msg is not None and budget_message(sc23()) is None
+    assert f"# reasoning_budget_message (v24)\n\n{msg!r}\n\n{msg}</think>\n" == snap
+
+
+@pytest.mark.parametrize("role", prompts.ROLES)
+def test_v24_stray_nudge(role: prompts.Role, snap: SnapshotAssertion) -> None:
+    m = prompts.stray_nudge(sc24(), role, "Example_lemma", 'shell echo "$HOME"')
+    assert m.kind == "stray-nudge" and m.template == "p2m/stray-nudge/v24"
+    assert shown(m) == snap
+
+
+@pytest.mark.parametrize("case", list(V24_CONTINUATIONS))
+def test_v24_continuation_message(case: str, snap: SnapshotAssertion) -> None:
+    m = prompts.continuation_message(sc24(), prompts.fix_from_json(V24_CONTINUATIONS[case]))
+    assert m.kind == "fix" and m.template == "p2m/fix/v24"
+    assert shown(m) == snap
+
+
+def test_v24_renders_v23s_messages_alike() -> None:
+    """v24 changes no text v23 pins: every v22 case renders the same under v24 (only the fix message's id differs)."""
+    for leaf in BASES.values():
+        assert prompts.first_prompt(sc24(), prompts.leaf_from_json(leaf), 110, 90).text == first23(leaf).text
+    for f in FIXES.values():
+        a, b = (
+            prompts.fix_message(sc23(), prompts.fix_from_json(f)),
+            prompts.fix_message(sc24(), prompts.fix_from_json(f)),
+        )
+        assert a.text == b.text and (a.template, b.template) == ("p2m/fix/v3", "p2m/fix/v24")
+
+
+def test_every_v24_text_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    used: set[str] = set()
+    real = templates.Texts.text
+
+    def spy(self: templates.Texts, name: str) -> str:
+        used.add(name)
+        return real(self, name)
+
+    monkeypatch.setattr(templates.Texts, "text", spy)
+    for render in v24_messages():
+        render()
+    assert set(sc24().texts.by_name) - set(sc23().texts.by_name) - used == set()

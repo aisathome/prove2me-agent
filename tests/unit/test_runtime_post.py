@@ -492,3 +492,14 @@ def test_a_selection_whose_bundle_would_carry_a_leaf_left_out_is_not_published(t
     lines.clear()
     assert PC.run(opts(plan, allow_pii=True), no_services(), lines.append) == 0
     assert sum(x.startswith("would add ") for x in lines) == 20
+
+
+def test_preserve_thinking_is_a_bench_arm_a_plan_may_set() -> None:
+    """Off unless the plan, a lane or a block says so; a spec carries it only when on (the task spec's schema takes
+    it), so a plan without it makes the same specs as before."""
+    root = FIXTURE / "root"
+    plan = P.load(root / "plans" / "t35.json")
+    plain = P.tasks(plan, root).tasks[0]["spec"]
+    assert "preserve_thinking" not in plain
+    on = P.tasks({**plan, "preserve_thinking": True}, root).tasks[0]["spec"]
+    assert on["preserve_thinking"] is True and {k: v for k, v in on.items() if k != "preserve_thinking"} == plain

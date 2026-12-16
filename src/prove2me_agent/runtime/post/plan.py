@@ -250,6 +250,7 @@ class Block:
     pins: Json
     case_cap: Json | None
     probe: bool
+    preserve_thinking: bool  # a bench arm (off unless the plan, the lane or the block says so)
 
 
 def plan_settings(plan: Json) -> PlanSettings:
@@ -345,6 +346,7 @@ def block_settings(plan: Json, ps: PlanSettings, i: int, b: Json) -> Block:
         pins=plan_pins(plan, sc, index),
         case_cap=cast(Json | None, b.get("case_cap", plan.get("case_cap"))),
         probe=bool(opt("probe")),
+        preserve_thinking=opt("preserve_thinking") is True,
     )
 
 
@@ -410,6 +412,8 @@ def leaf_spec(ps: PlanSettings, blk: Block, lf: Json, lid: str, tid: str, *, all
         spec["ledger_isolate"] = True
     if blk.probe:
         spec["probe"] = True
+    if blk.preserve_thinking:
+        spec["preserve_thinking"] = True
     if blk.lane == "continuation":  # its outlines are offered the leaf's earlier trials' record
         spec["carry"] = True
     if blk.index:
