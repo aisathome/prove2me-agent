@@ -238,3 +238,35 @@ def test_prerank_matches_the_recorded_pool() -> None:
     full = [r for r in pool if "formal_statement" in r]
     assert len(full) > 500
     assert [screens.prerank(r) for r in full] == [r["prerank"] for r in full]
+
+
+def test_with_no_lane_leaf_the_calibration_leaf_is_the_campaigns_part(replay: Replay) -> None:
+    """Moderate-hard as the whole trial: its plan is the campaign's main one and the calibration plan its part, so the
+    label reads "<mh scaffold> (calibration leaf: <default scaffold>)" whichever plan is posted first."""
+    _trial, res, run, _, _, exp = replay
+    from prove2me_agent.runtime.post import campaign
+    from prove2me_agent.selection import proposal
+
+    sel = proposal.selection_record(run.settings, res, {}, exp["start"], dry_run=True)
+    if not sel["moderate_hard"]:
+        pytest.skip("this recording has no moderate-hard leaf")
+    plans = proposal.plans(run.settings, {**sel, "leaves": []})
+    n, lanes = run.settings.trial, run.settings.raw["lanes"]
+    cal, mh = plans[f"t{n}.json"], plans[f"t{n}-mh.json"]
+    assert cal["campaign_part"] == "calibration leaf" and "campaign_part" not in mh
+    assert mh["text"].startswith(f"Trial {n} runs scaffold {lanes['moderate_hard']['scaffold']}")
+    for order in ((mh, cal), (cal, mh)):
+        parts: list[tuple[str, str, str]] = []
+        main = main_text = None
+        for p in order:
+            part = p.get("campaign_part")
+            if part is None:
+                main, main_text = p["scaffold"], p["text"]
+            else:
+                parts = [*parts, (part, p["scaffold"], p["text"])]
+        label, _ = campaign.compose(main, main_text, parts)
+        assert label == f"{lanes['moderate_hard']['scaffold']} (calibration leaf: {lanes['default']['scaffold']})"
+    with_lane = proposal.plans(run.settings, sel)
+    if sel["leaves"]:  # a lane leaf keeps the old shape: the default lane is the trial, moderate-hard its part
+        assert "campaign_part" not in with_lane[f"t{n}.json"]
+        assert with_lane[f"t{n}-mh.json"]["campaign_part"] == lanes["moderate_hard"]["campaign_part"]
