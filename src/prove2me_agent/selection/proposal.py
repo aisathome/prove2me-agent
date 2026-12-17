@@ -199,13 +199,27 @@ def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
         }
     }
     mh: list[Any] = sel["moderate_hard"]
+    # The campaign's label names the main plan's scaffold first and a part's in parentheses, whichever is posted
+    # first. With no default-lane leaf, the moderate-hard leaves are the trial and the calibration leaf is the part.
+    mh_main = bool(mh) and not xs
+    if mh_main:
+        cal_plan = out[f"t{s.trial}.json"]
+        cal_plan["campaign_part"] = "calibration leaf"
+        cal_plan["text"] = (
+            f"Trial {s.trial} also runs the calibration leaf on scaffold {lanes['default']['scaffold']} at "
+            f"{lanes['calibration']['case_cap_gpu_h']} GPU-h, the control across trials."
+        )
     if mh:
+        mh_scaffold = lanes["moderate_hard"]["scaffold"]
         out[f"t{s.trial}-mh.json"] = {
             **_plan_head(s, lanes["moderate_hard"]),
             "case_cap": {"gpu_h": lanes["moderate_hard"]["case_cap_gpu_h"]},
-            "campaign_part": lanes["moderate_hard"]["campaign_part"],
-            "text": f"Trial {s.trial}'s moderate-hard leaves ({len(mh)}) on scaffold "
-            f"{lanes['moderate_hard']['scaffold']}.",
+            **({} if mh_main else {"campaign_part": lanes["moderate_hard"]["campaign_part"]}),
+            "text": (
+                f"Trial {s.trial} runs scaffold {mh_scaffold} on {len(mh)} moderate-hard leaves (the main lane)."
+                if mh_main
+                else f"Trial {s.trial}'s moderate-hard leaves ({len(mh)}) on scaffold {mh_scaffold}."
+            ),
             "blocks": [
                 {
                     "group": "open-hard",
