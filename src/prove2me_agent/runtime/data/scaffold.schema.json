@@ -57,7 +57,8 @@
       "enum": [
         "v22",
         "v23",
-        "v24"
+        "v24",
+        "v25"
       ],
       "description": "the scaffold's name; a task spec names it"
     },
@@ -832,7 +833,7 @@
       "description": "v24: a step that ends its box with a compiling file is continued from that file, not restarted (false: v23's rounds and second tries)"
     },
     "resume": {
-      "description": "v24: a leaf an earlier trial ran starts from that trial's record: its outline adopted (with at least `min_proved` steps a model proved, no false step), else a fresh outline told which steps failed and why (null: off)",
+      "description": "v24, v25: a leaf an earlier trial ran starts from that trial's record: its outline adopted (with at least `min_proved` steps a model proved, no false step), else a fresh outline told which steps failed and why (null: off)",
       "oneOf": [
         {
           "type": "null"
@@ -865,7 +866,7 @@
     },
     "depth_first": {
       "type": "boolean",
-      "description": "v24: a leaf's follow-up tasks are created at its trial's band, ahead of every leaf's first task"
+      "description": "v24, v25: a leaf's follow-up tasks are created at its trial's band, ahead of every leaf's first task"
     },
     "sibling_reserve_min": {
       "type": "integer",

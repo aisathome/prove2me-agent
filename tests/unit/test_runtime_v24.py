@@ -50,7 +50,7 @@ def test_v24_is_v23_with_its_features_on() -> None:
 
 @pytest.mark.parametrize("name", STEP_SWITCHES)
 def test_the_step_execution_switches_are_off_before_v24(name: str) -> None:
-    assert [getattr(scaffold.load(s), name) for s in scaffold.SCAFFOLDS] == [False, False, True]
+    assert [getattr(scaffold.load(s), name) for s in scaffold.SCAFFOLDS] == [False, False, True, False]  # v25: v23's
 
 
 def test_every_scaffold_declares_v24s_keys() -> None:

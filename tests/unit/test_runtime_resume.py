@@ -2,7 +2,8 @@
 """v24's resume from the ledger (`holes/resume.py`) on small invented ledgers: which earlier outline a retried leaf
 starts from, its checks (statement, environment), the three modes (adopt, repair, fresh), the outline adopted without
 a model (its extraction again, its tasks, its result, a fallback), the record it leaves (the manifest's `resume`, the
-rule line), a failed try's Lean errors kept for the next trial, and v23 unchanged by any of it."""
+rule line), a failed try's Lean errors kept for the next trial, and v23 unchanged by any of it. Each test runs under
+v24 and under v25, which has v24's resume as it is (`RESUMING`)."""
 
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ from prove2me_agent.runtime.spec_types import ModelRun
 Json = dict[str, Any]
 LEAF = "p2m-abc123"
 OLD, NEW = "t8", "t9"
+RESUMING = ["v24"]  # the resuming scaffold the tests below run under (`resuming`: v24, then v25)
 SIGS = ("(n : ℕ) : n + 0 = n", "(n : ℕ) : 0 + n = n", "(n : ℕ) : n * 1 = n")
 OUTLINE = (
     "import Mathlib\n\ntheorem s1 (n : ℕ) : n + 0 = n := by\n  sorry\n\n"
@@ -42,7 +44,13 @@ STATEMENT: Json = {
 }
 
 
-def spec_(trial: str = NEW, sc: str = "v24", gen: int = 1, role: str = "skeleton", **kw: Any) -> ModelRun:
+@pytest.fixture(autouse=True, params=["v24", "v25"])
+def resuming(request: pytest.FixtureRequest) -> None:
+    RESUMING[0] = str(request.param)
+
+
+def spec_(trial: str = NEW, sc: str = "", gen: int = 1, role: str = "skeleton", **kw: Any) -> ModelRun:
+    sc = sc or RESUMING[0]
     task = f"{trial}-{LEAF}-s{gen}"
     v5: Json = {"role": role, "gen": gen, "task": task, **kw.pop("v5", {})}
     return cast(
@@ -82,7 +90,7 @@ def row(i: int) -> Json:
     }
 
 
-def manifest(led: Ledger, trial: str = OLD, n: int = 2, sc: str = "v24", commit: bool = True, **kw: Any) -> Json:
+def manifest(led: Ledger, trial: str = OLD, n: int = 2, sc: str = "", commit: bool = True, **kw: Any) -> Json:
     rows = [row(i) for i in range(n)]
     sp = spec_(trial, sc)
     m: Json = {
@@ -207,7 +215,7 @@ def rules(led: Ledger, rule: str) -> list[Json]:
 
 def test_v24_resumes_and_v23_does_not() -> None:
     assert scaffold.load("v23").resume is None and scaffold.load("v22").resume is None
-    assert scaffold.load("v24").resume == scaffold.Resume(min_proved=1, errors_max=1500)
+    assert scaffold.load("v24").resume == scaffold.Resume(min_proved=1, errors_max=1500) == scaffold.load("v25").resume
 
 
 def test_v23_carries_nothing_into_a_first_outline(led: Ledger) -> None:
@@ -408,7 +416,7 @@ def test_a_model_outline_records_its_resume(led: Ledger, tmp_path: Path) -> None
 
 
 def test_a_failed_try_keeps_leans_first_errors_under_v24(led: Ledger, tmp_path: Path) -> None:
-    for sc in ("v23", "v24"):
+    for sc in ("v23", RESUMING[0]):
         lg = Ledger(DirStore(tmp_path / sc), "env")
         manifest(lg, NEW, sc=sc)
         raw = tmp_path / f"h-{sc}"
@@ -419,7 +427,7 @@ def test_a_failed_try_keeps_leans_first_errors_under_v24(led: Ledger, tmp_path: 
         sp = spec_(NEW, sc, role="hole", task=hole_task(NEW, 1), v5=v5)
         PA.after_run(sp, {"slug": "ex"}, raw, {"final": {"outcome": "compile_error"}, "rounds": []}, world(lg))
         (a,) = lg.attempts(row(1)["key"])
-        assert (a.get("errors") == "error: unsolved goals\n⊢ 0 + n = n") == (sc == "v24")
+        assert (a.get("errors") == "error: unsolved goals\n⊢ 0 + n = n") == (sc != "v23")
 
 
 def test_an_earlier_trials_proof_is_progress_for_v24(led: Ledger) -> None:

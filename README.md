@@ -110,9 +110,10 @@ what it returns.
 
 Runs one prove2me task from the queue: an outline, a hole, the in-place steps, an assembly or a submit. Its scaffolds
 are declared in full in `src/prove2me_agent/runtime/data/scaffolds/`: v22; v23, which is v22 with the features of
-[RULES.md, Scaffold v23](RULES.md#scaffold-v23-declared-features-v22-declares-each-one-off) turned on; and v24, which
-is v23 with the features of [RULES.md, Scaffold v24](RULES.md#scaffold-v24-declared-features-v22-and-v23-declare-each-one-off)
-turned on; a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
+[RULES.md, Scaffold v23](RULES.md#scaffold-v23-declared-features-v22-declares-each-one-off) turned on; v24, which is
+v23 with the features of [RULES.md, Scaffold v24](RULES.md#scaffold-v24-declared-features-v22-and-v23-declare-each-one-off)
+turned on; and v25, which is v23 with only v24's resume and depth-first order
+([RULES.md, Scaffold v25](RULES.md#scaffold-v25-v23-with-two-of-v24s-features)), its budget v23's; a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
 
 - the **task spec** contract, `data/task-spec.schema.json` (version 2): a poster checks a spec with it before posting,
   and the runtime refuses one that does not validate;
@@ -171,6 +172,15 @@ under a scaffold that shipped with it: a later scaffold that changes a text adds
 (`outline-first-edit.v23.md`) and its own declaration pointing at it. When a scaffold retires, the files no shipped
 scaffold pins are deleted (a test fails on such a file); history is in git and in the research runtime's records.
 [data/prompts/README.md](src/prove2me_agent/runtime/data/prompts/README.md) has the steps.
+
+### Scaffold v25
+
+v25 is v23 with v24's resume (a retried leaf's first outline adopts, repairs or replaces its earlier outline) and its
+depth-first order (a leaf's follow-ups at its trial's band), and nothing else of v24. It sends v23's texts, is claimed
+as v23 is (`p2m-v17`, or the canary kind `p2m-v18`), and its budget table is v23's: `p2m-runtime budget-table
+--settings S --scaffold v25 --against v23` prints no delta. A plan posts it alone (`"scaffold": "v25"`) or as the A/B
+arm of a v23 plan (`"ab": {"scaffold": "v25", ...}`, approved in the trial's settings). The rules are in
+[RULES.md, Scaffold v25](RULES.md#scaffold-v25-v23-with-two-of-v24s-features).
 
 ### Use
 
