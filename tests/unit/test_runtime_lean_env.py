@@ -78,7 +78,13 @@ def links(monkeypatch: pytest.MonkeyPatch) -> Links:
 
 
 def make_host(
-    tmp: Path, ex: Exec | None = None, *, defs_cache: bool = False, warm: bool = True, said: list[str] | None = None
+    tmp: Path,
+    ex: Exec | None = None,
+    *,
+    defs_cache: bool = False,
+    warm: bool = True,
+    direct: bool = False,
+    said: list[str] | None = None,
 ) -> LE.LeanHost:
     work = tmp / "work"
     work.mkdir(parents=True, exist_ok=True)
@@ -93,6 +99,7 @@ def make_host(
         jail_memory_gb=8,
         defs_cache=work / "defs-cache" if defs_cache else None,
         warm=warm,
+        direct=direct,
         execute=ex or Exec(),
         say=out.append,
     )
@@ -573,7 +580,7 @@ def test_from_env_defaults(tmp_path: Path) -> None:
         False,
         sized.threads,
     )
-    assert lh.defs_cache == work / "defs-cache" and lh.warm
+    assert lh.defs_cache == work / "defs-cache" and lh.warm and not lh.direct
     assert lh.execute is LE.run_jailed
 
 
@@ -588,21 +595,29 @@ def test_from_env_tuning(tmp_path: Path) -> None:
         P2M_BUILD_MIN_FREE_GB="0",
         P2M_DEFS_CACHE="off",
         P2M_WARM="0",
+        P2M_LEAN_DIRECT="1",
     )
     lh = LE.LeanHost.from_env(env, execute=ex)
     assert (lh.jail_image, lh.jail_user, lh.jail_memory_gb) == ("img/jail:2", "65000:65000", 12)
     assert (lh.host.slots, lh.host.build_min_free_gb) == (3, 0)
-    assert lh.defs_cache is None and not lh.warm and lh.execute is ex
+    assert lh.defs_cache is None and not lh.warm and lh.direct and lh.execute is ex
     lc = config.lean(host_env(tmp_path, P2M_DEFS_CACHE=str(tmp_path / "cache"), P2M_JAIL_MEMORY_GB="0"), tmp_path)
     assert lc.defs_cache == tmp_path / "cache" and lc.jail_memory_gb is None and lc.warm
     assert config.lean(host_env(tmp_path, P2M_DEFS_CACHE="yes"), tmp_path).defs_cache == tmp_path / "defs-cache"
 
 
 def test_from_env_refuses_malformed(tmp_path: Path) -> None:
-    env = host_env(tmp_path, P2M_BUILD_SLOTS="9", P2M_JAIL_USER="0:0", P2M_WARM="maybe", P2M_JAIL_MEMORY_GB="lots")
+    env = host_env(
+        tmp_path,
+        P2M_BUILD_SLOTS="9",
+        P2M_JAIL_USER="0:0",
+        P2M_WARM="maybe",
+        P2M_JAIL_MEMORY_GB="lots",
+        P2M_LEAN_DIRECT="sometimes",
+    )
     with pytest.raises(config.ConfigError) as e:
         LE.LeanHost.from_env(env)
-    for var in ("P2M_BUILD_SLOTS", "P2M_JAIL_USER", "P2M_WARM", "P2M_JAIL_MEMORY_GB"):
+    for var in ("P2M_BUILD_SLOTS", "P2M_JAIL_USER", "P2M_WARM", "P2M_JAIL_MEMORY_GB", "P2M_LEAN_DIRECT"):
         assert var in str(e.value)
     with pytest.raises(config.ConfigError, match="P2M_JAIL_USER"):
         config.lean(host_env(tmp_path, P2M_JAIL_USER="worker"), tmp_path)

@@ -308,6 +308,7 @@ never ignored):
 | `P2M_JAIL_IMAGE`, `P2M_JAIL_USER` | `P2M_IMAGE`, the harness's | the jail every Lean run on a model's text uses: its image, its uid:gid |
 | `P2M_JAIL_MEMORY_GB` | 3/4 of memory, at least 8 | the jail's memory limit |
 | `P2M_DEFS_CACHE` | 1 (in `P2M_WORK/defs-cache`) | the check workspaces' definitions cache: 1, 0 (off) or a folder |
+| `P2M_LEAN_DIRECT` | 0 | the check's builds without Lake's walk over Mathlib, with Lake's output rebuilt (same verdicts); 1: on |
 | `P2M_S3_ENDPOINT`, `P2M_S3_DIR` | the region's, none | an S3 endpoint; a folder that stands in for the bucket |
 
 ## Development

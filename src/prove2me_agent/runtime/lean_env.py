@@ -12,7 +12,7 @@ Every Lean run on text a model wrote goes through `LeanHost.shell` or `HarnessLe
 process and CPU-time limits), holding one of the host's build slots meanwhile. A run over its wall clock raises
 `LeanTimeout` with the output so far.
 
-Two speed-ups that change no verdict:
+Three speed-ups that change no verdict:
 
 - the definitions cache: a check workspace (under `<P2M_WORK>/checks/`, never mounted into a sandbox) whose
   definitions, Formalpedia stubs, targets and Lake files are byte-identical to an earlier one's gets that one's build
@@ -20,7 +20,13 @@ Two speed-ups that change no verdict:
 - the Mathlib warm-up (`warm_mathlib`): page cache is charged to the cgroup that reads a page first, so after
   Mathlib's files were evicted a model's Lean start inside its memory-capped sandbox could not read them back in
   time. When a sample of Mathlib's largest build files is much less resident than after the last warm-up, one
-  `import Mathlib` runs on the host, in a build slot, at idle priority.
+  `import Mathlib` runs on the host, in a build slot, at idle priority;
+- the direct build (`LeanHost.direct_build`, `P2M_LEAN_DIRECT`): the check's `lake build` of one solution module runs
+  Lean as Lake would (the same command line, environment, jail and outputs) without Lake's walk over every Mathlib
+  module, and its `lake build` of definitions, stubs and targets that are all built already (from the definitions
+  cache) runs nothing: in both, the output is Lake's, rebuilt from Lean's messages and the build logs
+  (`check.lakelog`). Anything it does not know to be the same (a header it does not read plainly, an import not built
+  yet, Lean's output not where it should be) falls back to `lake build`.
 
 The tuning (jail image, user and memory, build slots, the cache's folder, the warm-up) is config.py's `TUNING`.
 """
@@ -33,24 +39,27 @@ import hashlib
 import json
 import mmap
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from aisathome_harness import safefs
 from aisathome_harness.host import Host, mem_total_gb
 from aisathome_harness.lean import pkgsets, replay
-from aisathome_harness.lean.toolchain import LeanToolchain, open_build_dirs
+from aisathome_harness.lean.toolchain import JAIL_ELAN, JAIL_WS, LeanToolchain, open_build_dirs
 from aisathome_harness.sandbox import jail as HJ
 from aisathome_harness.sandbox import sandbox as HS
 
-from prove2me_agent.runtime import config
+from prove2me_agent.runtime import config, lean_text
 from prove2me_agent.runtime import scaffold as SC
+from prove2me_agent.runtime.check import lakelog as LL
 from prove2me_agent.runtime.check import verdict as V
 from prove2me_agent.runtime.check.lean import TRUSTED_TREES, Lean, LeanTimeout, Run
 
@@ -72,6 +81,17 @@ WARM_SAMPLE = 48  # the largest Mathlib build files: a cheap residency probe (mi
 # trigger is relative to the residency measured after this runner's last warm-up: below WARM_DROP times it, or none yet.
 WARM_DROP = 0.8
 WARM_TIMEOUT_S = 900
+# the direct build: the module tree of a build's outputs (Lake's layout), where Lean's own output is kept for us, how
+# much of it is read, and the workspace's libraries an import may come from (Targets only where the lakefile has it)
+BUILD_LIB = ".lake/build/lib/lean"
+BUILD_IR = ".lake/build/ir"
+DIRECT_OUT = ".lake/build/p2m-direct"
+DIRECT_READ = 64 << 20
+LOCAL_LIBS = ("Definitions", "Theorems")
+LAKE_PACKAGE = "prove2me"  # the lakefile's package and its leanOptions, as Lake puts them in a module's setup file
+LEAN_OPTIONS: dict[str, Any] = {"autoImplicit": False}
+_MODULE = re.compile(r"[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*")
+_HEADER_WORDS = frozenset({"module", "prelude", "public", "meta", "private", "all", "import"})
 
 
 def _say(msg: str) -> None:
@@ -132,6 +152,7 @@ class LeanHost:
     jail_memory_gb: float
     defs_cache: Path | None  # the definitions cache's folder; None: off
     warm: bool
+    direct: bool  # the direct build (module docstring)
     execute: Execute = run_jailed  # a test's stand-in for the jail
     say: Log = _say
 
@@ -160,6 +181,7 @@ class LeanHost:
             jail_memory_gb=lc.jail_memory_gb or max(8, round(0.75 * mem_total_gb())),
             defs_cache=lc.defs_cache,
             warm=lc.warm,
+            direct=lc.direct,
             execute=execute,
             say=say,
         )
@@ -242,6 +264,135 @@ class LeanHost:
         except subprocess.TimeoutExpired as e:
             raise LeanTimeout(f"kernel replay of {module}", e.timeout, _text(e.output)) from e
         return Run(rc, out)
+
+    # ------------------------------------------------------------------------- the direct build
+
+    def direct_build(self, cmd: str, ws: Path, *, timeout: float, log: Path | None, cpu_s: int | None) -> Run | None:
+        """`cmd` (`lake build <modules>`) without Lake's walk over the environment, with Lake's output (module
+        docstring): one `Solutions.*` module compiled by Lean in the jail, or workspace modules that are all built
+        already replayed from their build logs. None when this build is not one it can do the same way: the caller
+        runs `lake build`. Raises LeanTimeout past `timeout` as the jailed `lake build` does."""
+        argv = cmd.split(" ")
+        if len(argv) < 3 or argv[:2] != ["lake", "build"] or not all(_MODULE.fullmatch(m) for m in argv[2:]):
+            return None
+        mods = argv[2:]
+        libs = local_libs(ws)
+        if len(mods) == 1 and mods[0].split(".")[0] == "Solutions" and mods[0].count(".") == 1:
+            return self._direct_compile(cmd, ws, mods[0], libs, timeout=timeout, log=log, cpu_s=cpu_s)
+        if all(m.split(".")[0] in libs for m in mods):
+            jobs = built_closure(ws, mods, libs, self.resolves)
+            if jobs is None:
+                return None
+            rc, out = LL.build_output(jobs)
+            _log_run(log, f"{cmd} (direct: up to date, the build logs replayed)", out, f"exit {rc}", time.time())
+            return Run(rc, out)
+        return None
+
+    def _direct_compile(
+        self,
+        cmd: str,
+        ws: Path,
+        mod: str,
+        libs: tuple[str, ...],
+        *,
+        timeout: float,
+        log: Path | None,
+        cpu_s: int | None,
+    ) -> Run | None:
+        rel = mod.replace(".", "/")
+        try:
+            text = safefs.read_text(ws, f"{rel}.lean", limit=V.FILE_LIMIT)
+        except (OSError, ValueError):
+            return None
+        imports = header_imports(text)
+        lean = self.lean_bin()
+        if imports is None or lean is None:
+            return None
+        deps = built_closure(ws, imports, libs, self.resolves)
+        if deps is None:
+            return None
+        arts = module_outputs(rel)
+        out_f, err_f = f"{DIRECT_OUT}/{mod}.out", f"{DIRECT_OUT}/{mod}.err"
+        try:
+            self._forget(ws, rel)
+            for f in (out_f, err_f):
+                safefs.unlink(ws, f)
+            for d in (str(Path(arts["o"]).parent), str(Path(arts["c"]).parent), DIRECT_OUT):
+                safefs.mkdirs(ws, d)
+            safefs.write_text(ws, arts["setup"], setup_json(mod))
+            pkgsets.make_readable(self.env_dir)
+            open_build_dirs(ws)
+        except OSError:
+            return None
+        lean_argv = [f"{JAIL_WS}/{rel}.lean", "-o", f"{JAIL_WS}/{arts['o']}", "-i", f"{JAIL_WS}/{arts['i']}"]
+        lean_argv = [
+            lean,
+            *lean_argv,
+            "-c",
+            f"{JAIL_WS}/{arts['c']}",
+            "--setup",
+            f"{JAIL_WS}/{arts['setup']}",
+            "--json",
+        ]
+        lp = jail_lean_path()
+        jail = self.toolchain.jail(self.jail_image, ws, **self.jail_limits(cpu_s))
+        jail.env = {**jail.env, "LEAN_PATH": lp}
+        argv = ["/bin/sh", "-c", 'o=$1 e=$2; shift 2; exec "$@" >"$o" 2>"$e"', "p2m-direct"]
+        argv += [f"{JAIL_WS}/{out_f}", f"{JAIL_WS}/{err_f}", *lean_argv]
+        shown = shlex.join(lean_argv)
+        t0 = time.time()
+        try:
+            with self._slot(True):
+                rc, pipe = self.execute(jail, argv, timeout, None)
+        except subprocess.TimeoutExpired as e:
+            _, so_far = LL.build_output([*deps, LL.Job(mod, "build", [])], finished=False)
+            _log_run(log, shown, so_far, f"timed out after {e.timeout:.0f}s", t0)
+            raise LeanTimeout(cmd, e.timeout, so_far) from e
+        ms = max(1, round((time.time() - t0) * 1000))  # a build Lake ran always has a time
+        try:
+            stdout = safefs.read_text(ws, out_f, limit=DIRECT_READ)
+            stderr = safefs.read_text(ws, err_f, limit=DIRECT_READ)
+        except (OSError, ValueError):
+            stdout = stderr = None
+        if stdout is None or stderr is None or pipe.strip():
+            # Lean's output is not where the jail should have left it, or the jail said something itself (Docker,
+            # the shell): Lake builds the module again from nothing, and its output says what happened
+            with suppress(OSError):
+                self._forget(ws, rel)
+            return None
+        entries = LL.compile_log(LL.command_line([("LEAN_PATH", lp)], lean_argv), stdout, stderr, rc, f"{rel}.lean")
+        code, out = LL.build_output([*deps, LL.Job(mod, "build", entries, ms)])
+        out = capped(out, jail.output_limit)
+        _log_run(log, shown, out, f"exit {code}", t0)
+        return Run(code, out)
+
+    @staticmethod
+    def _forget(ws: Path, rel: str) -> None:
+        """A module's build outputs and Lake's record of them removed (never through a symlink), so that nothing of an
+        earlier build of it stays and Lake, after us, builds it again."""
+        outs = module_outputs(rel)
+        for f in (*outs.values(), f"{BUILD_LIB}/{rel}.trace", *(f"{outs[k]}.hash" for k in ("o", "i", "c"))):
+            safefs.unlink(ws, f)
+
+    def lean_bin(self) -> str | None:
+        """Lean of the environment's toolchain as Lake runs it in the jail, or None when the host has no such
+        toolchain."""
+        tc = toolchain_dir()
+        if not (self.toolchain.elan_home / "toolchains" / tc / "bin" / "lean").is_file():
+            return None
+        return f"{JAIL_ELAN}/toolchains/{tc}/bin/lean"
+
+    def resolves(self, ws: Path, mod: str) -> bool:
+        """`mod` is a module Lean finds built in the workspace's packages or in Lean's own library."""
+        rel = mod.replace(".", "/") + ".olean"
+        pk = ws / ".lake" / "packages"
+        try:
+            names = sorted(p.name for p in pk.iterdir()) if safefs.is_dir(ws, ".lake/packages") else []
+        except OSError:
+            return False
+        if any(safefs.exists(pk / n, f"{BUILD_LIB}/{rel}") for n in names):
+            return True
+        return (self.toolchain.elan_home / "toolchains" / toolchain_dir() / "lib" / "lean" / rel).is_file()
 
     def remove_tree(self, d: Path) -> None:
         """Remove a workspace: what a jail wrote there is removable by an ordinary removal (umask 0), and what it made
@@ -381,6 +532,128 @@ class LeanHost:
         return "built"
 
 
+# ----------------------------------------------------------------------------- the direct build's parts
+
+
+def header_imports(text: str) -> list[str] | None:
+    """The modules a Lean file's header imports, when the header is plain `import <Module>` commands only; None for
+    anything else (a `module` or `prelude` file, `public`/`meta`/`all` imports, a name that is not a plain
+    identifier), which the direct build leaves to Lake."""
+    toks = lean_text.blank_comments(text).split()
+    mods: list[str] = []
+    i = 0
+    while i < len(toks) and toks[i] == "import":
+        if i + 1 >= len(toks) or toks[i + 1] in _HEADER_WORDS or not _MODULE.fullmatch(toks[i + 1]):
+            return None
+        mods.append(toks[i + 1])
+        i += 2
+    if i < len(toks) and toks[i] in _HEADER_WORDS:
+        return None
+    return mods
+
+
+def local_libs(ws: Path) -> tuple[str, ...]:
+    """The workspace's own libraries an import may name (not Solutions: a check never imports another solution)."""
+    try:
+        has_targets = safefs.read_text(ws, "lakefile.lean", limit=1 << 20).endswith(TARGETS_LIB)
+    except (OSError, ValueError):
+        has_targets = False
+    return (*LOCAL_LIBS, "Targets") if has_targets else LOCAL_LIBS
+
+
+def module_outputs(rel: str) -> dict[str, str]:
+    """Lake's outputs of the workspace module at `rel` (its path without `.lean`): .olean, .ilean, .c, setup file."""
+    return {
+        "o": f"{BUILD_LIB}/{rel}.olean",
+        "i": f"{BUILD_LIB}/{rel}.ilean",
+        "c": f"{BUILD_IR}/{rel}.c",
+        "setup": f"{BUILD_IR}/{rel}.setup.json",
+    }
+
+
+def built_closure(
+    ws: Path, mods: Sequence[str], libs: tuple[str, ...], resolve: Callable[[Path, str], bool]
+) -> list[LL.Job] | None:
+    """The replay jobs Lake runs for the modules `mods` and the workspace modules they import, imports first: each
+    one's build log from its `.trace`. None when a workspace module among them is not built (one of Lake's outputs of
+    it is missing), its header is not plain, or a module from elsewhere is not one `resolve` finds built."""
+    jobs: list[LL.Job] = []
+    seen: set[str] = set()
+
+    def visit(m: str) -> bool:
+        if m in seen:
+            return True
+        seen.add(m)
+        if m.split(".")[0] not in libs:
+            return m.split(".")[0] != "Solutions" and resolve(ws, m)
+        rel = m.replace(".", "/")
+        try:
+            outs = module_outputs(rel)
+            if not all(safefs.exists(ws, outs[k]) for k in ("o", "i", "c")):
+                return False
+            imports = header_imports(safefs.read_text(ws, f"{rel}.lean", limit=V.FILE_LIMIT))
+            trace = LL.trace_log(safefs.read_text(ws, f"{BUILD_LIB}/{rel}.trace", limit=DIRECT_READ))
+        except (OSError, ValueError):
+            return False
+        if imports is None or trace is None or not all(visit(i) for i in imports):
+            return False
+        jobs.append(LL.Job(m, "replay", trace))
+        return True
+
+    if not all(visit(m) for m in mods):
+        return None
+    return jobs
+
+
+def toolchain_dir() -> str:
+    """The environment's toolchain as elan names its folder: `leanprover/lean4:v4.33.1` is
+    `leanprover--lean4---v4.33.1`."""
+    tc = (ENV_SRC / "lean-toolchain").read_text().strip()
+    return tc.replace("/", "--").replace(":", "---")
+
+
+def jail_lean_path() -> str:
+    """LEAN_PATH as Lake gives it to Lean in the jail: each package's build outputs in the workspace's order (the
+    manifest's, last first), then the workspace's own."""
+    pk = json.loads((ENV_SRC / "lake-manifest.json").read_text())["packages"]
+    dirs = [f"{JAIL_WS}/.lake/packages/{p['name']}/{BUILD_LIB}" for p in reversed(pk)]
+    return ":".join([*dirs, f"{JAIL_WS}/{BUILD_LIB}"])
+
+
+def setup_json(mod: str) -> str:
+    """The setup file Lake gives Lean for a module of the workspace (`ModuleSetup`), without its map of import
+    artifacts: Lean then finds the imports on LEAN_PATH, the same files."""
+    return json.dumps(
+        {
+            "plugins": [],
+            "package": LAKE_PACKAGE,
+            "options": LEAN_OPTIONS,
+            "name": mod,
+            "isModule": False,
+            "importArts": {},
+            "dynlibs": [],
+        },
+        indent=1,
+    )
+
+
+def capped(out: str, limit: int) -> str:
+    """`out` through the jail's output cap (the harness's `Jail.run`: the first `limit` bytes and a note)."""
+    b = out.encode()
+    if len(b) <= limit:
+        return out
+    return b[:limit].decode("utf-8", errors="replace") + f"\n[output cut: {len(b) - limit} more bytes]\n"
+
+
+def _log_run(log: Path | None, shown: str, out: str, end: str, t0: float) -> None:
+    """A run in the jail log's format (`$ <cmd>`, the output, `[<end>, <s>s]`)."""
+    if not log:
+        return
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a") as f:
+        f.write(f"$ {shown}\n{out}\n[{end}, {time.time() - t0:.0f}s]\n")
+
+
 # ----------------------------------------------------------------------------- the check's Lean
 
 
@@ -407,6 +680,10 @@ class HarnessLean:
         )
 
     def build(self, cmd: str, ws: Path, *, timeout: float, log: Path | None, cpu_s: int | None) -> Run:
+        if self.lh.direct:
+            r = self.lh.direct_build(cmd, ws, timeout=timeout, log=log, cpu_s=cpu_s)
+            if r is not None:
+                return r
         return self.lh.shell(cmd, ws, timeout=timeout, log=log, cpu_s=cpu_s)
 
     def snapshot(self, ws: Path) -> None:
