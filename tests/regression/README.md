@@ -177,9 +177,21 @@ gateway and the clock frozen. `tests/expected/runtime-after-v22.json` holds the 
 A proved assembly's submit task is the worker's, not the holes', and is left out. With a locked corpus before v5 the
 replay tests skip with a reason that starts `NOT REPLAYED` (pytest prints it in its summary): such a run is no pass.
 
-The part is built from a private export (`after.json` in `--from`/runtime/) the same way as the check's, except that
-task ids keep their shape: the holes derive a child's id from its parent's, so a leaf id becomes a counter of the same
-length (`p2m-000001`) and a trial `trial-NN`, in every text and key.
+`runtime/after-runs.json` (from corpus-v6) holds the same kind of case from the package's own recorded
+moderate-hard runs, each under the scaffold it ran (v22 to v24): every outline, hole, in-place and assembly task that
+had ended, and whose end the package decides again as the run left it. The run's evidence and ledger give `expected`,
+the ledger as it was before the task's end is every object not written by that end and older than its last write,
+and `gateway` holds what the gateway's public task list shows the task created and cancelled. Each case is decided
+under its own scaffold and must match (`tests/expected/runtime-after-runs.json`); the oracle (the later scaffolds,
+the budget reports and the recorded proofs) decides the cases of both parts. Tasks still running when the corpus was
+built, and the few the package does not decide as they ran or whose decision moves with a pseudonym (an A/B coin
+seeded by the trial and leaf, a manifest looked up by an id, a text cut at a fixed length), are left out.
+
+Both parts are built from private exports (`after.json` and `after-runs.json` in `--from`/runtime/) the same way as
+the check's, except that task ids keep their shape: the holes derive a child's id from its parent's, so a leaf id
+becomes a counter of the same length (`p2m-000001`) and a trial `trial-NN`, in every text and key. The counters are
+shared by the parts, so a leaf or a trial keeps one name in both. The model's own paths in a text (its sandbox home, a
+temporary file, `~/x`) are respelled at the same length, as in the sessions part.
 
 ## People and ids
 
@@ -197,8 +209,9 @@ same code from one version to the next. A new name gets an unused code at random
 and account ids from the private recordings and fail, without printing any of them, if:
 
 - a creator field holds anything but a code, a whole value or key equals a name, a name of 4 or more characters occurs
-  as a word anywhere (shorter names are matched as whole values only, since as words they would match ordinary Lean
-  identifiers), or an account id occurs anywhere;
+  as a word anywhere (shorter names are matched as whole values and as mentions, `@name`, only, since as words they
+  would match ordinary Lean identifiers; so are the names in the private `work/recordings/mention-only.txt`, accounts
+  whose name is also a word the notes use), or an account id occurs anywhere;
 - any file holds an e-mail address, a home directory or other private path, a cloud storage address or account id, a
   research task id or a case id derived from one, a prove2me submission link, a GitHub account, or a named author;
 - any file holds a word from the private `work/recordings/denylist.txt` (names, hosts, bucket names; one per line,

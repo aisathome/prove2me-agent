@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What followed each recorded task, decided again from the test corpus: the research runtime's v22 decisions.
+"""What followed each recorded task, decided again from the test corpus: the research runtime's v22 decisions and
+the package's own recorded moderate-hard runs.
 
 Each case is a recorded outline, hole, in-place or assembly task (tests/runtime_after_corpus.py): the package's holes
 end the task again from its files, the ledger as it was, the gateway's live tasks and the recorded pre-check answer,
 with an assembly's Lean answered from the run's own answers in order. The ledger objects it writes and the tasks it
-creates must be what the run left. Git holds the summary, `tests/expected/runtime-after-v22.json`.
+creates must be what the run left. Git holds the summaries, `tests/expected/runtime-after-v22.json` (the v22 part)
+and `tests/expected/runtime-after-runs.json` (the runs part: each case under the scaffold it ran). The oracle below
+(the later scaffolds, the budget and the recorded proofs) decides the cases of both parts.
 
-The part is in the corpus from corpus-v5 on; with an older locked corpus these tests skip and say so.
+The v22 part is in the corpus from corpus-v5 on and the runs part from corpus-v6; with an older locked corpus these
+tests skip and say so.
 """
 
 from __future__ import annotations
@@ -31,17 +35,30 @@ KNOWN_BAD = frozenset({"v24"})
 
 @pytest.fixture(scope="module")
 def doc() -> RAC.Json:
+    """The v22 part: research's v22 decisions."""
     return RAC.load()
 
 
 @pytest.fixture(scope="module")
-def decisions(doc: RAC.Json, tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], dict[str, RAC.Json]]:
-    """Each case decided under a scaffold, once per scaffold for the module."""
+def runs() -> RAC.Json:
+    """The runs part: the package's recorded moderate-hard tasks, each under the scaffold it ran."""
+    return RAC.load_runs()
+
+
+@pytest.fixture(scope="module")
+def every(doc: RAC.Json, runs: RAC.Json) -> RAC.Json:
+    """Both parts' cases, which the oracle decides."""
+    return RAC.combined(doc, runs)
+
+
+@pytest.fixture(scope="module")
+def decisions(every: RAC.Json, tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], dict[str, RAC.Json]]:
+    """Each case of both parts decided under a scaffold, once per scaffold for the module."""
     done: dict[str, dict[str, RAC.Json]] = {}
 
     def get(name: str) -> dict[str, RAC.Json]:
         if name not in done:
-            done[name] = OR.decided(doc, tmp_path_factory.mktemp(name), name)
+            done[name] = OR.decided(every, tmp_path_factory.mktemp(name), name)
         return done[name]
 
     return get
@@ -65,6 +82,24 @@ def test_the_summary_says_every_case_is_research_v22s() -> None:
     assert sum(want["counts"]["roles"].values()) == want["counts"]["cases"]
 
 
+def test_every_recorded_run_is_decided_as_it_ran(runs: RAC.Json, tmp_path: Path) -> None:
+    """Each recorded task of the package's own moderate-hard runs, decided again under the scaffold it ran, writes
+    the ledger objects and creates the tasks the run left (the gateway's task list)."""
+    res = RAC.results(runs, tmp_path)
+    got = RAC.summary(runs, res)
+    if got != RAC.expected(RAC.RUNS_SUMMARY):
+        pytest.fail(RAC.explain(res) + f"\nsummary: {got}\nexpected: {RAC.expected(RAC.RUNS_SUMMARY)}")
+    assert {str(c["role"]) for c in runs["cases"]} == {"skeleton", "hole", "rest", "asm"}
+
+
+def test_the_runs_summary_says_every_case_is_decided_as_it_ran() -> None:
+    """The runs part's summary alone (it runs without the corpus): every case as it ran, under scaffolds from v22 on."""
+    want = RAC.expected(RAC.RUNS_SUMMARY)
+    assert want["scaffold"] == RAC.RECORDED and want["same_as_research"] == want["counts"]["cases"]
+    assert sum(want["counts"]["scaffolds"].values()) == want["counts"]["cases"]
+    assert {"v23", "v24"} <= set(want["counts"]["scaffolds"])
+
+
 # ----------------------------------------------------------------------------- the later scaffolds (the oracle)
 
 
@@ -78,14 +113,16 @@ def test_v23_decides_every_recorded_task_as_before(doc: RAC.Json, tmp_path: Path
     assert set(got) == set(want["cases"]) and not moved, f"v23 decides {len(moved)} cases otherwise: {moved[:5]}"
 
 
-def test_v24_decides_every_recorded_task_as_v23_does(doc: RAC.Json, tmp_path: Path) -> None:
+def test_v24_decides_every_recorded_task_as_v23_does(
+    every: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
+) -> None:
     """Under v24, each case decides as under v23 but where a v24 rule explains the difference
     (`runtime_scaffold_oracle.differences`): the fields v24 adds to its records, a follow-up's order at its trial's
     band, the budget's funding order, the stop-loss's stops and arm B for arm A. The budget's caps are not explained
     here: the committed budget report holds them (below). The recorded tasks carry no resume: their leaves predate
     it."""
-    v23, v24 = OR.decided(doc, tmp_path, "v23"), OR.decided(doc, tmp_path / "v24", "v24")
-    off = OR.unexplained(doc, v23, v24)
+    v23, v24 = decisions("v23"), decisions("v24")
+    off = OR.unexplained(every, v23, v24)
     assert not off, f"v24 decides {len(off)} cases otherwise: {sorted(off.items())[:3]}"
     assert not [k for k, v in v24.items() if "error" in v]
     moved = [k for k in v23 if OR.without_v24(v24[k]) != OR.without_v24(v23[k])]
@@ -94,21 +131,35 @@ def test_v24_decides_every_recorded_task_as_v23_does(doc: RAC.Json, tmp_path: Pa
 
 
 def test_v25_decides_every_recorded_task_as_v23_does_but_the_order(
-    doc: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
+    every: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
 ) -> None:
     """v25 is v23 with v24's resume and depth-first order: each case decides as under v23, record for record and
     task for task, but for the fields the resume adds to its records and a follow-up's order, which is its trial's
-    band. (The recorded leaves predate the resume, so it adopts nothing here: `test_runtime_resume` runs it.)"""
+    band. Two recorded leaves of a v24 run were resumed from an earlier trial: there v25 reads the resume record and
+    counts the steps it adopted in its extension line's inputs (v23 reads no resume); the extension and every task
+    are the same."""
     v23, v25 = decisions("v23"), decisions("v25")
 
-    def unordered(r: RAC.Json) -> RAC.Json:
+    def unordered(r: RAC.Json, resumed: bool = False) -> RAC.Json:
         r = OR.without_v24(r)
         tasks = cast(list[RAC.Json], r.get("tasks") or [])
-        return {**r, "tasks": [{**t, "order": None} for t in tasks]}
+        writes = cast(list[RAC.Json], r.get("writes") or [])
+        if resumed:  # the extension's counts, not its grant
+            writes = [
+                {**w, "rec": {**cast(RAC.Json, w["rec"]), "inputs": None}}
+                if OR.rule_name(str(w["key"])) == "extension"
+                else w
+                for w in writes
+            ]
+        return {**r, "writes": writes, "tasks": [{**t, "order": None} for t in tasks]}
 
     assert not [k for k, v in v25.items() if "error" in v]
-    assert [k for k in v23 if unordered(v25[k]) != unordered(v23[k])] == []
-    assert OR.unexplained(doc, v23, v25) == {}  # every other order is the trial's band
+    moved = [k for k in v23 if unordered(v25[k]) != unordered(v23[k])]
+    assert moved == ["hole-172", "hole-191"]
+    assert all(unordered(v25[k], True) == unordered(v23[k], True) for k in moved)
+    cases = {str(c["case"]): c for c in every["cases"]}
+    assert all(any(k.endswith("-resume.json") for k in cast(RAC.Json, cases[k]["ledger"])) for k in moved)
+    assert OR.unexplained(every, v23, v25) == {}  # every other order is the trial's band
     assert [k for k in v23 if OR.without_v24(v25[k]) != OR.without_v24(v23[k])]  # depth-first does move follow-ups
 
 
@@ -128,21 +179,27 @@ def test_the_shadow_log_changes_no_decision(decisions: Callable[[str], dict[str,
 
 
 def test_v26_decides_as_v25_but_where_its_rules_say(
-    doc: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
+    every: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
 ) -> None:
-    """v26 is v25 with three rules for moderate-hard leaves (its fourth, the sorry stop, is off): each case decides as
-    under v25 but for the step floors (the budget report below), the first-step rule's stops and lines, and the round
-    1 minutes a try keeps. Its stops all fall on recorded leaves that failed; the two moderate-hard leaves the
-    recording proved after a failed first step get their one falsity repair as under v25."""
+    """v26 is v25 with its rules for moderate-hard leaves (the sorry stop is off): each case decides as under v25 but
+    for the step floors (the budget report below), the first-step rule's stops, waits and lines, the first outline's
+    cap and the round 1 minutes a try keeps. Its stops all fall on recorded leaves that failed; the two moderate-hard
+    leaves the recording proved after a failed first step get their one falsity repair as under v25."""
     v25, v26 = decisions("v25"), decisions("v26")
     assert not [k for k, v in v26.items() if "error" in v]
     assert OR.v26_unexplained(v25, v26) == {}
-    cases = {str(c["case"]): c for c in doc["cases"]}
+    cases = {str(c["case"]): c for c in every["cases"]}
     stops = {k: sorted(OR.v26_stops(v)) for k, v in v26.items() if OR.v26_stops(v) - OR.v26_stops(v25[k])}
+    v22_part = ("hole-24", "hole-48", "hole-50", "hole-51", "rest-03", "rest-09")
+    runs_part = (
+        *("hole-63", "hole-102", "hole-110", "hole-118", "hole-142", "hole-170", "hole-175", "hole-177", "hole-179"),
+        *("hole-181", "hole-187", "hole-195", "hole-197", "hole-204", "rest-10", "rest-12", "rest-14", "rest-17"),
+    )
     assert stops == {
-        k: ["first_step_failed"] for k in ("hole-24", "hole-48", "hole-50", "hole-51", "rest-03", "rest-09")
+        **{k: ["first_step_failed"] for k in (*v22_part, *runs_part)},
+        **{k: ["first_outline_cap"] for k in ("skeleton-60", "skeleton-90", "skeleton-138")},
     }
-    proved = OR.proved_leaves(doc)
+    proved = OR.proved_leaves(every)
     assert all((cases[k]["spec"]["trial"], cases[k]["spec"]["leaf_id"]) not in proved for k in stops)
     for k, leaf in (("hole-17", "p2m-000009"), ("hole-08", "p2m-000004")):  # said false, then checked false
         assert cases[k]["spec"]["leaf_id"] == leaf
@@ -151,17 +208,23 @@ def test_v26_decides_as_v25_but_where_its_rules_say(
         assert line["outcome"] == {**line["outcome"], "rule1_would": "falsity_repair", "applied": True}
 
 
-def test_the_sorry_stop_check_sees_a_proof_after_a_sorry_round(doc: RAC.Json) -> None:
-    """The proof check for `sorry_fix_stop` is not vacuous: with the stop turned on in a copy of v26, the one recorded
-    proof made in a fix round after a round that left only `sorry` is an easy leaf's (the stop keeps its fix rounds),
-    and as a moderate-hard leaf's it would be lost. v26 declares the stop off, so it loses none."""
+def test_the_sorry_stop_check_sees_proofs_after_a_sorry_round(every: RAC.Json) -> None:
+    """Why v26 runs without `sorry_fix_stop`: with the rule on, the proof check sees three recorded proofs made in a
+    fix round after a round that left only `sorry`. One is an easy leaf's (the rule never applied to it); two are
+    moderate-hard leaves' proofs, which the rule would have lost. With the rule off, v26 loses none of them."""
     from prove2me_agent.runtime import scaffold
 
     v26 = scaffold.load("v26")
+    assert not v26.sorry_fix_stop
     on = dataclasses.replace(v26, sorry_fix_stop=True)
-    hits = {t: p for t, p in OR.proved_tasks(doc).items() if OR.sorry_stop_round(on, {**p, "mh": True})}
-    assert sorted(hits) == ["trial-01-p2m-000003-s1-h03"] and not hits["trial-01-p2m-000003-s1-h03"]["mh"]
-    assert not [t for t, p in OR.proved_tasks(doc).items() if OR.sorry_stop_round(v26, {**p, "mh": True})]
+    proved = OR.proved_tasks(every)
+    hits = {t: p for t, p in proved.items() if OR.sorry_stop_round(on, {**p, "mh": True})}
+    assert {t: bool(p["mh"]) for t, p in hits.items()} == {
+        "trial-01-p2m-000003-s1-h03": False,
+        "trial-10-p2m-000055-s2-h02": True,
+        "trial-12-p2m-000054-s2-h07": True,
+    }
+    assert not [t for t, p in proved.items() if OR.sorry_stop_round(v26, {**p, "mh": True})]
 
 
 # ----------------------------------------------------------------------------- the budget and the recorded proofs
@@ -180,12 +243,12 @@ def test_the_budget_delta_is_the_committed_report(
 
 @pytest.mark.parametrize(("base", "name"), LATER)
 def test_no_recorded_proof_is_funded_short(
-    doc: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]], base: str, name: str
+    every: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]], base: str, name: str
 ) -> None:
     """A recorded proving task, created again under a later scaffold, gets at least the minutes and the rounds its
     proof used."""
-    assert not OR.proof_losses(doc, base, decisions(base))  # the scaffold compared with funds them all
-    lost = OR.proof_losses(doc, name, decisions(name), decisions(base))
+    assert not OR.proof_losses(every, base, decisions(base))  # the scaffold compared with funds them all
+    lost = OR.proof_losses(every, name, decisions(name), decisions(base))
     if name in KNOWN_BAD:
         assert lost, f"{name} is listed as known bad but funds every recorded proof: take it out of KNOWN_BAD"
         return
@@ -194,9 +257,9 @@ def test_no_recorded_proof_is_funded_short(
 
 @pytest.mark.parametrize(("base", "name"), LATER)
 def test_no_new_stop_ends_a_recorded_proved_leaf(
-    doc: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]], base: str, name: str
+    every: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]], base: str, name: str
 ) -> None:
-    stops = OR.new_stops(doc, decisions(base), decisions(name))
+    stops = OR.new_stops(every, decisions(base), decisions(name))
     if name in KNOWN_BAD:
         assert stops, f"{name} is listed as known bad but stops no proved leaf: take it out of KNOWN_BAD"
         return
@@ -204,10 +267,13 @@ def test_no_new_stop_ends_a_recorded_proved_leaf(
 
 
 def test_v24s_known_losses_are_what_the_checks_show(
-    doc: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
+    every: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
 ) -> None:
-    lost = OR.proof_losses(doc, "v24", decisions("v24"), decisions("v23"))
-    assert [x.split(": ", 1)[0] for x in lost] == [
+    """v24's losses: in the v22 part the six it shipped with; in the runs part (the trials it and v23 ran) the same
+    kinds again, many more of them."""
+    lost = OR.proof_losses(every, "v24", decisions("v24"), decisions("v23"))
+    v22_part = [x.split(": ", 1)[0] for x in lost if x.split(" ")[1].split("-p2m-")[0] <= "trial-05"]
+    assert v22_part == [
         "hole-01 trial-03-p2m-000002-s1-h03",  # two proving steps the sibling reserve does not create
         "hole-01 trial-03-p2m-000002-s1-h06",
         "hole-04 trial-03-p2m-000002-s1-h03",
@@ -215,7 +281,19 @@ def test_v24s_known_losses_are_what_the_checks_show(
         "hole-35 trial-04-p2m-000015-s1-h05-a2",  # a second try of 15 minutes; the proof took 44
         "skeleton-35 trial-05-p2m-000028-s1-h02",  # round 1 cut to 50 minutes; proved in round 3 of at most 2
     ]
-    assert "not created" in lost[0] and "15 usable min < 44.0 the proof used" in lost[4]
-    assert "round 1 50 min < 69.0" in lost[5] and "proved in round 3, but the task runs at most 2" in lost[5]
-    stops = OR.new_stops(doc, decisions("v23"), decisions("v24"))
-    assert len(stops) == 3 and {x.rsplit(": ", 1)[1] for x in stops} == {"first_step_failed", "unseeded_outline"}
+    v22_lost = [x for x in lost if x.split(" ")[1].split("-p2m-")[0] <= "trial-05"]
+    assert "not created" in v22_lost[0] and "15 usable min < 44.0 the proof used" in v22_lost[4]
+    assert "round 1 50 min < 69.0" in v22_lost[5] and "proved in round 3, but the task runs at most 2" in v22_lost[5]
+    runs_part = [x for x in lost if x not in v22_lost]
+    kinds = {
+        "not created": sum("not created" in x for x in runs_part),
+        "round 1 cut": sum("round 1 50 min <" in x for x in runs_part),
+        "no continuation": sum("round 1 would start no continuation" in x for x in runs_part),
+    }
+    assert len(runs_part) == 36 and kinds == {"not created": 17, "round 1 cut": 8, "no continuation": 8}
+    stops = OR.new_stops(every, decisions("v23"), decisions("v24"))
+    assert len(stops) == 6 and {x.rsplit(": ", 1)[1] for x in stops} == {
+        "first_step_failed",
+        "unseeded_outline",
+        "give_back",
+    }

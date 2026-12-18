@@ -75,6 +75,8 @@ RUNTIME_TRACES = {"sessions.json": RT.SESSIONS, "rounds.json": RT.ROUNDS}
 CHECK_SOURCE = "check.json"
 # and the holes': what followed each recorded task, with its ledger, gateway, pre-check answer and assembly Lean tape
 AFTER_SOURCE = "after.json"
+# and from corpus v6, the same for the later trials' runs, from their evidence, ledger and the gateway's task list
+RUNS_SOURCE = "after-runs.json"
 
 
 # ----------------------------------------------------------------------------- files
@@ -348,7 +350,7 @@ def originals(src: Path) -> tuple[set[str], dict[str, str | None]]:
                 names.update(people(strings(o)))
                 if f == "yields.json":
                     names.update(o["counts"])
-    for f in (*RUNTIME_SOURCE, *RUNTIME_TRACES, CHECK_SOURCE, AFTER_SOURCE):
+    for f in (*RUNTIME_SOURCE, *RUNTIME_TRACES, CHECK_SOURCE, AFTER_SOURCE, RUNS_SOURCE):
         if (src / "runtime" / f).exists():
             o = read(src / "runtime" / f)
             walk(o)  # an account id or name field in a runtime trace is scrubbed and checked like the trials'
@@ -412,8 +414,21 @@ def codes(src: Path, names: set[str]) -> dict[str, str]:
     return have
 
 
-def _words(names: Iterable[str]) -> re.Pattern[str] | None:
-    long = sorted((n for n in names if len(n) >= MIN_WORD), key=len, reverse=True)
+# Names matched only as whole values and as mentions (`@name`), not as words: an account whose name is also a word the
+# corpus's own notes use. They are read from `--from`/mention-only.txt, one per line, so they are never in the
+# repository.
+MENTION_ONLY = "mention-only.txt"
+
+
+def mention_only(src: Path) -> frozenset[str]:
+    path = src / MENTION_ONLY
+    if not path.exists():
+        return frozenset()
+    return frozenset(w.strip() for w in path.read_text(encoding="utf-8").splitlines() if w.strip())
+
+
+def _words(names: Iterable[str], exempt: frozenset[str] = frozenset()) -> re.Pattern[str] | None:
+    long = sorted((n for n in names if len(n) >= MIN_WORD and n not in exempt), key=len, reverse=True)
     if not long:
         return None
     alt = "|".join(re.escape(n) for n in long)
@@ -421,12 +436,22 @@ def _words(names: Iterable[str]) -> re.Pattern[str] | None:
     return re.compile(rf"(?<![A-Za-z0-9])(?i:{alt})(?![a-z0-9])")
 
 
-def scrub(o: Any, code: dict[str, str], ids: dict[str, str | None]) -> Any:
+def _mentions(names: Iterable[str], exempt: frozenset[str] = frozenset()) -> re.Pattern[str] | None:
+    """A name not matched as a word (shorter than MIN_WORD, or in `exempt`: mention-only.txt) as a mention, `@name`:
+    an author in an index answer's JSON text."""
+    short = sorted((n for n in names if 0 < len(n) < MIN_WORD or n in exempt), key=len, reverse=True)
+    if not short:
+        return None
+    return re.compile(r"(?<![\w@])@(?i:" + "|".join(re.escape(n) for n in short) + r")(?![\w-])")
+
+
+def scrub(o: Any, code: dict[str, str], ids: dict[str, str | None], exempt: frozenset[str] = frozenset()) -> Any:
     """Every creator name and account id to its code: whole values in the name and id fields and as keys to
     creator-NNN, and as a whole word in any text to cNNN padded with `x` to the word's length (so no length or offset
     the screens and the pre-rank measure moves)."""
     lower = {n.lower(): c for n, c in code.items()}
-    words = _words(code)
+    words = _words(code, exempt)
+    mentions = _mentions(code, exempt)
 
     def id_code(v: str) -> str:
         n = ids.get(v)
@@ -435,6 +460,8 @@ def scrub(o: Any, code: dict[str, str], ids: dict[str, str | None]) -> Any:
     def text(s: str) -> str:
         if s in code:
             return code[s]
+        if mentions is not None:  # a short name's mention, `@ab` -> `@c017`: its code whole (no word to pad)
+            s = mentions.sub(lambda m: "@c" + lower[m.group(0)[1:].lower()].rsplit("-", 1)[1], s)
         if words is None:
             return s
 
@@ -454,15 +481,21 @@ def scrub(o: Any, code: dict[str, str], ids: dict[str, str | None]) -> Any:
                 return code.get(o, o)
             if key in ID_KEYS and o in ids:
                 return id_code(o)
-            return text(o)
+            t = text(o)
+            if key == "author" and not AUTHOR_OK.fullmatch(t) and o.removeprefix("@") in code:
+                return "@c" + code[o.removeprefix("@")].rsplit("-", 1)[1]  # a name too short to pad: its code whole
+            return t
         return o
 
     return walk(o)
 
 
-def check_objects(objs: dict[str, Any], names: set[str], ids: dict[str, str | None]) -> list[str]:
+def check_objects(
+    objs: dict[str, Any], names: set[str], ids: dict[str, str | None], exempt: frozenset[str] = frozenset()
+) -> list[str]:
     """Where an original name, account id or an e-mail address is still found (as `file: what`; no name printed)."""
-    words = _words(names)
+    words = _words(names, exempt)
+    mentions = _mentions(names, exempt)
     exact = set(names)
     idset = set(ids)
     hits: list[str] = []
@@ -485,6 +518,8 @@ def check_objects(objs: dict[str, Any], names: set[str], ids: dict[str, str | No
             hits.append(f"{where}: a whole value ({key}) is a creator name")
         elif words is not None and words.search(s):
             hits.append(f"{where}: a creator name inside {key}")
+        elif mentions is not None and mentions.search(s):
+            hits.append(f"{where}: a creator's mention (@name) inside {key}")
         if any(i in s for i in idset):
             hits.append(f"{where}: an account id inside {key}")
         if pii.EMAIL.search(s):
@@ -502,7 +537,7 @@ def check_names(folders: list[Path], src: Path) -> list[str]:
     for folder in folders:
         for p in sorted(folder.rglob("*.json*")):
             objs[str(p.relative_to(folder.parent))] = read(p)
-    return check_objects(objs, names, ids)
+    return check_objects(objs, names, ids, mention_only(src))
 
 
 # ----------------------------------------------------------------------------- the denylist
@@ -523,7 +558,11 @@ DENY = {
     "a hashed case id": re.compile(r"^c[0-9a-f]{10}$"),
     "a prove2me submission link": re.compile(r"prove2\.me/submissions/(?!0{8}-0{4}-0{4}-0{4}-)"),
     "a GitHub account": re.compile(r"github\.com/(?!aisathome/|leanprover-community/|c\d{3}x*/)[\w-]+"),
-    "a named author": re.compile(r"\bby @(?!c\d{3}x*\b)\w|(?i:authors?:)\s*(?!c\d{3}x*\b)[A-Z]|\(c\) \d{4} (?!c\d{3})"),
+    "a named author": re.compile(
+        r"\bby @(?!c\d{3}x*\b)\w|(?i:authors?:)\s*(?!c\d{3}x*\b)[A-Z]|\(c\) \d{4} (?!c\d{3}|(?:"
+        + "|".join(re.escape(o) for o in sorted(ORGANISATIONS))
+        + r")\b)"
+    ),
 }
 
 
@@ -655,11 +694,12 @@ def write_replay_expected(traces: dict[str, Any], folder: Path) -> dict[str, Any
 SUBMISSION = re.compile(r"(?<=prove2\.me/submissions/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
-def relink(doc: Any) -> Any:
+def relink(doc: Any, new: dict[str, str] | None = None) -> Any:
     """Every prove2me submission id in a text (it leads to the submitter) replaced by a counter of the same length,
-    in the inputs and the texts alike."""
-    found = sorted({m for t in strings(doc) for m in SUBMISSION.findall(t)})
-    new = {u: f"00000000-0000-0000-0000-{k:012d}" for k, u in enumerate(found, 1)}
+    in the inputs and the texts alike. `new`: the counters given already (another part's), kept and added to."""
+    new = {} if new is None else new
+    found = sorted({m for t in strings(doc) for m in SUBMISSION.findall(t)} - set(new))
+    new.update({u: f"00000000-0000-0000-0000-{k:012d}" for k, u in enumerate(found, len(new) + 1)})
 
     def walk(o: Any) -> Any:
         if isinstance(o, dict):
@@ -732,22 +772,45 @@ def check_doc(src: Path) -> dict[str, Any]:
     return relink({"scaffold": raw["scaffold"], "cases": cases})
 
 
+# the trial of a task id a text names (`t29-p2m-1a2b3c-s1-h01`: a proof an earlier trial left in the ledger)
+TRIAL_OF_TASK = re.compile(r"(?<![\w.-])(t\d+[a-z]*)-p2m-[0-9a-f]{6}\b")
+# the model's paths the checks refuse (its sandbox home, a temporary file, `~/x`) and a runner's, respelled at the same
+# length, as in the sessions part, so no length or offset the holes read moves
+MODEL_PATHS = (
+    (re.compile(r"/home/"), "/hxme/"),
+    (re.compile(r"/Users/"), "/Uxers/"),
+    (re.compile(r"/root/"), "/rxot/"),
+    (re.compile(r"/tmp/"), "/txp/"),
+    (re.compile(r"/srv/"), "/sxv/"),  # a runner's own folders
+    (re.compile(r"~/(?!NOTES\.md|knowledge\b)(?=[\w.-])"), "~_"),
+)
 # a leaf id (`p2m-1a2b3c`, or eight digits)
 LEAF_ID = re.compile(r"\bp2m-([0-9a-f]{6}(?:[0-9a-f]{2})?)\b")
 
 
-def after_doc(src: Path) -> dict[str, Any] | None:
-    """The holes part from the private export in `src`/runtime/after.json, or None without one: each case named
-    `<role>-NN` in its order; each leaf id replaced by a counter of the same length (`p2m-000001`) and each trial's
-    name by `trial-NN`, in every text and key. Task ids keep their shape (`trial-01-p2m-000001-s1-h02`): the holes
-    derive a task's children's ids from its own, so they are renamed by their parts, not replaced whole."""
-    path = src / "runtime" / AFTER_SOURCE
-    if not path.exists():
-        return None
-    raw = read(path)
-    trials = sorted({str(c["spec"]["trial"]) for c in raw["cases"]}, key=len, reverse=True)
-    trial_rx = re.compile(r"(?<![\w.-])(" + "|".join(map(re.escape, trials)) + r")(?![\w.])")
-    trial_code = {t: f"trial-{k:02d}" for k, t in enumerate(sorted(trials), 1)}
+def after_doc(src: Path) -> dict[str, dict[str, Any]]:
+    """The holes parts from the private exports in `src`/runtime/ (after.json; from v6 after-runs.json too), {corpus
+    path: part}, without them {}: each case named `<role>-NN` in its order, numbered on across the parts; each leaf id
+    replaced by a counter of the same length (`p2m-000001`) and each trial's name by `trial-NN`, in every text and key,
+    the same in every part. Task ids keep their shape (`trial-01-p2m-000001-s1-h02`): the holes derive a task's
+    children's ids from its own, so they are renamed by their parts, not replaced whole."""
+    raws = {
+        p: read(src / "runtime" / f)
+        for f, p in ((AFTER_SOURCE, RAC.FILE), (RUNS_SOURCE, RAC.RUNS_FILE))
+        if (src / "runtime" / f).exists()
+    }
+    if not raws:
+        return {}
+    # each part's trials in order, then the earlier trials its texts name (a reused proof's task)
+    order: list[str] = []
+    for raw in raws.values():
+        named = {str(c["spec"]["trial"]) for c in raw["cases"]}
+        named |= {m for t in strings(raw) for m in TRIAL_OF_TASK.findall(t)} if order else set()
+        order += sorted(named - set(order))
+    trial_code = {t: f"trial-{k:02d}" for k, t in enumerate(order, 1)}
+    trial_rx = re.compile(
+        r"(?<![\w.-])(" + "|".join(map(re.escape, sorted(order, key=len, reverse=True))) + r")(?![\w.])"
+    )
     leaves: dict[str, str] = {}
 
     def leaf(m: re.Match[str]) -> str:
@@ -757,6 +820,8 @@ def after_doc(src: Path) -> dict[str, Any] | None:
         return "p2m-" + leaves[h]
 
     def text(t: str) -> str:
+        for rx, to in MODEL_PATHS:
+            t = rx.sub(to, t)
         return trial_rx.sub(lambda m: trial_code[m.group(1)], LEAF_ID.sub(leaf, t))
 
     def walk(o: Any) -> Any:
@@ -767,22 +832,31 @@ def after_doc(src: Path) -> dict[str, Any] | None:
         return text(o) if isinstance(o, str) else o
 
     n: dict[str, int] = {}
-    cases = []
-    for c in raw["cases"]:
-        n[c["role"]] = n.get(c["role"], 0) + 1
-        cases.append({"case": f"{c['role']}-{n[c['role']]:02d}", **walk({k: v for k, v in c.items() if k != "task"})})
-    return relink({"scaffold": raw["scaffold"], "cases": cases})
+    out: dict[str, dict[str, Any]] = {}
+    for path, raw in raws.items():
+        cases = []
+        for c in raw["cases"]:
+            n[c["role"]] = n.get(c["role"], 0) + 1
+            cases.append(
+                {"case": f"{c['role']}-{n[c['role']]:02d}", **walk({k: v for k, v in c.items() if k != "task"})}
+            )
+        out[path] = {"scaffold": raw["scaffold"], "cases": cases}
+    subs: dict[str, str] = {}  # a submission keeps one counter in every part
+    return {p: relink(d, subs) for p, d in out.items()}
 
 
-def write_after_expected(doc: dict[str, Any], folder: Path) -> dict[str, Any]:
-    """The holes part's summary from the package's replay of it."""
+AFTER_SUMMARIES = {RAC.FILE: RAC.SUMMARY, RAC.RUNS_FILE: RAC.RUNS_SUMMARY}
+
+
+def write_after_expected(doc: dict[str, Any], folder: Path, path: str = RAC.FILE) -> dict[str, Any]:
+    """A holes part's summary from the package's replay of it (`path`: the part's file in the corpus)."""
     with tempfile.TemporaryDirectory() as tmp:
         res = RAC.results(doc, Path(tmp))
     summary = RAC.summary(doc, res)
     if summary["same_as_research"] != summary["counts"]["cases"]:
-        raise SystemExit("the holes part does not replay to what the runs left:\n" + RAC.explain(res))
+        raise SystemExit(f"{path} does not replay to what the runs left:\n" + RAC.explain(res))
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / RAC.SUMMARY).write_text(R.dump(summary))
+    (folder / AFTER_SUMMARIES[path]).write_text(R.dump(summary))
     return summary
 
 
@@ -855,8 +929,9 @@ def update_expected(args: argparse.Namespace) -> None:
         write_replay_expected({p: read(corpus / p) for p in RUNTIME_TRACES.values()}, R.EXPECTED)
     if (corpus / RCC.FILE).exists():
         write_check_expected(json.loads((corpus / RCC.FILE).read_text(encoding="utf-8")), R.EXPECTED)
-    if (corpus / RAC.FILE).exists():
-        write_after_expected(json.loads((corpus / RAC.FILE).read_text(encoding="utf-8")), R.EXPECTED)
+    for path in AFTER_SUMMARIES:
+        if (corpus / path).exists():
+            write_after_expected(json.loads((corpus / path).read_text(encoding="utf-8")), R.EXPECTED, path)
     print(
         f"rewrote the summaries in {R.EXPECTED}/ from the corpus in {corpus}; "
         f"the selection's full decisions are in {to}/"
@@ -879,6 +954,7 @@ def build(src: Path, out: Path, expected: Path) -> dict[str, Any]:
     sizes = {"recordings": sum(size(src / t) for t in R.TRIALS) + size(src / "runtime")}
     names, ids = originals(src)
     code = codes(src, names)
+    exempt = mention_only(src)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         print("replaying the selection's full recordings ...")
@@ -892,30 +968,29 @@ def build(src: Path, out: Path, expected: Path) -> dict[str, Any]:
         print("tracing what the replay tests read ...")
         write_expected(full, tmp / "expected")  # real names: only in this temporary folder
         pruned = prune_bundle(trimmed, trace(tmp / "trimmed", tmp / "expected"))
-    write_bundle(sel, {t: {f: scrub(o, code, ids) for f, o in files.items()} for t, files in pruned.items()})
-    dec = {t: scrub(d, code, ids) for t, d in full.items()}
+    write_bundle(sel, {t: {f: scrub(o, code, ids, exempt) for f, o in files.items()} for t, files in pruned.items()})
+    dec = {t: scrub(d, code, ids, exempt) for t, d in full.items()}
     write_expected(dec, expected, sel / R.DETAIL)  # the summaries for git, the full decisions into the corpus
     sizes["selection"] = size(sel)
-    doc = scrub(runtime_doc(src), code, ids)
+    doc = scrub(runtime_doc(src), code, ids, exempt)
     write(out / RC.FILE, doc)
     runtime = write_runtime_expected(doc, expected)
-    traces = {p: scrub(d, code, ids) for p, d in runtime_traces(src).items()}
+    traces = {p: scrub(d, code, ids, exempt) for p, d in runtime_traces(src).items()}
     for p, d in traces.items():
         write(out / p, d)
     if traces:
         replay = write_replay_expected(traces, expected)
         print(f"runtime traces: {replay['sessions']['tasks']} sessions, {replay['rounds']['rounds']} rounds")
     print("replaying the check's recorded rounds ...")
-    cdoc = scrub(check_doc(src), code, ids)
+    cdoc = scrub(check_doc(src), code, ids, exempt)
     write(out / RCC.FILE, cdoc)
     checked = write_check_expected(cdoc, expected)
-    adoc = after_doc(src)
-    after = None
-    if adoc is not None:  # from corpus-v5 on
-        print("replaying what followed each recorded task ...")
-        adoc = scrub(adoc, code, ids)
-        write(out / RAC.FILE, adoc)
-        after = write_after_expected(adoc, expected)
+    after: dict[str, dict[str, Any]] = {}
+    for path, adoc in after_doc(src).items():  # from corpus-v5 on; the runs part from v6
+        print(f"replaying what followed each recorded task ({path}) ...")
+        adoc = scrub(adoc, code, ids, exempt)
+        write(out / path, adoc)
+        after[path] = write_after_expected(adoc, expected, path)
     sizes["runtime"] = size(out / "runtime")
     hits = check([out, expected], src)
     if hits:
@@ -935,10 +1010,11 @@ def build(src: Path, out: Path, expected: Path) -> dict[str, Any]:
         f"check: {checked['same_as_research']} of {checked['counts']['cases']} recorded cases judged as research v22 "
         "did"
     )
-    if after is not None:
-        print(
-            f"holes: {after['same_as_research']} of {after['counts']['cases']} recorded tasks decided as research v22"
-        )
+    for path, a in after.items():
+        print(f"holes ({path}): {a['same_as_research']} of {a['counts']['cases']} recorded tasks decided as they ran")
+    for f in sorted(R.EXPECTED.iterdir()):  # the committed files the build does not write: the v23 digests, budget
+        if f.is_file() and not (expected / f.name).exists():  # reports (a reviewed diff each, made by their tools)
+            shutil.copyfile(f, expected / f.name)
     run_tests(out, expected, [], REGRESSION_TESTS)
     return sizes
 

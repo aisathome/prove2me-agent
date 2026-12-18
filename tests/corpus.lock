@@ -1,8 +1,8 @@
 {
- "version": "v5",
+ "version": "v6",
  "repo": "aisathome/prove2me-agent",
- "tag": "corpus-v5",
- "asset": "corpus-v5.tar.gz",
- "sha256": "52e74a46a9e657850af538a5e606b923edefc03a7c20315af526100d7e2114db",
- "size": 5003033
+ "tag": "corpus-v6",
+ "asset": "corpus-v6.tar.gz",
+ "sha256": "26dd8fb623a99be850ceb49a9bde4f693e988cfbc40ac8ddb20cd259c83ad1cd",
+ "size": 8598655
 }
