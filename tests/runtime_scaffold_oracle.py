@@ -215,6 +215,8 @@ V26_FIELDS: dict[str, frozenset[str]] = {
 }
 # the rule lines v26's rules write or change (the first-step rule's, the leaf's stop line)
 V26_RULES = frozenset({"first_step", "leaf_stop"})
+# a v25 line v26 leaves out when one of its rules stops the leaf: the coin of a second try the stop never creates
+V26_STOPPED_RULES = frozenset({"ab_arm"})
 # the reasons v26's rules end a leaf (`decide.first_step_rule`, `decide.first_outline_stop`)
 V26_STOPS = frozenset({"first_step_failed", "first_outline_cap"})
 
@@ -247,6 +249,18 @@ def v26_stops(result: Json) -> set[str]:
     return _stops(result) & V26_STOPS
 
 
+def _first_step_waits(result: Json) -> bool:
+    """Rule E waited: the first step failed while a sibling of the leaf still runs, so v26 decides again when it
+    ends (no plan repair, no cancel now)."""
+    return any(
+        isinstance(w["rec"], dict)
+        and cast(Json, w["rec"]).get("rule") == "first_step"
+        and cast(Json, cast(Json, w["rec"]).get("outcome") or {}).get("applied") is True
+        and cast(Json, cast(Json, w["rec"]).get("outcome") or {}).get("next") == "wait"
+        for w in cast(list[Json], result["writes"])
+    )
+
+
 def _falsity_repairs(result: Json) -> bool:
     return any(
         isinstance(w["rec"], dict)
@@ -258,11 +272,13 @@ def _falsity_repairs(result: Json) -> bool:
 
 def v26_differences(base: Json, v26: Json) -> list[str]:
     """What in v26's result of a case none of its rules explains (empty: every difference from v25's is v26's):
-    - a record other than its round-1 field (`V26_FIELDS`) and the lines of its rules (`V26_RULES`);
+    - a record other than its round-1 field (`V26_FIELDS`) and the lines of its rules (`V26_RULES`), or than a
+      second try's line a v26 stop leaves out (`V26_STOPPED_RULES`);
     - a task both create with another order, or with spec fields other than the budget's (`BUDGET_FIELDS`: the step
       floors, which the committed budget delta report holds);
-    - a task only v25 creates without a v26 stop (`V26_STOPS`), a task only v26 creates that is no falsity repair;
-    - other cancels without a v26 stop."""
+    - a task only v25 creates without a v26 stop (`V26_STOPS`) or rule E's wait for a live sibling, a task only v26
+      creates that is no falsity repair;
+    - other cancels without a v26 stop or rule E's wait."""
     a, b = without_v26(base), without_v26(v26)
     if a == b:
         return []
@@ -271,9 +287,13 @@ def v26_differences(base: Json, v26: Json) -> list[str]:
     out: list[str] = []
     wa = {str(w["key"]): w["rec"] for w in cast(list[Json], a["writes"])}
     wb = {str(w["key"]): w["rec"] for w in cast(list[Json], b["writes"])}
+    stopped = bool(v26_stops(b))
     for k in sorted(set(wa) | set(wb)):
-        if wa.get(k) != wb.get(k) and rule_name(k) not in V26_RULES:
-            out.append(f"record {k}")
+        if wa.get(k) == wb.get(k) or rule_name(k) in V26_RULES:
+            continue
+        if stopped and k not in wb and rule_name(k) in V26_STOPPED_RULES:
+            continue
+        out.append(f"record {k}")
     ta = {str(x["id"]): x for x in cast(list[Json], a["tasks"])}
     tb = {str(x["id"]): x for x in cast(list[Json], b["tasks"])}
     for i in sorted(set(ta) & set(tb)):
@@ -283,15 +303,15 @@ def v26_differences(base: Json, v26: Json) -> list[str]:
         moved = {f for f in set(sa) | set(sb) if sa.get(f) != sb.get(f)} - BUDGET_FIELDS
         if moved:
             out.append(f"spec {i}: {sorted(moved)}")
-    stopped = bool(v26_stops(b))
+    held = stopped or _first_step_waits(b)
     for i in sorted(set(ta) - set(tb)):
-        if not stopped:
+        if not held:
             out.append(f"task {i} dropped")
     for i in sorted(set(tb) - set(ta)):
         role = cast(Json, cast(Json, tb[i]["spec"]).get("v5") or {}).get("role")
         if not (role == "skeleton" and _falsity_repairs(b)):
             out.append(f"task {i} added")
-    if a["cancelled"] != b["cancelled"] and not stopped:
+    if a["cancelled"] != b["cancelled"] and not held:
         out.append("cancels")
     return out
 
@@ -401,12 +421,24 @@ def sorry_stop_round(sc: scaffold.Scaffold, p: Json) -> int | None:
     return next((k + 1 for k, r in enumerate(rs[: int(p["round"]) - 1]) if rounds.sorry_only(r)), None)
 
 
+# A round ends at the first step boundary past its minute cap, so a recorded round can use a little more than the cap
+# it ran under (part of one step's overrun): a proof whose minutes exceed a cap by at most this many model-minutes was
+# made under that cap, and the same cap funds it.
+OVERRUN_MIN = 0.5
+
+
+def short(funded: float, used: float) -> bool:
+    """`funded` minutes are fewer than a recorded proof's `used` ones: by more than one step's overrun."""
+    return used - funded > OVERRUN_MIN
+
+
 def proof_losses(doc: Json, name: str, res: dict[str, Json], base: dict[str, Json] | None = None) -> list[str]:
     """Recorded proofs scaffold `name` would not have funded: a recorded proving task it creates with fewer usable
     minutes than the proof used, round 1 shorter than the proof's round 1 used (whichever round proved it), fewer
     rounds than the proof took (or a continuation its first round would not have started), a fix round the proof
     needed after a round its scaffold runs none after (`sorry_stop_round`); and, given the base scaffold's decisions
-    (`base`), a recorded proving task the base creates and `name` does not (deferred, dropped)."""
+    (`base`), a recorded proving task the base creates and `name` does not (deferred, dropped). Minutes are short
+    when they fall short by more than `OVERRUN_MIN`."""
     sc = scaffold.load(cast(scaffold.ScaffoldName, name))
     proved = proved_tasks(doc)
     out: list[str] = []
@@ -423,9 +455,9 @@ def proof_losses(doc: Json, name: str, res: dict[str, Json], base: dict[str, Jso
             first = float(cast(Json, p["first"]).get("model_min") or 0)
             n = int(p["round"])
             why: list[str] = []
-            if r.usable < float(p["used"]):
+            if short(r.usable, float(p["used"])):
                 why.append(f"{r.usable} usable min < {p['used']} the proof used")
-            if r.r1 < first:
+            if short(r.r1, first):
                 why.append(f"round 1 {r.r1} min < {first} the proof's round 1 used")
             if n > r.rounds:
                 why.append(f"proved in round {n}, but the task runs at most {r.rounds}")
@@ -486,8 +518,9 @@ def main(argv: list[str]) -> int:
     doc = RAC.load()
     if argv[:1] == ["budget"] and len(argv) == 3:
         a, b = argv[1], argv[2]
+        every = RAC.combined(doc, RAC.load_runs())  # the report covers both parts, as the tests do
         with tempfile.TemporaryDirectory() as td:
-            ra, rb = decided(doc, Path(td) / a, a), decided(doc, Path(td) / b, b)
+            ra, rb = decided(every, Path(td) / a, a), decided(every, Path(td) / b, b)
         print(budget_report(a, b, ra, rb), end="")
         return 0
     with tempfile.TemporaryDirectory() as td:

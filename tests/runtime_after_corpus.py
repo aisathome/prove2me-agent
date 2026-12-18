@@ -12,6 +12,14 @@ and the ledger alone, never from an implementation. The evidence cannot show a t
 while queued) or a cancel, so `research` holds what research's own replay of the case created (every id) and
 cancelled; the package's must be the same (a submit task is the worker's, so it is left out).
 
+From corpus-v6 it also holds `runtime/after-runs.json`, the same for the moderate-hard tasks of the later trials' runs
+(research runtime v22's, and this package's own under v23 and v24), built from each task's evidence, the ledger after
+the trial and the gateway's public task list: the spec its creator's replay made (the posted first outline's from its
+leaf's manifest), the ledger as the task's end read it (the objects stamped no later than that end's last write), the
+leaf's live tasks from the gateway's times. There `gateway` holds what the task list shows the decision created and
+cancelled, tasks that never ran included. A case is in the part only when the package's replay under its recorded
+scaffold equals what the run left.
+
 `replay` runs the package's stage (`holes.after.after_run`, or `assemble`) on a case with a fake gateway, Lean from the
 tape and the clock frozen. A proved assembly's submit task is the worker's (`submit.after_proved`), not the holes',
 so the expectation's submit rows are left out here.
@@ -35,6 +43,7 @@ from prove2me_agent.runtime.check import outline as O
 from prove2me_agent.runtime.check import verdict as V
 from prove2me_agent.runtime.holes import after as PA
 from prove2me_agent.runtime.holes import extract as E
+from prove2me_agent.runtime.holes import rules as RL
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
 from prove2me_agent.runtime.spec_types import ModelRun
@@ -42,8 +51,15 @@ from prove2me_agent.runtime.spec_types import ModelRun
 FILE = "runtime/after-v22.json"  # in the corpus
 SUMMARY = "runtime-after-v22.json"  # in tests/expected/
 FIRST_VERSION = 5  # the first corpus version with this part
-# the recorded runs' scaffold -> the package's: they differ in the prompt only
-SAME_AS = {"v21": "v22", "v22": "v22"}
+# from corpus-v6: the moderate-hard tasks of the later trials' runs (research runtime v22's, and this package's under
+# v23 and v24), with what the gateway's task list shows each decision created and cancelled
+RUNS_FILE = "runtime/after-runs.json"
+RUNS_SUMMARY = "runtime-after-runs.json"
+RUNS_VERSION = 6
+RECORDED = "recorded"  # the runs part's `scaffold`: each case's own (its spec's), as it ran
+# the recorded runs' scaffold -> the package's: research's v21 and v22 differ in the prompt only; the package's own
+# runs ran its scaffolds
+SAME_AS = {"v21": "v22", "v22": "v22", "v23": "v23", "v24": "v24", "v25": "v25"}
 # wall-clock stamps, not decisions (the research replay's VOLATILE)
 VOLATILE = {"s", "started_at", "run_finished_at", "build_s", "finished_at", "base_s", "at", "checked_at"}
 STAMPS = {"release"}  # an attempt's runtime commit
@@ -58,21 +74,32 @@ NOT_REPLAYED = (
 )
 
 
-def load() -> Json:
-    """The holes part of the corpus, or skip the calling test with the reason."""
+def load(file: str = FILE, first: int = FIRST_VERSION) -> Json:
+    """A holes part of the corpus (`file`, in the corpus from corpus-v`first`), or skip the calling test with the
+    reason."""
     have = RCC.locked_version()
-    if have < FIRST_VERSION and not os.environ.get("P2M_CORPUS"):
-        pytest.skip(NOT_REPLAYED.format(have=have, want=FIRST_VERSION))
+    if have < first and not os.environ.get("P2M_CORPUS"):
+        pytest.skip(NOT_REPLAYED.format(have=have, want=first))
     try:
-        path = recordings.root() / FILE
+        path = recordings.root() / file
         if not path.exists():
-            raise recordings.Unavailable(f"no {FILE} in {path.parent.parent}")
+            raise recordings.Unavailable(f"no {file} in {path.parent.parent}")
     except recordings.Unavailable as e:
         msg = f"test corpus not available: {e} (see tests/regression/README.md)"
-        if os.environ.get(recordings.REQUIRED) == "1" and RCC.locked_version() >= FIRST_VERSION:
+        if os.environ.get(recordings.REQUIRED) == "1" and RCC.locked_version() >= first:
             pytest.fail(msg)
         pytest.skip(msg)
     return cast(Json, json.loads(path.read_text(encoding="utf-8")))
+
+
+def load_runs() -> Json:
+    """The runs part (`RUNS_FILE`, from corpus-v6), or skip the calling test with the reason."""
+    return load(RUNS_FILE, RUNS_VERSION)
+
+
+def combined(*docs: Json) -> Json:
+    """The cases of several holes parts as one (their case names are unique across the parts)."""
+    return {"scaffold": "+".join(str(d["scaffold"]) for d in docs), "cases": [c for d in docs for c in d["cases"]]}
 
 
 def steady(x: Any) -> Any:
@@ -261,14 +288,28 @@ def replay(case: Json, tmp: Path, as_scaffold: str | None = None) -> Json:
 
 
 def expected_of(case: Json) -> Json:
+    """What the case's decision must do: the run's ledger writes and the created tasks it ran, and every task it
+    created and cancelled, from research's replay (`research`, the v22 part) or the gateway's task list (`gateway`,
+    the runs part)."""
     want = cast(Json, case["expected"])
-    research = cast(Json, case["research"])
+    made = cast(Json, case["research"] if "research" in case else case["gateway"])
     return {
         "writes": want["writes"],
         "next": [r for r in cast(list[Json], want["next"]) if r.get("role") != "submit"],
-        "created": sorted(str(t) for t in cast(list[str], research["created"]) if "-submit-" not in str(t)),
-        "cancelled": sorted(str(t) for t in cast(list[str], research["cancelled"])),
+        "created": sorted(str(t) for t in cast(list[str], made["created"]) if "-submit-" not in str(t)),
+        "cancelled": sorted(str(t) for t in cast(list[str], made["cancelled"])),
     }
+
+
+def unshadowed(result: Json) -> Json:
+    """A result without its shadow lines (`rules.shadow`: what a rule would have done). The recorded runs predate the
+    shadow log, so they wrote none; v22 writes no rule lines at all."""
+
+    def shadow(w: Json) -> bool:
+        rec: object = w["rec"]
+        return "/rules/" in str(w["key"]) and isinstance(rec, dict) and RL.shadow(cast(Json, rec))
+
+    return {**result, "writes": [w for w in cast(list[Json], result["writes"]) if not shadow(w)]}
 
 
 def results(doc: Json, tmp: Path) -> dict[str, str]:
@@ -277,7 +318,7 @@ def results(doc: Json, tmp: Path) -> dict[str, str]:
     for k, case in enumerate(cast(list[Json], doc["cases"])):
         name = str(case.get("case") or case.get("task"))
         try:
-            got = replay(case, tmp / f"c{k}")
+            got = unshadowed(replay(case, tmp / f"c{k}"))
         except Exception as e:  # noqa: BLE001 - one case's error is its result
             out[name] = f"error: {type(e).__name__}: {e}"
             continue
@@ -286,8 +327,8 @@ def results(doc: Json, tmp: Path) -> dict[str, str]:
     return out
 
 
-def expected() -> Json:
-    return cast(Json, json.loads((recordings.EXPECTED / SUMMARY).read_text(encoding="utf-8")))
+def expected(summary: str = SUMMARY) -> Json:
+    return cast(Json, json.loads((recordings.EXPECTED / summary).read_text(encoding="utf-8")))
 
 
 def summary(doc: Json, res: dict[str, str]) -> Json:
@@ -307,10 +348,15 @@ def summary(doc: Json, res: dict[str, str]) -> Json:
             "cancelled": sum(len(cast(list[Any], expected_of(c)["cancelled"])) for c in cases),
             "lean_runs": sum(len(cast(list[Any], c["lean"])) for c in cases),
             "prechecks": sum(c.get("pre") is not None for c in cases),
+            **({"scaffolds": _scaffolds(cases)} if doc["scaffold"] == RECORDED else {}),
         },
         "same_as_research": sum(v == "ok" for v in res.values()),
         "digest": hashlib.sha256(json.dumps(res, sort_keys=True).encode()).hexdigest(),
     }
+
+
+def _scaffolds(cases: list[Json]) -> dict[str, int]:
+    return dict(sorted(Counter(str(cast(Json, c["spec"])["scaffold"]) for c in cases).items()))
 
 
 def explain(res: dict[str, str]) -> str:
