@@ -38,7 +38,7 @@
   },
   "properties": {
     "trial": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,15}$", "description": "the trial id, t<N>"},
-    "scaffold": {"type": "string", "pattern": "^v[0-9]+$"},
+    "scaffold": {"type": "string", "pattern": "^v[0-9]+(\\.[0-9]+)?$"},
     "submit": {"enum": ["auto", "off"], "description": "auto: a proved leaf is submitted to prove2me (default off)"},
     "index": {"type": "boolean", "description": "look leaves up in the statement index (on when the scaffold's declaration says so)"},
     "outline_min_holes": {"type": "integer", "minimum": 1},
@@ -97,7 +97,7 @@
       "required": ["scaffold", "seed"],
       "description": "an A/B within the plan: its leaves (but the calibration lane's) split between the plan's scaffold (arm main) and `scaffold` (arm ab), randomised by `seed` within each stratum (`strata`: leaf id or alias -> stratum, e.g. new or retried, earlier progress, closure; a leaf without one is in the stratum \"\")",
       "properties": {
-        "scaffold": {"type": "string", "pattern": "^v[0-9]+$"},
+        "scaffold": {"type": "string", "pattern": "^v[0-9]+(\\.[0-9]+)?$"},
         "seed": {"type": "string", "minLength": 1},
         "strata": {"type": "object", "additionalProperties": {"type": "string"}}
       }

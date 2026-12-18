@@ -39,25 +39,25 @@
           "type": "object",
           "required": ["scaffold", "case_cap_gpu_h", "pins"],
           "properties": {
-            "scaffold": {"type": "string", "pattern": "^v[0-9]+$"},
+            "scaffold": {"type": "string", "pattern": "^v[0-9]+(\\.[0-9]+)?$"},
             "case_cap_gpu_h": {"type": ["number", "null"], "exclusiveMinimum": 0},
             "pins": {"type": "object"},
             "split": {
               "type": "object",
               "required": ["candidate"],
-              "properties": {"candidate": {"type": "string", "pattern": "^v[0-9]+$"}}
+              "properties": {"candidate": {"type": "string", "pattern": "^v[0-9]+(\\.[0-9]+)?$"}}
             },
             "paired": {"type": "object"},
-            "ab": {"type": "object", "required": ["scaffold"], "properties": {"scaffold": {"type": "string", "pattern": "^v[0-9]+$"}}, "description": "an A/B within the lane's plan: the other scaffold its leaves are split with"}
+            "ab": {"type": "object", "required": ["scaffold"], "properties": {"scaffold": {"type": "string", "pattern": "^v[0-9]+(\\.[0-9]+)?$"}}, "description": "an A/B within the lane's plan: the other scaffold its leaves are split with"}
           }
         },
         "moderate_hard": {
           "type": "object",
           "required": ["scaffold", "case_cap_gpu_h"],
           "properties": {
-            "scaffold": {"type": "string", "pattern": "^v[0-9]+$"},
+            "scaffold": {"type": "string", "pattern": "^v[0-9]+(\\.[0-9]+)?$"},
             "case_cap_gpu_h": {"type": "number", "exclusiveMinimum": 0},
-            "ab": {"type": "object", "required": ["scaffold"], "properties": {"scaffold": {"type": "string", "pattern": "^v[0-9]+$"}}, "description": "an A/B within the lane's plan: the other scaffold its leaves are split with"}
+            "ab": {"type": "object", "required": ["scaffold"], "properties": {"scaffold": {"type": "string", "pattern": "^v[0-9]+(\\.[0-9]+)?$"}}, "description": "an A/B within the lane's plan: the other scaffold its leaves are split with"}
           }
         }
       }

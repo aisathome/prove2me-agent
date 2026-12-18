@@ -488,7 +488,7 @@ def test_release_eligibility() -> None:
     kinds = ["p2m-v17", "p2m-v18"]  # DIFFERS release canary
     assert R.eligibility() == {
         **g["eligibility"],
-        "scaffolds": ["v22", "v23", "v24"],
+        "scaffolds": ["v22", "v23", "v24", "v24.1"],
         "model_kinds": kinds,
         "opt_in_kinds": kinds,
     }

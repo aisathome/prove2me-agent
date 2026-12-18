@@ -4,8 +4,9 @@
 A scaffold is a JSON file under `data/scaffolds/`, checked against `data/scaffold.schema.json` when it is loaded:
 every key is required and no other key is allowed, so a setting can never come from a default in code. Its `texts`
 pin every text its messages are rendered from by file and sha256; loading reads them and fails when one is missing or
-changed (`templates.load`). The package knows three scaffolds, v22, v23 and v24; each later one is the one before plus
-the features its declaration turns on (each one a key that the earlier ones declare off). RULES.md (part "Runtime")
+changed (`templates.load`). The package knows four scaffolds, v22, v23, v24 and v24.1; each of v23 and v24 is the one
+before plus the features its declaration turns on (each one a key that the earlier ones declare off); v24.1 is v24 with
+two of them (`step_continuation`, `sibling_reserve_min`) declared off again. RULES.md (part "Runtime")
 gives the reason for each setting; the code names the setting.
 """
 
@@ -22,7 +23,7 @@ import jsonschema
 from prove2me_agent.runtime import templates
 from prove2me_agent.runtime.templates import MESSAGE_KINDS, OPTIONAL_KINDS, MessageKind, Texts
 
-ScaffoldName = Literal["v22", "v23", "v24"]
+ScaffoldName = Literal["v22", "v23", "v24", "v24.1"]
 SCAFFOLDS: tuple[ScaffoldName, ...] = get_args(ScaffoldName)
 
 
@@ -319,6 +320,8 @@ def _file(name: ScaffoldName) -> str:
             return "v23.json"
         case "v24":
             return "v24.json"
+        case "v24.1":
+            return "v24.1.json"
         case _:
             assert_never(name)
 

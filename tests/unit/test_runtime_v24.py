@@ -32,6 +32,12 @@ V24_TEXTS = {
 }
 # the step execution's switches (session, rounds, watches): booleans, read as `Scaffold.<name>`
 STEP_SWITCHES = ("budget_exit_message", "stray_action_watch", "step_continuation")
+# the scaffolds that turn each switch on (v24.1 turns the continuation off again: tests/unit/test_runtime_v24_1.py)
+SWITCHED_ON = {
+    "budget_exit_message": {"v24", "v24.1"},
+    "stray_action_watch": {"v24", "v24.1"},
+    "step_continuation": {"v24"},
+}
 
 
 # ----------------------------------------------------------------------------- the declaration
@@ -50,7 +56,7 @@ def test_v24_is_v23_with_its_features_on() -> None:
 
 @pytest.mark.parametrize("name", STEP_SWITCHES)
 def test_the_step_execution_switches_are_off_before_v24(name: str) -> None:
-    assert [getattr(scaffold.load(s), name) for s in scaffold.SCAFFOLDS] == [False, False, True]
+    assert {s for s in scaffold.SCAFFOLDS if getattr(scaffold.load(s), name)} == SWITCHED_ON[name]
 
 
 def test_every_scaffold_declares_v24s_keys() -> None:

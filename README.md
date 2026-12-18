@@ -110,9 +110,11 @@ what it returns.
 
 Runs one prove2me task from the queue: an outline, a hole, the in-place steps, an assembly or a submit. Its scaffolds
 are declared in full in `src/prove2me_agent/runtime/data/scaffolds/`: v22; v23, which is v22 with the features of
-[RULES.md, Scaffold v23](RULES.md#scaffold-v23-declared-features-v22-declares-each-one-off) turned on; and v24, which
+[RULES.md, Scaffold v23](RULES.md#scaffold-v23-declared-features-v22-declares-each-one-off) turned on; v24, which
 is v23 with the features of [RULES.md, Scaffold v24](RULES.md#scaffold-v24-declared-features-v22-and-v23-declare-each-one-off)
-turned on; a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
+turned on; and v24.1, which is v24 with the step box, the continuation and the sibling reserve off again
+([RULES.md, Scaffold v24.1](RULES.md#scaffold-v241-v24-with-the-box-the-continuation-and-the-sibling-reserve-off));
+a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
 
 - the **task spec** contract, `data/task-spec.schema.json` (version 2): a poster checks a spec with it before posting,
   and the runtime refuses one that does not validate;

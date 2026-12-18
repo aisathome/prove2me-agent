@@ -128,9 +128,9 @@ The texts, the contract, the session, its watches, the rounds and the check are 
 
 | rule | reason |
 |---|---|
-| a task spec must validate against `data/task-spec.schema.json` (version 2, scaffold v22, v23 or v24) or the task is refused before any work | a runner that guesses a missing field runs a different experiment than the one posted |
+| a task spec must validate against `data/task-spec.schema.json` (version 2, scaffold v22, v23, v24 or v24.1) or the task is refused before any work | a runner that guesses a missing field runs a different experiment than the one posted |
 | the spec's `pins` (harness, claim kind, scaffold, spec version, statement index) must match the runner, or the task is given back | a task run with another harness or index is not comparable, and another runner may have the right one |
-| three scaffolds, v22, v23 (v22 with the features below on) and v24 (v23 with its own on); each declares every feature, on or off, and the declaration is validated against `data/scaffold.schema.json` at load | a default or an inherited setting is how a run silently used another version's texts |
+| four scaffolds, v22, v23 (v22 with the features below on), v24 (v23 with its own on) and v24.1 (v24 with two of them off again); each declares every feature, on or off, and the declaration is validated against `data/scaffold.schema.json` at load | a default or an inherited setting is how a run silently used another version's texts |
 | every text a scaffold's messages are rendered from is pinned in its declaration by file and sha256 (`texts`); loading fails when a pinned file is missing, is not named `<name>.md` or `<name>.vN.md`, or has another sha256, and rendering fails for a name the scaffold does not pin | a text edited under a scaffold that shipped with it would run another experiment under the same name |
 | a template is a file under `data/prompts/`; a missing field or an extra field raises | a message with a hole in it, or with another task's text, must stop the run, not reach the model |
 | a later scaffold that changes a text adds a sibling file (`outline-first-edit.v23.md`) and its own declaration pointing at it, with a new id for that message in `messages`; the old file stays as long as a shipped scaffold pins it | a shipped scaffold keeps sending the words it was measured with, and a run's record still says which text was read |
@@ -280,6 +280,17 @@ of a scaffold that turns one on is not posted: no trial records v24 over v23's b
 | a round 1 that ends with a compiling file and `sorry`s left (refused for `sorry` alone, our check's copy with goal stand-ins built and printed the goals) gets one continuation round in the same session: the goals by line, the instruction to state each gap as its own lemma and close them one at a time, at most `min(45, the task's budget less round 1's minutes)` (`holes.budget.full_cap_min`), with round 1's steps per minute; none under the reserve's smallest task. It replaces the fix rounds; any other round 1 ends the task (the leaf's second try decides what follows), and the attempt records the box and the continuation (`continuation`) | a second try from an empty file proved nothing in the recorded trials; fix rounds mostly went to tasks that failed. Repair in place, with the goals, is what the step had left |
 | per step, `step_budget.json` records whether the thinking was cut, which exit message the node forced (ours or its own), the stray watch's detection and the node's tier when the gateway reports one; each round's record counts them (`step_budget`) | the measurement plan reads the cut rate, the exit message and the stray firings per step |
 | `preserve_thinking` (the chat template keeps earlier turns' thinking) and a larger `thinking_budget` are plan settings for a bench's arms, off unless a plan says so | each changes the model's context or its cost; neither is a default before a bench measures it |
+
+## Scaffold v24.1 (v24 with the box, the continuation and the sibling reserve off)
+
+v24.1 is v24 with two keys declared as v23 declares them: `step_continuation: false` and `sibling_reserve_min: 0`.
+Every other v24 rule stays on (stop-loss, resume, depth-first, the extension, the step order, the outline caps, the
+budget-exit message, the stray watch). v24 itself is unchanged.
+
+| rule | reason |
+|---|---|
+| no box and no continuation (`step_continuation: false`): a hole or in-place task's round 1 runs to its caps' minutes, and a round 1 that fails gets the plan's fix rounds and the extra ones while the errors fall (`rounds.round_plan`), as in v23 | under v24 a round 1 that ended with Lean errors (not a compiling file with `sorry`s) ended the task: the minutes funded for its fix rounds were never used. 8 of v23's 18 first-try proofs of the riskiest step came in a fix round or in a round 1 longer than the box |
+| no sibling reserve (`sibling_reserve_min: 0`): a step's task is funded from the whole free budget (`budget.allot`), and `clamp` keeps its fix rounds when round 1 still gets the reserve's smallest task | with the reserve on, the riskiest step's task was funded at most its round 1's minutes (110); `clamp` then took the three fix rounds (3 x 20) out of that, so round 1 ran 50 minutes, the same as the box, and the box's extension could not act. In the first trial on v24 no riskiest step was proved on its first try, against 18 of 26 on v23 |
 
 ## Messages (`prompts.py`, `data/prompts/`)
 

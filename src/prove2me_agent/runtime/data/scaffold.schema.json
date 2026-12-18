@@ -57,7 +57,8 @@
       "enum": [
         "v22",
         "v23",
-        "v24"
+        "v24",
+        "v24.1"
       ],
       "description": "the scaffold's name; a task spec names it"
     },
