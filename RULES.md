@@ -334,6 +334,18 @@ give the time and rounds the same review.
 | the statement index is not read at posting: the worker that claims a leaf's first task gates it | the poster needs no index, and the gate runs with the export the task pins |
 | after the tasks, the trial's campaign is put running with their leaves (merged onto the items it has; a plan's `campaign_part` adds a part), and its priority class set to `trial` unless an operator set one; a failure there is logged and never fails the post | the public page follows the queue, but the tasks are the record |
 
+## Writing a trial's posting files (`post/trialwrite.py`, `post/registry.py`)
+
+| rule | reason |
+|---|---|
+| everything is built and checked before the first file is written; one failure writes nothing | a half-written trial (a selection without its registry lines, a plan naming leaves no selection holds) cannot be posted and is easy to post wrongly |
+| a leaf's definition closure must resolve, with no `sorry`, `opaque` or `axiom` and at most 4 modules, and no text a task will carry may trip the personal-data filter | the same rules as the selection's; such a leaf could not be proved or would be routed to trusted nodes only |
+| a leaf's id is `p2m-` and the first 6 hex of its theorem's id, 8 when those 6 are already another theorem's; an id in the registry never changes, and the registry is only appended to, under `leaves.jsonl.lock` | plans, task ids and the hole ledger name leaves by id for good; two writers must not interleave |
+| a new leaf's alias is `N` and the number after the registry's largest; a write again for the same leaves keeps their aliases and adds no registry line | the dry run before the approval and the approved write give the same files; an alias names one theorem in its selection |
+| the preregistration must hold: every new leaf in a lane its reading allows (default: easy or moderate; hard: moderate-hard or hard), no lane over the write file's cap, one calibration leaf at most, every leaf on the runners' Mathlib revision (the package's own Lean project) | the selection record is what was registered before any result; a leaf off the runners' environment cannot be checked there |
+| the plans must validate as plans and the settings file as a settings file with the write file's approval line; each plan block's leaves must be the new selection's or already registered in the block's selection | `p2m-runtime post` would refuse them later, after the registry was written |
+| a selection folder that holds other leaves is never replaced | a posted trial's record is not overwritten by another trial's write |
+
 ## The worker, the store and the submit task (`worker.py`, `task.py`, `store.py`, `submit.py`, `results.py`)
 
 | rule | reason |

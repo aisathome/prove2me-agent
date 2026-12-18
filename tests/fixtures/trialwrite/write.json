@@ -1,0 +1,264 @@
+{
+ "schema": "p2m-trial-write/1",
+ "approved": "approved: a synthetic trial for the tests",
+ "selection": {
+  "folder": "2000-01-07-t36mh",
+  "asof": "2000-01-07T09:00:00Z",
+  "mode": "trial 36's synthetic moderate-hard leaves, for the tests; zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+  "rubric": "rubric.md@000000000000",
+  "rules": {
+   "hard": 3,
+   "why": "synthetic"
+  },
+  "lane": "hard",
+  "caps": {
+   "default": 0,
+   "hard": 3,
+   "continuation": 0
+  },
+  "calibration": {
+   "id": "C01",
+   "selection": "2000-01-01",
+   "leaf": "p2m-a6ee9d"
+  },
+  "leaves": [
+   {
+    "row": {
+     "theorem_id": "f0a1b2c3-0001-4000-8000-000000000001",
+     "theorem_name": "DemoW1.lemma_two_defs",
+     "theorem_title": "A synthetic statement W1",
+     "preamble": "import Mathlib\nimport Definitions.Def_DemoW1_Top\n\nopen DemoW1\n\n",
+     "formal_statement": "theorem DemoW1.lemma_two_defs (n : Nat) : n < f n := by\n  sorry\n",
+     "natural_language_statement": "For every n, n is less than f n.",
+     "created_at": "2000-01-01T10:00:00",
+     "created_by_username": "creator-a",
+     "mathlib_rev": "0df444a360eaa60ab8c11dca51a86af692955474",
+     "status": "Open",
+     "visibility": "public"
+    },
+    "reading": {
+     "class": "moderate-hard",
+     "signals": [
+      "long_chain"
+     ],
+     "note": "two definition modules, one on the other",
+     "lane_allowed": "hard"
+    },
+    "rank": 1,
+    "reuse_likely": false,
+    "why": "synthetic hard lane: moderate-hard (long_chain): two definition modules, one on the other",
+    "orphan": false,
+    "orphan_parents": [],
+    "notes": [
+     "a note kept on the record"
+    ],
+    "leaf_id": "p2m-f0a1b2",
+    "closure": [
+     "DemoW1_Base",
+     "DemoW1_Top"
+    ]
+   },
+   {
+    "row": {
+     "theorem_id": "35ed0b77-0002-4000-8000-000000000002",
+     "theorem_name": "DemoW2.lemma_collides",
+     "theorem_title": "A synthetic statement W2 (ünïcode kept)",
+     "preamble": "import Mathlib\n\n",
+     "formal_statement": "theorem DemoW2.lemma_collides (n : Nat) : n ≤ n + n := by\n  sorry\n",
+     "natural_language_statement": "",
+     "created_at": "2000-01-02T11:00:00",
+     "created_by_username": "creator-b",
+     "mathlib_rev": "0df444a360eaa60ab8c11dca51a86af692955474",
+     "status": "Open",
+     "visibility": "public"
+    },
+    "reading": {
+     "class": "hard",
+     "signals": [
+      "analysis",
+      "structure"
+     ],
+     "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "uncertain": true
+    },
+    "rank": null,
+    "reuse_likely": true,
+    "why": "synthetic hard lane, a why over four hundred characters: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "orphan": true,
+    "orphan_parents": [
+     {
+      "main_theorem_id": "aaaaaaaa-0000-4000-8000-000000000000"
+     }
+    ],
+    "notes": []
+   },
+   {
+    "row": {
+     "theorem_id": "c0ffee00-0003-4000-8000-000000000003",
+     "theorem_name": "DemoW3.lemma_module",
+     "theorem_title": null,
+     "preamble": "module\n\npublic import Mathlib\npublic import Definitions.Def_DemoW3_Mod\n\n",
+     "formal_statement": "theorem DemoW3.lemma_module (n : Nat) : n ≤ DemoW3.h n := by\n  sorry\n",
+     "natural_language_statement": "For every n, n is at most 2n.",
+     "created_at": "2000-01-01T10:00:00",
+     "created_by_username": null,
+     "mathlib_rev": "0df444a360eaa60ab8c11dca51a86af692955474",
+     "status": "Open",
+     "visibility": "public"
+    },
+    "reading": {
+     "class": "moderate-hard",
+     "signals": [
+      "structure"
+     ],
+     "note": "a module-file statement"
+    },
+    "why": "synthetic hard lane: a module file",
+    "orphan": false,
+    "orphan_parents": [
+     {
+      "main_theorem_id": "dropped-when-not-an-orphan"
+     }
+    ]
+   }
+  ]
+ },
+ "definition_files": [
+  "definitions.json"
+ ],
+ "files": {
+  "trials/t36.json": {
+   "schema": "p2m-trial/1",
+   "trial": 36,
+   "previous": 35,
+   "date": "2000-01-07",
+   "script": "synthetic",
+   "approved": "approved: a synthetic trial for the tests",
+   "selection": {
+    "lane": 14,
+    "reserves": 0,
+    "lookup_budget": 2300,
+    "lookup_round2": 0,
+    "req_per_usable": 192,
+    "mix_other": 0,
+    "per_ns_proven": 8,
+    "rules": {
+     "version": "v3",
+     "default": [
+      14,
+      14
+     ],
+     "hard": 0,
+     "continuation": "synthetic",
+     "default_per_creator": null,
+     "why": "synthetic",
+     "one_per_source": false,
+     "reuse_likely": "synthetic",
+     "submissions": "synthetic",
+     "lookups": "synthetic"
+    },
+    "in_hand": {},
+    "mh_in_hand": {},
+    "per_source": 2,
+    "submissions_out": "accepted_or_pending",
+    "ns_cap": "read_prescreened"
+   },
+   "lanes": {
+    "default": {
+     "scaffold": "v22",
+     "case_cap_gpu_h": 2.0,
+     "pins": {
+      "scaffold": "v22",
+      "harness_min": "0.4.1",
+      "statement_index": "627eb1723e31"
+     }
+    },
+    "calibration": {
+     "case_cap_gpu_h": 1.5
+    },
+    "moderate_hard": {
+     "scaffold": "v23",
+     "case_cap_gpu_h": 2.5,
+     "campaign_part": "moderate-hard leaf",
+     "leaves": 20,
+     "owner": "2000-01-06"
+    }
+   },
+   "plan": {
+    "submit": "auto",
+    "index": true,
+    "outline_min_holes": 1,
+    "max_tries": 2,
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+   },
+   "report": {
+    "cap_reference_gpu_h": 1.5,
+    "cap_reference_of": "synthetic"
+   },
+   "decisions": []
+  },
+  "plans/t36-mh.json": {
+   "trial": "t36",
+   "scaffold": "v23",
+   "submit": "auto",
+   "index": true,
+   "outline_min_holes": 1,
+   "max_tries": 2,
+   "steps": 110,
+   "minutes": 110,
+   "fix_rounds": 1,
+   "fix_steps": 20,
+   "fix_minutes": 20,
+   "case_cap": {
+    "gpu_h": 2.5
+   },
+   "campaign_part": "moderate-hard leaf",
+   "pins": {
+    "scaffold": "v23",
+    "harness_min": "0.4.1",
+    "statement_index": "627eb1723e31"
+   },
+   "text": "Trial 36's synthetic moderate-hard leaves (ünïcode kept).",
+   "_notes": [
+    "A synthetic plan for the tests: three new leaves and one carried from trial 35."
+   ],
+   "blocks": [
+    {
+     "group": "open-hard",
+     "lane": "hard",
+     "selection": "2000-01-07-t36mh",
+     "leaves": [
+      "p2m-f0a1b2",
+      "p2m-35ed0b77",
+      "p2m-c0ffee"
+     ],
+     "classes": {
+      "p2m-f0a1b2": "moderate-hard",
+      "p2m-35ed0b77": "hard",
+      "p2m-c0ffee": "moderate-hard"
+     },
+     "orphans": {
+      "p2m-35ed0b77": "aaaaaaaa-0000-4000-8000-000000000000"
+     },
+     "order": 0
+    },
+    {
+     "group": "open-hard",
+     "lane": "continuation",
+     "selection": "2000-01-05-t35mh",
+     "leaves": [
+      "p2m-2ae16f"
+     ],
+     "classes": {
+      "p2m-2ae16f": "moderate-hard"
+     },
+     "order": 0
+    }
+   ]
+  }
+ }
+}

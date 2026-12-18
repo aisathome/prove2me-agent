@@ -1,0 +1,161 @@
+{
+ "snapshot": "2000-01-07-t36mh",
+ "asof": "2000-01-07T09:00:00Z",
+ "mode": "trial 36's synthetic moderate-hard leaves, for the tests; zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+ "environment": {
+  "toolchain": "leanprover/lean4:v4.33.1",
+  "mathlib_rev": "0df444a360eaa60ab8c11dca51a86af692955474"
+ },
+ "environment_unchanged": true,
+ "rubric": "rubric.md@000000000000",
+ "rules": {
+  "hard": 3,
+  "why": "synthetic"
+ },
+ "approved": "approved: a synthetic trial for the tests",
+ "leaves": [
+  {
+   "id": "N326",
+   "group": "open",
+   "lane": "hard",
+   "leaf_id": "p2m-f0a1b2",
+   "theorem_id": "f0a1b2c3-0001-4000-8000-000000000001",
+   "theorem_name": "DemoW1.lemma_two_defs",
+   "slug": "DemoW1_lemma_two_defs",
+   "title": "A synthetic statement W1",
+   "created_at": "2000-01-01T10:00:00",
+   "created_by": "creator-a",
+   "mathlib_rev": "0df444a360eaa60ab8c11dca51a86af692955474",
+   "preamble": "import Mathlib\nimport Definitions.Def_DemoW1_Top\n\nopen DemoW1\n\n",
+   "formal_statement": "theorem DemoW1.lemma_two_defs (n : Nat) : n < f n := by\n  sorry\n",
+   "natural_language_statement": "For every n, n is less than f n.",
+   "closure": [
+    "DemoW1_Base",
+    "DemoW1_Top"
+   ],
+   "reading": {
+    "class": "moderate-hard",
+    "signals": [
+     "long_chain"
+    ],
+    "note": "two definition modules, one on the other",
+    "lane_allowed": "hard"
+   },
+   "reuse_likely": false,
+   "why": "synthetic hard lane: moderate-hard (long_chain): two definition modules, one on the other",
+   "orphan": false,
+   "orphan_parents": [],
+   "notes": [
+    "a note kept on the record"
+   ]
+  },
+  {
+   "id": "N327",
+   "group": "open",
+   "lane": "hard",
+   "leaf_id": "p2m-35ed0b77",
+   "theorem_id": "35ed0b77-0002-4000-8000-000000000002",
+   "theorem_name": "DemoW2.lemma_collides",
+   "slug": "DemoW2_lemma_collides",
+   "title": "A synthetic statement W2 (ünïcode kept)",
+   "created_at": "2000-01-02T11:00:00",
+   "created_by": "creator-b",
+   "mathlib_rev": "0df444a360eaa60ab8c11dca51a86af692955474",
+   "preamble": "import Mathlib\n\n",
+   "formal_statement": "theorem DemoW2.lemma_collides (n : Nat) : n ≤ n + n := by\n  sorry\n",
+   "natural_language_statement": "",
+   "closure": [],
+   "reading": {
+    "class": "hard",
+    "signals": [
+     "analysis",
+     "structure"
+    ],
+    "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "uncertain": true
+   },
+   "reuse_likely": true,
+   "why": "synthetic hard lane, a why over four hundred characters: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "orphan": true,
+   "orphan_parents": [
+    {
+     "main_theorem_id": "aaaaaaaa-0000-4000-8000-000000000000"
+    }
+   ]
+  },
+  {
+   "id": "N328",
+   "group": "open",
+   "lane": "hard",
+   "leaf_id": "p2m-c0ffee",
+   "theorem_id": "c0ffee00-0003-4000-8000-000000000003",
+   "theorem_name": "DemoW3.lemma_module",
+   "slug": "DemoW3_lemma_module",
+   "title": null,
+   "created_at": "2000-01-01T10:00:00",
+   "created_by": null,
+   "mathlib_rev": "0df444a360eaa60ab8c11dca51a86af692955474",
+   "preamble": "module\n\npublic import Mathlib\npublic import Definitions.Def_DemoW3_Mod\n\n",
+   "formal_statement": "theorem DemoW3.lemma_module (n : Nat) : n ≤ DemoW3.h n := by\n  sorry\n",
+   "natural_language_statement": "For every n, n is at most 2n.",
+   "closure": [
+    "DemoW3_Mod"
+   ],
+   "reading": {
+    "class": "moderate-hard",
+    "signals": [
+     "structure"
+    ],
+    "note": "a module-file statement"
+   },
+   "reuse_likely": false,
+   "why": "synthetic hard lane: a module file",
+   "orphan": false,
+   "orphan_parents": []
+  }
+ ],
+ "reserves": [],
+ "continuation": [],
+ "calibration": {
+  "id": "C01",
+  "leaf": "p2m-a6ee9d",
+  "selection": "2000-01-01",
+  "theorem_id": "a6ee9d8c-6172-fa32-bcab-ba647edcc8e5"
+ },
+ "preregistered": [
+  {
+   "leaf_id": "p2m-f0a1b2",
+   "alias": "N326",
+   "lane": "hard",
+   "selection": "2000-01-07-t36mh",
+   "class": "moderate-hard",
+   "signals": [
+    "long_chain"
+   ],
+   "orphan": false
+  },
+  {
+   "leaf_id": "p2m-35ed0b77",
+   "alias": "N327",
+   "lane": "hard",
+   "selection": "2000-01-07-t36mh",
+   "class": "hard",
+   "signals": [
+    "analysis",
+    "structure"
+   ],
+   "orphan": true
+  },
+  {
+   "leaf_id": "p2m-c0ffee",
+   "alias": "N328",
+   "lane": "hard",
+   "selection": "2000-01-07-t36mh",
+   "class": "moderate-hard",
+   "signals": [
+    "structure"
+   ],
+   "orphan": false
+  }
+ ]
+}
