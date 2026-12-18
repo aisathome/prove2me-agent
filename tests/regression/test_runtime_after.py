@@ -112,7 +112,7 @@ def test_no_recorded_proof_is_funded_short(
     """A recorded proving task, created again under a later scaffold, gets at least the minutes and the rounds its
     proof used."""
     assert not OR.proof_losses(doc, base, decisions(base))  # the scaffold compared with funds them all
-    lost = OR.proof_losses(doc, name, decisions(name))
+    lost = OR.proof_losses(doc, name, decisions(name), decisions(base))
     if name in KNOWN_BAD:
         assert lost, f"{name} is listed as known bad but funds every recorded proof: take it out of KNOWN_BAD"
         return
@@ -133,12 +133,16 @@ def test_no_new_stop_ends_a_recorded_proved_leaf(
 def test_v24s_known_losses_are_what_the_checks_show(
     doc: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
 ) -> None:
-    lost = OR.proof_losses(doc, "v24", decisions("v24"))
+    lost = OR.proof_losses(doc, "v24", decisions("v24"), decisions("v23"))
     assert [x.split(": ", 1)[0] for x in lost] == [
+        "hole-01 trial-03-p2m-000002-s1-h03",  # two proving steps the sibling reserve does not create
+        "hole-01 trial-03-p2m-000002-s1-h06",
+        "hole-04 trial-03-p2m-000002-s1-h03",
         "hole-32 trial-04-p2m-000017-s1-h01",  # proved in a fix round after a round 1 that did not compile
         "hole-35 trial-04-p2m-000015-s1-h05-a2",  # a second try of 15 minutes; the proof took 44
-        "skeleton-35 trial-05-p2m-000028-s1-h02",  # proved in round 3
+        "skeleton-35 trial-05-p2m-000028-s1-h02",  # round 1 cut to 50 minutes; proved in round 3 of at most 2
     ]
-    assert "15 usable min < 44.0 the proof used" in lost[1]
+    assert "not created" in lost[0] and "15 usable min < 44.0 the proof used" in lost[4]
+    assert "round 1 50 min < 69.0" in lost[5] and "proved in round 3, but the task runs at most 2" in lost[5]
     stops = OR.new_stops(doc, decisions("v23"), decisions("v24"))
     assert len(stops) == 3 and {x.rsplit(": ", 1)[1] for x in stops} == {"first_step_failed", "unseeded_outline"}

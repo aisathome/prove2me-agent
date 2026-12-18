@@ -36,11 +36,11 @@ second try         60    0     15   15  -                                     50
 second try         90    0     15   15  -                                     50+20         15    0
 second try        110    0     15   15  -                                     50+20         15    0
 second try        130    0     15   15  -                                     50+20         15    0
-repair outline     30    0     30   20  - + pre-check 10                      -             30    0
-repair outline     60    0     45   20  1 fix x 15 min + pre-check 10         -             45    0
-repair outline     90    0     45   20  1 fix x 15 min + pre-check 10         -             45    0
-repair outline    110    0     45   20  1 fix x 15 min + pre-check 10         -             45    0
-repair outline    130    0     45   20  1 fix x 15 min + pre-check 10         -             45    0
+repair outline     30    0  none: the leaf ends (first_step_failed)
+repair outline     60    0  none: the leaf ends (first_step_failed)
+repair outline     90    0  none: the leaf ends (first_step_failed)
+repair outline    110    0  none: the leaf ends (first_step_failed)
+repair outline    130    0  none: the leaf ends (first_step_failed)
 assembly repair    30    0     30   30  -                                     50+20         30    0
 assembly repair    60    0     30   30  -                                     50+20         30    0
 assembly repair    90    0     30   30  -                                     50+20         30    0
