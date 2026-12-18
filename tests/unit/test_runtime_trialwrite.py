@@ -254,3 +254,19 @@ def test_the_expected_files_hold_no_unlisted_leaf() -> None:
     assert sel["leaves"][1]["why"].endswith("y") and len(sel["leaves"][1]["why"]) == TW.WHY_MAX
     assert sel["leaves"][2]["orphan_parents"] == []
     assert "notes" not in sel["leaves"][1]
+
+
+def test_a_row_that_is_not_public_is_refused(root: Path) -> None:
+    s = spec()
+    _leaf(s, 0)["row"]["visibility"] = "private"
+    _refused(root, s, "not public")
+
+
+def test_a_failed_rewrite_keeps_the_old_selection_folder(root: Path) -> None:
+    TW.write(root, spec(), TODAY)
+    raw = root / "raw" / FOLDER
+    before = files_under(raw)
+    with pytest.raises(OSError):
+        TW._replace_dir(raw, {"x": "a file", "x/y": "under a file"})  # pyright: ignore[reportPrivateUsage]
+    assert files_under(raw) == before
+    assert sorted(p.name for p in raw.parent.iterdir() if p.name.startswith(".")) == []

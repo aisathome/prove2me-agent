@@ -345,6 +345,7 @@ give the time and rounds the same review.
 | the preregistration must hold: every new leaf in a lane its reading allows (default: easy or moderate; hard: moderate-hard or hard), no lane over the write file's cap, one calibration leaf at most, every leaf on the runners' Mathlib revision (the package's own Lean project) | the selection record is what was registered before any result; a leaf off the runners' environment cannot be checked there |
 | the plans must validate as plans and the settings file as a settings file with the write file's approval line; each plan block's leaves must be the new selection's or already registered in the block's selection | `p2m-runtime post` would refuse them later, after the registry was written |
 | a selection folder that holds other leaves is never replaced | a posted trial's record is not overwritten by another trial's write |
+| a row that is not public is refused; a selection folder is built beside the old one and renamed into its place, and each document is written to a new file and renamed over the old one | a selection goes whole to every runner in its bundle; a failed or interrupted write leaves the old files, never a part of the new ones |
 
 ## The worker, the store and the submit task (`worker.py`, `task.py`, `store.py`, `submit.py`, `results.py`)
 

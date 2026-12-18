@@ -29,8 +29,10 @@ import datetime as dt
 import functools
 import gzip
 import json
+import os
 import re
 import shutil
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from importlib import resources
@@ -155,6 +157,10 @@ def leaf_record(
 ) -> tuple[Json, dict[str, str]]:
     """A selection.json leaf (the research layout's fields, in its order) and its mirror files (path -> text)."""
     name = str(row["theorem_name"])
+    if row.get("visibility", "public") != "public":
+        raise TrialWriteError(
+            f"{name}: not public (visibility {row.get('visibility')!r}); a selection goes to every runner"
+        )
     order, probs = lean.closure(row, defs)
     if probs:
         raise TrialWriteError(f"{name}: closure problems {probs}")
@@ -359,19 +365,49 @@ def write(root: Path, wf: Json, today: str, dry_run: bool = False) -> tuple[Prep
                 raise TrialWriteError(f"raw/{prep.folder} holds other leaves ({old}); choose another folder")
         if dry_run:
             return prep, _lines_for(prep, reg, today)
-        if raw.exists():
-            shutil.rmtree(raw)
-        for rel, text in prep.mirror.items():
-            f = raw / "mirror" / rel
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(text, encoding="utf-8")
-        old_sel.write_text(_dump("raw/selection.json", prep.selection), encoding="utf-8")
+        tree = {f"mirror/{rel}": text for rel, text in prep.mirror.items()}
+        tree["selection.json"] = _dump("raw/selection.json", prep.selection)
+        _replace_dir(raw, tree)
         for rel, doc in prep.files.items():
-            (root / rel).parent.mkdir(parents=True, exist_ok=True)
-            (root / rel).write_text(_dump(rel, doc), encoding="utf-8")
+            _replace_file(root / rel, _dump(rel, doc))
         new = sync(root / "raw", reg, today, only=prep.folder)
         Registry(path).append(new)
         return prep, new
+
+
+def _replace_file(path: Path, text: str) -> None:
+    """`path` holds `text` or its old content, never a part: a new file in its folder, renamed over it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _replace_dir(d: Path, files: Mapping[str, str]) -> None:
+    """`d` holding exactly `files` (relative path -> text): built in a new folder beside it, then renamed into its
+    place; the old folder is removed only after. A failure leaves the old folder as it was."""
+    d.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=f".{d.name}.", dir=d.parent))
+    old = tmp.with_name(tmp.name + ".old")
+    try:
+        for rel, text in files.items():
+            f = tmp / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text, encoding="utf-8")
+        if d.exists():
+            d.rename(old)
+        tmp.rename(d)
+    except BaseException:
+        if old.exists() and not d.exists():
+            old.rename(d)
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
 
 
 def _lines_for(prep: Prepared, reg: Registry, today: str) -> list[Json]:
