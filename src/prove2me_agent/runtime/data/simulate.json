@@ -1,0 +1,23 @@
+{
+ "doc": "The outcome simulator's settings (runtime/simulate.py, `p2m-runtime simulate`): the trial caps and case cap of the moderate-hard lane it runs at (examples/settings.json's), the leaves per posterior draw (half new to the lane, half retried) and the draws, the seed, the gate's rule (a scaffold fails when the posterior probability that it is worse than its predecessor by `margin` or more, in proofs per GPU-h or in proofs per leaf, is above `prob`), and every scaffold's predecessor (`against`) with an override (`why`: a reasoned sentence) for a verdict that is known and accepted.",
+ "leaves": 100,
+ "draws": 20,
+ "seed": 1,
+ "regime": {
+  "caps": {"steps": 110, "minutes": 110, "fix_rounds": 1, "fix_steps": 20, "fix_minutes": 20},
+  "case_cap_gpu_h": 2.5
+ },
+ "gate": {"margin": 0.1, "prob": 0.9},
+ "scaffolds": {
+  "v22": {"against": null, "override": null},
+  "v23": {"against": null, "override": null},
+  "v24": {
+   "against": "v23",
+   "override": {
+    "why": "v24 is the known-bad scaffold the gate was built to catch: its step box (round 1 cut to 50 minutes) and its continuation in place of fix rounds proved less than v23 in its trial, and it stays registered for its recorded tasks, never as a new arm (the budget table's known-bad scaffold too). Its verdict stays in the report and the tests assert it fails."
+   }
+  },
+  "v25": {"against": "v23", "override": null},
+  "v26": {"against": "v25", "override": null}
+ }
+}

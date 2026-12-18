@@ -150,6 +150,13 @@ v25 with four rules for moderate-hard leaves ([RULES.md, Scaffold v26](RULES.md#
   and rounds each kind of task gets under a scaffold at a trial's settings, made by the runtime's own code, with two
   invariants (no minutes funded for rounds that never run, no watch at its round's wall cap); every scaffold's table
   is a committed snapshot ([RULES.md, Release safety](RULES.md#release-safety-budget_tablepy-testssnapshotstest_budget_tablepy-testsruntime_scaffold_oraclepy));
+- the **outcome simulator** (`simulate.py`, `outcome.py`, `p2m-runtime simulate`): a scaffold's expected proofs and
+  GPU-h per 20 moderate-hard leaves at the production caps, with their posterior intervals. Each leaf runs through
+  the holes' own stage and each task's own rounds (no model, no Lean, no GPU); only what a model would do is drawn
+  from an outcome model fitted on the recorded trials (`data/outcome-model.json`, counts only;
+  `tools/fit_outcome_model.py` refits it from the gateway's task list, the round records and the test corpus). CI
+  fails a scaffold that is clearly worse than its predecessor (`data/simulate.json`; the rule is in RULES.md, Release
+  safety). It sees budgets, rounds and stops, not texts, models or queue order;
 - the **check** (`check/`, the outline's part of `holes/`): the file scan, the compile and kernel replay, the verdict,
   holes and disproof, and for an outline the extraction, pre-pass, `plausible`, ledger reuse, the gate, salvage and
   the dry assembly. Lean is behind one interface (`check.lean.Lean`); the tests answer it from rules
@@ -217,6 +224,8 @@ p2m-runtime post ROOT/plans/t35.json      # post them (configuration parts gatew
 p2m-runtime post ROOT/plans/t36.json --kind p2m-v18 --only p2m-a6ee9d   # a smoke set on the canary lane
 p2m-runtime budget-table --settings ROOT/trials/t35.json   # the minutes and rounds each task gets, per scaffold
 p2m-runtime budget-table --settings S --scaffold v23 --against v22   # what one scaffold's budget changes
+p2m-runtime simulate [--scaffold v26] [--against v25] [--leaves N] [--draws N] [--seed N]   # proofs and GPU-h, the gate
+p2m-runtime simulate --scaffold-file draft.json --strict   # a draft declaration against its predecessor
 p2m-runtime render prompt leaf.json       # a task's first prompt (the input format: prompts.leaf_from_json)
 p2m-runtime render fix fix.json           # a fix-round message
 p2m-runtime render nudge resume-gateway   # a nudge, with sample values

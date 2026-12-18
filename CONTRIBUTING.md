@@ -107,6 +107,18 @@ or stop rule shows as the minutes a task now gets. The table's invariants (`test
 and the replay's budget report and recorded-proof checks (`tests/regression/test_runtime_after.py`) hold for every new
 scaffold; a unit test of a budget rule also runs it at the production values, not only at small test values.
 
+**Scaffold checks.** A new scaffold (or a change to a decision, budget, round or stop rule) passes all of these
+before a trial runs it:
+
+- its budget table snapshot (`tests/snapshots/test_budget_table.py`), read like code;
+- the table's invariants (`tests/unit/test_runtime_budget_table.py`);
+- the replay of the recorded tasks: the budget report and no lost recorded proof (`tests/regression/test_runtime_after.py`);
+- the outcome simulator's gate against its predecessor (`tests/unit/test_runtime_simulate.py`): register the scaffold
+  and its predecessor in `runtime/data/simulate.json`, and read `p2m-runtime simulate --scaffold <it>`. A verdict
+  that fails stands only with an override whose `why` says what was measured and accepted. When the regression
+  corpus or the trials grow, refit the model (`python tools/fit_outcome_model.py --help`) and commit it with the
+  verdicts it gives.
+
 After a deliberate change: `uv run pytest tests/snapshots --snapshot-update`, read the diff, commit it. A
 reviewer reads the snapshot diff like code.
 
