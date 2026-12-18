@@ -15,6 +15,7 @@ class Jail:
     pids: int
     cpus: float | None
     cpu_s: int | None
+    output_limit: int
     def __init__(
         self,
         image: str,

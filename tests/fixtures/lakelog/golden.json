@@ -1,0 +1,177 @@
+{
+ "about": "Recorded with Lean v4.33.1 and Mathlib 0df444a: each solution built in the same check workspace by `lake build` and by the direct build, in a jail with the runner's paths. `lake`: Lake's answer (`trusted.lake`: each answer Lake gave, its replays in either order); `raw`: what Lean wrote in the direct build (its --json stdout, stderr, exit code, whether the wall clock stopped it); `deps`: the build logs of the workspace's modules (without their command lines).",
+ "files": {
+  "Definitions/Def_G.lean": "import Mathlib\n\nnamespace G\n\ndef error_bound__x (n : ℕ) : ℕ := n + 1\n\ndef double (n : ℕ) : ℕ := 2 * n\n\nend G\n",
+  "Definitions/Def_H.lean": "import Definitions.Def_G\n\nnamespace G\n\ndef quad (n : ℕ) : ℕ := double (double n)\n\nend G\n",
+  "Theorems/Thm_G_double_pos.lean": "import Definitions.Def_G\n\nnamespace G\n\naxiom double_pos__a1 (n : ℕ) (h : 0 < n) : 0 < double n\n\ntheorem double_pos_stub (n : ℕ) : double n = 2 * n := by\n  sorry\n\nend G\n",
+  "Targets/Sol_g.lean": "import Definitions.Def_H\n\nset_option autoImplicit false\n\nopen G\n\ntheorem _root_.p2m_check_target (n : ℕ) : quad n = 4 * n := sorry\n"
+ },
+ "deps": {
+  "Definitions.Def_G": [
+   [
+    "warning",
+    "Definitions/Def_G.lean:5:4: The declaration 'error_bound__x' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`"
+   ]
+  ],
+  "Definitions.Def_H": [],
+  "Theorems.Thm_G_double_pos": [
+   [
+    "warning",
+    "Theorems/Thm_G_double_pos.lean:5:6: The declaration 'double_pos__a1' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`"
+   ],
+   [
+    "warning",
+    "Theorems/Thm_G_double_pos.lean:7:8: declaration uses `sorry`"
+   ]
+  ],
+  "Targets.Sol_g": [
+   [
+    "warning",
+    "Targets/Sol_g.lean:7:8: declaration uses `sorry`"
+   ]
+  ]
+ },
+ "trusted": {
+  "cmd": "lake build Definitions.Def_G Definitions.Def_H Theorems.Thm_G_double_pos Targets.Sol_g",
+  "lake": [
+   {
+    "rc": 0,
+    "output": "⚠ [8706/8709] Replayed Definitions.Def_G\nwarning: Definitions/Def_G.lean:5:4: The declaration 'error_bound__x' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\n⚠ [8708/8709] Replayed Theorems.Thm_G_double_pos\nwarning: Theorems/Thm_G_double_pos.lean:5:6: The declaration 'double_pos__a1' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\nwarning: Theorems/Thm_G_double_pos.lean:7:8: declaration uses `sorry`\n⚠ [8709/8709] Replayed Targets.Sol_g\nwarning: Targets/Sol_g.lean:7:8: declaration uses `sorry`\nBuild completed successfully (8709 jobs).\n"
+   },
+   {
+    "rc": 0,
+    "output": "⚠ [8706/8709] Replayed Definitions.Def_G\nwarning: Definitions/Def_G.lean:5:4: The declaration 'error_bound__x' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\n⚠ [8708/8709] Replayed Targets.Sol_g\nwarning: Targets/Sol_g.lean:7:8: declaration uses `sorry`\n⚠ [8709/8709] Replayed Theorems.Thm_G_double_pos\nwarning: Theorems/Thm_G_double_pos.lean:5:6: The declaration 'double_pos__a1' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\nwarning: Theorems/Thm_G_double_pos.lean:7:8: declaration uses `sorry`\nBuild completed successfully (8709 jobs).\n"
+   }
+  ]
+ },
+ "cases": [
+  {
+   "name": "proved",
+   "solution": "import Definitions.Def_H\n\nopen G\n\ntheorem solution (n : ℕ) : quad n = 4 * n := by\n  unfold quad double\n  ring\n",
+   "cpu_s": null,
+   "timeout": 600,
+   "raw": {
+    "stdout": "",
+    "stderr": "",
+    "rc": 0,
+    "timeout": false
+   },
+   "lake": {
+    "rc": 0,
+    "output": "⚠ [8706/8708] Replayed Definitions.Def_G\nwarning: Definitions/Def_G.lean:5:4: The declaration 'error_bound__x' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\n✔ [8708/8708] Built Solutions.Sol_g (2.9s)\nBuild completed successfully (8708 jobs).\n"
+   }
+  },
+  {
+   "name": "errors",
+   "solution": "import Definitions.Def_H\nimport Mathlib.Tactic\n\nopen G\n\ntheorem solution (n : ℕ) : quad n = 4 * n := by\n  simp\n  linarith\n\ntheorem other (x : ℝ) (h : 0 < x) : x ^ 2 > 0 := by\n  omega\n\nexample : foo = 1 := rfl\n",
+   "cpu_s": null,
+   "timeout": 600,
+   "raw": {
+    "stdout": "{\"caption\":\"\",\"data\":\"`simp` made no progress\",\"endPos\":{\"column\":6,\"line\":7},\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"[anonymous]\",\"pos\":{\"column\":2,\"line\":7},\"severity\":\"error\"}\n{\"caption\":\"\",\"data\":\"omega could not prove the goal:\\nNo usable constraints found. You may need to unfold definitions so `omega` can see linear arithmetic facts about `Nat` and `Int`, which may also involve multiplication, division, and modular remainder by constants.\",\"endPos\":{\"column\":7,\"line\":11},\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"[anonymous]\",\"pos\":{\"column\":2,\"line\":11},\"severity\":\"error\"}\n{\"caption\":\"\",\"data\":\"Unknown identifier `foo`\\n\\nNote: It is not possible to treat `foo` as an implicitly bound variable here because the `autoImplicit` option is set to `false`.\",\"endPos\":{\"column\":13,\"line\":13},\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"lean.unknownIdentifier._namedError\",\"pos\":{\"column\":10,\"line\":13},\"severity\":\"error\"}\n",
+    "stderr": "",
+    "rc": 1,
+    "timeout": false
+   },
+   "lake": {
+    "rc": 1,
+    "output": "⚠ [8706/8708] Replayed Definitions.Def_G\nwarning: Definitions/Def_G.lean:5:4: The declaration 'error_bound__x' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\n✖ [8708/8708] Building Solutions.Sol_g (2.6s)\ntrace: .> LEAN_PATH=/ws/.lake/packages/Cli/.lake/build/lib/lean:/ws/.lake/packages/batteries/.lake/build/lib/lean:/ws/.lake/packages/Qq/.lake/build/lib/lean:/ws/.lake/packages/aesop/.lake/build/lib/lean:/ws/.lake/packages/proofwidgets/.lake/build/lib/lean:/ws/.lake/packages/importGraph/.lake/build/lib/lean:/ws/.lake/packages/LeanSearchClient/.lake/build/lib/lean:/ws/.lake/packages/plausible/.lake/build/lib/lean:/ws/.lake/packages/mathlib/.lake/build/lib/lean:/ws/.lake/build/lib/lean /opt/elan/toolchains/leanprover--lean4---v4.33.1/bin/lean /ws/Solutions/Sol_g.lean -o /ws/.lake/build/lib/lean/Solutions/Sol_g.olean -i /ws/.lake/build/lib/lean/Solutions/Sol_g.ilean -c /ws/.lake/build/ir/Solutions/Sol_g.c --setup /ws/.lake/build/ir/Solutions/Sol_g.setup.json --json\nerror: Solutions/Sol_g.lean:7:2: `simp` made no progress\nerror: Solutions/Sol_g.lean:11:2: omega could not prove the goal:\nNo usable constraints found. You may need to unfold definitions so `omega` can see linear arithmetic facts about `Nat` and `Int`, which may also involve multiplication, division, and modular remainder by constants.\nerror: Solutions/Sol_g.lean:13:10: Unknown identifier `foo`\n\nNote: It is not possible to treat `foo` as an implicitly bound variable here because the `autoImplicit` option is set to `false`.\nerror: Lean exited with code 1\nSome required targets logged failures:\n- Solutions.Sol_g\nerror: build failed\n"
+   }
+  },
+  {
+   "name": "sorry_info",
+   "solution": "import Definitions.Def_H\n\nopen G\n\ntheorem solution (n : ℕ) : quad n = 4 * n := by\n  sorry\n\n#eval quad 3\n#check (quad 2 : ℕ)\n#eval IO.println \"line one\\nline two\\n\"\ntheorem t2 : True := by\n  exact?\n",
+   "cpu_s": null,
+   "timeout": 600,
+   "raw": {
+    "stdout": "{\"caption\":\"\",\"data\":\"declaration uses `sorry`\",\"endPos\":{\"column\":16,\"line\":5},\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"hasSorry\",\"pos\":{\"column\":8,\"line\":5},\"severity\":\"warning\"}\n{\"caption\":\"\",\"data\":\"12\",\"endPos\":{\"column\":5,\"line\":8},\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"[anonymous]\",\"pos\":{\"column\":0,\"line\":8},\"severity\":\"information\"}\n{\"caption\":\"\",\"data\":\"quad 2 : ℕ\",\"endPos\":{\"column\":6,\"line\":9},\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"[anonymous]\",\"pos\":{\"column\":0,\"line\":9},\"severity\":\"information\"}\n{\"caption\":\"\",\"data\":\"line one\\nline two\\n\\n\",\"endPos\":{\"column\":5,\"line\":10},\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"[anonymous]\",\"pos\":{\"column\":0,\"line\":10},\"severity\":\"information\"}\n{\"caption\":\"\",\"data\":\"Try this:\\n  [apply] exact True.intro\",\"endPos\":{\"column\":8,\"line\":12},\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"[anonymous]\",\"pos\":{\"column\":2,\"line\":12},\"severity\":\"information\"}\n",
+    "stderr": "",
+    "rc": 0,
+    "timeout": false
+   },
+   "lake": {
+    "rc": 0,
+    "output": "⚠ [8706/8708] Replayed Definitions.Def_G\nwarning: Definitions/Def_G.lean:5:4: The declaration 'error_bound__x' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\n⚠ [8708/8708] Built Solutions.Sol_g (7.7s)\nwarning: Solutions/Sol_g.lean:5:8: declaration uses `sorry`\ninfo: Solutions/Sol_g.lean:8:0: 12\ninfo: Solutions/Sol_g.lean:9:0: quad 2 : ℕ\ninfo: Solutions/Sol_g.lean:10:0: line one\nline two\ninfo: Solutions/Sol_g.lean:12:2: Try this:\n  [apply] exact True.intro\nBuild completed successfully (8708 jobs).\n"
+   }
+  },
+  {
+   "name": "fp_import",
+   "solution": "import Definitions.Def_H\nimport Theorems.Thm_G_double_pos\n\nopen G\n\ntheorem solution (n : ℕ) : quad n = 4 * n := by\n  have := double_pos__a1\n  unfold quad double\n  ring\n",
+   "cpu_s": null,
+   "timeout": 600,
+   "raw": {
+    "stdout": "",
+    "stderr": "",
+    "rc": 0,
+    "timeout": false
+   },
+   "lake": {
+    "rc": 0,
+    "output": "⚠ [8706/8709] Replayed Definitions.Def_G\nwarning: Definitions/Def_G.lean:5:4: The declaration 'error_bound__x' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\n⚠ [8708/8709] Replayed Theorems.Thm_G_double_pos\nwarning: Theorems/Thm_G_double_pos.lean:5:6: The declaration 'double_pos__a1' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\nwarning: Theorems/Thm_G_double_pos.lean:7:8: declaration uses `sorry`\n✔ [8709/8709] Built Solutions.Sol_g (2.8s)\nBuild completed successfully (8709 jobs).\n"
+   }
+  },
+  {
+   "name": "raw_streams",
+   "solution": "import Lean\nimport Definitions.Def_H\n\nopen Lean Elab Command\n\nelab \"rawout\" : command => do\n  (← IO.getStdout).putStrLn \"raw stdout text\"\n  (← IO.getStdout).flush\nelab \"rawerr\" : command => do\n  (← IO.getStderr).putStrLn \"raw stderr text\"\n\nrawout\nrawerr\n\ntheorem solution : 1 + 1 = 2 := by\n  decide\n\nexample : 2 = 3 := by decide\nrawout\n",
+   "cpu_s": null,
+   "timeout": 600,
+   "raw": {
+    "stdout": "{\"caption\":\"\",\"data\":\"raw stdout text\\n\",\"endPos\":null,\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"[anonymous]\",\"pos\":{\"column\":0,\"line\":12},\"severity\":\"information\"}\n{\"caption\":\"\",\"data\":\"raw stderr text\\n\",\"endPos\":null,\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"[anonymous]\",\"pos\":{\"column\":0,\"line\":13},\"severity\":\"information\"}\n{\"caption\":\"\",\"data\":\"Tactic `decide` proved that the proposition\\n  2 = 3\\nis false\",\"endPos\":{\"column\":28,\"line\":18},\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"[anonymous]\",\"pos\":{\"column\":22,\"line\":18},\"severity\":\"error\"}\n{\"caption\":\"\",\"data\":\"raw stdout text\\n\",\"endPos\":null,\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"[anonymous]\",\"pos\":{\"column\":0,\"line\":19},\"severity\":\"information\"}\n",
+    "stderr": "",
+    "rc": 1,
+    "timeout": false
+   },
+   "lake": {
+    "rc": 1,
+    "output": "⚠ [8706/8708] Replayed Definitions.Def_G\nwarning: Definitions/Def_G.lean:5:4: The declaration 'error_bound__x' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\n✖ [8708/8708] Building Solutions.Sol_g (2.7s)\ntrace: .> LEAN_PATH=/ws/.lake/packages/Cli/.lake/build/lib/lean:/ws/.lake/packages/batteries/.lake/build/lib/lean:/ws/.lake/packages/Qq/.lake/build/lib/lean:/ws/.lake/packages/aesop/.lake/build/lib/lean:/ws/.lake/packages/proofwidgets/.lake/build/lib/lean:/ws/.lake/packages/importGraph/.lake/build/lib/lean:/ws/.lake/packages/LeanSearchClient/.lake/build/lib/lean:/ws/.lake/packages/plausible/.lake/build/lib/lean:/ws/.lake/packages/mathlib/.lake/build/lib/lean:/ws/.lake/build/lib/lean /opt/elan/toolchains/leanprover--lean4---v4.33.1/bin/lean /ws/Solutions/Sol_g.lean -o /ws/.lake/build/lib/lean/Solutions/Sol_g.olean -i /ws/.lake/build/lib/lean/Solutions/Sol_g.ilean -c /ws/.lake/build/ir/Solutions/Sol_g.c --setup /ws/.lake/build/ir/Solutions/Sol_g.setup.json --json\ninfo: Solutions/Sol_g.lean:12:0: raw stdout text\ninfo: Solutions/Sol_g.lean:13:0: raw stderr text\nerror: Solutions/Sol_g.lean:18:22: Tactic `decide` proved that the proposition\n  2 = 3\nis false\ninfo: Solutions/Sol_g.lean:19:0: raw stdout text\nerror: Lean exited with code 1\nSome required targets logged failures:\n- Solutions.Sol_g\nerror: build failed\n"
+   }
+  },
+  {
+   "name": "warnings_only",
+   "solution": "import Definitions.Def_H\n\nopen G\n\ntheorem solution (n : ℕ) : quad n = 4 * n := by\n  unfold quad double\n  ring_nf\n\ndef unused_variables_ok (x : ℕ) (y : ℕ) : ℕ := x\n@[deprecated \"no\" (since := \"2025-01-01\")] def old : ℕ := 1\ndef useOld : ℕ := old\n",
+   "cpu_s": null,
+   "timeout": 600,
+   "raw": {
+    "stdout": "{\"caption\":\"\",\"data\":\"Variable name `y` is not explicitly referenced.\\n\\nHint: The binding can be removed (if unused) or named `_` (if used implicitly). Alternatively, prefix the name with `_` to silence this warning:\\n  [apply] _y\\n\\nNote: This linter can be disabled with `set_option linter.unusedVariables false`\",\"endPos\":{\"column\":34,\"line\":9},\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"linter.unusedVariables\",\"pos\":{\"column\":33,\"line\":9},\"severity\":\"warning\"}\n{\"caption\":\"\",\"data\":\"`old` has been deprecated: no\",\"endPos\":{\"column\":21,\"line\":11},\"fileName\":\"/ws/Solutions/Sol_g.lean\",\"isSilent\":false,\"keepFullRange\":false,\"kind\":\"Lean.Linter.deprecatedAttr\",\"pos\":{\"column\":18,\"line\":11},\"severity\":\"warning\"}\n",
+    "stderr": "",
+    "rc": 0,
+    "timeout": false
+   },
+   "lake": {
+    "rc": 0,
+    "output": "⚠ [8706/8708] Replayed Definitions.Def_G\nwarning: Definitions/Def_G.lean:5:4: The declaration 'error_bound__x' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\n⚠ [8708/8708] Built Solutions.Sol_g (2.8s)\nwarning: Solutions/Sol_g.lean:9:33: Variable name `y` is not explicitly referenced.\n\nHint: The binding can be removed (if unused) or named `_` (if used implicitly). Alternatively, prefix the name with `_` to silence this warning:\n  [apply] _y\n\nNote: This linter can be disabled with `set_option linter.unusedVariables false`\nwarning: Solutions/Sol_g.lean:11:18: `old` has been deprecated: no\nBuild completed successfully (8708 jobs).\n"
+   }
+  },
+  {
+   "name": "cpu_limit",
+   "solution": "import Definitions.Def_H\n\n#eval Id.run do\n  let mut s := 0\n  for i in [0:4000000000] do\n    s := s + i % 7\n  return s\n\ntheorem solution : True := trivial\n",
+   "cpu_s": 12,
+   "timeout": 600,
+   "raw": {
+    "stdout": "",
+    "stderr": "",
+    "rc": 137,
+    "timeout": false
+   },
+   "lake": {
+    "rc": 1,
+    "output": "⚠ [8706/8708] Replayed Definitions.Def_G\nwarning: Definitions/Def_G.lean:5:4: The declaration 'error_bound__x' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\n✖ [8708/8708] Building Solutions.Sol_g (12s)\ntrace: .> LEAN_PATH=/ws/.lake/packages/Cli/.lake/build/lib/lean:/ws/.lake/packages/batteries/.lake/build/lib/lean:/ws/.lake/packages/Qq/.lake/build/lib/lean:/ws/.lake/packages/aesop/.lake/build/lib/lean:/ws/.lake/packages/proofwidgets/.lake/build/lib/lean:/ws/.lake/packages/importGraph/.lake/build/lib/lean:/ws/.lake/packages/LeanSearchClient/.lake/build/lib/lean:/ws/.lake/packages/plausible/.lake/build/lib/lean:/ws/.lake/packages/mathlib/.lake/build/lib/lean:/ws/.lake/build/lib/lean /opt/elan/toolchains/leanprover--lean4---v4.33.1/bin/lean /ws/Solutions/Sol_g.lean -o /ws/.lake/build/lib/lean/Solutions/Sol_g.olean -i /ws/.lake/build/lib/lean/Solutions/Sol_g.ilean -c /ws/.lake/build/ir/Solutions/Sol_g.c --setup /ws/.lake/build/ir/Solutions/Sol_g.setup.json --json\nerror: Lean exited with code 137\nSome required targets logged failures:\n- Solutions.Sol_g\nerror: build failed\n"
+   }
+  },
+  {
+   "name": "wall_timeout",
+   "solution": "import Definitions.Def_H\n\n#eval Id.run do\n  let mut s := 0\n  for i in [0:4000000000] do\n    s := s + i % 7\n  return s\n\ntheorem solution : True := trivial\n",
+   "cpu_s": null,
+   "timeout": 20,
+   "raw": {
+    "stdout": "",
+    "stderr": "",
+    "rc": 137,
+    "timeout": true
+   },
+   "lake": {
+    "timeout": true,
+    "output": "⚠ [8706/8708] Replayed Definitions.Def_G\nwarning: Definitions/Def_G.lean:5:4: The declaration 'error_bound__x' contains '__', which does not follow the mathlib naming conventions. Consider using single underscores instead.\n\nNote: This linter can be disabled with `set_option linter.style.nameCheck false`\n"
+   }
+  }
+ ]
+}
