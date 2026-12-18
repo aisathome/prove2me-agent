@@ -281,6 +281,21 @@ of a scaffold that turns one on is not posted: no trial records v24 over v23's b
 | per step, `step_budget.json` records whether the thinking was cut, which exit message the node forced (ours or its own), the stray watch's detection and the node's tier when the gateway reports one; each round's record counts them (`step_budget`) | the measurement plan reads the cut rate, the exit message and the stray firings per step |
 | `preserve_thinking` (the chat template keeps earlier turns' thinking) and a larger `thinking_budget` are plan settings for a bench's arms, off unless a plan says so | each changes the model's context or its cost; neither is a default before a bench measures it |
 
+## Scaffold v25 (v23 with two of v24's features)
+
+v25 is v23 with two keys of v24 turned on, as v24 runs them; every other key is v23's (its texts, messages, caps,
+extension, second try and claim kind), so it has none of v24's other rules: no stop-loss, box or continuation, sibling
+reserve, step order, outline caps, exit message or stray watch. Its budget table is v23's line for line
+(`tests/snapshots/test_budget_table.py`, `tests/expected/runtime-budget-v23-v25.txt`: no recorded task is funded
+otherwise), and on every recorded task it decides as v23 but for the follow-ups' order and the resume's own record
+fields (`tests/regression/test_runtime_after.py`). It is posted alone or as the A/B arm of a v23 plan.
+
+| rule | reason |
+|---|---|
+| resume from the ledger (`resume`, `holes/resume.py`): as in v24, a leaf's first outline adopts, repairs or replaces the earlier trial's outline with the most steps a model proved; every outline carries what earlier trials found; a failed step's try keeps Lean's first errors; an earlier trial's proof counts as progress for the extension | a retried leaf that starts from nothing pays again for the steps it proved |
+| depth-first (`depth_first`, `tasks.child_order`): as in v24, a leaf's follow-up tasks are created at its trial's band | a started leaf otherwise queues behind the whole trial |
+| nothing else of v24 | v24's other rules cut the riskiest step's round 1 to its box at production caps and stopped leaves the recordings proved (`KNOWN_BAD` in the budget and replay tests); each goes back in only by itself, with its budget table and replay diff reviewed |
+
 ## Release safety (`budget_table.py`, `tests/snapshots/test_budget_table.py`, `tests/runtime_scaffold_oracle.py`)
 
 A scaffold decides what a task reads and what time and rounds it gets. The texts have their snapshots; these rules

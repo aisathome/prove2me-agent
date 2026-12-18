@@ -13,13 +13,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 import runtime_after_corpus as RAC
 import runtime_scaffold_oracle as OR
 
 # each later scaffold and the scaffold its budget is compared with (its committed delta report)
-LATER = (("v23", "v24"),)
+LATER = (("v23", "v24"), ("v23", "v25"))
 # v24 shipped with recorded proofs it could not have funded and stop-loss stops on recorded proved leaves: its budget
 # cut round 1 under what a round-1 proof used, capped a second try that proved in 44 minutes at 15, and ran no
 # continuation where a proof needed a fix round; its stop-loss ended three leaves the recording went on to prove. It
@@ -89,6 +90,25 @@ def test_v24_decides_every_recorded_task_as_v23_does(doc: RAC.Json, tmp_path: Pa
     moved = [k for k in v23 if OR.without_v24(v24[k]) != OR.without_v24(v23[k])]
     stops = [k for k in moved if OR._v24_stop(v24[k])]  # pyright: ignore[reportPrivateUsage] - the oracle's own test
     assert moved and stops  # v24's rules do decide otherwise: the order, the budget, the stops
+
+
+def test_v25_decides_every_recorded_task_as_v23_does_but_the_order(
+    doc: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
+) -> None:
+    """v25 is v23 with v24's resume and depth-first order: each case decides as under v23, record for record and
+    task for task, but for the fields the resume adds to its records and a follow-up's order, which is its trial's
+    band. (The recorded leaves predate the resume, so it adopts nothing here: `test_runtime_resume` runs it.)"""
+    v23, v25 = decisions("v23"), decisions("v25")
+
+    def unordered(r: RAC.Json) -> RAC.Json:
+        r = OR.without_v24(r)
+        tasks = cast(list[RAC.Json], r.get("tasks") or [])
+        return {**r, "tasks": [{**t, "order": None} for t in tasks]}
+
+    assert not [k for k, v in v25.items() if "error" in v]
+    assert [k for k in v23 if unordered(v25[k]) != unordered(v23[k])] == []
+    assert OR.unexplained(doc, v23, v25) == {}  # every other order is the trial's band
+    assert [k for k in v23 if OR.without_v24(v25[k]) != OR.without_v24(v23[k])]  # depth-first does move follow-ups
 
 
 # ----------------------------------------------------------------------------- the budget and the recorded proofs

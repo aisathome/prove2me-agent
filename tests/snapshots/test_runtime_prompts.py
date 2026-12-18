@@ -320,3 +320,35 @@ def test_every_v24_text_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
     for render in v24_messages():
         render()
     assert set(sc24().texts.by_name) - set(sc23().texts.by_name) - used == set()
+
+
+# ----------------------------------------------------------------------------- v25: v23's messages
+
+
+@functools.cache
+def sc25() -> scaffold.Scaffold:
+    return scaffold.load("v25")
+
+
+def test_v25_sends_v23s_messages() -> None:
+    """v25 pins v23's texts and message ids: every case renders under v25 as under v23, text and id, so v23's
+    snapshots are v25's (it has none of v24's messages)."""
+    assert sc25().texts.by_name == sc23().texts.by_name and sc25().messages == sc23().messages
+    assert budget_message(sc25()) is None
+
+    def renders(s: scaffold.Scaffold) -> Iterator[prompts.Message]:
+        for leaf in BASES.values():
+            yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), 110, 90)
+        for leaf, steps, minutes in PROMPTS.values():
+            yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), steps, minutes)
+        for leaf, _ in V23_CASES.values():
+            yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), 110, 90)
+        for f in FIXES.values():
+            yield prompts.fix_message(s, prompts.fix_from_json(f))
+        for k in cli.NUDGES:
+            yield cli.nudge(s, k, "Example_lemma")
+
+    pairs = list(zip(renders(sc23()), renders(sc25()), strict=True))
+    assert pairs and all((a.kind, a.template, a.text) == (b.kind, b.template, b.text) for a, b in pairs)
+    pre = precheck.prompt(sc25(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
+    assert pre == precheck.prompt(sc23(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
