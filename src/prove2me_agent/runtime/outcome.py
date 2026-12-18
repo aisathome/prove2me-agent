@@ -52,6 +52,7 @@ CLS: tuple[Cls, ...] = get_args(Cls)
 FIXED: tuple[Fail, ...] = ("compile_error", "sorry_only", "sorry_errors")
 OutlineKind = Literal["first", "repair"]
 MODEL_V = 1
+FIX_REF_MIN = 20.0  # the minutes the recorded fix rounds had (the trials' fix rounds: 20 minutes each)
 
 
 class ModelError(ValueError):
@@ -230,7 +231,23 @@ class Draw:
     outline_accepted: dict[OutlineKind, float]
 
     def p_step(self, minutes: float, pos: Pos, cls: Cls) -> float:
-        return self.step_r1[(self.m.bucket(minutes), pos, cls)]
+        """A first try's chance to prove the step in round 1 at `minutes`: its bucket's rate, times `fits_r1`."""
+        return self.step_r1[(self.m.bucket(minutes), pos, cls)] * self.fits_r1(minutes)
+
+    def fits_r1(self, minutes: float) -> float:
+        """The share of the bucket's proofs that fit in `minutes`, against those that fit in the bucket's top (a cap
+        cut within a bucket loses the proofs that took longer)."""
+        i = bisect.bisect_left(self.m.buckets, math.ceil(minutes))
+        q = self.m.quantiles("minutes", "proof_r1", bucket_name(self.m.buckets, i))
+        top = cdf(q, float(self.m.buckets[i])) if i < len(self.m.buckets) else 1.0
+        return min(1.0, cdf(q, minutes) / top) if top > 0 else 1.0
+
+    def fits_fix(self, minutes: float) -> float:
+        """The share of the fix rounds' proofs that fit in `minutes`, against the minutes the recorded fix rounds had
+        (`FIX_REF_MIN`): a shorter fix round rescues less, a longer one no more than the record shows."""
+        q = self.m.quantiles("minutes", "fix_proof")
+        ref = cdf(q, FIX_REF_MIN)
+        return min(1.0, cdf(q, minutes) / ref) if ref > 0 else 1.0
 
 
 def draw(m: Model, rng: random.Random, mean: bool = False) -> Draw:

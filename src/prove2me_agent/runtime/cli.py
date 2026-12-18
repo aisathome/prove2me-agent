@@ -216,6 +216,8 @@ def cmd_simulate(a: argparse.Namespace) -> int:
     failed = 0
     for n, p in pairs:
         v = SIM.gate(rs[n], rs[p], st)
+        if n not in scaffold.SCAFFOLDS:  # a draft: the registered scaffold's override is not its own
+            v = dataclasses.replace(v, override=None)
         print(SIM.verdict_text(dataclasses.replace(v, scaffold=n), st))
         failed += not v.passes
     recorded = O.load().recorded()
