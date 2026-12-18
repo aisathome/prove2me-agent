@@ -153,7 +153,8 @@ def cmd_tasks(a: argparse.Namespace) -> int:
                 if not ids:
                     _err("resubmit: name the tasks, or --failed-since DAY")
                     return 2 if not a.failed_since else 0
-                return TK.resubmit(q, q, ids, a.yes, _out, _err)
+                st = svc.store()  # the attempts' evidence: did one of them post?
+                return TK.resubmit(q, q, ids, lambda tid: TK.posted_maybe(st, tid), a.yes, _out, _err)
             case "order":
                 return _order(a, svc)
             case other:

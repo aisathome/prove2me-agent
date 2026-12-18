@@ -11,20 +11,24 @@ Cancel and resubmit change the queue: each shows what it would do and does it on
 
 Resubmit (after a prove2me key expiry, or a submit task that failed for another reason): a failed or cancelled
 `p2m-submit` task, or a done one whose outcome was `refused` (our check before the POST) or `error` with prove2me's own
-final verdict on record, goes again as `<id>-r<n>` (the first free n from 2): the same spec (the proof by its sha256),
-title, labels and parent, `retry_of` the task, `created_by` prove2me-resubmit. The submit worker runs it with every
-check before the one POST, as the first time. Refused:
+final verdict on record, goes again as `<root>-r<n>`, where the root is the proof's first submit task (the id without
+`-r<n>` and `-t1`) and n the first free number from 2: the same spec (the proof by its sha256), title, labels and
+parent, `retry_of` the task, `created_by` prove2me-resubmit. The submit worker runs it with every check before the one
+POST, as the first time. Every attempt of the proof is read first (the root, its resubmits and their automatic retries
+`-t1`), and any one of them refuses the resubmit when it
 
-- a done `error` without a final verdict: the POST may have reached prove2me unanswered, and a new task would post the
-  same proof again (look at the account's submissions instead);
-- an accepted, rejected or pending one, a record whose spec has no proof (a compacted task), a queued or leased one;
-- while the proof's automatic retry (`<id>-t1`, of the task, of the first submit task or of an earlier resubmit) or an
-  earlier resubmit `<base>-r<k>` is queued or leased, or an earlier resubmit was submitted (accepted, rejected,
-  pending): that one is the proof's next try, and running the command twice creates nothing the second time.
+- is queued or leased (it is the proof's next try; so running the command twice creates nothing the second time);
+- reached prove2me (accepted, rejected, pending), or ended otherwise than error or refused;
+- may have reached prove2me: a done `error` without a final verdict, or a failed or cancelled one whose evidence in
+  the store holds the intent of a POST or a submission id (the intent is synced before every POST);
+
+and so does a record whose spec has no proof (a compacted task), a spec the runners would refuse, or any answer from
+the gateway or the store that cannot be read. Then look at the account's submissions instead.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import urllib.parse
 from collections.abc import Callable, Iterable, Mapping
@@ -33,9 +37,11 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from aisathome_harness import queue as HQ
+from aisathome_harness.checkpoint import StoreError
 
 from prove2me_agent.runtime import config, spec
-from prove2me_agent.runtime.submit import ROLE, SUBMIT_KIND, is_submit, retry_id
+from prove2me_agent.runtime import store as S
+from prove2me_agent.runtime.submit import INTENT, ROLE, SUBMIT_KIND, is_submit, retry_id
 
 Json = dict[str, Any]
 Out = Callable[[str], None]
@@ -45,7 +51,7 @@ NOT_FINAL = (None, "", "PENDING", "ACCEPTED", "SKETCH_ACCEPTED")  # verdicts aft
 SUBMITTED = ("accepted", "rejected", "pending")  # a submit task that reached prove2me
 OPEN_STATES = ("queued", "leased")
 SPEC_DROPPED = ("task", "date", "worker", "not_before", "auto_retry", "retry_why")  # a new start, not a retry
-RESUBMIT_RE = re.compile(r"-r\d+$")
+ATTEMPT_RE = re.compile(r"(?:-r\d+|-t\d+)+$")  # a proof's later attempts: resubmits and automatic retries
 MAX_RESUBMITS = 50  # `<base>-r2` .. `-r51`: far more than any proof has had
 REASON_MAX = 200
 
@@ -262,10 +268,6 @@ def task_verdict(t: Mapping[str, Any]) -> str | None:
     return obj_of(obj_of(t.get("result")).get("score")).get("verdict")
 
 
-def base_of(tid: str) -> str:
-    return RESUBMIT_RE.sub("", tid)
-
-
 def why_not(t: Mapping[str, Any]) -> str | None:
     """Why this submit task's record may not go again, or None."""
     tid, state, outcome = t.get("id"), t.get("state"), task_outcome(t)
@@ -312,60 +314,113 @@ class Plan:
     why: str | None
 
 
-def plan_resubmit(src: Reader, tid: str) -> Plan:
-    """What `resubmit` does with one task: the record it would create, or why it creates none. Reads only."""
+def root_of(tid: str) -> str:
+    """The proof's first submit task: the id without its attempts' suffixes (`-r<n>` resubmits, `-t1` retries)."""
+    return ATTEMPT_RE.sub("", tid)
+
+
+class EvidenceReader(Protocol):
+    """The store, read only (`store.open_store`'s stores are)."""
+
+    def list(self, prefix: str) -> list[str]: ...
+
+    def get(self, key: str) -> bytes: ...
+
+
+def posted_maybe(st: EvidenceReader, task: str) -> bool:
+    """Whether a submit task's POST reached prove2me or may have, by its evidence in the store (submit.post_made's
+    rule): its index lists the intent of a POST, or a submit.json with a submission id. The intent is synced before
+    every POST, so a task with neither posted nothing. Raises (StoreError, OSError, ValueError) when it cannot tell."""
+    prefix = S.evidence_prefix(task)
+    if prefix + "_index.json" not in st.list(prefix):
+        return False
+    files = obj_of(obj_of(json.loads(st.get(prefix + "_index.json"))).get("files"))
+    if INTENT in files:
+        return True
+    if "submit.json" not in files:
+        return False
+    rec = obj_of(json.loads(st.get(prefix + "submit.json")))
+    return bool(rec.get("submitted")) and bool(obj_of(rec.get("verify_post")).get("submission_id"))
+
+
+Posted = Callable[[str], bool]
+
+
+def blocker(a: Mapping[str, Any], posted: Posted) -> str | None:
+    """Why this attempt of the proof (the task, an earlier resubmit, an automatic retry) stops a new one, or None: it
+    is open, it reached prove2me or may have (a done `error` without prove2me's final verdict, a failed or cancelled
+    one whose evidence holds a POST's intent or submission id), or it ended otherwise than error or refused."""
+    aid, state, outcome = a.get("id"), a.get("state"), task_outcome(a)
+    if state in OPEN_STATES:
+        return f"{aid} is {state}; no second attempt beside it"
+    if state == "done" and outcome not in RESUBMIT_OUTCOMES:
+        return f"{aid} ended {outcome}; nothing to submit again"
+    if state == "done" and outcome == "error" and task_verdict(a) in NOT_FINAL:
+        return f"{aid} ended error with no final prove2me verdict: the POST may have reached prove2me"
+    if state in ("failed", "cancelled") and posted(str(aid)):
+        return f"{aid} {state} after its POST was made or begun: the proof may have reached prove2me"
+    return None
+
+
+def plan_resubmit(src: Reader, tid: str, posted: Posted) -> Plan:
+    """What `resubmit` does with one task: the record it would create, or why it creates none. Reads only: the task,
+    every attempt of its proof on the queue, and (`posted`) the failed or cancelled attempts' evidence. Any of them
+    that is open, or reached prove2me or may have, refuses it (`blocker`; the module docstring); so does an answer it
+    cannot read."""
 
     def no(why: str) -> Plan:
-        return Plan(task=tid, new_id=None, record=None, why=why)
+        return Plan(task=tid, new_id=None, record=None, why=f"{tid}: {why}")
 
-    r = src.get(tid)
-    if r.status != 200:
-        return no(f"{tid}: HTTP {r.status} {HQ.error_text(r.body)}")
-    t: Json = r.body.get("task") or {}
-    why = why_not(t)
-    if why:
-        return no(why)
-    base = base_of(tid)
-    states: dict[str, Json] = {}  # the earlier resubmits that exist: id -> record
-    n = 2
-    while n < 2 + MAX_RESUBMITS:
-        x = src.get(f"{base}-r{n}")
+    def read(aid: str) -> Json | None:
+        x = src.get(aid)
         if x.status == 404:
-            break
+            return None
         if x.status != 200:
-            return no(f"{base}-r{n}: HTTP {x.status} {HQ.error_text(x.body)}")
-        states[f"{base}-r{n}"] = x.body.get("task") or {}
-        n += 1
-    else:
-        return no(f"{tid}: {MAX_RESUBMITS} resubmits exist already")
-    for rid, rt in states.items():
-        if rid == tid:
-            continue
-        if rt.get("state") in OPEN_STATES:
-            return no(f"{tid}: the resubmit {rid} is {rt.get('state')}; no second one beside it")
-        if task_outcome(rt) in SUBMITTED:
-            return no(f"{tid}: the resubmit {rid} reached prove2me ({task_outcome(rt)}); nothing to submit again")
-    # the automatic retry of the task itself, of the first submit task, and of each earlier resubmit
-    for rid in dict.fromkeys(retry_id(x) for x in (tid, base, *states)):
-        x = src.get(rid)
-        if x.status == 200 and obj_of(x.body.get("task")).get("state") in OPEN_STATES:
-            return no(f"{tid}: its automatic retry {rid} is {x.body['task']['state']}; no resubmit beside it")
-        if x.status == 200 and task_outcome(x.body.get("task") or {}) in SUBMITTED:
-            return no(f"{tid}: its automatic retry {rid} reached prove2me ({task_outcome(x.body['task'])})")
-    new_id = f"{base}-r{n}"
+            raise OpsError(f"{aid}: HTTP {x.status} {HQ.error_text(x.body)}")
+        return obj_of(x.body.get("task"))
+
+    try:
+        t = read(tid)
+        if t is None:
+            return no("no such task")
+        why = why_not(t)
+        if why:
+            return Plan(task=tid, new_id=None, record=None, why=why)
+        root = root_of(tid)
+        attempts: dict[str, Json] = {tid: t}
+        for aid in (root, retry_id(root)):
+            a = read(aid)
+            if a is not None:
+                attempts[aid] = a
+        n = 2
+        while (a := read(f"{root}-r{n}")) is not None:
+            attempts[f"{root}-r{n}"] = a
+            rt = read(retry_id(f"{root}-r{n}"))
+            if rt is not None:
+                attempts[retry_id(f"{root}-r{n}")] = rt
+            n += 1
+            if n >= 2 + MAX_RESUBMITS:
+                return no(f"{MAX_RESUBMITS} resubmits exist already")
+        for a in attempts.values():
+            b = blocker(a, posted)
+            if b:
+                return no(b)
+    except (OpsError, StoreError, OSError, ValueError, RuntimeError) as e:
+        return no(f"not checked ({type(e).__name__}: {str(e)[:200]}); nothing created")
+    new_id = f"{root}-r{n}"
     rec = resubmit_record(t, new_id)
     try:
         spec.check(rec["spec"])
     except spec.SpecError as e:
-        return no(f"{tid}: the new task's spec breaks the contract ({str(e)[:300]})")
+        return no(f"the new task's spec breaks the contract ({str(e)[:300]})")
     return Plan(task=tid, new_id=new_id, record=rec, why=None)
 
 
-def resubmit(src: Reader, create: Writer, ids: list[str], yes: bool, out: Out, err: Out) -> int:
+def resubmit(src: Reader, create: Writer, ids: list[str], posted: Posted, yes: bool, out: Out, err: Out) -> int:
     """Each task once more (plan_resubmit); without `yes`, what it would create. Exit 1 when any was refused."""
     bad = 0
     for tid in ids:
-        p = plan_resubmit(src, tid)
+        p = plan_resubmit(src, tid, posted)
         if p.record is None:
             err(str(p.why))
             bad += 1
@@ -385,13 +440,12 @@ def failed_submits(src: Reader, since: str) -> list[str]:
     expiry left behind, for `resubmit --failed-since`."""
     body = checked(src.list(state="failed", kind=SUBMIT_KIND), "list")
     ts = [t for t in objs_of(body.get("tasks")) if str(t.get("created_at") or "")[:10] >= since[:10]]
-    ids = {str(t["id"]) for t in ts}
-    newest: dict[str, str] = {}
-    for tid in sorted(ids, key=lambda x: (base_of(x), _rn(x))):
-        newest[base_of(tid)] = tid
+    newest: dict[str, str] = {}  # one per proof: its newest failed attempt (plan_resubmit reads the others)
+    for tid in sorted((str(t["id"]) for t in ts), key=_attempt_order):
+        newest[root_of(tid)] = tid
     return sorted(newest.values())
 
 
-def _rn(tid: str) -> int:
-    m = re.search(r"-r(\d+)$", tid)
-    return int(m.group(1)) if m else 0
+def _attempt_order(tid: str) -> tuple[str, int, int]:
+    m = re.search(r"-r(\d+)", tid[len(root_of(tid)) :])
+    return root_of(tid), int(m.group(1)) if m else 0, tid.endswith("-t1")

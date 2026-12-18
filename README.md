@@ -222,8 +222,9 @@ p2m-runtime evidence fetch --trial t39 --to ROOT/raw   # or task ids; --ledger h
 
 After a prove2me key expiry: put the new key in place, `key check` both copies (the file and `--ssm`), then
 `tasks resubmit --failed-since <the day it expired>` shows the submit tasks it would resubmit and why any is refused;
-add `--yes` to create them. A resubmit is refused while the proof's earlier resubmit or automatic retry is queued or
-running, or one of them reached prove2me, so running it twice creates nothing the second time.
+add `--yes` to create them. Resubmit reads every attempt of the proof on the queue and the failed ones' evidence in the
+store (so it needs the store's configuration too), and refuses while an attempt is queued or running, or reached
+prove2me or may have; so running it twice creates nothing the second time.
 
 `run-task`, `cleanup-task` and `checkpoint-task` are the worker's child (the harness's child protocol). The worker
 needs the AIs@home harness (`aisathome_harness`, 0.4.1 or later) on the Python path, and the package's own

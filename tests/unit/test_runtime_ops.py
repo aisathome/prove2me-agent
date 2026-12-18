@@ -268,24 +268,29 @@ def test_resubmit_record_is_a_new_start(tmp_path: Path) -> None:
     assert r["spec"]["proof"] == t["spec"]["proof"]
 
 
+def never(_tid: str) -> bool:
+    """No attempt's evidence holds a POST."""
+    return False
+
+
 def test_resubmit_creates_the_next_free_id_once(tmp_path: Path) -> None:
     t = submit_task(tmp_path, **FAILED)
     q = FakeQueue([t])
     out, err = Lines(), Lines()
-    assert TK.resubmit(q, q, [t["id"]], False, out, err) == 0
+    assert TK.resubmit(q, q, [t["id"]], never, False, out, err) == 0
     assert q.created == [] and f"{t['id']}-r2 (dry run" in out.text
-    assert TK.resubmit(q, q, [t["id"]], True, out, err) == 0
+    assert TK.resubmit(q, q, [t["id"]], never, True, out, err) == 0
     assert [c["id"] for c in q.created] == [t["id"] + "-r2"]
     # again: the resubmit is queued, so nothing new (idempotent)
-    assert TK.resubmit(q, q, [t["id"]], True, out, err) == 1
-    assert len(q.created) == 1 and "resubmit " + t["id"] + "-r2 is queued" in err.text
-    # it failed too: the next one is -r3, from the task or from -r2 alike
+    assert TK.resubmit(q, q, [t["id"]], never, True, out, err) == 1
+    assert len(q.created) == 1 and t["id"] + "-r2 is queued" in err.text
+    # it failed too: the next one is -r3, from the task, from -r2 or from a retry alike
     q.tasks[t["id"] + "-r2"]["state"] = "failed"
-    assert TK.plan_resubmit(q, t["id"]).new_id == t["id"] + "-r3"
-    assert TK.plan_resubmit(q, t["id"] + "-r2").new_id == t["id"] + "-r3"
+    for sel in (t["id"], t["id"] + "-r2"):
+        assert TK.plan_resubmit(q, sel, never).new_id == t["id"] + "-r3"
     # an earlier resubmit reached prove2me: nothing to submit again
     q.tasks[t["id"] + "-r2"].update(state="done", result={"outcome": "rejected"})
-    assert "reached prove2me (rejected)" in str(TK.plan_resubmit(q, t["id"]).why)
+    assert "-r2 ended rejected" in str(TK.plan_resubmit(q, t["id"], never).why)
 
 
 def test_no_resubmit_beside_an_automatic_retry(tmp_path: Path) -> None:
@@ -294,14 +299,77 @@ def test_no_resubmit_beside_an_automatic_retry(tmp_path: Path) -> None:
         q = FakeQueue([t, {"id": rid, "state": state}])
         if "-r2-" in rid:  # a manual attempt's own retry
             q.tasks[t["id"] + "-r2"] = {**t, "id": t["id"] + "-r2", "state": "failed"}
-        p = TK.plan_resubmit(q, t["id"])
-        assert p.record is None and f"automatic retry {rid} is {state}" in str(p.why)
+        p = TK.plan_resubmit(q, t["id"], never)
+        assert p.record is None and f"{rid} is {state}" in str(p.why)
+
+
+def test_any_attempt_that_may_have_posted_refuses(tmp_path: Path) -> None:
+    t = submit_task(tmp_path, **FAILED)
+    root = t["id"]
+    no_verdict = {"state": "done", "result": {"outcome": "error", "score": {"verdict": "PENDING"}}}
+    # the task itself failed after its POST began (its evidence holds the intent)
+    p = TK.plan_resubmit(FakeQueue([t]), root, lambda tid: tid == root)
+    assert p.record is None and "may have reached prove2me" in str(p.why)
+    # selecting the first task, an earlier resubmit or the retry ended error without a verdict
+    for other in (root + "-r2", root + "-t1"):
+        q = FakeQueue([t, {**t, "id": other, **no_verdict}])
+        p = TK.plan_resubmit(q, root, never)
+        assert p.record is None and f"{other} ended error with no final prove2me verdict" in str(p.why)
+    # selecting a failed retry while the proof's resubmit is queued: one proof, one root
+    q = FakeQueue([{**t, "state": "done", "result": {"outcome": "refused"}}, {**t, "id": root + "-t1"}])
+    q.tasks[root + "-r2"] = {**t, "id": root + "-r2", "state": "queued"}
+    p = TK.plan_resubmit(q, root + "-t1", never)
+    assert p.record is None and f"{root}-r2 is queued" in str(p.why)
+    del q.tasks[root + "-r2"]
+    assert TK.plan_resubmit(q, root + "-t1", never).new_id == root + "-r2"
+
+    # an answer it cannot read refuses too
+    class Down(FakeQueue):
+        def get(self, task: str) -> Reply:
+            return super().get(task) if task == root else Reply(503, {"error": {"message": "busy"}})
+
+    p = TK.plan_resubmit(Down([t]), root, never)
+    assert p.record is None and "not checked" in str(p.why) and "HTTP 503" in str(p.why)
+
+    def store_down(_tid: str) -> bool:
+        raise K.StoreError("denied")
+
+    p = TK.plan_resubmit(FakeQueue([t]), root, store_down)
+    assert p.record is None and "not checked (StoreError: denied)" in str(p.why)
+
+
+def test_posted_maybe_reads_the_evidence(tmp_path: Path) -> None:
+    st = S.DirStore(tmp_path / "store")
+    assert not TK.posted_maybe(st, "t39-x-submit-a")  # no evidence: nothing was synced, so nothing posted
+
+    def evidence(task: str, files: dict[str, bytes]) -> None:
+        raw = tmp_path / task
+        raw.mkdir()
+        for name, body in files.items():
+            (raw / name).write_bytes(body)
+        K.sync_evidence(
+            st,
+            raw,
+            S.evidence_prefix(task),
+            tmp_path / f"{task}.ix",
+            {"task": task, "date": "2030-01-02"},
+            log=lambda _m: None,
+        )
+
+    evidence("t39-a-submit-b", {SB.INTENT: b"{}"})
+    sent = {"submitted": True, "verify_post": {"submission_id": "s"}}
+    refused = {"submitted": False, "verify_post": {"status": 400}}
+    evidence("t39-c-submit-d", {"submit.json": json.dumps(sent).encode()})
+    evidence("t39-e-submit-f", {"submit.json": json.dumps(refused).encode()})
+    evidence("t39-g-submit-h", {"leaf.json": b"{}"})
+    got = {t: TK.posted_maybe(st, t) for t in ("t39-a-submit-b", "t39-c-submit-d", "t39-e-submit-f", "t39-g-submit-h")}
+    assert got == {"t39-a-submit-b": True, "t39-c-submit-d": True, "t39-e-submit-f": False, "t39-g-submit-h": False}
 
 
 def test_resubmit_refuses_a_spec_the_runners_would_refuse(tmp_path: Path) -> None:
     t = submit_task(tmp_path, **FAILED)
     t["spec"] = {"role": "submit", "proof": {"task": "x"}}
-    p = TK.plan_resubmit(FakeQueue([t]), t["id"])
+    p = TK.plan_resubmit(FakeQueue([t]), t["id"], never)
     assert p.record is None and "breaks the contract" in str(p.why)
 
 
@@ -608,6 +676,11 @@ def test_evidence_fetch_and_the_ledger(tmp_path: Path) -> None:
     assert (tmp_path / "ledger" / "holes" / "bench" / "x" / "proof.lean").read_bytes() == b"p"
     with pytest.raises(ValueError, match="not a hole-ledger prefix"):
         EV.fetch_ledger(st, ["evidence/"], tmp_path / "ledger", out)
+    # an index whose date is not a day, or a task name that is not one folder, is refused before any write
+    st.put("evidence/t39-p2m-cccccc-s1/_index.json", json.dumps({"date": "../../escape", "files": {}}).encode())
+    assert EV.fetch(st, ["t39-p2m-cccccc-s1", ".."], to, out, err) == 1
+    assert "is not a day" in err.text and "'..': not a task id" in err.text
+    assert not (tmp_path / "escape").exists()
 
 
 # ----------------------------------------------------------------------------- the CLI
@@ -658,7 +731,7 @@ def test_cli_resubmit_failed_since(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     q = FakeQueue([t])
 
     def svc(_env: Mapping[str, str]) -> ops.Services:
-        return services(q)
+        return services(q, st=S.DirStore(tmp_path / "store"))
 
     monkeypatch.setattr(ops, "services", svc)
     assert cli.main(["tasks", "resubmit", "--failed-since", "2030-01-01"]) == 0 and q.created == []

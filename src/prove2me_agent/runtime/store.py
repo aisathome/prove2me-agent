@@ -263,11 +263,21 @@ def sync_evidence(st: Store, p: Paths, date: str, log: Log = _print) -> int:
     return K.sync_evidence(st, p.raw, evidence_prefix(p.task), _index_path(p), {"task": p.task, "date": date}, log=log)
 
 
+EVIDENCE_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+EVIDENCE_TASK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
+
+
 def fetch_evidence(st: Store, task: str, root: Path, log: Log = _print) -> tuple[Path, int] | None:
-    """evidence/<task>/ to root/<date>/<task>/ (files whose sha256 differs); (the folder, files fetched), or None."""
+    """evidence/<task>/ to root/<date>/<task>/ (files whose sha256 differs); (the folder, files fetched), or None.
+    StoreError for a task name or an index date that is not one folder name (a stored index never picks the folder)."""
+    if not EVIDENCE_TASK.fullmatch(task):
+        raise StoreError(f"{task[:80]!r}: not a task id")
 
     def dest(ix: dict[str, Any]) -> Path:
-        return Path(root) / str(ix["date"]) / task
+        date = str(ix.get("date"))
+        if not EVIDENCE_DATE.fullmatch(date):
+            raise StoreError(f"{task}: the evidence index's date {date[:40]!r} is not a day (YYYY-MM-DD)")
+        return Path(root) / date / task
 
     return K.fetch_evidence(st, evidence_prefix(task), dest, log=log)
 
