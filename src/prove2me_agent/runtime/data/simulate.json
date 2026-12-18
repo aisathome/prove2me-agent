@@ -1,5 +1,5 @@
 {
- "doc": "The outcome simulator's settings (runtime/simulate.py, `p2m-runtime simulate`): the trial caps and case cap of the moderate-hard lane it runs at (examples/settings.json's), the leaves per posterior draw (half new to the lane, half retried) and the draws, the seed, the gate's rule (a scaffold fails when the posterior probability that it is worse than its predecessor by `margin` or more, in proofs per GPU-h or in proofs per leaf, is above `prob`), and every scaffold's predecessor (`against`) with an override (`why`: a reasoned sentence) for a verdict that is known and accepted.",
+ "doc": "The outcome simulator's settings (runtime/simulate.py, `p2m-runtime simulate`): the trial caps and case cap of the moderate-hard lane it runs at (examples/settings.json's), the leaves per posterior draw (half new to the lane, half retried) and the draws, the seed, the gate's rule (a scaffold fails when the posterior probability that it is worse than its predecessor by `margin` or more, in proofs per GPU-h or in proofs per leaf, is above `prob`), and every scaffold's predecessor (`against`, an earlier scaffold; null only for a baseline, with its `baseline.why`) with an override (`why`: a reasoned sentence) for a verdict that is known and accepted.",
  "leaves": 100,
  "draws": 20,
  "seed": 1,
@@ -9,8 +9,16 @@
  },
  "gate": {"margin": 0.1, "prob": 0.9},
  "scaffolds": {
-  "v22": {"against": null, "override": null},
-  "v23": {"against": null, "override": null},
+  "v22": {
+   "against": null,
+   "baseline": {"why": "the first scaffold of this runtime: the research runtime's v22, byte for byte, with nothing before it to compare"},
+   "override": null
+  },
+  "v23": {
+   "against": null,
+   "baseline": {"why": "the baseline the later scaffolds are gated against: it ran as a trial arm before this gate existed, and its recorded leaf-runs are the simulator's calibration"},
+   "override": null
+  },
   "v24": {
    "against": "v23",
    "override": {

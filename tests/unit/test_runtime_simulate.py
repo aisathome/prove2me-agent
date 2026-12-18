@@ -73,6 +73,18 @@ def test_every_scaffold_is_registered_once() -> None:
     bad["scaffolds"]["v26"]["override"] = {"why": "fine"}
     with pytest.raises(S.SimError, match="reason"):
         S.load_settings(bad)
+    for to in ("v26", "v26 later"):  # itself, or a later one: the gate would compare it with itself
+        bad = copy.deepcopy(doc)
+        bad["scaffolds"]["v26"]["against"] = to.split()[0] if to == "v26" else None
+        if to != "v26":
+            bad["scaffolds"]["v25"]["against"] = "v26"
+        with pytest.raises(S.SimError, match=r"earlier scaffold|baseline"):
+            S.load_settings(bad)
+
+
+def test_only_the_first_scaffolds_are_baselines(settings: S.Settings) -> None:
+    """A scaffold without a predecessor is not gated: only v22 and v23 are (a new one is a reviewed change here)."""
+    assert set(scaffold.SCAFFOLDS) - set(settings.against) == {"v22", "v23"}
 
 
 @pytest.mark.parametrize("name", [n for n in scaffold.SCAFFOLDS if S.load_settings().against.get(n)])
@@ -83,9 +95,7 @@ def test_no_scaffold_is_clearly_worse_than_its_predecessor(
     text = S.verdict_text(v, settings)
     if name in KNOWN_BAD:
         assert v.failed, f"{name} is known bad but passes its gate: {text}"
-        assert v.override, f"{name} fails its gate and needs an override in simulate.json: {text}"
-        return
-    assert not v.failed, text
+    assert v.passes, f"{name} fails its gate; an accepted loss needs an override in simulate.json: {text}"
 
 
 def test_a_v24_style_regression_fails(runs: dict[str, S.Run], settings: S.Settings) -> None:
@@ -142,8 +152,13 @@ def test_the_gate_rule(settings: S.Settings) -> None:
     assert worse.failed
     some = S.gate(run([5.0] * 5 + [6.0] * 5, [40.0] * 10), old, settings)  # in half the draws: not clearly worse
     assert not some.failed
+    edge = S.gate(run([5.4] * 10, [40.0] * 10), old, settings)  # exactly 10 % fewer: the rule's "or more"
+    assert edge.failed
     cheap = S.gate(run([6.0] * 10, [30.0] * 10), old, settings)
     assert not cheap.failed and cheap.ratio["proofs_per_gpu_h"][0] > 1
+    v24 = dataclasses.replace(run([3.0] * 10, [40.0] * 10), scaffold="v24")
+    assert S.gate(v24, dataclasses.replace(old, scaffold="v23"), settings).passes  # its override, against v23
+    assert not S.gate(v24, dataclasses.replace(old, scaffold="v25"), settings).passes  # not against another
 
 
 def test_the_model_holds_counts_only() -> None:

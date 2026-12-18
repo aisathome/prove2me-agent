@@ -57,6 +57,8 @@ DATE = "2000-01-01"
 SLUG = "Sim"
 MAX_TASKS = 80  # a leaf's tasks at most (a guard: the runtime's own limits end a leaf long before)
 TIME_CAP_FRAC = 0.98  # a failed round that used this share of its minutes ran into its cap
+LEVEL = 4  # the errors or `sorry`s a failed round 1 leaves (each fix round that makes progress takes one off)
+SORRY_ERRORS = 2  # Lean's errors beside the `sorry`s of a `sorry_errors` round
 Metric = Literal["proofs_per_gpu_h", "proofs_per_leaf"]
 METRICS: tuple[Metric, ...] = ("proofs_per_gpu_h", "proofs_per_leaf")
 
@@ -448,7 +450,7 @@ class Leaf:
             rec = self.failed_outline_round(n, min(cap, max(0.1, spend - used)) if not accept else cap, cap)
             rs.append(rec)
             used += float(rec["model_min"])
-            self.round_files(raw, n, rec, sorry=1, errors=2)
+            self.round_files(raw, n, rec)
             if n >= rp.total or rounds.feedback(raw, rec, n, self.sc, rp, facts, host) is None:
                 break
             n += 1
@@ -493,18 +495,21 @@ class Leaf:
 
     # -------------------------------------------------------------- a step's task
 
-    def step_rate(self, spec: Json, cap1: float) -> tuple[float, O.Pos]:
-        """The chance that the step's round 1 proves it, and the step's position (the leaf's first step try of the
-        trial, as the first-step rule reads it, or a later one)."""
+    def step_rate(self, spec: Json, cap1: float) -> tuple[float, O.Pos, bool]:
+        """The chance that the step's round 1 proves it, at the minutes it has (`O.Draw.p_step`), the step's position
+        (the leaf's first step try of the trial, as the first-step rule reads it, or a later one), and whether the
+        rate is the whole task's (a second try's, a repair step's: recorded as the task's outcome, its fix rounds
+        included, so no fix round adds to it)."""
         v5 = ST.obj(spec.get("v5"))
         first = not B.step_tries(cast(T.Spec, spec), self.led, ST.ledger_leaf(cast(T.Spec, spec)))
         pos: O.Pos = "first" if first else "later"
+        fit = self.d.fits_r1(cap1)
         if int(v5.get("attempt") or 1) > 1 or v5.get("arm") or v5.get("mode"):
-            return self.d.second_try, pos
+            return self.d.second_try * fit, pos, True
         gen = int(v5.get("gen") or 1)
         if gen in self.repairs:
-            return self.d.repair_step[self.repairs[gen]], pos
-        return self.d.p_step(cap1, pos, self.cls), pos
+            return self.d.repair_step[self.repairs[gen]] * fit, pos, True
+        return self.d.p_step(cap1, pos, self.cls), pos, False
 
     def hole_task(self, spec: Json, raw: Path, caps: Caps, rp: rounds.RoundPlan, facts: rounds.TaskFacts) -> Json:
         cap1 = float(caps.minutes)
@@ -517,19 +522,22 @@ class Leaf:
                 bm += steps.EXTEND_MIN
             box = {"box_min": bm, "extensions": ext}
             cap1 = min(cap1, bm)
-        p, pos = self.step_rate(spec, cap1)
+        p, pos, whole = self.step_rate(spec, cap1)
         host = Host()
         rs: list[Json] = []
         n, cap = 1, cap1
         fail: O.Fail | None = None
+        level = LEVEL  # what the failed rounds leave (errors, or `sorry`s): it falls while a fix round makes progress
         while True:
             x = self.u(spec, f"round{n}")
             if n == 1:
                 ok = x < p
+            elif whole:
+                ok = False
             elif rp.continuation:
-                ok = x < self.d.continuation_rescue
+                ok = x < self.d.continuation_rescue * self.d.fits_fix(cap)
             else:
-                ok = x < self.d.fix_rescue[_fixed(fail)]
+                ok = x < self.d.fix_rescue[_fixed(fail)] * self.d.fits_fix(cap)
             if ok:
                 q = self.d.m.quantiles("minutes", "proof_r1", self.d.m.bucket(cap)) if n == 1 else None
                 used = O.below(q or self.d.m.quantiles("minutes", "fix_proof"), cap, self.u(spec, f"min{n}"))
@@ -548,10 +556,11 @@ class Leaf:
                 else self.d.m.quantiles("minutes", "fix_fail_frac")
             )
             frac = O.quantile(fq, self.u(spec, f"min{n}"))
-            rec = self.failed_round(n, fail, cap * min(1.0, frac), cap, box if n == 1 else None)
+            if n > 1 and self.u(spec, f"falling{n}") < self.d.fix_falling:
+                level = max(1, level - 1)
+            rec = self.failed_round(n, fail, cap * min(1.0, frac), cap, box if n == 1 else None, level)
             rs.append(rec)
-            falling = n == 1 or self.u(spec, f"falling{n}") < self.d.fix_falling
-            self.round_files(raw, n, rec, sorry=_left(rec), errors=_errs(rec, n, falling))
+            self.round_files(raw, n, rec)
             if fail == "said_false":
                 (raw / "NOTES.md").write_text("FALSE: the step's statement does not hold as stated (simulated).\n")
             if n >= rp.total or rounds.feedback(raw, rec, n, self.sc, rp, facts, host) is None:
@@ -572,7 +581,10 @@ class Leaf:
             n += 1
         return self.failed_end(raw, rs, rp, fail)
 
-    def failed_round(self, n: int, fail: O.Fail, used: float, cap: float, box: Json | None) -> Json:
+    def failed_round(self, n: int, fail: O.Fail, used: float, cap: float, box: Json | None, level: int) -> Json:
+        """A failed round's record as our check writes it; `level`: the errors (a compile error) or the `sorry`s (a
+        refusal) it left, so the record, its log and its file agree on whether the round made progress."""
+        lines = [3 + 2 * k for k in range(level)]
         capped = used >= TIME_CAP_FRAC * cap
         rec: Json = {
             "round": n,
@@ -584,26 +596,27 @@ class Leaf:
             rec["box"] = box
         match fail:
             case "compile_error":
-                rec.update(outcome="compile_error", errors=3)
+                rec.update(outcome="compile_error", errors=level)
             case "sorry_only" | "said_false":
                 rec.update(
                     outcome="refused",
-                    refused_lines={"sorry": [3]},
-                    holes={"holes": [{"line": 3, "goal": "⊢ True"}], "errors": []},
+                    refused_lines={"sorry": lines},
+                    holes={"holes": [{"line": ln, "goal": "⊢ True"} for ln in lines], "errors": []},
                     errors=0,
                 )
             case "sorry_errors":
                 rec.update(
                     outcome="refused",
-                    refused_lines={"sorry": [3]},
-                    holes={"holes": [{"line": 3, "goal": "⊢ True"}], "errors": ["error: simulated"]},
-                    errors=2,
+                    refused_lines={"sorry": lines},
+                    holes={"holes": [{"line": ln, "goal": "⊢ True"} for ln in lines], "errors": ["error: simulated"]},
+                    errors=SORRY_ERRORS,
                 )
             case "disproved":
                 rec.update(outcome="disproved", file="neg", errors=0)
             case _:
                 assert_never(fail)
-        rec["progress"] = {"holes_left": _left(rec), "hole_lines": [3] if _left(rec) else [], "holes_prev": None}
+        left = level if rec["outcome"] == "refused" else 0
+        rec["progress"] = {"holes_left": left, "hole_lines": lines[:left], "holes_prev": None}
         return rec
 
     def failed_end(self, raw: Path, rs: list[Json], rp: rounds.RoundPlan, fail: O.Fail | None) -> Json:
@@ -615,10 +628,12 @@ class Leaf:
         (raw / "check.json").write_text(json.dumps({"outcome": out, "detail": "simulated"}))
         return self._end(rs, out, rp)
 
-    def round_files(self, raw: Path, n: int, rec: Json, sorry: int, errors: int) -> None:
+    def round_files(self, raw: Path, n: int, rec: Json) -> None:
         """Round n's copies as the worker keeps them (`rounds.ROUND_FILES`): our check's verdict, its log (Lean's
-        errors), the solution file (its `sorry`s)."""
+        errors, as the record counts them), the solution file (its `sorry`s, as the record counts them)."""
         out = str(rec["outcome"])
+        errors = int(rec.get("errors") or 0)
+        sorry = int(ST.obj(rec.get("progress")).get("holes_left") or 0)
         (raw / f"check.round{n}.json").write_text(json.dumps({"outcome": out}))
         (raw / f"check.round{n}.log").write_text("".join(f"error: simulated {k}\n" for k in range(errors)))
         body = "".join(f"theorem t{k} : True := by\n  sorry\n" for k in range(sorry)) or "theorem t : True := trivial\n"
@@ -648,18 +663,6 @@ def _fixed(f: O.Fail | None) -> O.Fail:
     return f
 
 
-def _left(rec: Mapping[str, Any]) -> int:
-    return 1 if rec.get("outcome") == "refused" else 0
-
-
-def _errs(rec: Mapping[str, Any], n: int, falling: bool) -> int:
-    """Lean's errors in round n's log: fewer than the round before when the round's errors fell."""
-    base = int(rec.get("errors") or 0)
-    if base == 0:
-        return 0
-    return max(0, base - n + 1) if falling else base + n
-
-
 # ----------------------------------------------------------------------------- a scaffold's run
 
 
@@ -683,23 +686,34 @@ def settings_doc() -> Json:
     return cast(Json, json.loads(raw))
 
 
+def _why(x: object) -> str | None:
+    """A reason given in the registry (`{"why": ...}`, a sentence or more), or None."""
+    why = str(ST.obj(x).get("why") or "").strip()
+    return why if len(why) >= 40 else None
+
+
 def load_settings(doc: Mapping[str, Any] | None = None) -> Settings:
     d = dict(doc) if doc is not None else settings_doc()
     known = set(scaffold.SCAFFOLDS)
     reg = ST.obj(d.get("scaffolds"))
     against: dict[str, str] = {}
     overrides: dict[str, str] = {}
+    order = list(scaffold.SCAFFOLDS)
     for name, x in reg.items():
         e = ST.obj(x)
         a = e.get("against")
         if name not in known or (a is not None and a not in known):
             raise SimError(f"simulate.json: {name} against {a}: not a registered scaffold")
         if a is not None:
+            if order.index(a) >= order.index(name):
+                raise SimError(f"simulate.json: {name} against {a}: the predecessor is an earlier scaffold")
             against[str(name)] = str(a)
+        elif not _why(e.get("baseline")):
+            raise SimError(f"simulate.json: {name} has no predecessor, so it needs its reason (`baseline.why`)")
         ov = e.get("override")
         if ov is not None:
-            why = str(ST.obj(ov).get("why") or "").strip()
-            if len(why) < 40:
+            why = _why(ov)
+            if not why:
                 raise SimError(f"simulate.json: {name}'s override needs its reason (`why`, a sentence or more)")
             overrides[str(name)] = why
     if set(reg) != known:
@@ -866,8 +880,8 @@ def _metric(r: Run, k: Metric) -> list[float]:
 
 def gate(new: Run, old: Run, st: Settings) -> Verdict:
     """`new` against its predecessor `old`, draw by draw (the same draws and leaves): the posterior probability that
-    `new` is worse by `margin` or more on a metric is the share of draws whose ratio is below 1 - margin; `new` fails
-    when that is above `prob` on either metric."""
+    `new` is worse by `margin` or more on a metric is the share of draws whose ratio is at or below 1 - margin; `new`
+    fails when that is above `prob` on either metric. Its override counts only against its registered predecessor."""
     if len(new.proofs) != len(old.proofs):
         raise SimError("the two runs have different draws")
     p_drop: dict[Metric, float] = {}
@@ -875,7 +889,7 @@ def gate(new: Run, old: Run, st: Settings) -> Verdict:
     for k in METRICS:
         a, b = _metric(old, k), _metric(new, k)
         rs = [(y / x) if x > 0 else (1.0 if y == 0 else math.inf) for x, y in zip(a, b, strict=True)]
-        p_drop[k] = sum(1 for r in rs if r < 1 - st.margin) / len(rs)
+        p_drop[k] = sum(1 for r in rs if r <= 1 - st.margin + 1e-9) / len(rs)
         ratio[k] = interval(rs, median=True)
     failed = any(p > st.prob for p in p_drop.values())
     return Verdict(
@@ -884,7 +898,7 @@ def gate(new: Run, old: Run, st: Settings) -> Verdict:
         p_drop=p_drop,
         ratio=ratio,
         failed=failed,
-        override=st.overrides.get(new.scaffold),
+        override=st.overrides.get(new.scaffold) if st.against.get(new.scaffold) == old.scaffold else None,
     )
 
 
