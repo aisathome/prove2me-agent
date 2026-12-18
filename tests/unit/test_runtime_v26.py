@@ -18,6 +18,7 @@ stops."""
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import shutil
 from collections.abc import Callable, Iterator
@@ -30,6 +31,7 @@ import pytest
 from prove2me_agent.runtime import budget_table as BT
 from prove2me_agent.runtime import release, rounds, runner, scaffold, spec
 from prove2me_agent.runtime import spec_types as T
+from prove2me_agent.runtime.holes import assemble as AS
 from prove2me_agent.runtime.holes import budget as B
 from prove2me_agent.runtime.holes import decide as D
 from prove2me_agent.runtime.holes import rules as RL
@@ -189,10 +191,12 @@ def frozen(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
 
 
-def world(tmp: Path, name: str = "v26", *, spent: float = 30, lane: str = "moderate_hard") -> BT.World:
-    """The invented leaf (4 steps, the second riskiest) at production values: the outline accepted after `spent`
-    minutes, nothing tried."""
-    w = BT.World.make(scaffold.load(cast(scaffold.ScaffoldName, name)), regime(lane), tmp / name, "steps")
+def world(
+    tmp: Path, name: str = "v26", *, spent: float = 30, lane: str = "moderate_hard", shape: BT.Shape = "steps"
+) -> BT.World:
+    """The invented leaf (4 steps, the second riskiest; `shape`: with in-place gaps) at production values: the
+    outline accepted after `spent` minutes, nothing tried."""
+    w = BT.World.make(scaffold.load(cast(scaffold.ScaffoldName, name)), regime(lane), tmp / name, shape)
     w.spend(spent)
     return w
 
@@ -413,6 +417,96 @@ def test_a_repair_outlines_own_steps_are_exempt(tmp_path: Path) -> None:
     assert out["v26"] == out["v25"] and out["v26"][2] == 1  # the first failure's line only
 
 
+def _rest(w: BT.World, outcome: str, **rec: Any) -> Json:
+    """The in-place task's try ended `outcome` (`rec`: its record's other fields); the spec of its end."""
+    key = AS.rest_key(w.m)
+    tid = f"{ST.skel_id(cast(T.Spec, w.spec), 1)}-rest"
+    a: Json = {"task": tid, "trial": BT.TRIAL, "leaf": BT.ALIAS, "outcome": outcome, "model_min": 30.0, "at": LATER}
+    w.led.add_attempt(key, tid, {**a, **rec})
+    if outcome == "rest_done":
+        w.led.put_proof(key, {"text": "p", "task": tid})
+    return {**w.spec, "task": tid, "v5": {"role": "rest", "task": tid, "gen": 1, "key": key}}
+
+
+def test_an_in_place_task_that_closed_its_gaps_is_progress(tmp_path: Path) -> None:
+    """The first step failed, then the in-place task beside it closed its gaps (`rest_done`): the trial proved a
+    step, so the leaf decides as under v25."""
+
+    def closed(w: BT.World) -> Json:
+        sp = fail(w, r1_min=70)
+        _rest(w, "rest_done")
+        return sp
+
+    out = {}
+    for name in ("v25", "v26"):
+        w = world(tmp_path, name, shape="beside")
+        out[name] = (*decide(w, closed(w)), lines(w))
+    assert out["v26"][:2] == out["v25"][:2] and out["v26"][0]["next"] != "done" and out["v26"][2] == []
+
+
+@pytest.mark.parametrize("said", ["FALSE: n = 0 makes the gap's claim 1 ≤ 0", None])
+def test_an_in_place_first_step_said_false_gets_v23s_new_outline(tmp_path: Path, said: str | None) -> None:
+    """The in-place task's notes say its step is false (v26 keeps their head in its try): v23's new outline, which
+    reads them, stays; without the claim the leaf ends."""
+    w = world(tmp_path, shape="in-place")
+    rec: Json = {"failure": "compile_error", "r1_min": 70, **({"rest_said": said} if said else {})}
+    lin = D.lineage(cast(T.Spec, _rest(w, "compile_error", **rec)), w.m)
+    st = ST.statuses(w.led, lin, w.m)
+    new_outline: Json = {"next": "reskeleton", "holes": [], "outcome": None}
+    d = D.first_step_rule(lin, w.m, st, w.led, new_outline)
+    (ln,) = lines(w)
+    assert ln["inputs"]["kind"] == "rest"
+    if said:
+        assert d == new_outline and (ln["outcome"]["rule1_would"], ln["inputs"]["falsity"]) == (
+            "falsity_repair",
+            "said",
+        )
+    else:
+        assert (d["next"], d["outcome"], ln["outcome"]["why"]) == ("done", "first_step_failed", "first_step_failed")
+    retry: Json = {"next": "rest", "holes": [], "rest_attempt": 2}  # a falsity is no reason for one more in-place try
+    assert D.first_step_rule(lin, w.m, st, w.led, retry)["next"] == "done"
+
+
+def test_a_try_our_check_failed_is_no_first_step_failure(tmp_path: Path) -> None:
+    """A try that ended on our check's or the infrastructure's failure is unscored (after its free retry too): the
+    rule reads the model's first scored try, not that one."""
+    got = both(
+        tmp_path,
+        lambda w: fail(w, outcome="check_error", failure="infra", unscored="check_error", free_retry=False, r1_min=70),
+    )
+    assert got["v26"][:2] == got["v25"][:2] and got["v26"][2] == []
+
+
+def test_a_sibling_whose_end_is_recorded_is_not_waited_for(tmp_path: Path) -> None:
+    """The reserve was listed before this task recorded its end; a sibling that ended meanwhile is still in it. Its
+    try is in the ledger, so the rule does not wait on it (two siblings that end together never both wait)."""
+    w = world(tmp_path)
+    sib = ST.hole_task_id(ST.skel_id(cast(T.Spec, w.spec), 1), 0)
+    sp = fail(w, r1_min=70)
+    r0 = ST.rows_of(w.m)[0]
+    rec = {"task": sib, "trial": BT.TRIAL, "leaf": BT.ALIAS, "gen": 1, "attempt": 1, "outcome": "compile_error"}
+    w.led.add_attempt(
+        str(r0["key"]), sib, {**rec, "failure": "compile_error", "model_min": 40.0, "at": "2000-01-01T02:00:00Z"}
+    )
+    sp = {**sp, "reserve": {"live": [{"id": sib, "cap_min": 60, "live_min": 40}], "reserved_min": 60}}
+    d, _ = decide(w, sp)
+    assert (d["next"], d["outcome"]) == ("done", "first_step_failed")
+
+
+def test_only_the_batchs_first_step_gets_the_first_floor(tmp_path: Path) -> None:
+    """With a case budget that funds two step tasks at once, the first is the leaf's first step (floor 60) and the
+    second a later one (floor 30): the second keeps v25's cut, 40 minutes and its fix rounds."""
+    rg = dataclasses.replace(regime(), case_cap_gpu_h=5.0)
+    got = {}
+    for name in ("v25", "v26"):
+        w = BT.World.make(scaffold.load(cast(scaffold.ScaffoldName, name)), rg, tmp_path / name, "steps")
+        w.spend(30)
+        tasks = D.first_tasks(cast(T.Spec, w.spec), w.m, w.led, 1, BT.record, capacity={"free": 8, "queued": 0})
+        assert len(tasks) == 4
+        got[name] = [(f or {}).get("caps") for _t, f in w.fund(w.spec, tasks)][:2]
+    assert got["v26"] == got["v25"] and got["v26"][1]["minutes"] == 40
+
+
 @pytest.mark.parametrize("cls", ["easy", "moderate", None])
 def test_easy_and_moderate_leaves_are_untouched(tmp_path: Path, cls: str | None) -> None:
     def other(w: BT.World) -> Json:
@@ -502,6 +596,7 @@ def _facts(stop: bool) -> rounds.TaskFacts:
 
 
 SORRY: Json = {"outcome": "refused", "refused_lines": {"sorry": [29]}, "false_exit": None}
+V26 = scaffold.load("v26")
 
 
 def test_no_fix_round_after_a_round_that_left_only_sorry(tmp_path: Path) -> None:
@@ -509,7 +604,9 @@ def test_no_fix_round_after_a_round_that_left_only_sorry(tmp_path: Path) -> None
     assert not rounds.sorry_only({**SORRY, "refused_lines": {"sorry": [3], "axiom": [4]}})
     assert not rounds.sorry_only({**SORRY, "false_exit": {"verified": True}})
     assert not rounds.sorry_only({"outcome": "compile_error"})
-    assert rounds.sorry_stop(tmp_path, SORRY, _facts(True)) and not rounds.sorry_stop(tmp_path, SORRY, _facts(False))
+    assert rounds.sorry_stop(tmp_path, SORRY, _facts(True), V26) and not rounds.sorry_stop(
+        tmp_path, SORRY, _facts(False), V26
+    )
     sc = scaffold.load("v26")
     rp = rounds.round_plan(sc, Caps(steps=110, minutes=110, fix_rounds=1, fix_steps=20, fix_minutes=20), "hole")
     assert rounds.feedback(tmp_path, SORRY, 1, sc, rp, _facts(True), cast(Any, None)) is None
@@ -518,9 +615,20 @@ def test_no_fix_round_after_a_round_that_left_only_sorry(tmp_path: Path) -> None
 def test_a_round_whose_notes_say_the_step_is_false_keeps_its_fix_round(tmp_path: Path) -> None:
     """p2m-000009's first step wrote `FALSE:` in round 1 and its fix round went on; a claim keeps the round."""
     (tmp_path / "NOTES.md").write_text("FALSE: the statement drops 0 < δ\n")
-    assert not rounds.sorry_stop(tmp_path, SORRY, _facts(True))
+    assert not rounds.sorry_stop(tmp_path, SORRY, _facts(True), V26)
     (tmp_path / "NOTES.md").write_text("Tried induction; the base case needs a lemma.\n")
-    assert rounds.sorry_stop(tmp_path, SORRY, _facts(True))
+    assert rounds.sorry_stop(tmp_path, SORRY, _facts(True), V26)
+    # a claim below a heading, as the claim watch reads it (`false_claim_notes: anywhere`), before it ends the session
+    (tmp_path / "NOTES.md").write_text("# Step 2\n\nWorking notes.\n\nFALSE: n = 0 gives 1 ≤ 0, so the step fails\n")
+    assert not rounds.sorry_stop(tmp_path, SORRY, _facts(True), V26)
+
+
+def test_a_sorry_round_with_lean_errors_keeps_its_fix_round(tmp_path: Path) -> None:
+    """A refused round is not built by our check, but its hole check builds the file with its gaps: Lean errors
+    there are something a fix round fixes (the recorded failed first steps had up to 40)."""
+    errs = {**SORRY, "holes": {"holes": [{"line": 29}], "errors": ["error: S.lean:47:8: Tactic `rewrite` failed"]}}
+    assert not rounds.sorry_only(errs) and rounds.sorry_only({**SORRY, "holes": {"holes": [{"line": 29}]}})
+    assert not rounds.sorry_stop(tmp_path, errs, _facts(True), V26)
 
 
 @pytest.mark.parametrize(

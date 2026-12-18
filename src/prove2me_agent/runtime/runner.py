@@ -610,7 +610,7 @@ class Calls:
                 return None
             self.cont = cc
             rp = dataclasses.replace(rp, fix_steps=cc.steps, fix_minutes=cc.minutes)
-        if rounds.sorry_stop(t.raw, rec, self.facts):
+        if rounds.sorry_stop(t.raw, rec, self.facts, t.sc):
             t.log(f"[{t.raw.name}] no fix round: round {n} left only `sorry` and claims nothing false")
         msg = rounds.feedback(t.raw, rec, n, t.sc, rp, self.facts, self.host)
         return msg.text if msg is not None else None

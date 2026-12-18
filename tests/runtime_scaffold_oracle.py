@@ -206,8 +206,13 @@ def unexplained(doc: Json, v23: dict[str, Json], v24: dict[str, Json]) -> dict[s
 
 # ----------------------------------------------------------------------------- v26 against v25
 
-# what v26 adds to a record v25 writes too: a step try's round 1 minutes (the first-step rule's fair-try guard)
-V26_FIELDS: dict[str, frozenset[str]] = {"manifest": frozenset(), "attempt": frozenset({"r1_min"}), "": frozenset()}
+# what v26 adds to a record v25 writes too: a step try's round 1 minutes (the first-step rule's fair-try guard), an
+# in-place try's notes head (its falsity reading)
+V26_FIELDS: dict[str, frozenset[str]] = {
+    "manifest": frozenset(),
+    "attempt": frozenset({"r1_min", "rest_said"}),
+    "": frozenset(),
+}
 # the rule lines v26's rules write or change (the first-step rule's, the leaf's stop line)
 V26_RULES = frozenset({"first_step", "leaf_stop"})
 # the reasons v26's rules end a leaf (`decide.first_step_rule`, `decide.first_outline_stop`)
@@ -365,13 +370,14 @@ def budget_file(a: str, b: str) -> Path:
 
 
 def proved_tasks(doc: Json) -> dict[str, Json]:
-    """Each recorded hole or in-place task that proved its step: {"case", "used" (its model minutes), "round" (the
-    round that proved it), "first" (round 1's record)}."""
+    """Each recorded hole or in-place task that proved its step (an in-place task that closed its gaps, `rest_done`,
+    too): {"case", "used" (its model minutes), "round" (the round that proved it), "first" (round 1's record),
+    "rounds", "mh" (a moderate-hard leaf's)}."""
     out: dict[str, Json] = {}
     for c in cast(list[Json], doc["cases"]):
         st = cast(Json, c.get("state") or {})
         fin = cast(Json, st.get("final") or {})
-        if c["role"] not in ("hole", "rest") or not fin.get("proved"):
+        if c["role"] not in ("hole", "rest") or not (fin.get("proved") or fin.get("outcome") == "rest_done"):
             continue
         rs = cast(list[Json], st.get("rounds") or [])
         out[str(cast(Json, cast(Json, c["spec"])["v5"])["task"])] = {

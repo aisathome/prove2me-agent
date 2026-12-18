@@ -125,10 +125,11 @@ def leaf_events(spec: Spec, led: Ledger, leaf: str) -> list[Json]:
 REST_GEN = re.compile(r"-s(\d+)-rest(?:-a\d+)?$")
 
 
-def step_tries(spec: Spec, led: Ledger, leaf: str) -> list[Json]:
-    """The leaf's step tries in this trial, oldest first: each scored try of a hole or in-place task (a free retry and
-    a disproof attempt are none) on the keys of this trial's outlines, as {"attempt", "kind" ("hole" | "rest"), "key",
-    "gen", "index" (the step's, None for the in-place task)}."""
+def step_tries(spec: Spec, led: Ledger, leaf: str, unscored: bool = False) -> list[Json]:
+    """The leaf's step tries in this trial, oldest first: each scored try of a hole or in-place task (a free retry, an
+    end our check or the infrastructure failed (`unscored`, kept with `unscored`) and a disproof attempt are none) on
+    the keys of this trial's outlines, as {"attempt", "kind" ("hole" | "rest"), "key", "gen", "index" (the step's,
+    None for the in-place task)}."""
     trial, alias = spec["trial"], spec["leaf"]
     out: list[Json] = []
     seen: set[str] = set()
@@ -145,7 +146,9 @@ def step_tries(spec: Spec, led: Ledger, leaf: str) -> list[Json]:
                 continue
             seen.add(key)
             for a in led.attempts(key):
-                if a.get("trial", trial) != trial or a.get("leaf", alias) != alias or a.get("free_retry"):
+                if a.get("trial", trial) != trial or a.get("leaf", alias) != alias:
+                    continue
+                if not unscored and (a.get("free_retry") or a.get("unscored")):
                     continue
                 if a.get("mode") or a.get("asm_repair"):
                     continue
@@ -716,6 +719,7 @@ def allot(spec: Spec, tasks: list[Json], led: Ledger, leaf: str, log: Log) -> tu
         rec.append({"task": t["id"], "min": math.floor(a), **({"kept_min": keep} if keep else {})})
         if sf and cut != clamp(sp, a, floor_min):  # v26: the floor raised its round 1
             rec[-1]["floor"] = math.floor(sf)
+        tried = tried or bool(sf)  # v26: the batch's first step task is the leaf's first step; the others are later
         waiting.discard(_step_of(t) or "")  # funded now: its minutes are out of `free` already
         if on_ext and ext and a > free - ext_min:  # this task uses minutes past the plan's case cap
             rec[-1]["extension"] = ext["why"]
