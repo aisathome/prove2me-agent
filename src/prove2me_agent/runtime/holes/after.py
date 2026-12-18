@@ -374,6 +374,14 @@ def fund(
     return tasks, out
 
 
+def first_step_fields(spec: Spec) -> Json:
+    """v26 (`first_step_stop` applied): a step try keeps its round 1 minutes (`r1_min`), which the first-step rule's
+    fair-try guard reads; {} before v26."""
+    cfg = ST.scaffold_of(spec).first_step_stop
+    m = ST.obj(spec.get("caps")).get("minutes")
+    return {"r1_min": m} if cfg is not None and cfg.apply and isinstance(m, (int, float)) else {}
+
+
 def decision_fields(d: Mapping[str, Any] | None) -> Json:
     """Why a leaf ended, for the task's result: the end's outcome and the lemma budget's or the case cap's numbers,
     with the decision they stopped; {} otherwise."""
@@ -401,7 +409,7 @@ def leaf_stop(w: World, spec: Spec, out: Mapping[str, Any]) -> Json | None:
     outcome = out.get("result") or out.get("end") or out.get("leaf_outcome") or out.get("rejected")
     why = RL.stop_why({"outcome": outcome, "cap": out.get("cap")})
     lines = RL.lines(w.led, str(spec["trial"]), ST.ledger_leaf(spec))
-    fired = [ln for ln in lines if ln.get("rule") != "leaf_stop"]
+    fired = [ln for ln in lines if ln.get("rule") != "leaf_stop" and not RL.shadow(ln)]
     return RL.write(
         w.led,
         spec,
@@ -713,7 +721,7 @@ def _outline_refused(
     refused = ST.obj(ST.obj(ck.get("salvage")).get("refused"))
     if refused.get("rule") == "main_replaced" and refused.get("detail"):
         rej = {"text": refused["detail"]}  # salvage made `solution` one hole; the next outline is told so
-    stop = D.outline_retry_stop(dspec, w.led) or D.refused_outline_stop(dspec)
+    stop = D.outline_retry_stop(dspec, w.led) or D.refused_outline_stop(dspec) or D.first_outline_stop(dspec, w.led)
     hist = rejected_rows(st, int(v5.get("gen") or 1), str(ST.obj(rej).get("text") or why))
     tasks = [] if stop else TK.skeleton_retry(spec, int(spec.get("order") or 0), why, w.record, rej, history=hist)
     out.update(rejected=outcome, **({"next": "done", **stop} if stop else {}))
@@ -853,6 +861,7 @@ def _hole_end(
     extra: Json = {"release": w.release} if spec.get("v") == SPEC_V2 else {}
     if ST.scaffold_of(spec).second_try.mode == "ab":  # v23: a try keeps its file and notes for arm B
         extra.update(RC.hole_keep(spec, outcome, sol.read_text() if sol.exists() else None, notes_head(raw)))
+    extra.update(first_step_fields(spec))
     rs = RS.config(spec)
     if rs is not None and rs.errors_max and outcome not in ("proved", "disproved"):  # v24: for the next trial
         log_f = raw / "check.log"
@@ -893,7 +902,7 @@ def _hole_end(
             inputs={"arm": v5["arm"], "attempt": v5.get("attempt"), "model_min": rec.get("model_min")},
             outcome={"arm": v5["arm"], "outcome": outcome, "proved": outcome == "proved"},
         )
-    d, tasks = D.advance(dspec, w.led, order, w.record)
+    d, tasks = D.advance(dspec, w.led, order, w.record, rounds)
     _note_end(spec, d, out)
     out["next"] = ST.obj(d).get("next")
     out.update(decision_fields(d))
@@ -921,8 +930,9 @@ def _rest_end(
         rounds=rounds,
         left=rest_left(raw, text, lf),
         errors=errors,
+        extra=first_step_fields(spec) or None,
     )
-    d, tasks = D.advance(dspec, w.led, order, w.record)
+    d, tasks = D.advance(dspec, w.led, order, w.record, rounds)
     _note_end(spec, d, out)
     out["next"] = ST.obj(d).get("next")
     out.update(decision_fields(d))

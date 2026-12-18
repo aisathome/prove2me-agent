@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The rule log: one machine-readable line per firing of a v23 or v24 rule, in the leaf's ledger folder (RULES.md,
+"""The rule log: one machine-readable line per firing of a v23, v24 or v26 rule, in the leaf's ledger folder (RULES.md,
 "The rule log").
 
     holes/leaves/<trial>/<leaf>/rules/<task>-<rule>[-<hole>].json
@@ -39,6 +39,7 @@ Rule = Literal[
     "depth_gate",  # a fast, shallow first outline (item 7)
     "leaf_stop",  # why the leaf stopped (item 6)
     "resume",  # v24: what the leaf's first outline took from an earlier trial's (`resume`)
+    "first_step",  # v26's rule E after a failed first step: what it decided (v26) or would have (v23, v25)
 ]
 RULES: tuple[Rule, ...] = get_args(Rule)
 # why a leaf stopped, as `leaf_stop` records it
@@ -51,9 +52,10 @@ StopWhy = Literal[
     "outlines",
     "assembly",
     "refused",
-    "first_step_failed",  # v24's stop-loss (`decide.stop_loss`)
+    "first_step_failed",  # v24's stop-loss (`decide.stop_loss`), v26's rule E (`decide.first_step_rule`)
     "unseeded_retry",
     "unseeded_outline",
+    "first_outline_cap",  # v26: no accepted outline after `first_outline_stop` model minutes
     "other",
 ]
 STOP_WHYS: tuple[StopWhy, ...] = get_args(StopWhy)
@@ -111,6 +113,12 @@ def lines(led: Ledger, trial: str, leaf: str) -> list[Json]:
     return sorted(out, key=lambda r: (str(r.get("at") or ""), str(r.get("task") or ""), str(r.get("rule") or "")))
 
 
+def shadow(line: Mapping[str, Any]) -> bool:
+    """A line that only says what a rule would have done (v23 and v25's `first_step` lines): no rule fired on the
+    leaf, so the leaf's stop line does not count it."""
+    return line.get("rule") == "first_step" and ST.obj(line.get("outcome")).get("applied") is False
+
+
 def stop_why(d: Mapping[str, Any]) -> StopWhy:
     """Why a decision that ends the leaf stopped it (`leaf_stop`'s `why`)."""
     outcome = str(d.get("outcome") or "")
@@ -136,5 +144,7 @@ def stop_why(d: Mapping[str, Any]) -> StopWhy:
             return "unseeded_retry"
         case "unseeded_outline":
             return "unseeded_outline"
+        case "first_outline_cap":
+            return "first_outline_cap"
         case _:  # dispatch: ok (any other end is recorded as it is, in the line's `outcome`)
             return "other"

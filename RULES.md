@@ -296,6 +296,25 @@ fields (`tests/regression/test_runtime_after.py`). It is posted alone or as the 
 | depth-first (`depth_first`, `tasks.child_order`): as in v24, a leaf's follow-up tasks are created at its trial's band | a started leaf otherwise queues behind the whole trial |
 | nothing else of v24 | v24's other rules cut the riskiest step's round 1 to its box at production caps and stopped leaves the recordings proved (`KNOWN_BAD` in the budget and replay tests); each goes back in only by itself, with its budget table and replay diff reviewed |
 
+## Scaffold v26 (v25 with four rules for moderate-hard leaves)
+
+v26 is v25 with the four keys below turned on; every other key is v25's (v23's texts, messages, caps, extension,
+second try and claim kind, v24's resume and depth-first order), and none of v24's other rules. Each rule acts on a
+moderate-hard leaf only (the spec's `rubric_class`; never a probe); an easy or moderate leaf runs as under v25. Each
+key can be turned off alone for an A/B of the others. Its budget table against v25 is
+`tests/snapshots/test_budget_table.py` and `tests/expected/runtime-budget-v25-v26.txt`; on the recorded tasks it keeps
+every recorded proof and ends only leaves that failed (`tests/regression/test_runtime_after.py`).
+
+| rule | reason |
+|---|---|
+| rule E, the first-step stop (`first_step_stop`, `decide.first_step_rule`): when the leaf's first step of the trial (a hole or the in-place task) failed its first try, with no step proved by a task of this trial, any decision that starts new work (a second try, an A/B arm, a plan or in-place repair, a disproof, a new outline) becomes the leaf's end (`first_step_failed`); a decision that starts nothing (wait, done) stays | the recorded moderate-hard leaves whose first step failed its full first try were, but for the cases below, never proved by the work after it |
+| except: a step shown false, claimed false or said false in its notes (`said_false`, claims counted), with at least `falsity_min` (30) free minutes, gets v23's one plan repair with the step in `false`; after it the leaf runs v25's rules | the two recorded leaves proved after a failed first step were proved by that repair |
+| except: a try whose round 1 had under `fair_min` (45) minutes, or that the awake ceiling cut under `ceiling_min` (5) model minutes, gets v23's second try; with another task of the leaf running (or the reserve unknown), the decision waits for it | a short or cut first try is no evidence the step cannot be proved; a running sibling may still prove a step |
+| first step only: the rule reads the first scored step try of the trial; a later step, a second try and a repair outline's own steps decide as under v25. Each firing writes a `first_step` rule line (what it would do, why, the try's round 1, model minutes, errors and holes left, the cap it hit, the falsity signal, a counterexample, the pre-check's verdict, the free minutes); v23 and v25 declare the key with `apply` false and write the same line, their decisions unchanged | a repair outline's step that failed was followed by the leaf's proof in the recording; the log in the other arms measures the rule on their leaves |
+| step floors (`step_floors`, `budget.clamp`): when the plan's fix rounds would leave a step's round 1 at least the task minimum but under the floor (60 minutes for the leaf's first step, 30 for a later one), round 1 gets the floor and keeps only the fix rounds that still fit, taking what is left; every other cut is v25's | at 76 free minutes v25 gave round 1 16 minutes and three fix rounds, at 74 all 74: round 1 only ever goes up, and no funded minute is idle |
+| first-outline stop (`first_outline_stop`): no new outline starts once the leaf's outlines of this trial used 60 model minutes and none was accepted; read at an outline's end, never cutting one that runs | an outline that has not come in an hour rarely comes; the recorded second outline accepted after a first that ended at 51 minutes is kept |
+| sorry stop (`sorry_fix_stop`, `rounds.sorry_stop`): no fix round after a round of a step that ended refused for `sorry` alone, with no claimed-false exit and no `FALSE:` claim in its notes; a round with Lean errors keeps its fix rounds | a fix round has nothing to fix after a round that only left holes; the replay flags a recorded proof that needed one (`proof_losses`) |
+
 ## Release safety (`budget_table.py`, `tests/snapshots/test_budget_table.py`, `tests/runtime_scaffold_oracle.py`)
 
 A scaffold decides what a task reads and what time and rounds it gets. The texts have their snapshots; these rules

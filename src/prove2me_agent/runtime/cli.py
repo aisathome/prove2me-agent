@@ -12,7 +12,7 @@ p2m-runtime trial write FILE --root ROOT  a trial's posting files: its selection
 p2m-runtime budget-table --settings FILE  the minutes and rounds each task gets per scaffold (or --plan PLAN)
 p2m-runtime render prompt LEAF.json       a task's first prompt (--steps, --minutes: its round-1 caps)
 p2m-runtime render fix FIX.json           a fix-round message
-p2m-runtime render nudge KIND [--slug S]  a nudge or the resume text, with sample values (--scaffold v22..v25)
+p2m-runtime render nudge KIND [--slug S]  a nudge or the resume text, with sample values (--scaffold v22..v26)
 p2m-runtime env                           which configuration variables are set (never their values)
 p2m-runtime tasks|campaign|key|evidence  the operator's commands (ops/: list, summary, cancel, resubmit, ...)
 

@@ -200,6 +200,10 @@
   "sibling_reserve_min": 0,
   "step_order": "outline",
   "outline_cap": null,
+  "first_step_stop": null,
+  "step_floors": null,
+  "first_outline_stop": null,
+  "sorry_fix_stop": false,
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,

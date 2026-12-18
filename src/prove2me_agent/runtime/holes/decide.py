@@ -9,8 +9,11 @@ newest outline (`state.decide`: wait, retry, assemble, a new outline, done), the
    repair of the outline instead of a new one (`plan_repair`), and the steps held back behind the riskiest one once
    it is proved;
 2. `resume_deferred`: steps the reserve deferred start once nothing of the outline is left to wait for;
-3. `gates`: the lemma budget, then the plan's case cap;
-4. a leaf with a result (an outline or in-place task proved it) is done.
+3. `first_step_rule`: v26's first-step stop (rule E) for a moderate-hard leaf whose first step failed its first try,
+   logged only under v23 and v25;
+4. `ab_split`: the second try's A/B arms (v23), then `stop_loss` (v24);
+5. `gates`: the lemma budget, then the plan's case cap;
+6. a leaf with a result (an outline or in-place task proved it) is done.
 
 `first_tasks` runs after an accepted outline: one task per open step (the riskiest alone first while the slots are
 full), the in-place task, or the assembly when every step is closed already.
@@ -20,7 +23,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Mapping
-from typing import Any, cast
+from typing import Any, Literal, assert_never, cast
 
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import assemble as A
@@ -576,6 +579,187 @@ def stop_loss(spec: Spec, led: Ledger, d: Json) -> Json:
     return {**_stopped(d, "unseeded_retry"), "unseeded": sorted(blank)}
 
 
+# ----------------------------------------------------------------------------- v26's first-step stop (rule E)
+
+FirstStepWould = Literal["stop", "falsity_repair", "retry", "wait"]
+# the decisions that start new model work after a failed step: what rule E may stop
+_NEW_WORK = ("retry", "reskeleton", "start", "rest", "asm_repair")
+
+
+def _new_work(d: Mapping[str, Any]) -> bool:
+    return d.get("next") in _NEW_WORK or bool(d.get("almost") or d.get("rest_attempt"))
+
+
+def first_failure(spec: Spec, led: Ledger, m: Mapping[str, Any]) -> Json | None:
+    """The leaf's first step try of this trial (`budget.step_tries`), when it failed, ran under the newest outline
+    (no repair or new outline since) and its step has had no second try; None otherwise. A repair outline's own
+    steps are never the first step: the failed try that led to the repair is."""
+    tries = B.step_tries(spec, led, ST.ledger_leaf(spec))
+    if not tries:
+        return None
+    first = tries[0]
+    a = ST.obj(first["attempt"])
+    if a.get("outcome") in ("proved", "rest_done") or int(first["gen"]) != int(m["gen"]):
+        return None
+    if any(x["key"] == first["key"] for x in tries[1:]):
+        return None
+    return first
+
+
+def _r1_min(spec: Spec, a: Mapping[str, Any]) -> float | None:
+    """The failed try's round 1 minutes: its record's (v26 keeps them), else its task's caps when the decision is
+    that task's own end; None when neither says."""
+    if isinstance(a.get("r1_min"), (int, float)):
+        return float(a["r1_min"])
+    if ST.obj(spec.get("v5")).get("task") == a.get("task"):
+        m = ST.obj(spec.get("caps")).get("minutes")
+        return float(m) if isinstance(m, (int, float)) else None
+    return None
+
+
+def _live_steps(spec: Spec, a: Mapping[str, Any]) -> list[str] | None:
+    """The leaf's live tasks other than the failed try's (the reserve view); None when the gateway was not read but
+    the leaf has a budget (the reserve is unknown)."""
+    rv = spec.get("reserve")
+    if not isinstance(rv, dict):
+        return None if B.budget_min(spec) is not None else []
+    return [
+        str(ST.obj(r).get("id"))
+        for r in ST.items(ST.obj(cast(object, rv)).get("live"))
+        if ST.obj(r).get("id") != a.get("task")
+    ]
+
+
+def first_step_eval(
+    spec: Spec, m: Mapping[str, Any], st: list[Json], led: Ledger, f: Mapping[str, Any], rounds: list[Json] | None
+) -> tuple[FirstStepWould, str, Json]:
+    """What rule E does after the failed first try `f` (`first_failure`): (what, why, the line's inputs). In order: a
+    try the awake ceiling cut under `ceiling_min` model minutes, or whose round 1 had under `fair_min` minutes, gets
+    v23's second try (`retry`); a step shown false or said false (its notes, its words, a session that ended on the
+    claim) with `falsity_min` minutes free gets one plan repair (`falsity_repair`); with another task of the leaf
+    live (or the reserve unknown) nothing new starts until it ends (`wait`); else the leaf ends (`stop`)."""
+    cfg = ST.scaffold_of(spec).first_step_stop
+    assert cfg is not None
+    a = ST.obj(f["attempt"])
+    kind, index = str(f["kind"]), f["index"]
+    row: Json = {}
+    stat: Json = {}
+    for r, s in zip(ST.rows_of(m), st, strict=False):
+        if index is not None and int(r["index"]) == int(index):
+            row, stat = dict(r), dict(s)
+    falsity: str | None = None
+    if stat.get("status") == "false":
+        falsity = "checked"
+    elif row and ST.claimed_attempt(led, row):
+        falsity = "claimed"
+    elif row and ST.said_false(led, row, True):
+        falsity = "said"
+    claim = ST.obj(a.get("claimed_false"))
+    counter = bool(claim.get("counterexample")) or bool(row and ST.false_evidence(led, row).get("counterexample"))
+    ceiling = any(
+        ln.get("rule") == "active_ceiling" and ln.get("task") == a.get("task")
+        for ln in RL.lines(led, str(spec["trial"]), ST.ledger_leaf(spec))
+    )
+    r1 = _r1_min(spec, a)
+    model_min = float(a.get("model_min") or 0)
+    free = B.free_min(spec, led, ST.ledger_leaf(spec))
+    live = _live_steps(spec, a)
+    last = ST.obj(rounds[-1]) if rounds else {}
+    errs = ST.items(a.get("errors_by_round"))
+    inputs: Json = {
+        "kind": kind,
+        "gen": f["gen"],
+        "index": index,
+        "r1_min": r1,
+        "model_min": model_min,
+        "rounds": a.get("rounds"),
+        "outcome": a.get("outcome"),
+        "failure": a.get("failure"),
+        "errors": errs[-1] if errs else None,
+        "holes_left": ST.obj(last.get("progress")).get("holes_left") if last else a.get("left"),
+        "cap": "awake ceiling" if ceiling else "time" if a.get("time_cap") else None,
+        "falsity": falsity,
+        "counterexample": counter,
+        "precheck": ST.verdict_of(m, int(index)) if index is not None else None,
+        "free_min": None if free is None else round(free, 1),
+        "live": live,
+    }
+    if ceiling and model_min < cfg.ceiling_min:
+        return "retry", "ceiling", inputs
+    if r1 is not None and r1 < cfg.fair_min:
+        return "retry", "fair_try", inputs
+    if falsity and (free is None or free >= cfg.falsity_min):
+        return "falsity_repair", falsity, inputs
+    if live is None or live:
+        return "wait", "live" if live else "reserve_unknown", inputs
+    return "stop", "first_step_failed", inputs
+
+
+def _falsity_repair(spec: Spec, m: Mapping[str, Any], d: Json, index: int | None) -> Json | None:
+    """The decision as one plan repair of the false step: v23's own when it made one, else that repair made here
+    (`repair_due`'s fields, the step in `false`); None when the outline has no text or no room for a repair."""
+    rep = ST.obj(d.get("repair"))
+    if d.get("next") == "reskeleton" and rep and not rep.get("split") and index in ST.ints(rep.get("false")):
+        return d
+    depth = _repair_room(spec)
+    if index is None or depth is None or not m.get("outline"):
+        return None
+    kept: Json = {k: v for k, v in d.items() if k not in (*STOP_DROPS, "deferred", "v17_rest")}
+    holes: list[int] = [int(index)]
+    return {
+        **kept,
+        "next": "reskeleton",
+        "outcome": None,
+        "holes": holes,
+        "repair": {"depth": depth, "from_gen": m["gen"], "holes": holes, "false": holes},
+    }
+
+
+def first_step_rule(
+    spec: Spec, m: Mapping[str, Any], st: list[Json], led: Ledger, d: Json, rounds: list[Json] | None = None
+) -> Json:
+    """v26 (`first_step_stop`, rule E): a moderate-hard leaf whose first step of the trial just failed its first try,
+    with no step proved by a task of this trial (`trial_progress`), gets no new work on it but as
+    `first_step_eval` says: the decision ends the leaf (`first_step_failed`: no second try, no A/B arm, no plan or
+    in-place repair, no disproof attempt), becomes one plan repair of the false step, waits for the leaf's live
+    tasks, or stays v23's (a second try after an unfair first one). A decision that starts no new work, and any
+    later step, outline or try, is left as it is. Each firing writes a `first_step` line; with `apply` false (v23,
+    v25) the line says what the rule would have done and the decision is unchanged."""
+    cfg = ST.scaffold_of(spec).first_step_stop
+    if cfg is None or not ST.moderate_hard(spec) or not _new_work(d):
+        return d
+    f = first_failure(spec, led, m)
+    if f is None or trial_progress(spec, led):
+        return d
+    would, why, inputs = first_step_eval(spec, m, st, led, f, rounds)
+    out = d
+    if cfg.apply:
+        match would:
+            case "retry":
+                out = d
+            case "falsity_repair":
+                out = _falsity_repair(spec, m, d, f["index"]) or _stopped(d, "first_step_failed")
+            case "wait":
+                kept: Json = {k: v for k, v in d.items() if k not in (*STOP_DROPS, "deferred", "v17_rest")}
+                none: list[int] = []
+                out = {**kept, "next": "wait", "outcome": None, "holes": none}
+            case "stop":
+                out = _stopped(d, "first_step_failed")
+            case _:
+                assert_never(would)
+    a = ST.obj(f["attempt"])
+    RL.write(
+        led,
+        spec,
+        "first_step",
+        task=str(a.get("task") or "") or None,
+        hole=str(f["key"]) if f["kind"] == "hole" else None,
+        inputs={**inputs, "decision": d.get("next"), "repair": bool(ST.obj(d.get("repair")))},
+        outcome={"rule1_would": would, "why": why, "applied": cfg.apply, "next": out.get("next")},
+    )
+    return out
+
+
 # ----------------------------------------------------------------------------- the budget gates
 
 
@@ -633,6 +817,21 @@ def refused_outline_stop(spec: Spec) -> Json | None:
     return {"outcome": "unseeded_outline", "end": "unseeded_outline"}
 
 
+def first_outline_stop(spec: Spec, led: Ledger) -> Json | None:
+    """v26 (`first_outline_stop`): an outline task that wrote no accepted outline gets no new one when the
+    moderate-hard leaf has no accepted outline in this trial and its tasks used `first_outline_stop` model minutes
+    or more (this outline's own included): {"outcome", "end": "first_outline_cap", "used_min"}; None otherwise. It is
+    read at an outline's end only, so a running outline is never cut."""
+    cap = ST.scaffold_of(spec).first_outline_stop
+    leaf = ST.ledger_leaf(spec)
+    if cap is None or not ST.moderate_hard(spec) or led.manifests(str(spec["trial"]), leaf):
+        return None
+    used = B.recorded_min(spec, led, leaf)
+    if used < cap:
+        return None
+    return {"outcome": "first_outline_cap", "end": "first_outline_cap", "used_min": round(used, 1)}
+
+
 # ----------------------------------------------------------------------------- the decisions
 
 
@@ -648,8 +847,11 @@ def asm_retry(m: Mapping[str, Any], led: Ledger, asm: Mapping[str, Any] | None) 
     return hashlib.sha256(text.encode()).hexdigest() != asm.get("text_sha256")
 
 
-def advance(spec: Spec, led: Ledger, order: int, rec: TK.TaskRecord) -> tuple[Json | None, list[Json]]:
-    """The leaf's decision from the ledger after a task, and the tasks it asks for (the module's docstring)."""
+def advance(
+    spec: Spec, led: Ledger, order: int, rec: TK.TaskRecord, rounds: list[Json] | None = None
+) -> tuple[Json | None, list[Json]]:
+    """The leaf's decision from the ledger after a task, and the tasks it asks for (the module's docstring).
+    `rounds`: the ending task's rounds, for the first-step rule's line."""
     leaf = ST.ledger_leaf(spec)
     ms = led.manifests(str(spec["trial"]), leaf)
     if not ms:
@@ -663,6 +865,7 @@ def advance(spec: Spec, led: Ledger, order: int, rec: TK.TaskRecord) -> tuple[Js
     d = ST.decide(m, st, rest, asm, gens, asm_retry(m, led, asm))
     d = adjust(sp, m, st, rest, led, d)
     d = resume_deferred(sp, m, st, led, d)
+    d = first_step_rule(sp, m, st, led, d, rounds)
     d = ab_split(sp, m, led, d)
     d = stop_loss(sp, led, d)
     d = gates(sp, m, led, leaf, d)

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/aisathome/prove2me-agent/runtime/task-spec.schema.json",
-  "title": "prove2me task spec, version 2, for scaffolds v22, v23, v24 and v25",
+  "title": "prove2me task spec, version 2, for scaffolds v22 to v26",
   "description": "The contract between whoever posts prove2me tasks to the queue and the runtime that runs them. A spec that does not validate is refused before any work. RULES.md, part \"Runtime\", says what the fields decide.",
   "oneOf": [
     {
@@ -58,7 +58,7 @@
           "description": "the leaf's theorem name"
         },
         "scaffold": {
-          "enum": ["v22", "v23", "v24", "v25"]
+          "enum": ["v22", "v23", "v24", "v25", "v26"]
         },
         "thinking_budget": {
           "type": [
@@ -357,7 +357,7 @@
               "description": "the kind the task is claimed as: the scaffold's, or the canary kind (the canary lanes only)"
             },
             "scaffold": {
-              "enum": ["v22", "v23", "v24", "v25"]
+              "enum": ["v22", "v23", "v24", "v25", "v26"]
             },
             "spec": {
               "const": 2
@@ -626,7 +626,7 @@
           "type": "string"
         },
         "scaffold": {
-          "enum": ["v22", "v23", "v24", "v25"]
+          "enum": ["v22", "v23", "v24", "v25", "v26"]
         },
         "group": {
           "type": "string",

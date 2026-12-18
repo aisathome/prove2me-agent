@@ -50,6 +50,10 @@
     "sibling_reserve_min",
     "step_order",
     "outline_cap",
+    "first_step_stop",
+    "step_floors",
+    "first_outline_stop",
+    "sorry_fix_stop",
     "post"
   ],
   "properties": {
@@ -58,7 +62,8 @@
         "v22",
         "v23",
         "v24",
-        "v25"
+        "v25",
+        "v26"
       ],
       "description": "the scaffold's name; a task spec names it"
     },
@@ -915,6 +920,96 @@
           }
         }
       ]
+    },
+    "first_step_stop": {
+      "description": "v23, v25, v26: what follows a moderate-hard leaf's first step when its first try failed and no step of the trial is proved: end the leaf, unless the step was shown or said false and `falsity_min` minutes are free (one plan repair), its round 1 had under `fair_min` minutes, or the awake ceiling cut it under `ceiling_min` model minutes (v23's second try). Each such decision writes a `first_step` rule line; `apply`: the decision follows it (v26), else the line only says what it would be (null: neither)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "apply",
+            "falsity_min",
+            "fair_min",
+            "ceiling_min"
+          ],
+          "properties": {
+            "apply": {
+              "type": "boolean",
+              "description": "the decision follows the rule (false: the rule line only)"
+            },
+            "falsity_min": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "free minutes a plan repair of a step shown or said false needs, at least"
+            },
+            "fair_min": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "a first try whose round 1 had fewer minutes than this gets v23's second try"
+            },
+            "ceiling_min": {
+              "type": "number",
+              "minimum": 0,
+              "description": "a first try the awake ceiling cut under this many model minutes gets v23's second try"
+            }
+          }
+        }
+      ]
+    },
+    "step_floors": {
+      "description": "v26: a moderate-hard leaf's step task (hole or in-place) the reserve funds gets at least `first_min` (the leaf's first step of the trial) or `later_min` minutes in round 1 when the plan's fix rounds would leave it less: only the fix rounds that still fit after it are kept (null: v23's cut)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "first_min",
+            "later_min"
+          ],
+          "properties": {
+            "first_min": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "later_min": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      ]
+    },
+    "first_outline_stop": {
+      "description": "v26: a moderate-hard leaf with no accepted outline gets no new outline once its tasks used `model_min` model minutes (checked when an outline task ends; a running outline is never cut; null: off)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "model_min"
+          ],
+          "properties": {
+            "model_min": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      ]
+    },
+    "sorry_fix_stop": {
+      "type": "boolean",
+      "description": "v26: a moderate-hard leaf's hole or in-place task gets no fix round after a round refused for `sorry` alone with no claim that the step is false (fix rounds follow Lean's errors only)"
     },
     "post": {
       "type": "object",

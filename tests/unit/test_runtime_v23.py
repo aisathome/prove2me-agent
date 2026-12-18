@@ -184,6 +184,7 @@ def test_v23_is_v22_with_its_features_on() -> None:
         "second_try",
         "rule_log",
         "depth_gate",
+        "first_step_stop",  # v26's first-step rule, logged only (not applied)
     }
 
 

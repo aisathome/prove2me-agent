@@ -1156,7 +1156,7 @@ def test_the_in_place_free_retry_once_and_never_after_the_end(
     raw = model_raw(tmp_path, "r", solution__lean="x")
     st: Json = {"final": {"outcome": "check_error"}, "rounds": []}
 
-    def asks_the_retry(sp: Json, led_: Ledger, order: int, rec: TK.TaskRecord) -> tuple[Json, list[Json]]:
+    def asks_the_retry(sp: Json, led_: Ledger, order: int, rec: TK.TaskRecord, *_: Any) -> tuple[Json, list[Json]]:
         return {"next": "rest"}, TK.rest_retry(rest_spec(m), led_, order, rec)
 
     # the decision asked for the same retry: it is made (and funded) once
@@ -1166,7 +1166,7 @@ def test_the_in_place_free_retry_once_and_never_after_the_end(
     assert v5["next"] == "rest" and ids(q.created) == [f"{SKEL1}-rest-a2"]
 
     # the decision ended the leaf: no retry, and the outline's open tasks go
-    def ends_the_leaf(sp: Json, led_: Ledger, order: int, rec: TK.TaskRecord) -> tuple[Json, list[Json]]:
+    def ends_the_leaf(sp: Json, led_: Ledger, order: int, rec: TK.TaskRecord, *_: Any) -> tuple[Json, list[Json]]:
         return {"next": "done", "gen": 1}, []
 
     monkeypatch.setattr(D, "advance", ends_the_leaf)

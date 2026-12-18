@@ -273,10 +273,11 @@ def record_rest(
     rounds: list[Json] | None = None,
     left: int | None = None,
     errors: str | None = None,
+    extra: Json | None = None,
 ) -> Json:
     """The in-place task's attempt (and its file when it closed the in-place gaps): its model minutes; when it did not
     finish, what it left (Lean's errors plus `sorry`s outside the blocks), its last file and Lean's errors, for one
-    more try or the assembly repair."""
+    more try or the assembly repair; plus `extra` (v26: its round 1 minutes)."""
     v5 = ST.obj(spec.get("v5"))
     key, task = str(v5["key"]), str(v5["task"])
     rec: Json = {
@@ -294,6 +295,7 @@ def record_rest(
             rec["last_text"] = text[:LAST_TEXT_MAX]
         if errors:
             rec["errors"] = errors[: A.ERRORS_MAX]
+    rec.update(extra or {})
     led.add_attempt(key, task, rec)
     if outcome == "rest_done" and text:
         led.put_proof(key, {"text": text, "task": task, "at": E.now()})

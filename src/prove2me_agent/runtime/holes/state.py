@@ -54,6 +54,7 @@ FALSE_CUE = re.compile(
 )
 RISKIEST = re.compile(r"--\s*riskiest\b", re.I)
 PRECHECK_RANK = {"false": 0, "doubtful": 1}
+MODERATE_HARD: T.RubricClass = "moderate-hard"  # the class v26's rules are for
 
 
 @functools.cache
@@ -68,6 +69,11 @@ def scaffold_of(spec: Spec) -> S.Scaffold:
         if name == known:
             return _scaffold(known)
     raise S.ScaffoldError(f"unknown scaffold {name!r}")
+
+
+def moderate_hard(spec: Spec) -> bool:
+    """The leaf's rubric class is moderate-hard (v26's rules hold for those leaves only; a probe is none)."""
+    return spec.get("rubric_class") == MODERATE_HARD and not spec.get("probe")
 
 
 def obj(x: object) -> Json:
@@ -304,7 +310,11 @@ def said_false(led: Ledger, row: Mapping[str, Any], claims: bool = False) -> boo
     session that ended on the claim) without a disproof our check accepted."""
     if claims and claimed_attempt(led, row):
         return True
-    said = refused_said(led, row, fallback=True) or ""
+    return says_false(refused_said(led, row, fallback=True) or "")
+
+
+def says_false(said: str) -> bool:
+    """A task's words say its step is false: a `FALSE:` head, the claim's own line, or the falsity cue."""
     return (
         said.lstrip().upper().startswith("FALSE")
         or "Where it called the step false:" in said
