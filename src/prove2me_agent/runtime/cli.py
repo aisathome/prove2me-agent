@@ -10,6 +10,7 @@ p2m-runtime spec check FILE...            check task specs against the contract 
 p2m-runtime post PLAN [--dry-run]         a trial's plan as tasks on the queue (post/: approval, specs, bundles)
 p2m-runtime trial write FILE --root ROOT  a trial's posting files: its selection, settings, plans, registry lines
 p2m-runtime budget-table --settings FILE  the minutes and rounds each task gets per scaffold (or --plan PLAN)
+p2m-runtime simulate [--scaffold S]      expected proofs and GPU-h per 20 moderate-hard leaves, and the gate
 p2m-runtime render prompt LEAF.json       a task's first prompt (--steps, --minutes: its round-1 caps)
 p2m-runtime render fix FIX.json           a fix-round message
 p2m-runtime render nudge KIND [--slug S]  a nudge or the resume text, with sample values (--scaffold v22..v26)
@@ -158,6 +159,70 @@ def cmd_budget_table(a: argparse.Namespace) -> int:
         print(BT.render(sc, rg))
         bad += bool(BT.violations(BT.rows(sc, rg)))
     return 1 if bad and a.strict else 0
+
+
+def cmd_simulate(a: argparse.Namespace) -> int:
+    import dataclasses
+
+    from prove2me_agent.runtime import outcome as O
+    from prove2me_agent.runtime import simulate as SIM
+
+    try:
+        st = SIM.load_settings()
+        if a.settings is not None:
+            from prove2me_agent.runtime import budget_table as BT
+
+            doc = _read_json(a.settings)
+            if not isinstance(doc, dict):
+                raise SIM.SimError(f"{a.settings.name}: not a settings object")
+            rg = BT.regime_from_settings(cast(dict[str, Any], doc), a.lane, f"{a.settings.name}, lane {a.lane}")
+            st = dataclasses.replace(st, regime=dataclasses.replace(rg, rubric_class=st.regime.rubric_class))
+        st = dataclasses.replace(
+            st,
+            leaves=a.leaves or st.leaves,
+            draws=a.draws or st.draws,
+            seed=st.seed if a.seed is None else a.seed,
+        )
+        decls: dict[str, dict[str, Any]] = {}
+        pairs: list[tuple[str, str]] = []
+        if a.scaffold_file is not None:
+            d = _read_json(a.scaffold_file)
+            if not isinstance(d, dict):
+                raise SIM.SimError(f"{a.scaffold_file.name}: not a scaffold declaration")
+            decl = cast(dict[str, Any], d)
+            scaffold.from_dict(decl)  # it loads, or it says why not
+            label = f"{a.scaffold_file.name} ({decl['scaffold']})"
+            decls[label] = decl
+            pairs.append((label, a.against or st.against.get(str(decl["scaffold"])) or str(decl["scaffold"])))
+        want = set(a.scaffold or ([] if a.scaffold_file is not None else st.against))
+        chosen: list[scaffold.ScaffoldName] = [k for k in scaffold.SCAFFOLDS if str(k) in want]
+        for n in chosen:
+            decls[n] = scaffold.declaration(n)
+            p = a.against or st.against.get(n)
+            if p is not None and p != n:
+                pairs.append((n, p))
+        for _, p in pairs:
+            decls.setdefault(p, scaffold.declaration(cast(scaffold.ScaffoldName, p)))
+    except (SIM.SimError, scaffold.ScaffoldError, ValueError, OSError) as e:
+        print(f"simulate: {e}", file=sys.stderr)
+        return 2
+    rg = st.regime
+    print(
+        f"simulate: {st.leaves} leaves (half new, half retried) x {st.draws} posterior draws, seed {st.seed}; "
+        f"{rg.line()}; scaled to 20 leaves"
+    )
+    rs = SIM.runs(decls, st, a.workers)
+    print(SIM.table([dataclasses.replace(r, scaffold=k) for k, r in rs.items()]), end="")
+    failed = 0
+    for n, p in pairs:
+        v = SIM.gate(rs[n], rs[p], st)
+        print(SIM.verdict_text(dataclasses.replace(v, scaffold=n), st))
+        failed += not v.passes
+    recorded = O.load().recorded()
+    for k, r in rs.items():
+        if k in recorded:
+            print(SIM.calibration_text(SIM.calibration(r, recorded[k])))
+    return 1 if failed and a.strict else 0
 
 
 def cmd_render(a: argparse.Namespace) -> int:
@@ -347,6 +412,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--against", choices=scaffold.SCAFFOLDS, help="print what differs from this scaffold's table")
     p.add_argument("--strict", action="store_true", help="exit 1 when a table breaks an invariant")
     p.set_defaults(fn=cmd_budget_table)
+    p = sub.add_parser("simulate", help="a scaffold's expected proofs and GPU-h on moderate-hard leaves, and its gate")
+    p.add_argument("--scaffold", action="append", choices=scaffold.SCAFFOLDS, help="this scaffold (repeatable)")
+    p.add_argument("--scaffold-file", type=Path, help="a scaffold declaration to simulate as written (a draft)")
+    p.add_argument("--against", choices=scaffold.SCAFFOLDS, help="the gate against this scaffold (default: its own)")
+    p.add_argument("--leaves", type=int, help="leaves per draw (default: data/simulate.json's)")
+    p.add_argument("--draws", type=int, help="posterior draws (default: data/simulate.json's)")
+    p.add_argument("--seed", type=int, help="the seed (default: data/simulate.json's)")
+    p.add_argument("--workers", type=int, default=1, help="processes, one scaffold each")
+    p.add_argument("--settings", type=Path, help="a trial's settings file instead of data/simulate.json's regime")
+    p.add_argument("--lane", default="moderate_hard", help="--settings: the lane whose case cap the leaf has")
+    p.add_argument("--strict", action="store_true", help="exit 1 when a scaffold fails its gate without an override")
+    p.set_defaults(fn=cmd_simulate)
     p = sub.add_parser("render", help="render a message")
     p.add_argument("what", choices=("prompt", "fix", "nudge"))
     p.add_argument("arg", help="the input file (prompt, fix) or the nudge kind")
