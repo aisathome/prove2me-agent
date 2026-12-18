@@ -11,16 +11,38 @@ The part is in the corpus from corpus-v5 on; with an older locked corpus these t
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import runtime_after_corpus as RAC
 import runtime_scaffold_oracle as OR
 
+# each later scaffold and the scaffold its budget is compared with (its committed delta report)
+LATER = (("v23", "v24"),)
+# v24 shipped with recorded proofs it could not have funded and stop-loss stops on recorded proved leaves: its budget
+# cut round 1 under what a round-1 proof used, capped a second try that proved in 44 minutes at 15, and ran no
+# continuation where a proof needed a fix round; its stop-loss ended three leaves the recording went on to prove. It
+# stays registered for its recorded tasks; the tests below show the bug, and every other scaffold must have none.
+KNOWN_BAD = frozenset({"v24"})
+
 
 @pytest.fixture(scope="module")
 def doc() -> RAC.Json:
     return RAC.load()
+
+
+@pytest.fixture(scope="module")
+def decisions(doc: RAC.Json, tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], dict[str, RAC.Json]]:
+    """Each case decided under a scaffold, once per scaffold for the module."""
+    done: dict[str, dict[str, RAC.Json]] = {}
+
+    def get(name: str) -> dict[str, RAC.Json]:
+        if name not in done:
+            done[name] = OR.decided(doc, tmp_path_factory.mktemp(name), name)
+        return done[name]
+
+    return get
 
 
 def test_every_recorded_task_is_decided_as_research_v22_decided_it(doc: RAC.Json, tmp_path: Path) -> None:
@@ -57,8 +79,9 @@ def test_v23_decides_every_recorded_task_as_before(doc: RAC.Json, tmp_path: Path
 def test_v24_decides_every_recorded_task_as_v23_does(doc: RAC.Json, tmp_path: Path) -> None:
     """Under v24, each case decides as under v23 but where a v24 rule explains the difference
     (`runtime_scaffold_oracle.differences`): the fields v24 adds to its records, a follow-up's order at its trial's
-    band, the budget's caps and funding order, the stop-loss's stops and arm B for arm A. The recorded tasks carry no
-    resume: their leaves predate it."""
+    band, the budget's funding order, the stop-loss's stops and arm B for arm A. The budget's caps are not explained
+    here: the committed budget report holds them (below). The recorded tasks carry no resume: their leaves predate
+    it."""
     v23, v24 = OR.decided(doc, tmp_path, "v23"), OR.decided(doc, tmp_path / "v24", "v24")
     off = OR.unexplained(doc, v23, v24)
     assert not off, f"v24 decides {len(off)} cases otherwise: {sorted(off.items())[:3]}"
@@ -66,3 +89,56 @@ def test_v24_decides_every_recorded_task_as_v23_does(doc: RAC.Json, tmp_path: Pa
     moved = [k for k in v23 if OR.without_v24(v24[k]) != OR.without_v24(v23[k])]
     stops = [k for k in moved if OR._v24_stop(v24[k])]  # pyright: ignore[reportPrivateUsage] - the oracle's own test
     assert moved and stops  # v24's rules do decide otherwise: the order, the budget, the stops
+
+
+# ----------------------------------------------------------------------------- the budget and the recorded proofs
+
+
+@pytest.mark.parametrize(("base", "name"), LATER)
+def test_the_budget_delta_is_the_committed_report(
+    decisions: Callable[[str], dict[str, RAC.Json]], base: str, name: str
+) -> None:
+    """Every recorded task a later scaffold funds otherwise than the scaffold before it is in the committed report:
+    a budget change is a reviewed diff (`python tests/runtime_scaffold_oracle.py budget <from> <to>` makes it)."""
+    got = OR.budget_report(base, name, decisions(base), decisions(name))
+    want = OR.budget_file(base, name).read_text(encoding="utf-8")
+    assert got == want, f"the {base} -> {name} budget moved; read the diff and commit the report again"
+
+
+@pytest.mark.parametrize(("base", "name"), LATER)
+def test_no_recorded_proof_is_funded_short(
+    doc: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]], base: str, name: str
+) -> None:
+    """A recorded proving task, created again under a later scaffold, gets at least the minutes and the rounds its
+    proof used."""
+    assert not OR.proof_losses(doc, base, decisions(base))  # the scaffold compared with funds them all
+    lost = OR.proof_losses(doc, name, decisions(name))
+    if name in KNOWN_BAD:
+        assert lost, f"{name} is listed as known bad but funds every recorded proof: take it out of KNOWN_BAD"
+        return
+    assert not lost, "\n".join(lost)
+
+
+@pytest.mark.parametrize(("base", "name"), LATER)
+def test_no_new_stop_ends_a_recorded_proved_leaf(
+    doc: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]], base: str, name: str
+) -> None:
+    stops = OR.new_stops(doc, decisions(base), decisions(name))
+    if name in KNOWN_BAD:
+        assert stops, f"{name} is listed as known bad but stops no proved leaf: take it out of KNOWN_BAD"
+        return
+    assert not stops, "\n".join(stops)
+
+
+def test_v24s_known_losses_are_what_the_checks_show(
+    doc: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
+) -> None:
+    lost = OR.proof_losses(doc, "v24", decisions("v24"))
+    assert [x.split(": ", 1)[0] for x in lost] == [
+        "hole-32 trial-04-p2m-000017-s1-h01",  # proved in a fix round after a round 1 that did not compile
+        "hole-35 trial-04-p2m-000015-s1-h05-a2",  # a second try of 15 minutes; the proof took 44
+        "skeleton-35 trial-05-p2m-000028-s1-h02",  # proved in round 3
+    ]
+    assert "15 usable min < 44.0 the proof used" in lost[1]
+    stops = OR.new_stops(doc, decisions("v23"), decisions("v24"))
+    assert len(stops) == 3 and {x.rsplit(": ", 1)[1] for x in stops} == {"first_step_failed", "unseeded_outline"}

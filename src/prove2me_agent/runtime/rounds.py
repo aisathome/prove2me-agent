@@ -21,6 +21,7 @@ resume). Our check (`check/`) supplies the round's result; the harness's measure
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import shutil
@@ -31,6 +32,7 @@ from pathlib import Path
 from typing import Any, Protocol, assert_never, cast, get_args
 
 from prove2me_agent.runtime import prompts, steps, watches
+from prove2me_agent.runtime.holes import budget
 from prove2me_agent.runtime.prompts import Fixable, Message, Role
 from prove2me_agent.runtime.scaffold import Scaffold
 from prove2me_agent.runtime.spec import Caps
@@ -144,6 +146,19 @@ def round_plan(sc: Scaffold, caps: Caps, role: Role) -> RoundPlan:
         fix_minutes=caps.fix_minutes,
         infra_retry=True,
     )
+
+
+def funded_plan(sc: Scaffold, caps: Caps, role: Role, reserve_min: object) -> RoundPlan:
+    """The task's rounds as it runs them (`round_plan`); a funded task's (the spec's `reserve_min`) fitted to its
+    reserve, with no retry of a round the endpoint consumed (`holes.budget.fit_rounds`). v24's continuation keeps its
+    one round: its caps come from the budget after round 1 (`steps.continuation_caps`)."""
+    rp = round_plan(sc, caps, role)
+    if reserve_min is None:
+        return rp
+    if rp.continuation:
+        return dataclasses.replace(rp, infra_retry=False)
+    n, base, retry = budget.fit_rounds(rp.fix_rounds, rp.base, caps.minutes, caps.fix_minutes, reserve_min)
+    return RoundPlan(fix_rounds=n, base=base, fix_steps=rp.fix_steps, fix_minutes=rp.fix_minutes, infra_retry=retry)
 
 
 # ----------------------------------------------------------------------------- reading a round's files

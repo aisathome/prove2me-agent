@@ -3,7 +3,8 @@
 
 Nothing reaches the gateway or the store before every check has passed: the approval, the plan, every task's spec. A
 dry run makes the same tasks and bundles and posts nothing (it needs no configuration); `--json FILE` writes the tasks
-as they would be sent. The lines it prints are the research poster's (`would add ...`, `added ...`, `exists ...`).
+as they would be sent. The lines it prints are the research poster's (`would add ...`, `added ...`, `exists ...`); a dry
+run then prints the budget table of each scaffold the plan runs, at the plan's caps (`budget_table`).
 
 Routing (runners with a lane per release): `--kind K` queues and pins every task as K, one of the kinds its scaffold
 may be claimed as (its claim kind or the canary kind), so the lane that claims K, and the release that lane runs, takes
@@ -181,6 +182,11 @@ def _run(o: Options, services: Services, out: Out) -> int:
         out(("added " if r.status == 201 else "exists ") + line)
     if tasks and o.dry_run and o.show_spec:
         out(json.dumps(tasks[0], ensure_ascii=False, indent=1))
+    if tasks and o.dry_run:  # what time and rounds the plan's tasks get (budget_table), after the research lines
+        from prove2me_agent.runtime import budget_table as BT
+
+        for sc, rg in BT.plan_regimes(plan):
+            out(BT.render(sc, rg).rstrip("\n"))
     if tasks and not o.dry_run:
         C.after_post(plan, tasks, _open(services.campaigns, "the campaigns"), Registry(root / "leaves.jsonl"), root)
     return 0

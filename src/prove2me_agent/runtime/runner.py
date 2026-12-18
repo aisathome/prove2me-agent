@@ -355,18 +355,8 @@ def caps_of(spec: T.ModelRun) -> Caps:
 
 def round_plan(t: TaskRun) -> rounds.RoundPlan:
     """The task's fix rounds (rounds.round_plan); a funded task's (the spec's `reserve_min`) fitted to its reserve, with
-    no retry of a round the endpoint consumed (holes.budget.fit_rounds)."""
-    caps = caps_of(t.spec)
-    rp = rounds.round_plan(t.sc, caps, t.role)
-    reserve = t.spec.get("reserve_min")  # optional by design: only a funded task has a reserve
-    if reserve is None:
-        return rp
-    if rp.continuation:  # v24: the continuation's caps come from the budget after round 1 (`continuation_caps`)
-        return dataclasses.replace(rp, infra_retry=False)
-    n, base, retry = budget.fit_rounds(rp.fix_rounds, rp.base, caps.minutes, caps.fix_minutes, reserve)
-    return rounds.RoundPlan(
-        fix_rounds=n, base=base, fix_steps=rp.fix_steps, fix_minutes=rp.fix_minutes, infra_retry=retry
-    )
+    no retry of a round the endpoint consumed (rounds.funded_plan, which the budget table reads too)."""
+    return rounds.funded_plan(t.sc, caps_of(t.spec), t.role, t.spec.get("reserve_min"))  # optional by design
 
 
 def seed_text(lf: Json, raw: Path) -> str | None:
