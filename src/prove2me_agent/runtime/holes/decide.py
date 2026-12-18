@@ -528,16 +528,18 @@ def _arms(
 # ----------------------------------------------------------------------------- v24's stop-loss
 
 
-def trial_progress(spec: Spec, led: Ledger) -> bool:
+def trial_progress(spec: Spec, led: Ledger, rest_done: bool = False) -> bool:
     """A step of the leaf proved by a task of this trial (any of its outlines; the in-place task too): an earlier
-    trial's proof, the pre-pass or a reuse is no progress of this trial's."""
+    trial's proof, the pre-pass or a reuse is no progress of this trial's. With `rest_done` (v26) an in-place task
+    that closed its gaps counts too (v24 reads its `proved` outcome only)."""
     trial = spec["trial"]
+    done = ("proved", "rest_done") if rest_done else ("proved",)
     for m in led.manifests(str(trial), ST.ledger_leaf(spec)):
         keys = [str(r["key"]) for r in ST.rows_of(m) if r.get("kind") == "lemma" and r.get("key")]
         if m.get("inplace") and m.get("base") and m.get("env"):
             keys.append(A.rest_key(dict(m)))
         for k in keys:
-            if led.proof(k) and any(a.get("outcome") == "proved" and a.get("trial") == trial for a in led.attempts(k)):
+            if led.proof(k) and any(a.get("outcome") in done and a.get("trial") == trial for a in led.attempts(k)):
                 return True
     return False
 
@@ -617,17 +619,24 @@ def _r1_min(spec: Spec, a: Mapping[str, Any]) -> float | None:
     return None
 
 
-def _live_steps(spec: Spec, a: Mapping[str, Any]) -> list[str] | None:
-    """The leaf's live tasks other than the failed try's (the reserve view); None when the gateway was not read but
-    the leaf has a budget (the reserve is unknown)."""
+def _live_steps(spec: Spec, led: Ledger, a: Mapping[str, Any]) -> list[str] | None:
+    """The leaf's live tasks other than the failed try's (the reserve view), less those whose end is in the ledger
+    already; None when the gateway was not read but the leaf has a budget (the reserve is unknown). The gateway was
+    listed before the ending task recorded its try, so siblings that end together each list the others: each records
+    its try before it decides, and the last to read the ledger sees every end (no leaf waits on tasks that ended)."""
     rv = spec.get("reserve")
     if not isinstance(rv, dict):
         return None if B.budget_min(spec) is not None else []
-    return [
+    ids = [
         str(ST.obj(r).get("id"))
         for r in ST.items(ST.obj(cast(object, rv)).get("live"))
         if ST.obj(r).get("id") != a.get("task")
     ]
+    if not ids:
+        return []
+    led.forget()  # what other hosts recorded since the listing
+    ended = {str(x["attempt"].get("task")) for x in B.step_tries(spec, led, ST.ledger_leaf(spec), unscored=True)}
+    return [i for i in ids if i not in ended]
 
 
 def first_step_eval(
@@ -648,7 +657,10 @@ def first_step_eval(
         if index is not None and int(r["index"]) == int(index):
             row, stat = dict(r), dict(s)
     falsity: str | None = None
-    if stat.get("status") == "false":
+    if kind == "rest":  # the in-place task's notes (v26 keeps their head in its try): no claim watch ends it
+        if ST.says_false(str(a.get("rest_said") or "")):
+            falsity = "said"
+    elif stat.get("status") == "false":
         falsity = "checked"
     elif row and ST.claimed_attempt(led, row):
         falsity = "claimed"
@@ -663,7 +675,7 @@ def first_step_eval(
     r1 = _r1_min(spec, a)
     model_min = float(a.get("model_min") or 0)
     free = B.free_min(spec, led, ST.ledger_leaf(spec))
-    live = _live_steps(spec, a)
+    live = _live_steps(spec, led, a)
     last = ST.obj(rounds[-1]) if rounds else {}
     errs = ST.items(a.get("errors_by_round"))
     inputs: Json = {
@@ -697,12 +709,15 @@ def first_step_eval(
 
 def _falsity_repair(spec: Spec, m: Mapping[str, Any], d: Json, index: int | None) -> Json | None:
     """The decision as one plan repair of the false step: v23's own when it made one, else that repair made here
-    (`repair_due`'s fields, the step in `false`); None when the outline has no text or no room for a repair."""
+    (`repair_due`'s fields, the step in `false`); None when the outline has no text or no room for a repair. The
+    in-place task (`index` None) said false: v23's new outline, which reads its notes; None for any other decision."""
+    if index is None:
+        return d if d.get("next") == "reskeleton" else None
     rep = ST.obj(d.get("repair"))
     if d.get("next") == "reskeleton" and rep and not rep.get("split") and index in ST.ints(rep.get("false")):
         return d
     depth = _repair_room(spec)
-    if index is None or depth is None or not m.get("outline"):
+    if depth is None or not m.get("outline"):
         return None
     kept: Json = {k: v for k, v in d.items() if k not in (*STOP_DROPS, "deferred", "v17_rest")}
     holes: list[int] = [int(index)]
@@ -729,7 +744,7 @@ def first_step_rule(
     if cfg is None or not ST.moderate_hard(spec) or not _new_work(d):
         return d
     f = first_failure(spec, led, m)
-    if f is None or trial_progress(spec, led):
+    if f is None or trial_progress(spec, led, rest_done=True):
         return d
     would, why, inputs = first_step_eval(spec, m, st, led, f, rounds)
     out = d

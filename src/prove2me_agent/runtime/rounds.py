@@ -514,27 +514,33 @@ def fix_input(rec: Json, n: int, rp: RoundPlan, task: TaskFacts, errors: Sequenc
 
 
 def sorry_only(rec: Json) -> bool:
-    """The round was refused for `sorry` alone (our scan found nothing else), with no claimed-false exit: the file
-    compiles but for its gaps, and no Lean error is left for a fix round to fix."""
+    """The round was refused for `sorry` alone (our scan found nothing else), with no claimed-false exit, and the hole
+    check (the file built with its gaps) reports no Lean error: nothing is left for a fix round to fix. A refused
+    round is not built by our check, so its own error count says nothing; the hole check's errors do."""
     return (
         rec.get("outcome") == "refused"
         and set(obj(rec.get("refused_lines"))) == {"sorry"}
         and not rec.get("false_exit")
         and rec.get("file") != "neg"
+        and not obj(rec.get("holes")).get("errors")
     )
 
 
-def notes_say_false(raw: Path) -> bool:
-    """The task's NOTES.md (collected after the round) says its step is false (`holes.state.says_false`)."""
+def notes_say_false(raw: Path, sc: Scaffold) -> bool:
+    """The task's NOTES.md (collected after the round) says its step is false: its head as the next outline reads it
+    (`holes.state.says_false`), or a claim where the scaffold's claim watch reads one (`false_claim_notes`: a
+    `FALSE:` line below a heading too)."""
     text = _text(raw / watches.NOTES)
-    return bool(text) and ST.says_false(text[: ST.SAID_MAX])
+    if not text:
+        return False
+    return ST.says_false(text[: ST.SAID_MAX]) or watches.claim_reader(sc.false_claim_notes)(text) is not None
 
 
-def sorry_stop(raw: Path, rec: Json, task: TaskFacts) -> bool:
+def sorry_stop(raw: Path, rec: Json, task: TaskFacts, sc: Scaffold) -> bool:
     """v26 (`sorry_fix_stop`): the task stops after a round refused for `sorry` alone that claims nothing false (not
     in its exit, not in its NOTES.md): fix rounds follow Lean's errors only. False for any task the scaffold does not
     stop (`TaskFacts.sorry_fix_stop`)."""
-    return task.sorry_fix_stop and sorry_only(rec) and not notes_say_false(raw)
+    return task.sorry_fix_stop and sorry_only(rec) and not notes_say_false(raw, sc)
 
 
 def feedback(
@@ -550,7 +556,7 @@ def feedback(
         return prompts.continuation_message(sc, fix_input(rec, n, rp, task, ()))
     if rec.get("false_exit"):
         return None  # the claimed-false exit ends the task (the claim goes to the next outline)
-    if sorry_stop(raw, rec, task):
+    if sorry_stop(raw, rec, task, sc):
         return None  # v26: a round left only `sorry`, with no claim that the step is false: no fix round
     if obj(rec.get("progress")).get("no_progress"):
         return None  # a fix round that left the file and its `sorry`s unchanged
