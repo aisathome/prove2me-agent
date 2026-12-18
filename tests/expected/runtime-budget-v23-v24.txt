@@ -1,69 +1,86 @@
-budget v23 -> v24: 37 of 72 recorded tasks both create are funded otherwise
+budget v23 -> v24: 54 of 72 recorded tasks both create are funded otherwise
 hole-01 trial-03-p2m-000002-s1-h03: only v23
-hole-01 trial-03-p2m-000002-s1-h04: caps 64m/110s fix 0x20m -> 59m/110s fix 0x20m; leaf_caps - -> 64m/110s fix 0x20m; reserve_min 64 -> 59
+hole-01 trial-03-p2m-000002-s1-h04: caps 64m/110s fix 0x20m -> 59m/110s fix 0x20m; leaf_caps - -> 64m/110s fix 0x20m; reserve_min 64 -> 59; rounds r1 64 min, -, usable 64 -> r1 59 min, -, usable 59
 hole-01 trial-03-p2m-000002-s1-h06: only v23
-hole-04 trial-03-p2m-000002-s1-h01: caps 17m/110s fix 1x20m -> 17m/110s fix 0x20m; leaf_caps - -> 17m/110s fix 1x20m; reserve_min 77 -> 17
+hole-04 trial-03-p2m-000002-s1-h01: caps 17m/110s fix 1x20m -> 17m/110s fix 0x20m; leaf_caps - -> 17m/110s fix 1x20m; reserve_min 77 -> 17; rounds r1 17 min, 3 fix x 20 min (2 if falling), usable 77 -> r1 17 min, -, usable 17
 hole-04 trial-03-p2m-000002-s1-h03: only v23
-hole-04 trial-03-p2m-000002-s1-h04: caps 30m/110s fix 0x20m -> 17m/110s fix 0x20m; reserve_min 30 -> 17
+hole-04 trial-03-p2m-000002-s1-h04: caps 30m/110s fix 0x20m -> 17m/110s fix 0x20m; reserve_min 30 -> 17; rounds r1 30 min, -, usable 30 -> r1 17 min, -, usable 17
 hole-04 trial-03-p2m-000002-s1-h06: only v24
+hole-07 trial-01-p2m-000003-s1-h02: rounds r1 33 min, 3 fix x 20 min (2 if falling), usable 93 -> r1 33 min, cont 45 min if r1 compiles w/ sorry, usable 78
 hole-08 trial-01-p2m-000004-s2: only v23
-hole-10 trial-01-p2m-000004-s2-h01: caps 30m/110s fix 1x20m -> 20m/110s fix 0x20m; leaf_caps - -> 30m/110s fix 1x20m; reserve_min 90 -> 20
-hole-10 trial-01-p2m-000004-s2-h03: caps 33m/110s fix 0x20m -> 73m/110s fix 0x20m; reserve_min 33 -> 73
+hole-10 trial-01-p2m-000004-s2-h01: caps 30m/110s fix 1x20m -> 20m/110s fix 0x20m; leaf_caps - -> 30m/110s fix 1x20m; reserve_min 90 -> 20; rounds r1 30 min, 3 fix x 20 min (2 if falling), usable 90 -> r1 20 min, -, usable 20
+hole-10 trial-01-p2m-000004-s2-h03: caps 33m/110s fix 0x20m -> 73m/110s fix 0x20m; reserve_min 33 -> 73; rounds r1 33 min, -, usable 33 -> r1 73 min, -, usable 73
 hole-12 trial-01-p2m-000005-s2: only v23
 hole-17 trial-02-p2m-000009-s2: only v23
 hole-18 trial-02-p2m-000009-s3: caps 15m/110s fix 0x20m -> 15m/110s fix 0x15m
 hole-19 trial-02-p2m-000009-s2-h01: only v23
 hole-19 trial-02-p2m-000009-s2-h02: only v23
-hole-19 trial-02-p2m-000009-s2-h03: caps 22m/110s fix 0x20m -> 26m/110s fix 0x20m; reserve_min 22 -> 26
-hole-26 trial-04-p2m-000013-s1-h04-a2: caps 71m/110s fix 0x20m -> 36m/110s fix 0x20m; reserve_min 71 -> 36
-hole-28 trial-04-p2m-000014-s1-h02: caps 63m/110s fix 1x20m -> 62m/110s fix 1x20m; leaf_caps - -> 63m/110s fix 1x20m; reserve_min 123 -> 122
-hole-28 trial-04-p2m-000014-s1-h03: caps 49m/110s fix 0x20m -> 20m/110s fix 0x20m; reserve_min 49 -> 20
-hole-30 trial-04-p2m-000014-s1-h01: caps 75m/110s fix 1x20m -> 23m/110s fix 1x20m; leaf_caps - -> 75m/110s fix 1x20m; reserve_min 135 -> 83
-hole-30 trial-04-p2m-000014-s1-h02: caps 48m/110s fix 0x20m -> 40m/110s fix 0x20m; reserve_min 48 -> 40
+hole-19 trial-02-p2m-000009-s2-h03: caps 22m/110s fix 0x20m -> 26m/110s fix 0x20m; reserve_min 22 -> 26; rounds r1 22 min, -, usable 22 -> r1 26 min, -, usable 26
+hole-26 trial-04-p2m-000013-s1-h04-a2: caps 71m/110s fix 0x20m -> 36m/110s fix 0x20m; reserve_min 71 -> 36; rounds r1 71 min, -, usable 71 -> r1 36 min, -, usable 36
+hole-28 trial-04-p2m-000014-s1-h02: caps 63m/110s fix 1x20m -> 62m/110s fix 1x20m; leaf_caps - -> 63m/110s fix 1x20m; reserve_min 123 -> 122; rounds r1 63 min, 3 fix x 20 min (2 if falling), usable 123 -> r1 62 min, cont 45 min if r1 compiles w/ sorry, usable 107
+hole-28 trial-04-p2m-000014-s1-h03: caps 49m/110s fix 0x20m -> 20m/110s fix 0x20m; reserve_min 49 -> 20; rounds r1 49 min, -, usable 49 -> r1 20 min, -, usable 20
+hole-29 trial-04-p2m-000014-s1-h03: rounds r1 52 min, 3 fix x 20 min (2 if falling), usable 112 -> r1 52 min, cont 45 min if r1 compiles w/ sorry, usable 97
+hole-30 trial-04-p2m-000014-s1-h01: caps 75m/110s fix 1x20m -> 23m/110s fix 1x20m; leaf_caps - -> 75m/110s fix 1x20m; reserve_min 135 -> 83; rounds r1 75 min, 3 fix x 20 min (2 if falling), usable 135 -> r1 23 min, cont 45 min if r1 compiles w/ sorry, usable 68
+hole-30 trial-04-p2m-000014-s1-h02: caps 48m/110s fix 0x20m -> 40m/110s fix 0x20m; reserve_min 48 -> 40; rounds r1 48 min, -, usable 48 -> r1 40 min, -, usable 40
+hole-32 trial-04-p2m-000017-s1-h01: rounds r1 53 min, 3 fix x 20 min (2 if falling), usable 113 -> r1 53 min, cont 45 min if r1 compiles w/ sorry, usable 98
 hole-35 trial-04-p2m-000015-s1-h05-a2: only v24
 hole-35 trial-04-p2m-000015-s2: only v23
 hole-36 trial-04-p2m-000015-s1-h02: only v23
-hole-36 trial-04-p2m-000015-s1-h03: caps 44m/110s fix 0x20m -> 16m/110s fix 0x20m; leaf_caps - -> 44m/110s fix 0x20m; reserve_min 44 -> 16
+hole-36 trial-04-p2m-000015-s1-h03: caps 44m/110s fix 0x20m -> 16m/110s fix 0x20m; leaf_caps - -> 44m/110s fix 0x20m; reserve_min 44 -> 16; rounds r1 44 min, -, usable 44 -> r1 16 min, -, usable 16
 hole-36 trial-04-p2m-000015-s1-h04: only v24
 hole-39 trial-04-p2m-000020-s1-h02-a2: only v24
 hole-39 trial-04-p2m-000020-s2: only v23
-hole-40 trial-04-p2m-000020-s1-h01: caps 64m/110s fix 0x20m -> 49m/110s fix 0x20m; leaf_caps - -> 64m/110s fix 0x20m; reserve_min 64 -> 49
+hole-40 trial-04-p2m-000020-s1-h01: caps 64m/110s fix 0x20m -> 49m/110s fix 0x20m; leaf_caps - -> 64m/110s fix 0x20m; reserve_min 64 -> 49; rounds r1 64 min, -, usable 64 -> r1 49 min, -, usable 49
 hole-40 trial-04-p2m-000020-s1-h02: only v23
+hole-41 trial-04-p2m-000021-s1-h02: rounds r1 23 min, 3 fix x 20 min (2 if falling), usable 83 -> r1 23 min, cont 45 min if r1 compiles w/ sorry, usable 68
 hole-44 trial-04-p2m-000023-s2: only v23
-hole-48 trial-05-p2m-000027-s1-h01-a2: caps 65m/110s fix 0x20m -> 51m/110s fix 0x20m; reserve_min 65 -> 51
+hole-46 trial-04-p2m-000024-s1-h03: rounds r1 49 min, 3 fix x 20 min (2 if falling), usable 109 -> r1 49 min, cont 45 min if r1 compiles w/ sorry, usable 94
+hole-48 trial-05-p2m-000027-s1-h01-a2: caps 65m/110s fix 0x20m -> 51m/110s fix 0x20m; reserve_min 65 -> 51; rounds r1 65 min, -, usable 65 -> r1 51 min, -, usable 51
 hole-49 trial-05-p2m-000028-s1-h01: only v23
 hole-49 trial-05-p2m-000028-s1-h03: only v24
-rest-01 trial-02-p2m-000008-s1-h01: caps 47m/110s fix 1x20m -> 35m/110s fix 1x20m; leaf_caps - -> 47m/110s fix 1x20m; reserve_min 107 -> 95
+rest-01 trial-02-p2m-000008-s1-h01: caps 47m/110s fix 1x20m -> 35m/110s fix 1x20m; leaf_caps - -> 47m/110s fix 1x20m; reserve_min 107 -> 95; rounds r1 47 min, 3 fix x 20 min (2 if falling), usable 107 -> r1 35 min, cont 45 min if r1 compiles w/ sorry, usable 80
 rest-03 trial-04-p2m-000016-s2: only v23
 rest-04 trial-04-p2m-000019-s2: only v23
-rest-06 trial-04-p2m-000021-s1-h01: caps 35m/110s fix 1x20m -> 63m/110s fix 0x20m; leaf_caps - -> 35m/110s fix 1x20m; reserve_min 95 -> 63
-rest-06 trial-04-p2m-000021-s1-h02: caps 18m/110s fix 1x20m -> 20m/110s fix 0x20m; reserve_min 78 -> 20
+rest-06 trial-04-p2m-000021-s1-h01: caps 35m/110s fix 1x20m -> 63m/110s fix 0x20m; leaf_caps - -> 35m/110s fix 1x20m; reserve_min 95 -> 63; rounds r1 35 min, 3 fix x 20 min (2 if falling), usable 95 -> r1 63 min, -, usable 63
+rest-06 trial-04-p2m-000021-s1-h02: caps 18m/110s fix 1x20m -> 20m/110s fix 0x20m; reserve_min 78 -> 20; rounds r1 18 min, 3 fix x 20 min (2 if falling), usable 78 -> r1 20 min, -, usable 20
 rest-07 trial-05-p2m-000025-s2: only v23
 rest-08 trial-05-p2m-000026-s1-h01: only v23
-rest-08 trial-05-p2m-000026-s1-h02: caps 50m/110s fix 0x20m -> 40m/110s fix 0x20m; reserve_min 50 -> 40
+rest-08 trial-05-p2m-000026-s1-h02: caps 50m/110s fix 0x20m -> 40m/110s fix 0x20m; reserve_min 50 -> 40; rounds r1 50 min, -, usable 50 -> r1 40 min, -, usable 40
 rest-08 trial-05-p2m-000026-s1-h03: only v24
 rest-09 trial-05-p2m-000032-s2: only v23
-skeleton-02 trial-03-p2m-000002-s1-h05: caps 17m/110s fix 1x20m -> 60m/110s fix 0x20m; reserve_min 77 -> 60
-skeleton-03 trial-01-p2m-000003-s1-h03: caps 33m/110s fix 1x20m -> 30m/110s fix 1x20m; reserve_min 93 -> 90
-skeleton-04 trial-01-p2m-000004-s2: caps 83m/110s fix 1x20m -> 20m/110s fix 1x15m; reserve_min 113 -> 45
-skeleton-05 trial-01-p2m-000004-s2-h02: caps 30m/110s fix 1x20m -> 53m/110s fix 0x20m; reserve_min 90 -> 53
-skeleton-06 trial-01-p2m-000005-s2: caps 104m/110s fix 1x20m -> 20m/110s fix 1x15m; reserve_min 134 -> 45
-skeleton-07 trial-01-p2m-000005-s2-h08: caps 34m/110s fix 1x20m -> 74m/110s fix 0x20m; reserve_min 94 -> 74
-skeleton-11 trial-02-p2m-000009-s1-h01: caps 51m/110s fix 1x20m -> 50m/110s fix 1x20m; reserve_min 111 -> 110
+skeleton-02 trial-03-p2m-000002-s1-h05: caps 17m/110s fix 1x20m -> 60m/110s fix 0x20m; reserve_min 77 -> 60; rounds r1 17 min, 3 fix x 20 min (2 if falling), usable 77 -> r1 60 min, -, usable 60
+skeleton-03 trial-01-p2m-000003-s1-h03: caps 33m/110s fix 1x20m -> 30m/110s fix 1x20m; reserve_min 93 -> 90; rounds r1 33 min, 3 fix x 20 min (2 if falling), usable 93 -> r1 30 min, cont 45 min if r1 compiles w/ sorry, usable 75
+skeleton-04 trial-01-p2m-000004-s2: caps 83m/110s fix 1x20m -> 20m/110s fix 1x15m; reserve_min 113 -> 45; rounds r1 83 min, 1 fix x 20 min + pre-check 10, usable 113 -> r1 20 min, 1 fix x 15 min + pre-check 10, usable 45
+skeleton-05 trial-01-p2m-000004-s2-h02: caps 30m/110s fix 1x20m -> 53m/110s fix 0x20m; reserve_min 90 -> 53; rounds r1 30 min, 3 fix x 20 min (2 if falling), usable 90 -> r1 53 min, -, usable 53
+skeleton-06 trial-01-p2m-000005-s2: caps 104m/110s fix 1x20m -> 20m/110s fix 1x15m; reserve_min 134 -> 45; rounds r1 104 min, 1 fix x 20 min + pre-check 10, usable 134 -> r1 20 min, 1 fix x 15 min + pre-check 10, usable 45
+skeleton-07 trial-01-p2m-000005-s2-h08: caps 34m/110s fix 1x20m -> 74m/110s fix 0x20m; reserve_min 94 -> 74; rounds r1 34 min, 3 fix x 20 min (2 if falling), usable 94 -> r1 74 min, -, usable 74
+skeleton-08 trial-01-p2m-000006-s1-h01: rounds r1 29 min, 3 fix x 20 min (2 if falling), usable 89 -> r1 29 min, cont 45 min if r1 compiles w/ sorry, usable 74
+skeleton-10 trial-02-p2m-000008-s1-h01: rounds r1 47 min, 3 fix x 20 min (2 if falling), usable 107 -> r1 47 min, cont 45 min if r1 compiles w/ sorry, usable 92
+skeleton-11 trial-02-p2m-000009-s1-h01: caps 51m/110s fix 1x20m -> 50m/110s fix 1x20m; reserve_min 111 -> 110; rounds r1 51 min, 3 fix x 20 min (2 if falling), usable 111 -> r1 50 min, cont 45 min if r1 compiles w/ sorry, usable 95
+skeleton-14 trial-02-p2m-000010-s1-h01: rounds r1 61 min, 3 fix x 20 min (2 if falling), usable 121 -> r1 61 min, cont 45 min if r1 compiles w/ sorry, usable 106
+skeleton-15 trial-02-p2m-000011-s1-h04: rounds r1 47 min, 3 fix x 20 min (2 if falling), usable 107 -> r1 47 min, cont 45 min if r1 compiles w/ sorry, usable 92
 skeleton-16 trial-02-p2m-000012-s1-h01: only v23
 skeleton-16 trial-02-p2m-000012-s1-h05: only v24
-skeleton-18 trial-04-p2m-000014-s1-h04: caps 75m/110s fix 1x20m -> 50m/110s fix 1x20m; reserve_min 135 -> 110
-skeleton-20 trial-04-p2m-000015-s1-h05: caps 45m/110s fix 1x20m -> 30m/110s fix 1x20m; reserve_min 105 -> 90
-skeleton-22 trial-04-p2m-000017-s1-h02: caps 53m/110s fix 1x20m -> 50m/110s fix 1x20m; reserve_min 113 -> 110
-skeleton-27 trial-04-p2m-000021-s1-h01: caps 35m/110s fix 1x20m -> 30m/110s fix 1x20m; reserve_min 95 -> 90
-skeleton-30 trial-04-p2m-000023-s2-h02: caps 62m/110s fix 0x20m -> 38m/110s fix 0x20m; reserve_min 62 -> 38
-skeleton-31 trial-04-p2m-000024-s1-h02: caps 49m/110s fix 1x20m -> 19m/110s fix 0x20m; reserve_min 109 -> 19
+skeleton-17 trial-04-p2m-000013-s1-h04: rounds r1 36 min, 3 fix x 20 min (2 if falling), usable 96 -> r1 36 min, cont 45 min if r1 compiles w/ sorry, usable 81
+skeleton-18 trial-04-p2m-000014-s1-h04: caps 75m/110s fix 1x20m -> 50m/110s fix 1x20m; reserve_min 135 -> 110; rounds r1 75 min, 3 fix x 20 min (2 if falling), usable 135 -> r1 50 min, cont 45 min if r1 compiles w/ sorry, usable 95
+skeleton-20 trial-04-p2m-000015-s1-h05: caps 45m/110s fix 1x20m -> 30m/110s fix 1x20m; reserve_min 105 -> 90; rounds r1 45 min, 3 fix x 20 min (2 if falling), usable 105 -> r1 30 min, cont 45 min if r1 compiles w/ sorry, usable 75
+skeleton-21 trial-04-p2m-000016-s1-rest: rounds r1 48 min, 3 fix x 20 min (2 if falling), usable 108 -> r1 48 min, cont 45 min if r1 compiles w/ sorry, usable 93
+skeleton-22 trial-04-p2m-000017-s1-h02: caps 53m/110s fix 1x20m -> 50m/110s fix 1x20m; reserve_min 113 -> 110; rounds r1 53 min, 3 fix x 20 min (2 if falling), usable 113 -> r1 50 min, cont 45 min if r1 compiles w/ sorry, usable 95
+skeleton-23 trial-04-p2m-000018-s1-h02: rounds r1 35 min, 3 fix x 20 min (2 if falling), usable 95 -> r1 35 min, cont 45 min if r1 compiles w/ sorry, usable 80
+skeleton-24 trial-04-p2m-000019-s1-h02: rounds r1 28 min, 3 fix x 20 min (2 if falling), usable 88 -> r1 28 min, cont 45 min if r1 compiles w/ sorry, usable 73
+skeleton-27 trial-04-p2m-000021-s1-h01: caps 35m/110s fix 1x20m -> 30m/110s fix 1x20m; reserve_min 95 -> 90; rounds r1 35 min, 3 fix x 20 min (2 if falling), usable 95 -> r1 30 min, cont 45 min if r1 compiles w/ sorry, usable 75
+skeleton-28 trial-04-p2m-000022-s1-h01: rounds r1 46 min, 3 fix x 20 min (2 if falling), usable 106 -> r1 46 min, cont 45 min if r1 compiles w/ sorry, usable 91
+skeleton-29 trial-04-p2m-000023-s1-h01: rounds r1 38 min, 3 fix x 20 min (2 if falling), usable 98 -> r1 38 min, cont 45 min if r1 compiles w/ sorry, usable 83
+skeleton-30 trial-04-p2m-000023-s2-h02: caps 62m/110s fix 0x20m -> 38m/110s fix 0x20m; reserve_min 62 -> 38; rounds r1 62 min, -, usable 62 -> r1 38 min, -, usable 38
+skeleton-31 trial-04-p2m-000024-s1-h02: caps 49m/110s fix 1x20m -> 19m/110s fix 0x20m; reserve_min 109 -> 19; rounds r1 49 min, 3 fix x 20 min (2 if falling), usable 109 -> r1 19 min, -, usable 19
 skeleton-31 trial-04-p2m-000024-s1-h03: only v24
+skeleton-32 trial-05-p2m-000025-s1-h01: rounds r1 28 min, 3 fix x 20 min (2 if falling), usable 88 -> r1 28 min, cont 45 min if r1 compiles w/ sorry, usable 73
 skeleton-33 trial-05-p2m-000026-s1-h01: only v23
 skeleton-33 trial-05-p2m-000026-s1-h02: only v24
 skeleton-33 trial-05-p2m-000026-s1-h03: only v24
-skeleton-34 trial-05-p2m-000027-s1-h01: caps 51m/110s fix 1x20m -> 50m/110s fix 1x20m; reserve_min 111 -> 110
-skeleton-35 trial-05-p2m-000028-s1-h02: caps 69m/110s fix 1x20m -> 50m/110s fix 1x20m; reserve_min 129 -> 110
-skeleton-37 trial-05-p2m-000029-s1-h03: caps 84m/110s fix 1x20m -> 50m/110s fix 1x20m; reserve_min 144 -> 110
-skeleton-38 trial-05-p2m-000030-s2: caps 78m/110s fix 1x20m -> 20m/110s fix 1x15m; reserve_min 108 -> 45
-skeleton-39 trial-05-p2m-000031-s1-h02: caps 77m/110s fix 1x20m -> 57m/110s fix 1x20m; reserve_min 137 -> 117
+skeleton-34 trial-05-p2m-000027-s1-h01: caps 51m/110s fix 1x20m -> 50m/110s fix 1x20m; reserve_min 111 -> 110; rounds r1 51 min, 3 fix x 20 min (2 if falling), usable 111 -> r1 50 min, cont 45 min if r1 compiles w/ sorry, usable 95
+skeleton-35 trial-05-p2m-000028-s1-h02: caps 69m/110s fix 1x20m -> 50m/110s fix 1x20m; reserve_min 129 -> 110; rounds r1 69 min, 3 fix x 20 min (2 if falling), usable 129 -> r1 50 min, cont 45 min if r1 compiles w/ sorry, usable 95
+skeleton-37 trial-05-p2m-000029-s1-h03: caps 84m/110s fix 1x20m -> 50m/110s fix 1x20m; reserve_min 144 -> 110; rounds r1 84 min, 3 fix x 20 min (2 if falling), usable 144 -> r1 50 min, cont 45 min if r1 compiles w/ sorry, usable 95
+skeleton-38 trial-05-p2m-000030-s2: caps 78m/110s fix 1x20m -> 20m/110s fix 1x15m; reserve_min 108 -> 45; rounds r1 78 min, 1 fix x 20 min + pre-check 10, usable 108 -> r1 20 min, 1 fix x 15 min + pre-check 10, usable 45
+skeleton-39 trial-05-p2m-000031-s1-h02: caps 77m/110s fix 1x20m -> 57m/110s fix 1x20m; reserve_min 137 -> 117; rounds r1 77 min, 3 fix x 20 min (2 if falling), usable 137 -> r1 57 min, cont 45 min if r1 compiles w/ sorry, usable 102
+skeleton-40 trial-05-p2m-000032-s1-rest: rounds r1 86 min, 3 fix x 20 min (2 if falling), usable 146 -> r1 86 min, cont 45 min if r1 compiles w/ sorry, usable 131

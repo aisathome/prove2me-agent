@@ -60,6 +60,27 @@ def test_v24s_known_bug_is_what_the_table_shows() -> None:
     assert "riskiest step at free 130: the box (50 min) is at or past round 1's wall cap (50 min)" in bad
 
 
+def test_a_repair_the_runtime_stops_is_no_funded_row() -> None:
+    """The repair outline passes the leaf's gates: under v24's stop-loss, a first step that failed with nothing proved
+    ends the leaf, and the table says so instead of funding a repair."""
+    rs = BT.rows(scaffold.load("v24"), regime("moderate_hard"))
+    rp = row(rs, "repair outline", 110)
+    assert rp.stop == "first_step_failed" and "the leaf ends (first_step_failed)" in rp.text()
+    assert row(BT.rows(scaffold.load("v23"), regime("moderate_hard")), "repair outline", 110).stop is None
+
+
+def test_a_continuation_may_follow_a_round_1_that_ends_early() -> None:
+    """The continuation gets what the task has left after the minutes round 1 used, not after its cap: with 3
+    minutes left after a full round 1 there is none then, but a round 1 that ends by 95 minutes leaves at least 15 (the
+    reserve's smallest task), and the task can use all 110."""
+    v24 = scaffold.load("v24")
+    caps = {"steps": 107, "minutes": 107, "fix_rounds": 3, "fix_steps": 20, "fix_minutes": 20}
+    spec: dict[str, Any] = {"scaffold": "v24", "v5": {"role": "hole"}, "caps": caps, "reserve_min": 110}
+    r = BT.row_of(v24, "riskiest step", spec, None, 0.0)
+    assert (r.funded, r.r1, r.cont_min, r.usable, r.idle, r.rounds) == (110, 107, None, 110, 0, 2)
+    assert r.after == "cont 15 min if r1 ends by 95 min"
+
+
 def test_the_settings_are_the_scaffolds_production_values() -> None:
     """The table's settings file gives round 1 and the fix rounds each scaffold posts with (its `post` block), and the
     moderate-hard lane's case cap of 2.5 GPU-h."""

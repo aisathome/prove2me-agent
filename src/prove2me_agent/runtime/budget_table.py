@@ -166,10 +166,14 @@ class Row:
     usable: int
     idle: int
     box_min: float | None = None  # v24's box, when the task has one
-    cont_min: int | None = None  # v24's continuation, when it can run
+    cont_min: int | None = None  # v24's continuation after a round 1 that used its whole cap, when it can run
+    stop: str | None = None  # the decision ends the leaf instead (its outcome): no task
+    rounds: int = 1  # the most rounds the task can run (round 1, its fix rounds or its continuation)
 
     def text(self) -> str:
         free = "-" if self.free is None else str(self.free)
+        if self.stop is not None:
+            return f"{self.task:<16}{free:>5}{self.ext:>5}  none: the leaf ends ({self.stop})"
         if self.funded is None:
             return f"{self.task:<16}{free:>5}{self.ext:>5}  deferred: the reserve gives it less than a task's minimum"
         return (
@@ -215,12 +219,25 @@ def row_of(sc: scaffold.Scaffold, task: Task, spec: Json, free: int | None, ext:
     funded = int(reserve) if isinstance(reserve, int | float) else math.floor(B.full_cap_min(sp))
     pre = B.precheck_min(sp)
     cont: int | None = None
+    usable: int | None = None
     if rp.continuation:
-        cc = steps.continuation_caps(
-            B.full_cap_min(sp), float(caps.minutes), caps.steps, caps.minutes, float(sc.reserve_min_task_min)
-        )
-        cont = cc.minutes if cc is not None else None
-        after = f"cont {cont} min if r1 compiles w/ sorry" if cont is not None else "no continuation: no room"
+        full, floor_min = B.full_cap_min(sp), float(sc.reserve_min_task_min)
+
+        def cont_after(used: int) -> int:  # the continuation's minutes after round 1 used `used` (0: none)
+            cc = steps.continuation_caps(full, float(used), caps.steps, caps.minutes, floor_min)
+            return cc.minutes if cc is not None else 0
+
+        cont = cont_after(caps.minutes) or None
+        # the most the task can use: round 1 may end early with a compiling file, and the continuation gets what is
+        # left then (`steps.continuation_caps` with round 1's minutes used, not its cap)
+        best = max(range(caps.minutes + 1), key=lambda u: (u + cont_after(u), u))
+        usable = best + cont_after(best)
+        if cont is not None:
+            after = f"cont {cont} min if r1 compiles w/ sorry"
+        elif cont_after(best):
+            after = f"cont {cont_after(best)} min if r1 ends by {best} min"
+        else:
+            after = "no continuation: no room"
         later = cont or 0
     elif rp.fix_rounds:
         extra = "" if rp.base is None or rp.base >= rp.fix_rounds else f" ({rp.fix_rounds - rp.base} if falling)"
@@ -234,7 +251,8 @@ def row_of(sc: scaffold.Scaffold, task: Task, spec: Json, free: int | None, ext:
     plan = session.plan(sc, role=role, slug="Budget", claim_exit=True, seed_text=None, thinking_budget=None)
     box_min = float(steps.BOX_MIN) if plan.step.box else None
     box = f"{steps.BOX_MIN}+{steps.EXTEND_MIN}" if box_min is not None else "-"
-    usable = caps.minutes + later + math.floor(pre)
+    usable = (usable if usable is not None else caps.minutes + later) + math.floor(pre)
+    most = 1 + ((1 if usable > caps.minutes + math.floor(pre) else 0) if rp.continuation else rp.fix_rounds)
     return Row(
         task=task,
         free=free,
@@ -247,6 +265,7 @@ def row_of(sc: scaffold.Scaffold, task: Task, spec: Json, free: int | None, ext:
         idle=max(0, funded - usable),
         box_min=box_min,
         cont_min=cont,
+        rounds=most,
     )
 
 
@@ -474,25 +493,38 @@ def _inplace(w: World, free: int | None) -> list[Row]:
     return [_row(w, "in-place beside" if w.m["lemmas"] else "in-place", w.spec, t, f, free)]
 
 
+def _stopped(task: Task, free: int | None, d: Mapping[str, Any] | None) -> list[Row]:
+    """The decision ends the leaf: a row that says so (no decision at all: no row)."""
+    if not d or d.get("next") != "done":
+        return []
+    return [Row(task=task, free=free, ext=0, funded=None, r1=0, after="", box="", usable=0, idle=0, stop=d["outcome"])]
+
+
 def _second(w: World, free: int | None) -> list[Row]:
     if not _spent(w, free, STEP_MIN):
         return []
     sp = w.attempt(RISKIEST, "compile_error", STEP_MIN)
-    _d, tasks = D.advance(cast(T.Spec, sp), w.led, 1, record)
+    d, tasks = D.advance(cast(T.Spec, sp), w.led, 1, record)
     pairs = w.fund(sp, tasks)
     if not pairs:
-        return []
+        return _stopped("second try", free, d)
     t, f = pairs[0]
     return [_row(w, "second try", sp, t, f, free)]
 
 
 def _repair(w: World, free: int | None) -> list[Row]:
+    """A repair outline after the riskiest step failed with nothing proved, through the gates the leaf's decision
+    passes (`decide.stop_loss`, the lemma budget, the case cap): the table never funds a repair the runtime stops."""
     if not _spent(w, free, STEP_MIN):
         return []
     sp = w.attempt(RISKIEST, "compile_error", STEP_MIN)
     rep: Json = {"depth": 1, "from_gen": 1, "holes": [RISKIEST], "false": []}
     d: Json = {"next": "reskeleton", "holes": [RISKIEST], "repair": rep}
-    t = TK.reskeleton_task(cast(T.Spec, sp), w.m, d, w.led, 1, record)
+    lin = D.lineage(cast(T.Spec, sp), w.m)
+    d = D.gates(lin, w.m, w.led, LEAF, D.stop_loss(lin, w.led, d))
+    if d.get("next") != "reskeleton":
+        return _stopped("repair outline", free, d)
+    t = TK.reskeleton_task(lin, w.m, d, w.led, 1, record)
     ((t, f),) = w.fund(sp, [t])
     return [_row(w, "repair outline", sp, t, f, free)]
 
@@ -541,6 +573,8 @@ def violations(rs: list[Row]) -> list[str]:
     out: list[str] = []
     for r in rs:
         at = f"{r.task} at free {r.free if r.free is not None else '-'}"
+        if r.stop is not None:
+            continue
         if r.idle > 0:
             out.append(f"{at}: {r.idle} of {r.funded} funded minutes are for rounds the task never runs")
         if r.box_min is not None and r.funded is not None:
@@ -586,6 +620,7 @@ def summary(rs: list[Row]) -> dict[str, Json]:
             "usable": r.usable,
             "idle": r.idle,
             "ext": r.ext,
+            "stop": r.stop,
         }
         for r in rs
     }

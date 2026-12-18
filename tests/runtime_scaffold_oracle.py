@@ -204,10 +204,18 @@ def _caps(c: object) -> str:
     return f"{d.get('minutes')}m/{d.get('steps')}s fix {d.get('fix_rounds')}x{d.get('fix_minutes')}m"
 
 
+def _plan(name: str, sp: Json) -> str:
+    """The rounds a task's spec gets under scaffold `name`, as the runtime runs them (`budget_table.row_of`): round 1,
+    what may follow it, the most minutes it can use."""
+    r = BT.row_of(scaffold.load(cast(scaffold.ScaffoldName, name)), "riskiest step", {**sp, "scaffold": name}, None, 0)
+    return f"r1 {r.r1} min, {r.after}, usable {r.usable}"
+
+
 def budget_report(a: str, b: str, ra: dict[str, Json], rb: dict[str, Json]) -> str:
     """Each recorded task whose budget differs between scaffold `a`'s decisions (`ra`) and `b`'s (`rb`): its caps,
-    the leaf's caps it carries and its reserve, as `<case> <task>: <field> <a's> -> <b's>`; a task one of them does not
-    create (the reserve deferred it, or a stop) as `only <scaffold>`. A summary line first."""
+    the leaf's caps it carries, its reserve and the rounds it gets from them (`rounds`: equal caps may run otherwise,
+    as v24's continuation in place of fix rounds), as `<case> <task>: <field> <a's> -> <b's>`; a task one of them does
+    not create (the reserve deferred it, or a stop) as `only <scaffold>`. A summary line first."""
     lines: list[str] = []
     both = moved = 0
     for k in sorted(ra):
@@ -223,6 +231,9 @@ def budget_report(a: str, b: str, ra: dict[str, Json], rb: dict[str, Json]) -> s
                 for f in sorted(BUDGET_FIELDS)
                 if sa[i].get(f) != sb[i].get(f)
             ]
+            pa, pb = _plan(a, sa[i]), _plan(b, sb[i])
+            if pa != pb:
+                d.append(f"rounds {pa} -> {pb}")
             if d:
                 moved += 1
                 lines.append(f"{k} {i}: " + "; ".join(d))
@@ -256,44 +267,51 @@ def proved_tasks(doc: Json) -> dict[str, Json]:
     return out
 
 
-def proof_losses(doc: Json, name: str, res: dict[str, Json]) -> list[str]:
+def proof_losses(doc: Json, name: str, res: dict[str, Json], base: dict[str, Json] | None = None) -> list[str]:
     """Recorded proofs scaffold `name` would not have funded: a recorded proving task it creates with fewer usable
-    minutes than the proof used, round 1 shorter than a round-1 proof, or no round to prove it in (a fix round where
-    the plan has none, a continuation its first round would not have started)."""
+    minutes than the proof used, round 1 shorter than the proof's round 1 used (whichever round proved it), fewer
+    rounds than the proof took (or a continuation its first round would not have started); and, given the base
+    scaffold's decisions (`base`), a recorded proving task the base creates and `name` does not (deferred, dropped)."""
     sc = scaffold.load(cast(scaffold.ScaffoldName, name))
     proved = proved_tasks(doc)
     out: list[str] = []
     for k in sorted(res):
-        for i, sp in _specs(res[k]).items():
+        mine = _specs(res[k])
+        for i in sorted(set(_specs((base or {}).get(k) or {})) - set(mine)):
+            if i in proved:
+                out.append(f"{k} {i}: not created (the base scaffold creates it)")
+        for i, sp in mine.items():
             p = proved.get(i)
             if p is None:
                 continue
             r = BT.row_of(sc, "riskiest step", {**sp, "scaffold": name}, None, 0.0)
             first = float(cast(Json, p["first"]).get("model_min") or 0)
+            n = int(p["round"])
             why: list[str] = []
             if r.usable < float(p["used"]):
                 why.append(f"{r.usable} usable min < {p['used']} the proof used")
-            if p["round"] == 1 and r.r1 < first:
-                why.append(f"round 1 {r.r1} min < {first} the round-1 proof used")
-            if p["round"] > 1 and r.cont_min is not None and not steps.continuation_due(cast(Json, p["first"])):
-                why.append(f"proved in round {p['round']}, but round 1 would start no continuation")
-            if p["round"] > 1 and r.cont_min is None and r.after in ("-", "no continuation: no room"):
-                why.append(f"proved in round {p['round']}, but the task has no round after round 1")
+            if r.r1 < first:
+                why.append(f"round 1 {r.r1} min < {first} the proof's round 1 used")
+            if n > r.rounds:
+                why.append(f"proved in round {n}, but the task runs at most {r.rounds}")
+            elif n > 1 and r.cont_min is not None and not steps.continuation_due(cast(Json, p["first"])):
+                why.append(f"proved in round {n}, but round 1 would start no continuation")
             if why:
                 out.append(f"{k} {i}: " + "; ".join(why))
     return out
 
 
 def proved_leaves(doc: Json) -> set[tuple[str, str]]:
-    """(trial, leaf id) of each recorded leaf whose assembly proved it."""
+    """(trial, leaf id) of each recorded leaf that was proved: by its assembly, or by a task that proved the leaf
+    itself (an outline or in-place task that wrote the leaf's `result.json`)."""
     out: set[tuple[str, str]] = set()
     for c in cast(list[Json], doc["cases"]):
-        if c["role"] != "asm":
-            continue
         for w in cast(list[Json], cast(Json, c["expected"])["writes"]):
             rec: object = w["rec"]
+            key = str(w["key"])
+            asm = c["role"] == "asm" and key.endswith("-asm.json")
             if (
-                str(w["key"]).endswith("-asm.json")
+                (asm or key.split("/")[-1] == "result.json")
                 and isinstance(rec, dict)
                 and cast(Json, rec).get("outcome") == "proved"
             ):
