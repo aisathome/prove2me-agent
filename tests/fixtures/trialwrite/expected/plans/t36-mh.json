@@ -1,0 +1,59 @@
+{
+ "trial": "t36",
+ "scaffold": "v23",
+ "submit": "auto",
+ "index": true,
+ "outline_min_holes": 1,
+ "max_tries": 2,
+ "steps": 110,
+ "minutes": 110,
+ "fix_rounds": 1,
+ "fix_steps": 20,
+ "fix_minutes": 20,
+ "case_cap": {
+  "gpu_h": 2.5
+ },
+ "campaign_part": "moderate-hard leaf",
+ "pins": {
+  "scaffold": "v23",
+  "harness_min": "0.4.1",
+  "statement_index": "627eb1723e31"
+ },
+ "text": "Trial 36's synthetic moderate-hard leaves (ünïcode kept).",
+ "_notes": [
+  "A synthetic plan for the tests: three new leaves and one carried from trial 35."
+ ],
+ "blocks": [
+  {
+   "group": "open-hard",
+   "lane": "hard",
+   "selection": "2000-01-07-t36mh",
+   "leaves": [
+    "p2m-f0a1b2",
+    "p2m-35ed0b77",
+    "p2m-c0ffee"
+   ],
+   "classes": {
+    "p2m-f0a1b2": "moderate-hard",
+    "p2m-35ed0b77": "hard",
+    "p2m-c0ffee": "moderate-hard"
+   },
+   "orphans": {
+    "p2m-35ed0b77": "aaaaaaaa-0000-4000-8000-000000000000"
+   },
+   "order": 0
+  },
+  {
+   "group": "open-hard",
+   "lane": "continuation",
+   "selection": "2000-01-05-t35mh",
+   "leaves": [
+    "p2m-2ae16f"
+   ],
+   "classes": {
+    "p2m-2ae16f": "moderate-hard"
+   },
+   "order": 0
+  }
+ ]
+}

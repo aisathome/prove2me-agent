@@ -8,6 +8,7 @@ p2m-runtime release write DIR --commit C  DIR/RELEASE.json (also: release claims
 p2m-runtime scaffold show                 the scaffold declaration, as loaded and checked
 p2m-runtime spec check FILE...            check task specs against the contract (exit 1 on any error)
 p2m-runtime post PLAN [--dry-run]         a trial's plan as tasks on the queue (post/: approval, specs, bundles)
+p2m-runtime trial write FILE --root ROOT  a trial's posting files: its selection, settings, plans, registry lines
 p2m-runtime budget-table --settings FILE  the minutes and rounds each task gets per scaffold (or --plan PLAN)
 p2m-runtime render prompt LEAF.json       a task's first prompt (--steps, --minutes: its round-1 caps)
 p2m-runtime render fix FIX.json           a fix-round message
@@ -209,6 +210,12 @@ def warmer() -> Callable[[], object]:
     return warm
 
 
+def cmd_trial(a: argparse.Namespace) -> int:
+    from prove2me_agent.runtime.post import trialwrite
+
+    return trialwrite.main(a.action, a.file, a.root, a.today, a.dry_run)
+
+
 def cmd_worker(a: argparse.Namespace) -> int:
     from prove2me_agent.runtime import worker
 
@@ -325,6 +332,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--only", help="post these leaves' tasks only (a smoke set): leaf ids or names, comma-separated")
     p.set_defaults(fn=cmd_post)
+    p = sub.add_parser("trial", help="write a trial's posting files (post/trialwrite.py)")
+    p.add_argument("action", choices=("write", "sync-ids"))
+    p.add_argument("file", nargs="?", type=Path, help="write: the write file (data/trial-write.schema.json)")
+    p.add_argument("--root", type=Path, required=True, help="the folder of raw/, plans/, trials/ and leaves.jsonl")
+    p.add_argument("--today", help="the registry lines' `added` date (default: today)")
+    p.add_argument("--dry-run", action="store_true", help="build and check everything, write nothing")
+    p.set_defaults(fn=cmd_trial)
     p = sub.add_parser("budget-table", help="the minutes and rounds each task gets, per scaffold")
     p.add_argument("--settings", type=Path, help="the trial's settings file (its plan's caps and the lane's case cap)")
     p.add_argument("--lane", default="moderate_hard", help="--settings: the lane whose case cap the leaf has")

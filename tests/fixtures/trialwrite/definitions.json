@@ -1,0 +1,14 @@
+{
+ "DemoW1_Base": {
+  "definition": "namespace DemoW1\n\ndef g (n : Nat) : Nat := n + 2\n\nend DemoW1\n"
+ },
+ "DemoW1_Top": {
+  "definition": "import Definitions.Def_DemoW1_Base\n\nnamespace DemoW1\n\n-- uses g\ndef f (n : Nat) : Nat := g n + 1\n\nend DemoW1\n"
+ },
+ "DemoW3_Mod": {
+  "definition": "module\n\npublic section\n\nnamespace DemoW3\n\ndef h (n : Nat) : Nat := 2 * n\n\nend DemoW3\n"
+ },
+ "DemoUnused": {
+  "definition": "def unused : Nat := 0\n"
+ }
+}

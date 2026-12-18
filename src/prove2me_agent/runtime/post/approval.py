@@ -7,7 +7,7 @@ null until the trial is approved), and the plan must be made from it: the plan's
 scaffold, case cap and pins those of the default lane (or of a split's arm) or of the moderate-hard leaves, and its A/B
 (`ab`, its other scaffold) the lane's (`lanes.<lane>.ab`), none when the lane has none. A block or
 a lane entry may not change an approved setting, and a block's own case cap may only be tighter. The poster refuses
-every other plan: a trial before 21, a bench, a paired run's bench (post those with the research runtime).
+every other plan: a trial before 21, a bench, a paired run's bench (this runtime does not post those).
 """
 
 from __future__ import annotations
@@ -174,7 +174,7 @@ def unapproved(plan: Json, settings_file: Path) -> str | None:
     """Why `plan` may not be posted, else None."""
     trial_id = str(plan.get("trial") or "")
     if plan.get("paired_with") or re.fullmatch(r"bench-t\d+-v\d+", trial_id):
-        return f"{trial_id}: a paired run's bench; post it with the research runtime"
+        return f"{trial_id}: a paired run's bench, which this runtime does not post (the in-trial A/B replaces benches)"
     n = trial_number(trial_id)
     if n is None or n < FIRST:
         return f"{trial_id}: the poster posts trials t<N> (N >= {FIRST}) under their approved settings only"

@@ -137,6 +137,14 @@ turned on; and v25, which is v23 with only v24's resume and depth-first order
   checked against the contract before anything is sent, the selections published as trial bundles; the tasks and the
   bundles are byte for byte the research poster's (`tests/unit/test_runtime_post.py`). The plan, the settings file,
   the selections and the leaf registry are read from the folder given (`--root`), never from this repository;
+- the **trial writer** (`post/trialwrite.py`, `p2m-runtime trial write`): a trial's posting files written into that
+  folder from a write file (`data/trial-write.schema.json`): the selection of its new leaves (`raw/<folder>/
+  selection.json` and the `mirror/` of their statements and definition closures), its settings file and plans as
+  given, and the new leaves' lines in the leaf registry (`leaves.jsonl`, under its lock), after every check
+  (closure, personal data, leaf ids and aliases, the preregistration, the plans and settings against their schemas);
+  the files are byte for byte what the research runtime's selection helpers and `p2m_ids.py sync` wrote
+  (`tests/unit/test_runtime_trialwrite.py`; `tests/regression/test_trialwrite_records.py` checks a real trial's
+  records locally). `p2m-runtime trial sync-ids` is the registry step alone;
 - the **budget table** (`budget_table.py`, `p2m-runtime budget-table`, printed by `post --dry-run` too): the minutes
   and rounds each kind of task gets under a scaffold at a trial's settings, made by the runtime's own code, with two
   invariants (no minutes funded for rounds that never run, no watch at its round's wall cap); every scaffold's table
@@ -187,6 +195,9 @@ arm of a v23 plan (`"ab": {"scaffold": "v25", ...}`, approved in the trial's set
 ```sh
 p2m-runtime scaffold show                 # the declaration, as loaded and checked
 p2m-runtime spec check spec.json          # check a task spec against the contract
+p2m-runtime trial write write.json --root ROOT --dry-run   # a trial's posting files, built and checked, not written
+p2m-runtime trial write write.json --root ROOT   # write them: raw/<folder>/, trials/, plans/, leaves.jsonl lines
+p2m-runtime trial sync-ids --root ROOT    # register every selection under ROOT/raw not yet in leaves.jsonl
 p2m-runtime post ROOT/plans/t35.json --dry-run   # a plan's tasks, built and checked, nothing posted
 p2m-runtime post ROOT/plans/t35.json      # post them (configuration parts gateway and store)
 p2m-runtime post ROOT/plans/t36.json --kind p2m-v18 --only p2m-a6ee9d   # a smoke set on the canary lane
@@ -363,7 +374,8 @@ src/prove2me_agent/runtime/
   post/
     plan.py     a plan's tasks (data/plan.schema.json): caps, pins, the band, the reserve's first cut
     approval.py the trial's settings file: the approval line, the plan made from it
-    registry.py the leaf registry (leaves.jsonl), read only
+    registry.py the leaf registry (leaves.jsonl): the id rule, the append-only sync under its lock
+    trialwrite.py a trial's posting files (`trial write`): the selection, its mirror, settings, plans, registry
     bundle.py   a selection's trial bundle, built and published
     campaign.py the trial's campaign on the gateway
     command.py  the steps of `p2m-runtime post`, in order
