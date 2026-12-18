@@ -6,8 +6,9 @@ every key is required and no other key is allowed, so a setting can never come f
 pin every text its messages are rendered from by file and sha256; loading reads them and fails when one is missing or
 changed (`templates.load`). The package knows five scaffolds, v22 to v26; v23 and v24 are each the one before plus
 the features its declaration turns on (each one a key that the earlier ones declare off), v25 is v23 with two of
-v24's features on (`resume` and `depth_first`) and every other key v23's, and v26 is v25 with four rules of its own
-for moderate-hard leaves (`first_step_stop` applied, `step_floors`, `first_outline_stop`, `sorry_fix_stop`). RULES.md
+v24's features on (`resume` and `depth_first`) and every other key v23's, and v26 is v25 with three rules of its own
+for moderate-hard leaves (`first_step_stop` applied, `step_floors`, `first_outline_stop`) and a fourth it declares
+off (`sorry_fix_stop`, kept for an A/B). RULES.md
 (part "Runtime") gives the reason for each setting; the code names the setting.
 """
 

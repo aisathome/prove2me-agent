@@ -208,7 +208,7 @@
   "first_step_stop": {"apply": true, "falsity_min": 30, "fair_min": 45, "ceiling_min": 5},
   "step_floors": {"first_min": 60, "later_min": 30},
   "first_outline_stop": {"model_min": 60},
-  "sorry_fix_stop": true,
+  "sorry_fix_stop": false,
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,

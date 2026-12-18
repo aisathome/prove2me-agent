@@ -1009,7 +1009,7 @@
     },
     "sorry_fix_stop": {
       "type": "boolean",
-      "description": "v26: a moderate-hard leaf's hole or in-place task gets no fix round after a round refused for `sorry` alone with no claim that the step is false (fix rounds follow Lean's errors only)"
+      "description": "off in every scaffold (v26 included): when on, a moderate-hard leaf's hole or in-place task gets no fix round after a round refused for `sorry` alone with no claim that the step is false (fix rounds follow Lean's errors only)"
     },
     "post": {
       "type": "object",

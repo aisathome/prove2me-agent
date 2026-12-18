@@ -114,7 +114,7 @@ are declared in full in `src/prove2me_agent/runtime/data/scaffolds/`: v22; v23, 
 v23 with the features of [RULES.md, Scaffold v24](RULES.md#scaffold-v24-declared-features-v22-and-v23-declare-each-one-off)
 turned on; v25, which is v23 with only v24's resume and depth-first order
 ([RULES.md, Scaffold v25](RULES.md#scaffold-v25-v23-with-two-of-v24s-features)), its budget v23's; and v26, which is
-v25 with four rules for moderate-hard leaves ([RULES.md, Scaffold v26](RULES.md#scaffold-v26-v25-with-four-rules-for-moderate-hard-leaves)); a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
+v25 with three rules for moderate-hard leaves ([RULES.md, Scaffold v26](RULES.md#scaffold-v26-v25-with-three-rules-for-moderate-hard-leaves)); a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
 
 - the **task spec** contract, `data/task-spec.schema.json` (version 2): a poster checks a spec with it before posting,
   and the runtime refuses one that does not validate;
@@ -200,16 +200,17 @@ arm of a v23 plan (`"ab": {"scaffold": "v25", ...}`, approved in the trial's set
 
 ### Scaffold v26
 
-v26 is v25 with four rules, each its own key and each for moderate-hard leaves only: a leaf whose first step fails its
+v26 is v25 with three rules, each its own key and each for moderate-hard leaves only: a leaf whose first step fails its
 first try with nothing proved in the trial ends (`first_step_stop`), unless the step was shown or said false (one plan
 repair), its round 1 was short (a second try), or the awake ceiling cut it at once; the first step's round 1 gets at
 least 60 minutes and a later step's 30 (`step_floors`); no new outline starts after 60 model minutes without one
-(`first_outline_stop`); and no fix round follows a round that left only `sorry` (`sorry_fix_stop`). It sends v23's
+(`first_outline_stop`). A fourth key, no fix round after a round that left only `sorry` (`sorry_fix_stop`), is
+declared off: replays showed moderate-hard steps proved in that fix round. It sends v23's
 texts and is claimed as v25 is. `p2m-runtime budget-table --settings S --scaffold v26 --against v25` shows its changes
 (a longer round 1 at 90 and 110 free minutes, the leaf's end where v25 ran a second try or a repair outline). A plan
 posts it alone or as the A/B arm of a v25 or v23 plan; those scaffolds log what rule E would have done (a `first_step`
 rule line, `applied` false) and decide as before. The rules are in
-[RULES.md, Scaffold v26](RULES.md#scaffold-v26-v25-with-four-rules-for-moderate-hard-leaves).
+[RULES.md, Scaffold v26](RULES.md#scaffold-v26-v25-with-three-rules-for-moderate-hard-leaves).
 
 ### Use
 
