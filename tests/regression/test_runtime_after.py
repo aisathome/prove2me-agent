@@ -11,6 +11,7 @@ The part is in the corpus from corpus-v5 on; with an older locked corpus these t
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -129,10 +130,10 @@ def test_the_shadow_log_changes_no_decision(decisions: Callable[[str], dict[str,
 def test_v26_decides_as_v25_but_where_its_rules_say(
     doc: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
 ) -> None:
-    """v26 is v25 with four rules for moderate-hard leaves: each case decides as under v25 but for the step floors
-    (the budget report below), the first-step rule's stops and lines, and the round 1 minutes a try keeps. Its stops
-    all fall on recorded leaves that failed; the two moderate-hard leaves the recording proved after a failed first
-    step get their one falsity repair as under v25."""
+    """v26 is v25 with three rules for moderate-hard leaves (its fourth, the sorry stop, is off): each case decides as
+    under v25 but for the step floors (the budget report below), the first-step rule's stops and lines, and the round
+    1 minutes a try keeps. Its stops all fall on recorded leaves that failed; the two moderate-hard leaves the
+    recording proved after a failed first step get their one falsity repair as under v25."""
     v25, v26 = decisions("v25"), decisions("v26")
     assert not [k for k, v in v26.items() if "error" in v]
     assert OR.v26_unexplained(v25, v26) == {}
@@ -151,14 +152,16 @@ def test_v26_decides_as_v25_but_where_its_rules_say(
 
 
 def test_the_sorry_stop_check_sees_a_proof_after_a_sorry_round(doc: RAC.Json) -> None:
-    """The proof check for v26's `sorry_fix_stop` is not vacuous: the one recorded proof made in a fix round after
-    a round that left only `sorry` is an easy leaf's (v26 keeps its fix rounds), and as a moderate-hard leaf's it
-    would be lost."""
+    """The proof check for `sorry_fix_stop` is not vacuous: with the stop turned on in a copy of v26, the one recorded
+    proof made in a fix round after a round that left only `sorry` is an easy leaf's (the stop keeps its fix rounds),
+    and as a moderate-hard leaf's it would be lost. v26 declares the stop off, so it loses none."""
     from prove2me_agent.runtime import scaffold
 
-    sc = scaffold.load("v26")
-    hits = {t: p for t, p in OR.proved_tasks(doc).items() if OR.sorry_stop_round(sc, {**p, "mh": True})}
+    v26 = scaffold.load("v26")
+    on = dataclasses.replace(v26, sorry_fix_stop=True)
+    hits = {t: p for t, p in OR.proved_tasks(doc).items() if OR.sorry_stop_round(on, {**p, "mh": True})}
     assert sorted(hits) == ["trial-01-p2m-000003-s1-h03"] and not hits["trial-01-p2m-000003-s1-h03"]["mh"]
+    assert not [t for t, p in OR.proved_tasks(doc).items() if OR.sorry_stop_round(v26, {**p, "mh": True})]
 
 
 # ----------------------------------------------------------------------------- the budget and the recorded proofs

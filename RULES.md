@@ -296,12 +296,12 @@ fields (`tests/regression/test_runtime_after.py`). It is posted alone or as the 
 | depth-first (`depth_first`, `tasks.child_order`): as in v24, a leaf's follow-up tasks are created at its trial's band | a started leaf otherwise queues behind the whole trial |
 | nothing else of v24 | v24's other rules cut the riskiest step's round 1 to its box at production caps and stopped leaves the recordings proved (`KNOWN_BAD` in the budget and replay tests); each goes back in only by itself, with its budget table and replay diff reviewed |
 
-## Scaffold v26 (v25 with four rules for moderate-hard leaves)
+## Scaffold v26 (v25 with three rules for moderate-hard leaves)
 
-v26 is v25 with the four keys below turned on; every other key is v25's (v23's texts, messages, caps, extension,
+v26 is v25 with the first three keys below turned on and the fourth declared off; every other key is v25's (v23's texts, messages, caps, extension,
 second try and claim kind, v24's resume and depth-first order), and none of v24's other rules. Each rule acts on a
 moderate-hard leaf only (the spec's `rubric_class`; never a probe); an easy or moderate leaf runs as under v25. Each
-key can be turned off alone for an A/B of the others. Its budget table against v25 is
+key can be turned on or off alone for an A/B of the others. Its budget table against v25 is
 `tests/snapshots/test_budget_table.py` and `tests/expected/runtime-budget-v25-v26.txt`; on the recorded tasks it keeps
 every recorded proof and ends only leaves that failed (`tests/regression/test_runtime_after.py`).
 
@@ -313,7 +313,7 @@ every recorded proof and ends only leaves that failed (`tests/regression/test_ru
 | first step only: the rule reads the first scored step try of the trial (an end our check or the infrastructure failed is none), and an in-place task that closed its gaps counts as a proved step; a later step, a second try and a repair outline's own steps decide as under v25. Each firing writes a `first_step` rule line (what it would do, why, the try's round 1, model minutes, errors and holes left, the cap it hit, the falsity signal, a counterexample, the pre-check's verdict, the free minutes); v23 and v25 declare the key with `apply` false and write the same line, their decisions unchanged | a repair outline's step that failed was followed by the leaf's proof in the recording; the log in the other arms measures the rule on their leaves |
 | step floors (`step_floors`, `budget.clamp`): when the plan's fix rounds would leave a step's round 1 at least the task minimum but under the floor (60 minutes for the leaf's first step, 30 for a later one), round 1 gets the floor and keeps only the fix rounds that still fit, taking what is left; in a decision that funds several steps, only the first is the first step; every other cut is v25's | at 76 free minutes v25 gave round 1 16 minutes and three fix rounds, at 74 all 74: round 1 only ever goes up, and no funded minute is idle |
 | first-outline stop (`first_outline_stop`): no new outline starts once the leaf's outlines of this trial used 60 model minutes and none was accepted; read at an outline's end, never cutting one that runs | an outline that has not come in an hour rarely comes; the recorded second outline accepted after a first that ended at 51 minutes is kept |
-| sorry stop (`sorry_fix_stop`, `rounds.sorry_stop`): no fix round after a round of a step that ended refused for `sorry` alone, with no Lean error in its hole check, no claimed-false exit and no claim in its notes (its head, or a `FALSE:` line where the claim watch reads one); a round with Lean errors keeps its fix rounds | a fix round has nothing to fix after a round that only left holes; the replay flags a recorded proof that needed one (`proof_losses`) |
+| sorry stop, declared off (`sorry_fix_stop` false; the code stays for an A/B): when on, no fix round after a round of a step that ended refused for `sorry` alone, with no Lean error in its hole check, no claimed-false exit and no claim in its notes (its head, or a `FALSE:` line where the claim watch reads one); a round with Lean errors keeps its fix rounds | off: replays of recorded moderate-hard leaves showed a step proved in the fix round after a round 1 that hit its time cap with one `sorry` left, so a round that left only holes still has work for a fix round; when on, the replay flags a recorded proof that needed one (`proof_losses`) |
 
 ## Release safety (`budget_table.py`, `tests/snapshots/test_budget_table.py`, `tests/runtime_scaffold_oracle.py`)
 

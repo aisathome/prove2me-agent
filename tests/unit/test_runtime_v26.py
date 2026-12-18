@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Scaffold v26: v25 with four rules for moderate-hard leaves, each its own key, at a trial's production values (the
-moderate-hard lane's 2.5 GPU-h case cap, round 1 110 steps/110 min, one fix round of 20/20: examples/settings.json).
+"""Scaffold v26: v25 with three rules for moderate-hard leaves and a fourth declared off, each its own key, at a
+trial's production values (the moderate-hard lane's 2.5 GPU-h case cap, round 1 110 steps/110 min, one fix round of
+20/20: examples/settings.json).
 
 - rule E, the first-step stop (`first_step_stop`, `holes.decide.first_step_rule`): a leaf whose first step of the
   trial failed its first try, with nothing of the trial proved, ends, but for one plan repair of a step shown or said
@@ -10,7 +11,8 @@ moderate-hard lane's 2.5 GPU-h case cap, round 1 110 steps/110 min, one fix roun
 - the step floors (`step_floors`, `holes.budget.clamp`): round 1 at least 60 minutes for the first step, 30 for a
   later one, when the plan's fix rounds would leave it less;
 - the first-outline stop (`first_outline_stop`): no new outline after 60 model minutes without an accepted one;
-- the sorry stop (`sorry_fix_stop`, `rounds.sorry_stop`): no fix round after a round that left only `sorry`.
+- the sorry stop (`sorry_fix_stop`, `rounds.sorry_stop`), declared off: when on, no fix round after a round that
+  left only `sorry`; its tests turn it on in a copy of v26.
 
 The replay of the recorded tasks (tests/regression/test_runtime_after.py) holds the recorded proofs and lists the
 stops."""
@@ -66,14 +68,14 @@ def test_production_values() -> None:
 # ----------------------------------------------------------------------------- the declaration
 
 
-def test_v26_is_v25_with_its_four_rules() -> None:
+def test_v26_is_v25_with_its_three_rules_and_the_sorry_stop_off() -> None:
     d23, d25, d26 = (scaffold.declaration(n) for n in ("v23", "v25", "v26"))
     assert set(d26) == set(d25)
-    assert {k for k in d25 if d25[k] != d26[k]} == {"scaffold"} | V26_KEYS
+    assert {k for k in d25 if d25[k] != d26[k]} == {"scaffold"} | V26_KEYS - {"sorry_fix_stop"}
     v23, v25, v26 = scaffold.load("v23"), scaffold.load("v25"), scaffold.load("v26")
     assert v26.first_step_stop == scaffold.FirstStepStop(apply=True, falsity_min=30, fair_min=45, ceiling_min=5)
     assert v26.step_floors == scaffold.StepFloors(first_min=60, later_min=30)
-    assert (v26.first_outline_stop, v26.sorry_fix_stop) == (60, True)
+    assert (v26.first_outline_stop, v26.sorry_fix_stop) == (60, False)
     # v23 and v25 log rule E with v26's numbers and apply nothing; v22 and v24 neither
     for s in (v23, v25):
         assert s.first_step_stop is not None and s.first_step_stop.apply is False
@@ -597,6 +599,7 @@ def _facts(stop: bool) -> rounds.TaskFacts:
 
 SORRY: Json = {"outcome": "refused", "refused_lines": {"sorry": [29]}, "false_exit": None}
 V26 = scaffold.load("v26")
+V26_SORRY_STOP = dataclasses.replace(V26, sorry_fix_stop=True)  # the stop's code path, turned on for its tests
 
 
 def test_no_fix_round_after_a_round_that_left_only_sorry(tmp_path: Path) -> None:
@@ -607,9 +610,19 @@ def test_no_fix_round_after_a_round_that_left_only_sorry(tmp_path: Path) -> None
     assert rounds.sorry_stop(tmp_path, SORRY, _facts(True), V26) and not rounds.sorry_stop(
         tmp_path, SORRY, _facts(False), V26
     )
-    sc = scaffold.load("v26")
+    sc = V26_SORRY_STOP
     rp = rounds.round_plan(sc, Caps(steps=110, minutes=110, fix_rounds=1, fix_steps=20, fix_minutes=20), "hole")
     assert rounds.feedback(tmp_path, SORRY, 1, sc, rp, _facts(True), cast(Any, None)) is None
+
+
+def test_v26_keeps_the_fix_round_after_a_round_that_left_only_sorry(tmp_path: Path) -> None:
+    """v26 declares the sorry stop off: a moderate-hard step's round 1 that hit its cap with one `sorry` left gets
+    its fix round, at production values (a recorded moderate-hard step was proved in that fix round)."""
+    t = SimpleNamespace(lf={"slug": "ex"}, sc=V26, role="hole", spec={"rubric_class": "moderate-hard"})
+    facts = runner.task_facts(cast(Any, t))
+    assert facts.sorry_fix_stop is False and not rounds.sorry_stop(tmp_path, SORRY, facts, V26)
+    rp = rounds.round_plan(V26, Caps(steps=110, minutes=110, fix_rounds=1, fix_steps=20, fix_minutes=20), "hole")
+    assert rounds.feedback(tmp_path, SORRY, 1, V26, rp, facts, cast(Any, None)) is not None
 
 
 def test_a_round_whose_notes_say_the_step_is_false_keeps_its_fix_round(tmp_path: Path) -> None:
@@ -634,18 +647,20 @@ def test_a_sorry_round_with_lean_errors_keeps_its_fix_round(tmp_path: Path) -> N
 @pytest.mark.parametrize(
     ("sc", "role", "cls", "stop"),
     [
-        ("v26", "hole", "moderate-hard", True),
-        ("v26", "rest", "moderate-hard", True),
-        ("v26", "outline", "moderate-hard", False),
-        ("v26", "hole", "moderate", False),
-        ("v26", "hole", "easy", False),
+        ("v26+stop", "hole", "moderate-hard", True),
+        ("v26+stop", "rest", "moderate-hard", True),
+        ("v26+stop", "outline", "moderate-hard", False),
+        ("v26+stop", "hole", "moderate", False),
+        ("v26+stop", "hole", "easy", False),
+        ("v26", "hole", "moderate-hard", False),
+        ("v26", "rest", "moderate-hard", False),
         ("v25", "hole", "moderate-hard", False),
     ],
 )
-def test_the_sorry_stop_is_for_a_moderate_hard_leafs_steps_under_v26(sc: str, role: str, cls: str, stop: bool) -> None:
+def test_the_sorry_stop_when_on_is_for_a_moderate_hard_leafs_steps(sc: str, role: str, cls: str, stop: bool) -> None:
     t = SimpleNamespace(
         lf={"slug": "ex"},
-        sc=scaffold.load(cast(scaffold.ScaffoldName, sc)),
+        sc=V26_SORRY_STOP if sc == "v26+stop" else scaffold.load(cast(scaffold.ScaffoldName, sc)),
         role=role,
         spec={"rubric_class": cls},
     )

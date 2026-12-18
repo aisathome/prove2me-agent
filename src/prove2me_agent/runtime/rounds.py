@@ -11,8 +11,8 @@ the task's side of that loop:
   preemptions (a pause, not a failure), the `sorry`s left against the round before, Lean's error count, the
   claimed-false exit and the re-read nudge, and whether the round was the model's at all (`not_the_models`).
 - `feedback`: the fix message for the next round, or None when the task stops there (not fixable, claimed false, a
-  fix round that changed nothing, no more extra rounds because the errors stopped falling; v26: a moderate-hard
-  step's round that left only `sorry`, `sorry_stop`).
+  fix round that changed nothing, no more extra rounds because the errors stopped falling; with `sorry_fix_stop` on,
+  a moderate-hard step's round that left only `sorry`, `sorry_stop`).
 - `mark_no_progress`, `unscore_check_error`: the final outcome's adjustments once the engine is done.
 
 The records keep the research runtime's format (rounds.json is part of a task's checkpoint, which either runtime can
@@ -447,7 +447,7 @@ class TaskFacts:
     preamble: str
     offered_imports: bool  # the task may import proved Formalpedia results
     repair: bool  # an outline that repairs an earlier one
-    sorry_fix_stop: bool = False  # v26: a moderate-hard leaf's step task gets no fix round after `sorry` alone
+    sorry_fix_stop: bool = False  # a moderate-hard leaf's step task gets no fix round after `sorry` alone (off)
 
 
 def _detail(x: object) -> str:
@@ -537,9 +537,9 @@ def notes_say_false(raw: Path, sc: Scaffold) -> bool:
 
 
 def sorry_stop(raw: Path, rec: Json, task: TaskFacts, sc: Scaffold) -> bool:
-    """v26 (`sorry_fix_stop`): the task stops after a round refused for `sorry` alone that claims nothing false (not
-    in its exit, not in its NOTES.md): fix rounds follow Lean's errors only. False for any task the scaffold does not
-    stop (`TaskFacts.sorry_fix_stop`)."""
+    """`sorry_fix_stop` (declared off in every scaffold): the task stops after a round refused for `sorry` alone that
+    claims nothing false (not in its exit, not in its NOTES.md): fix rounds follow Lean's errors only. False for any
+    task the scaffold does not stop (`TaskFacts.sorry_fix_stop`)."""
     return task.sorry_fix_stop and sorry_only(rec) and not notes_say_false(raw, sc)
 
 
@@ -557,7 +557,7 @@ def feedback(
     if rec.get("false_exit"):
         return None  # the claimed-false exit ends the task (the claim goes to the next outline)
     if sorry_stop(raw, rec, task, sc):
-        return None  # v26: a round left only `sorry`, with no claim that the step is false: no fix round
+        return None  # `sorry_fix_stop`: a round left only `sorry`, with no claim that the step is false: no fix round
     if obj(rec.get("progress")).get("no_progress"):
         return None  # a fix round that left the file and its `sorry`s unchanged
     if rp.base is not None and n >= 1 + rp.base and not falling(raw, n, host):
