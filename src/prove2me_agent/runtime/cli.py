@@ -8,6 +8,7 @@ p2m-runtime release write DIR --commit C  DIR/RELEASE.json (also: release claims
 p2m-runtime scaffold show                 the scaffold declaration, as loaded and checked
 p2m-runtime spec check FILE...            check task specs against the contract (exit 1 on any error)
 p2m-runtime post PLAN [--dry-run]         a trial's plan as tasks on the queue (post/: approval, specs, bundles)
+p2m-runtime budget-table --settings FILE  the minutes and rounds each task gets per scaffold (or --plan PLAN)
 p2m-runtime render prompt LEAF.json       a task's first prompt (--steps, --minutes: its round-1 caps)
 p2m-runtime render fix FIX.json           a fix-round message
 p2m-runtime render nudge KIND [--slug S]  a nudge or the resume text, with sample values (--scaffold v22|v23|v24)
@@ -122,6 +123,39 @@ def cmd_post(a: argparse.Namespace) -> int:
         only=tuple(x.strip() for x in (a.only or "").split(",") if x.strip()),
     )
     return PC.run(o, PC.Services.from_env(os.environ))
+
+
+def cmd_budget_table(a: argparse.Namespace) -> int:
+    from prove2me_agent.runtime import budget_table as BT
+
+    try:
+        if a.plan is not None:
+            from prove2me_agent.runtime.post import plan as P
+
+            pairs = BT.plan_regimes(P.load(a.plan))
+        elif a.settings is not None:
+            doc = _read_json(a.settings)
+            if not isinstance(doc, dict):
+                raise BT.TableError(f"{a.settings.name}: not a settings object")
+            rg = BT.regime_from_settings(cast(dict[str, Any], doc), a.lane, f"{a.settings.name}, lane {a.lane}")
+            pairs = [(scaffold.load(n), rg) for n in (a.scaffold or scaffold.SCAFFOLDS)]
+        else:
+            raise BT.TableError("name the trial's settings (--settings FILE) or a plan (--plan FILE)")
+    except (BT.TableError, ValueError, OSError) as e:
+        print(f"budget-table: {e}", file=sys.stderr)
+        return 2
+    if a.scaffold:
+        pairs = [(sc, rg) for sc, rg in pairs if sc.scaffold in a.scaffold]
+    bad = 0
+    for sc, rg in pairs:
+        if a.against is not None:
+            lines = BT.delta(scaffold.load(a.against), sc, rg)
+            print(f"budget delta {a.against} -> {sc.scaffold} ({rg.line()}): " + ("none" if not lines else ""))
+            print("".join(f"  {x}\n" for x in lines), end="")
+            continue
+        print(BT.render(sc, rg))
+        bad += bool(BT.violations(BT.rows(sc, rg)))
+    return 1 if bad and a.strict else 0
 
 
 def cmd_render(a: argparse.Namespace) -> int:
@@ -290,6 +324,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--only", help="post these leaves' tasks only (a smoke set): leaf ids or names, comma-separated")
     p.set_defaults(fn=cmd_post)
+    p = sub.add_parser("budget-table", help="the minutes and rounds each task gets, per scaffold")
+    p.add_argument("--settings", type=Path, help="the trial's settings file (its plan's caps and the lane's case cap)")
+    p.add_argument("--lane", default="moderate_hard", help="--settings: the lane whose case cap the leaf has")
+    p.add_argument("--plan", type=Path, help="a plan: each scaffold and caps its blocks run with")
+    p.add_argument("--scaffold", action="append", choices=scaffold.SCAFFOLDS, help="only this scaffold (repeatable)")
+    p.add_argument("--against", choices=scaffold.SCAFFOLDS, help="print what differs from this scaffold's table")
+    p.add_argument("--strict", action="store_true", help="exit 1 when a table breaks an invariant")
+    p.set_defaults(fn=cmd_budget_table)
     p = sub.add_parser("render", help="render a message")
     p.add_argument("what", choices=("prompt", "fix", "nudge"))
     p.add_argument("arg", help="the input file (prompt, fix) or the nudge kind")

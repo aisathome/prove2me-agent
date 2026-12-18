@@ -12,7 +12,7 @@ from typing import Any, cast
 
 import pytest
 
-from prove2me_agent.runtime import scaffold
+from prove2me_agent.runtime import rounds, scaffold, steps
 from prove2me_agent.runtime.holes import after as PA
 from prove2me_agent.runtime.holes import budget as B
 from prove2me_agent.runtime.holes import decide as D
@@ -22,6 +22,7 @@ from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes import tasks as TK
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
 from prove2me_agent.runtime.post import plan as P
+from prove2me_agent.runtime.spec import Caps
 from prove2me_agent.runtime.spec_types import ModelRun
 
 Json = dict[str, Any]
@@ -36,6 +37,9 @@ OUTLINE = (
     "theorem solution (n : ℕ) : n + 0 = 0 + n := by\n  rw [s1, s2]\n"
 )
 CAPS: Json = {"steps": 90, "minutes": 60, "fix_rounds": 2, "fix_steps": 40, "fix_minutes": 20}
+# the production values a moderate-hard trial runs with (examples/settings.json: the plan and the lane's 2.5 GPU-h)
+PROD_CAPS: Json = {"steps": 110, "minutes": 110, "fix_rounds": 1, "fix_steps": 20, "fix_minutes": 20}
+PROD_CAP: Json = {"gpu_h": 2.5}
 
 
 def spec_(role: str = "skeleton", gen: int = 1, task: str = SKEL1, sc: str = "v24", **kw: Any) -> ModelRun:
@@ -363,3 +367,44 @@ def test_the_first_outline_is_posted_with_its_own_caps() -> None:
     assert spec["leaf_caps"] == blk.caps
     v23 = P.leaf_spec(P.plan_settings(plan), blk, lf, "p2m-35ed0b", "t35-p2m-35ed0b-s1", allow_pii=False, isolate=False)
     assert v23["caps"] == blk.caps and "leaf_caps" not in v23
+
+
+# ----------------------------------------------------------------------------- at the production values
+
+
+def spent(led: Ledger, minutes: float) -> None:
+    """The first outline's own run: `minutes` of the leaf's budget."""
+    rec: Json = {"task": SKEL1, "gen": 1, "trial": TRIAL, "leaf": "N01", "outcome": "outline", "accepted": True}
+    led.put_outline_run(TRIAL, LEAF, SKEL1, {**rec, "model_min": minutes, "at": "2000-01-01T00:20:00Z"})
+
+
+def test_at_production_values_the_riskiest_steps_round_1_is_cut_to_the_box(led: Ledger) -> None:
+    """v24's known regression, at the caps and case cap a trial runs (110 min, 2.5 GPU-h): with 130 minutes free, the
+    sibling reserve funds the riskiest step at round 1's cap (110), the reserve's cut keeps 3 x 20 of them for fix
+    rounds, so round 1 gets 50, the box's own size; the continuation that replaced those rounds gets at most 45, so 15
+    funded minutes never run. v23 funds the same step 130 minutes, round 1 70 (tests/unit/test_runtime_budget_table.py
+    holds the invariants this breaks)."""
+    manifest(led, n=3)
+    spent(led, 20.0)
+    hole: Json = dict(spec_("hole", task=hole_id(1), v5={"index": 1, "key": row(1)["key"]}, caps=dict(PROD_CAPS)))
+    for sc, funded, r1 in (("v24", 110, 50), ("v23", 130, 70)):
+        sp = spec_(sc=sc, case_cap=PROD_CAP, reserve=live(), caps=dict(PROD_CAPS))
+        t = record({**hole, "scaffold": sc}, hole_id(1), "t", 4, "hole")
+        out, rec = B.allot(sp, [t], led, LEAF, lambda s: None)
+        assert rec[0]["min"] == funded and out[0]["spec"]["caps"]["minutes"] == r1, sc
+    caps = Caps(**{**PROD_CAPS, "minutes": 50})
+    rp = rounds.funded_plan(scaffold.load("v24"), caps, "hole", 110)
+    assert rp.continuation and rp.fix_rounds == 1  # the 3 fix rounds the cut kept minutes for never run
+    funded = cast(ModelRun, {**hole, "caps": {**PROD_CAPS, "minutes": 50}, "reserve_min": 110})
+    cont = steps.continuation_caps(B.full_cap_min(funded), 50, 110, 50, 15)
+    assert cont is not None and cont.minutes == 45 and 50 + cont.minutes == 95  # of 110 funded
+    assert caps.minutes == steps.BOX_MIN  # the box is round 1's wall cap: its extension can never act
+
+
+def test_at_production_values_the_extension_is_half_v23s(led: Ledger) -> None:
+    manifest(led, n=3)
+    prove(led, 1, model_min=20.0)  # the riskiest step, by a task of 20 minutes
+    ext = B.extension(spec_(case_cap=PROD_CAP), led, LEAF)
+    assert ext is not None and (ext["why"], ext["min"]) == ("riskiest_proved", 30.0)  # 3.0 - 2.5 GPU-h
+    ext23 = B.extension(spec_(sc="v23", case_cap=PROD_CAP), led, LEAF)
+    assert ext23 is not None and ext23["min"] == 60.0  # 3.5 - 2.5 GPU-h

@@ -281,6 +281,19 @@ of a scaffold that turns one on is not posted: no trial records v24 over v23's b
 | per step, `step_budget.json` records whether the thinking was cut, which exit message the node forced (ours or its own), the stray watch's detection and the node's tier when the gateway reports one; each round's record counts them (`step_budget`) | the measurement plan reads the cut rate, the exit message and the stray firings per step |
 | `preserve_thinking` (the chat template keeps earlier turns' thinking) and a larger `thinking_budget` are plan settings for a bench's arms, off unless a plan says so | each changes the model's context or its cost; neither is a default before a bench measures it |
 
+## Release safety (`budget_table.py`, `tests/snapshots/test_budget_table.py`, `tests/runtime_scaffold_oracle.py`)
+
+A scaffold decides what a task reads and what time and rounds it gets. The texts have their snapshots; these rules
+give the time and rounds the same review.
+
+| rule | reason |
+|---|---|
+| the budget table (`p2m-runtime budget-table`, `budget_table.py`) is made by the runtime's own code at a trial's settings (the plan's round 1 and fix rounds, the lane's case cap): for each kind of task (the first outline, the riskiest step, its continuation, the other steps, the in-place task alone and beside lemma steps, the second try, the repair outline, the assembly repair, the assembly) at several levels of the leaf's free budget, the minutes funded, round 1's minutes (its wall cap), the rounds after it and when they run, the box, the minutes those rounds can use, and the funded minutes they never can (`idle`) | a budget rule is read in its effect on a task, at the numbers a trial runs, not at a unit test's |
+| every registered scaffold's table at the production settings (`examples/settings.json`, moderate-hard lane) is a committed snapshot; `post --dry-run` prints the table of each scaffold and caps a plan runs | a change to a budget, round or stop rule shows in review as the minutes a task now gets |
+| two invariants hold for every scaffold but the known bad one (`KNOWN_BAD` in `tests/unit/test_runtime_budget_table.py`): no minutes funded for rounds the task's round plan never runs, and no in-round watch at or past its round's wall cap (the step box below round 1's minutes, with room for its first extension) | a scaffold shipped with round 1 cut to its box, minutes kept for fix rounds it no longer ran, and a box its round's wall cap reached first, so the watch never acted |
+| the recorded tasks decided again under a later scaffold (`tests/regression/test_runtime_after.py`): every task it funds otherwise than the scaffold before it is in a committed report (`tests/expected/runtime-budget-<from>-<to>.txt`), not explained away | the replay counted every budget difference as explained, and showed none of them |
+| no recorded proving task may get fewer usable minutes, a shorter round 1 or fewer rounds than its proof used (`proof_losses`), and no new stop may end a recorded proved leaf's path (`new_stops`) | a recorded proof is the evidence a step can be proved in that budget; a rule that would have lost it loses proofs |
+
 ## Messages (`prompts.py`, `data/prompts/`)
 
 | rule | reason |

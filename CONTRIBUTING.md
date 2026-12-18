@@ -101,6 +101,12 @@ by file and sha256: loading it fails when a file is missing or changed. A change
 ([runtime/data/prompts/README.md](src/prove2me_agent/runtime/data/prompts/README.md)). Those cases use every text the
 scaffold pins; a new branch gets a new case there.
 
+What a task gets in time and rounds follows the same rule: `tests/snapshots/test_budget_table.py` holds every
+scaffold's budget table at a trial's production settings (`runtime/budget_table.py`), so a change to a budget, round
+or stop rule shows as the minutes a task now gets. The table's invariants (`tests/unit/test_runtime_budget_table.py`)
+and the replay's budget report and recorded-proof checks (`tests/regression/test_runtime_after.py`) hold for every new
+scaffold; a unit test of a budget rule also runs it at the production values, not only at small test values.
+
 After a deliberate change: `uv run pytest tests/snapshots --snapshot-update`, read the diff, commit it. A
 reviewer reads the snapshot diff like code.
 

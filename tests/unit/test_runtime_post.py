@@ -118,7 +118,12 @@ def test_a_dry_run_makes_the_research_posters_tasks_and_lines(tmp_path: Path, na
     rc = PC.run(opts(FIXTURE / "root" / "plans" / f"{name}.json", json_out=out), no_services(), lines.append)
     assert rc == 0
     assert out.read_bytes() == (FIXTURE / "expected" / f"{name}.tasks.json").read_bytes()
-    assert "".join(x + "\n" for x in lines) == (FIXTURE / "expected" / f"{name}.stdout.txt").read_text()
+    # the research poster's lines, then the budget table of each scaffold the plan runs (ours alone)
+    cut = next(i for i, x in enumerate(lines) if x.startswith("budget table: "))
+    assert "".join(x + "\n" for x in lines[:cut]) == (FIXTURE / "expected" / f"{name}.stdout.txt").read_text()
+    plan = json.loads((FIXTURE / "root" / "plans" / f"{name}.json").read_text())
+    assert [x.splitlines()[0] for x in lines[cut:]] == [f"budget table: scaffold {plan['scaffold']}"]
+    assert "invariants: ok" in lines[-1]
 
 
 def test_the_calibration_leaf_is_cut_to_its_block_cap() -> None:
@@ -349,7 +354,7 @@ def test_a_plan_outside_plans_needs_the_root(tmp_path: Path) -> None:
     lines: list[str] = []
     rc = PC.run(opts(plan, root=root, trial_file=root / "trials" / "t35.json"), no_services(), lines.append)
     assert rc == 0
-    assert lines[-1].startswith("would add t35-p2m-a6ee9d-s1")
+    assert [x for x in lines if x.startswith("would add ")][-1].startswith("would add t35-p2m-a6ee9d-s1")
 
 
 # ----------------------------------------------------------------------------- the parts
@@ -423,7 +428,9 @@ def test_the_command_line_posts_a_dry_run(capsys: pytest.CaptureFixture[str]) ->
     assert cli.main(["post", str(FIXTURE / "root" / "plans" / "t35.json"), "--dry-run", "--show-spec"]) == 0
     out = capsys.readouterr().out
     assert "would add t35-p2m-a6ee9d-s1" in out
-    assert json.loads(out[out.index("\n{") :])["id"] == "t35-p2m-a6ee9d-s1"
+    spec = out[out.index("\n{") : out.index("budget table: ")]
+    assert json.loads(spec)["id"] == "t35-p2m-a6ee9d-s1"
+    assert "budget table: scaffold v22" in out
 
 
 # ----------------------------------------------------------------------------- what the approval covers
