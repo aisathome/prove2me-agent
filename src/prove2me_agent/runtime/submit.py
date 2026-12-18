@@ -261,6 +261,18 @@ def ssm_get(
 ) -> str:
     """The SSM parameter `name`'s value, stripped (SigV4, the instance role's credentials). Raises SsmMissing for a
     parameter that does not exist and RuntimeError for any other failure, naming the parameter, never its value."""
+    return str(ssm_parameter(name, region, creds, opener, clock, decrypt)["Value"]).strip()
+
+
+def ssm_parameter(
+    name: str,
+    region: str,
+    creds: HA.Credentials | None = None,
+    opener: Callable[[urllib.request.Request], bytes] | None = None,
+    clock: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
+    decrypt: bool = True,
+) -> Json:
+    """The SSM parameter `name` as GetParameter answers it (`Value`, `LastModifiedDate`, ...); errors as ssm_get's."""
     ak, sk, tok = (creds or HA.Credentials()).get()
     body = json.dumps({"Name": name, "WithDecryption": decrypt}).encode()
     host = f"ssm.{region}.amazonaws.com"
@@ -297,7 +309,10 @@ def ssm_get(
     )
     try:
         raw = opener(req) if opener is not None else _ssm_open(req)
-        return str(json.loads(raw)["Parameter"]["Value"]).strip()
+        param = json.loads(raw)["Parameter"]
+        if not isinstance(param, dict) or "Value" not in param:
+            raise KeyError("Value")
+        return cast(Json, param)
     except urllib.error.HTTPError as e:
         if e.code == 400 and _aws_error_type(e) == "ParameterNotFound":
             raise SsmMissing(f"SSM GetParameter {name}: HTTP 400 ParameterNotFound") from None
