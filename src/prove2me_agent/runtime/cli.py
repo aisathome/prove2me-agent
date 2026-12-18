@@ -13,6 +13,7 @@ p2m-runtime render prompt LEAF.json       a task's first prompt (--steps, --minu
 p2m-runtime render fix FIX.json           a fix-round message
 p2m-runtime render nudge KIND [--slug S]  a nudge or the resume text, with sample values (--scaffold v22..v25)
 p2m-runtime env                           which configuration variables are set (never their values)
+p2m-runtime tasks|campaign|key|evidence  the operator's commands (ops/: list, summary, cancel, resubmit, ...)
 
 A model task runs through stages.RunnerStages: the leaf, the Lean check in this host's jail, the harness's session in
 its sandbox, and the holes.
@@ -27,7 +28,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, assert_never, cast, get_args
 
-from prove2me_agent.runtime import config, prompts, release, scaffold, spec
+from prove2me_agent.runtime import config, ops, prompts, release, scaffold, spec
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -369,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
         help="package: a lake-manifest.json that must give the tree's own environment key (default: the tree's own)",
     )
     p.set_defaults(fn=cmd_release)
+    ops.register(sub)
     a = ap.parse_args(argv)
     if a.fn is cmd_child:
         a.spec_role_submit = _spec_is_submit(a.args)

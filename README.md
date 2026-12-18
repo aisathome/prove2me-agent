@@ -202,6 +202,29 @@ p2m-runtime release claims --claim-kinds p2m-v17   # or p2m-v18, the canary kind
 p2m-runtime release package --tree T --out O --commit C   # the env key from the tree's own data/lean-env/
 ```
 
+The operator's commands (`runtime/ops/`) run on the operator's machine. Each reads only the configuration it needs:
+`P2M_GATEWAY`, `P2M_QUEUE_PROJECT` and the queue key file `P2M_QUEUE_KEY` for the queue and campaigns (`--public`
+reads the gateway's public task list with no key, and without per-round scores), `P2M_S3_BUCKET` and `P2M_S3_REGION`
+(or `P2M_S3_DIR`) for the store, with the caller's AWS credentials.
+
+```sh
+p2m-runtime tasks list --trial t39 [--state failed] [--lane hard] [--scaffold v25] [--kind p2m-submit] [--public]
+p2m-runtime tasks summary --trial t39 [--trial-file ROOT/trials/t39.json] [--out DIR]   # the results table
+p2m-runtime tasks cancel ID... [--reason R]      # what it would cancel; --yes cancels the open ones
+p2m-runtime tasks resubmit ID...                 # a failed submit task's proof once more as <id>-r<n>; --yes creates it
+p2m-runtime tasks resubmit --failed-since DAY    # every failed submit task since DAY (after a key expiry); --yes
+p2m-runtime tasks order ID N                     # an open task's order (lower first)
+p2m-runtime campaign finish t39 [--at TIME]      # the campaign finished (the gateway finishes it by itself)
+p2m-runtime campaign priority t39 [N|trial|bench|probe|default|clear]   # show or set its claim priority
+p2m-runtime key check --key-file F               # or --ssm [NAME]: ok, expired or revoked, or error; never the key
+p2m-runtime evidence fetch --trial t39 --to ROOT/raw   # or task ids; --ledger holes/... --ledger-to DIR
+```
+
+After a prove2me key expiry: put the new key in place, `key check` both copies (the file and `--ssm`), then
+`tasks resubmit --failed-since <the day it expired>` shows the submit tasks it would resubmit and why any is refused;
+add `--yes` to create them. A resubmit is refused while the proof's earlier resubmit or automatic retry is queued or
+running, or one of them reached prove2me, so running it twice creates nothing the second time.
+
 `run-task`, `cleanup-task` and `checkpoint-task` are the worker's child (the harness's child protocol). The worker
 needs the AIs@home harness (`aisathome_harness`, 0.4.1 or later) on the Python path, and the package's own
 dependencies: `jsonschema` and what it pulls in (one of them, `rpds-py`, is a compiled wheel). The Lean environment
@@ -343,6 +366,7 @@ src/prove2me_agent/runtime/
     bundle.py   a selection's trial bundle, built and published
     campaign.py the trial's campaign on the gateway
     command.py  the steps of `p2m-runtime post`, in order
+  ops/          the operator's commands: tasks (list, cancel, resubmit, order), summary, campaigns, key, evidence
   cli.py        p2m-runtime
 
 src/prove2me_agent/common/

@@ -349,3 +349,14 @@ give the time and rounds the same review.
 | a submit task writes its intent before the POST and never posts again after an intent without a submission id | a POST that may have reached prove2me is never repeated: a second submission of one proof is the platform's to sort out, not ours to cause |
 | a verdict prove2me gives for its own trouble (a timeout, no disk) is retried once, as a new submit task after 30 min | the proof was not judged; a fixed number keeps a broken platform from being flooded |
 | every submission's result goes to the gateway, retried on a network error, 429 or 5xx; a failed post leaves `result-post.json` in the evidence, and the idle submit worker's hourly reconcile posts what is missing | the public record of results must not depend on one request from a runner that may be gone |
+
+## The operator's commands (`ops/`)
+
+| rule | reason |
+|---|---|
+| `tasks cancel` and `tasks resubmit` show what they would do and change the queue only with `--yes`; cancel leaves a finished task as it is | both act on many tasks at once from an operator's typing; a preview costs nothing |
+| a submit task goes again only when it failed, was cancelled, or ended `refused` (our check before the POST) or `error` with prove2me's own final verdict on record; never an `error` without a final verdict, never an accepted, rejected or pending one, never a record without its proof | a POST that may have reached prove2me unanswered must not be repeated by a new task: look at the account's submissions instead |
+| a resubmit is `<id>-r<n>`, the first free n from 2, with the same spec (the proof by its sha256), title, labels and parent, `retry_of` the task; it is refused while an earlier resubmit or the proof's automatic retry (`-t1`) is queued or running, or reached prove2me, and when its spec breaks the contract | the proof's next try is the one already queued, so running the command twice adds nothing; a task the runners would refuse is never queued |
+| `key check` makes one token refresh and prints one line (ok, expired or revoked, error) with an estimate of the key's end, 30 days from when the copy was written; never the key or the token | keys last a month and an expired key loses every finished proof at the submit step; the check must be safe to paste anywhere |
+| `evidence fetch` and the summaries read only; `evidence fetch` writes changed files only, under `<to>/<date>/<task>/`, and the ledger copy only under `holes/` | the store is the record; a local copy is for analysis |
+
