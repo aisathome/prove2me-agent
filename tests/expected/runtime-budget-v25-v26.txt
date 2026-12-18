@@ -1,0 +1,15 @@
+budget v25 -> v26: 8 of 87 recorded tasks both create are funded otherwise
+hole-24 trial-02-p2m-000011-s1-h04-a2: only v25
+hole-48 trial-05-p2m-000027-s1-h01-a2: only v25
+hole-50 trial-05-p2m-000029-s1-h03-a2: only v25
+hole-51 trial-05-p2m-000031-s1-h02-a2: only v25
+rest-03 trial-04-p2m-000016-s2: only v25
+rest-09 trial-05-p2m-000032-s2: only v25
+skeleton-10 trial-02-p2m-000008-s1-h01: caps 47m/110s fix 1x20m -> 67m/110s fix 1x20m; rounds r1 47 min, 3 fix x 20 min (2 if falling), usable 107 -> r1 67 min, 2 fix x 20 min (1 if falling), usable 107
+skeleton-11 trial-02-p2m-000009-s1-h01: caps 51m/110s fix 1x20m -> 71m/110s fix 1x20m; rounds r1 51 min, 3 fix x 20 min (2 if falling), usable 111 -> r1 71 min, 2 fix x 20 min (1 if falling), usable 111
+skeleton-15 trial-02-p2m-000011-s1-h04: caps 47m/110s fix 1x20m -> 67m/110s fix 1x20m; rounds r1 47 min, 3 fix x 20 min (2 if falling), usable 107 -> r1 67 min, 2 fix x 20 min (1 if falling), usable 107
+skeleton-17 trial-04-p2m-000013-s1-h04: caps 36m/110s fix 1x20m -> 76m/110s fix 1x20m; rounds r1 36 min, 3 fix x 20 min (2 if falling), usable 96 -> r1 76 min, 1 fix x 20 min, usable 96
+skeleton-21 trial-04-p2m-000016-s1-rest: caps 48m/110s fix 1x20m -> 68m/110s fix 1x20m; rounds r1 48 min, 3 fix x 20 min (2 if falling), usable 108 -> r1 68 min, 2 fix x 20 min (1 if falling), usable 108
+skeleton-22 trial-04-p2m-000017-s1-h02: caps 53m/110s fix 1x20m -> 73m/110s fix 1x20m; rounds r1 53 min, 3 fix x 20 min (2 if falling), usable 113 -> r1 73 min, 2 fix x 20 min (1 if falling), usable 113
+skeleton-32 trial-05-p2m-000025-s1-h01: caps 28m/110s fix 1x20m -> 68m/110s fix 1x20m; rounds r1 28 min, 3 fix x 20 min (2 if falling), usable 88 -> r1 68 min, 1 fix x 20 min, usable 88
+skeleton-34 trial-05-p2m-000027-s1-h01: caps 51m/110s fix 1x20m -> 71m/110s fix 1x20m; rounds r1 51 min, 3 fix x 20 min (2 if falling), usable 111 -> r1 71 min, 2 fix x 20 min (1 if falling), usable 111

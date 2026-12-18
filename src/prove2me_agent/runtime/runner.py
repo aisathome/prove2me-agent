@@ -52,6 +52,7 @@ from prove2me_agent.runtime.check import scan as S
 from prove2me_agent.runtime.holes import budget
 from prove2me_agent.runtime.holes import extract as X
 from prove2me_agent.runtime.holes import record as HRec
+from prove2me_agent.runtime.holes import state as HST
 from prove2me_agent.runtime.prepare import env_check_error
 from prove2me_agent.runtime.prompts import Role
 from prove2me_agent.runtime.scaffold import Scaffold
@@ -514,6 +515,7 @@ def task_facts(t: TaskRun) -> rounds.TaskFacts:
         preamble=str(lf.get("preamble") or ""),
         offered_imports=bool(rounds.obj(lf.get("fp")).get("imports")),
         repair=bool(lf.get("v13_repair")),
+        sorry_fix_stop=t.sc.sorry_fix_stop and t.role in ("hole", "rest") and HST.moderate_hard(t.spec),
     )
 
 
@@ -608,6 +610,8 @@ class Calls:
                 return None
             self.cont = cc
             rp = dataclasses.replace(rp, fix_steps=cc.steps, fix_minutes=cc.minutes)
+        if rounds.sorry_stop(t.raw, rec, self.facts):
+            t.log(f"[{t.raw.name}] no fix round: round {n} left only `sorry` and claims nothing false")
         msg = rounds.feedback(t.raw, rec, n, t.sc, rp, self.facts, self.host)
         return msg.text if msg is not None else None
 

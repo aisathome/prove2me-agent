@@ -11,7 +11,8 @@ the task's side of that loop:
   preemptions (a pause, not a failure), the `sorry`s left against the round before, Lean's error count, the
   claimed-false exit and the re-read nudge, and whether the round was the model's at all (`not_the_models`).
 - `feedback`: the fix message for the next round, or None when the task stops there (not fixable, claimed false, a
-  fix round that changed nothing, no more extra rounds because the errors stopped falling).
+  fix round that changed nothing, no more extra rounds because the errors stopped falling; v26: a moderate-hard
+  step's round that left only `sorry`, `sorry_stop`).
 - `mark_no_progress`, `unscore_check_error`: the final outcome's adjustments once the engine is done.
 
 The records keep the research runtime's format (rounds.json is part of a task's checkpoint, which either runtime can
@@ -33,6 +34,7 @@ from typing import Any, Protocol, assert_never, cast, get_args
 
 from prove2me_agent.runtime import prompts, steps, watches
 from prove2me_agent.runtime.holes import budget
+from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.prompts import Fixable, Message, Role
 from prove2me_agent.runtime.scaffold import Scaffold
 from prove2me_agent.runtime.spec import Caps
@@ -445,6 +447,7 @@ class TaskFacts:
     preamble: str
     offered_imports: bool  # the task may import proved Formalpedia results
     repair: bool  # an outline that repairs an earlier one
+    sorry_fix_stop: bool = False  # v26: a moderate-hard leaf's step task gets no fix round after `sorry` alone
 
 
 def _detail(x: object) -> str:
@@ -510,6 +513,30 @@ def fix_input(rec: Json, n: int, rp: RoundPlan, task: TaskFacts, errors: Sequenc
     )
 
 
+def sorry_only(rec: Json) -> bool:
+    """The round was refused for `sorry` alone (our scan found nothing else), with no claimed-false exit: the file
+    compiles but for its gaps, and no Lean error is left for a fix round to fix."""
+    return (
+        rec.get("outcome") == "refused"
+        and set(obj(rec.get("refused_lines"))) == {"sorry"}
+        and not rec.get("false_exit")
+        and rec.get("file") != "neg"
+    )
+
+
+def notes_say_false(raw: Path) -> bool:
+    """The task's NOTES.md (collected after the round) says its step is false (`holes.state.says_false`)."""
+    text = _text(raw / watches.NOTES)
+    return bool(text) and ST.says_false(text[: ST.SAID_MAX])
+
+
+def sorry_stop(raw: Path, rec: Json, task: TaskFacts) -> bool:
+    """v26 (`sorry_fix_stop`): the task stops after a round refused for `sorry` alone that claims nothing false (not
+    in its exit, not in its NOTES.md): fix rounds follow Lean's errors only. False for any task the scaffold does not
+    stop (`TaskFacts.sorry_fix_stop`)."""
+    return task.sorry_fix_stop and sorry_only(rec) and not notes_say_false(raw)
+
+
 def feedback(
     raw: Path, rec: Json, n: int, sc: Scaffold, rp: RoundPlan, task: TaskFacts, host: RoundHost
 ) -> Message | None:
@@ -523,6 +550,8 @@ def feedback(
         return prompts.continuation_message(sc, fix_input(rec, n, rp, task, ()))
     if rec.get("false_exit"):
         return None  # the claimed-false exit ends the task (the claim goes to the next outline)
+    if sorry_stop(raw, rec, task):
+        return None  # v26: a round left only `sorry`, with no claim that the step is false: no fix round
     if obj(rec.get("progress")).get("no_progress"):
         return None  # a fix round that left the file and its `sorry`s unchanged
     if rp.base is not None and n >= 1 + rp.base and not falling(raw, n, host):

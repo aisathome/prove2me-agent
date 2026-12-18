@@ -4,10 +4,11 @@
 A scaffold is a JSON file under `data/scaffolds/`, checked against `data/scaffold.schema.json` when it is loaded:
 every key is required and no other key is allowed, so a setting can never come from a default in code. Its `texts`
 pin every text its messages are rendered from by file and sha256; loading reads them and fails when one is missing or
-changed (`templates.load`). The package knows four scaffolds, v22, v23, v24 and v25; v23 and v24 are each the one
-before plus the features its declaration turns on (each one a key that the earlier ones declare off), and v25 is v23
-with two of v24's features on (`resume` and `depth_first`) and every other key v23's. RULES.md (part "Runtime")
-gives the reason for each setting; the code names the setting.
+changed (`templates.load`). The package knows five scaffolds, v22 to v26; v23 and v24 are each the one before plus
+the features its declaration turns on (each one a key that the earlier ones declare off), v25 is v23 with two of
+v24's features on (`resume` and `depth_first`) and every other key v23's, and v26 is v25 with four rules of its own
+for moderate-hard leaves (`first_step_stop` applied, `step_floors`, `first_outline_stop`, `sorry_fix_stop`). RULES.md
+(part "Runtime") gives the reason for each setting; the code names the setting.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import jsonschema
 from prove2me_agent.runtime import templates
 from prove2me_agent.runtime.templates import MESSAGE_KINDS, OPTIONAL_KINDS, MessageKind, Texts
 
-ScaffoldName = Literal["v22", "v23", "v24", "v25"]
+ScaffoldName = Literal["v22", "v23", "v24", "v25", "v26"]
 SCAFFOLDS: tuple[ScaffoldName, ...] = get_args(ScaffoldName)
 
 
@@ -236,6 +237,29 @@ StepOrder = Literal["outline", "shortest"]
 
 
 @dataclass(frozen=True, kw_only=True)
+class FirstStepStop:
+    """v26 (rule E): a moderate-hard leaf whose first step of the trial failed its first try, with no step of the
+    trial proved, ends (`holes.decide.first_step_rule`), unless the step was shown or said false and `falsity_min`
+    minutes are free (one plan repair), its round 1 had under `fair_min` minutes, or the awake ceiling cut it under
+    `ceiling_min` model minutes (v23's second try). `apply` false (v23, v25): the decision is v23's and the rule line
+    only says what the rule would have done."""
+
+    apply: bool
+    falsity_min: int
+    fair_min: int
+    ceiling_min: float
+
+
+@dataclass(frozen=True, kw_only=True)
+class StepFloors:
+    """v26: round 1's minutes at least, for a moderate-hard leaf's step task the reserve cuts: `first_min` for the
+    leaf's first step of the trial, `later_min` for any later one (`holes.budget.clamp`)."""
+
+    first_min: int
+    later_min: int
+
+
+@dataclass(frozen=True, kw_only=True)
 class Resume:
     """v24: a leaf an earlier trial ran starts from that trial's record (`holes/resume.py`): the earlier outline with
     the most steps a model proved is adopted when it has at least `min_proved` of them and no false step; else a
@@ -304,6 +328,11 @@ class Scaffold:
     sibling_reserve_min: int  # kept for each untried sibling before a task is funded past its round 1
     step_order: StepOrder  # after the riskiest: the outline's order, or the shortest statement first
     outline_cap: OutlineCap | None
+    # v26's rules, for moderate-hard leaves (holes/decide.py, holes/budget.py, holes/after.py, rounds.py)
+    first_step_stop: FirstStepStop | None  # after a failed first step: end, one falsity repair, or a fair second try
+    step_floors: StepFloors | None  # round 1 at least this when the reserve cuts a step task
+    first_outline_stop: int | None  # model minutes after which a leaf with no accepted outline gets no new one
+    sorry_fix_stop: bool  # no fix round after a round refused for `sorry` alone (fix rounds follow Lean's errors)
     post: Post
 
 
@@ -322,6 +351,8 @@ def _file(name: ScaffoldName) -> str:
             return "v24.json"
         case "v25":
             return "v25.json"
+        case "v26":
+            return "v26.json"
         case _:
             assert_never(name)
 
@@ -396,6 +427,10 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         sibling_reserve_min=doc["sibling_reserve_min"],
         step_order=doc["step_order"],
         outline_cap=OutlineCap(**oc) if (oc := doc["outline_cap"]) is not None else None,
+        first_step_stop=FirstStepStop(**fs) if (fs := doc["first_step_stop"]) is not None else None,
+        step_floors=StepFloors(**sf) if (sf := doc["step_floors"]) is not None else None,
+        first_outline_stop=int(fo["model_min"]) if (fo := doc["first_outline_stop"]) is not None else None,
+        sorry_fix_stop=doc["sorry_fix_stop"],
         post=Post(
             statement_index=doc["post"]["statement_index"],
             index=doc["post"]["index"],

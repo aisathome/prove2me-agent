@@ -20,7 +20,7 @@ import runtime_after_corpus as RAC
 import runtime_scaffold_oracle as OR
 
 # each later scaffold and the scaffold its budget is compared with (its committed delta report)
-LATER = (("v23", "v24"), ("v23", "v25"))
+LATER = (("v23", "v24"), ("v23", "v25"), ("v25", "v26"))
 # v24 shipped with recorded proofs it could not have funded and stop-loss stops on recorded proved leaves: its budget
 # cut round 1 under what a round-1 proof used, capped a second try that proved in 44 minutes at 15, and ran no
 # continuation where a proof needed a fix round; its stop-loss ended three leaves the recording went on to prove. It
@@ -109,6 +109,56 @@ def test_v25_decides_every_recorded_task_as_v23_does_but_the_order(
     assert [k for k in v23 if unordered(v25[k]) != unordered(v23[k])] == []
     assert OR.unexplained(doc, v23, v25) == {}  # every other order is the trial's band
     assert [k for k in v23 if OR.without_v24(v25[k]) != OR.without_v24(v23[k])]  # depth-first does move follow-ups
+
+
+def test_the_shadow_log_changes_no_decision(decisions: Callable[[str], dict[str, RAC.Json]]) -> None:
+    """v23 and v25 write v26's first-step line after a moderate-hard leaf's failed first step, saying what rule E
+    would have done (`applied` false), and nothing else: without those lines each case's result is what it was before
+    the log (v23's digests above are of that), and v23 and v25 write the same lines."""
+    v23, v25 = decisions("v23"), decisions("v25")
+    shadow = {k: OR.shadow_lines(v) for k, v in v23.items() if OR.shadow_lines(v)}
+    assert shadow and shadow == {k: OR.shadow_lines(v) for k, v in v25.items() if OR.shadow_lines(v)}
+    lines = [ln for v in shadow.values() for ln in v]
+    assert all(ln["rule"] == "first_step" and ln["outcome"]["applied"] is False for ln in lines)
+    assert all(ln["outcome"]["next"] == ln["inputs"]["decision"] for ln in lines)  # the decision stayed v23's
+    for k in v23:  # the stop line counts no shadow line
+        stop = [w["rec"] for w in v23[k]["writes"] if str(w["key"]).endswith("-leaf_stop.json")]
+        assert all("first_step" not in s["inputs"]["rules"] for s in stop)
+
+
+def test_v26_decides_as_v25_but_where_its_rules_say(
+    doc: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
+) -> None:
+    """v26 is v25 with four rules for moderate-hard leaves: each case decides as under v25 but for the step floors
+    (the budget report below), the first-step rule's stops and lines, and the round 1 minutes a try keeps. Its stops
+    all fall on recorded leaves that failed; the two moderate-hard leaves the recording proved after a failed first
+    step get their one falsity repair as under v25."""
+    v25, v26 = decisions("v25"), decisions("v26")
+    assert not [k for k, v in v26.items() if "error" in v]
+    assert OR.v26_unexplained(v25, v26) == {}
+    cases = {str(c["case"]): c for c in doc["cases"]}
+    stops = {k: sorted(OR.v26_stops(v)) for k, v in v26.items() if OR.v26_stops(v) - OR.v26_stops(v25[k])}
+    assert stops == {
+        k: ["first_step_failed"] for k in ("hole-24", "hole-48", "hole-50", "hole-51", "rest-03", "rest-09")
+    }
+    proved = OR.proved_leaves(doc)
+    assert all((cases[k]["spec"]["trial"], cases[k]["spec"]["leaf_id"]) not in proved for k in stops)
+    for k, leaf in (("hole-17", "p2m-000009"), ("hole-08", "p2m-000004")):  # said false, then checked false
+        assert cases[k]["spec"]["leaf_id"] == leaf
+        assert OR.without_v26(v26[k])["tasks"] == OR.without_v26(v25[k])["tasks"] != []
+        (line,) = [w["rec"] for w in v26[k]["writes"] if OR.rule_name(str(w["key"])) == "first_step"]
+        assert line["outcome"] == {**line["outcome"], "rule1_would": "falsity_repair", "applied": True}
+
+
+def test_the_sorry_stop_check_sees_a_proof_after_a_sorry_round(doc: RAC.Json) -> None:
+    """The proof check for v26's `sorry_fix_stop` is not vacuous: the one recorded proof made in a fix round after
+    a round that left only `sorry` is an easy leaf's (v26 keeps its fix rounds), and as a moderate-hard leaf's it
+    would be lost."""
+    from prove2me_agent.runtime import scaffold
+
+    sc = scaffold.load("v26")
+    hits = {t: p for t, p in OR.proved_tasks(doc).items() if OR.sorry_stop_round(sc, {**p, "mh": True})}
+    assert sorted(hits) == ["trial-01-p2m-000003-s1-h03"] and not hits["trial-01-p2m-000003-s1-h03"]["mh"]
 
 
 # ----------------------------------------------------------------------------- the budget and the recorded proofs

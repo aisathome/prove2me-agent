@@ -41,7 +41,13 @@ def test_v24_is_v23_with_its_features_on() -> None:
     d23, d24 = scaffold.declaration("v23"), scaffold.declaration("v24")
     assert set(d23) == set(d24)
     # the step execution's texts and their message ids (the continuation is a `fix` message: a new id)
-    assert {k for k in d23 if d23[k] != d24[k]} == {"scaffold", "texts", "messages"} | V24_KEYS | CHANGED
+    # and v23 logs v26's first-step rule (`first_step_stop`, not applied), which v24 does not
+    assert {k for k in d23 if d23[k] != d24[k]} == {
+        "scaffold",
+        "texts",
+        "messages",
+        "first_step_stop",
+    } | V24_KEYS | CHANGED
     assert set(d24["texts"]) - set(d23["texts"]) == V24_TEXTS
     assert {k: v for k, v in d24["texts"].items() if k in d23["texts"]} == d23["texts"]
     assert {k for k in d24["messages"] if d24["messages"][k] != d23["messages"].get(k)} == {"fix", "stray-nudge"}
@@ -50,7 +56,8 @@ def test_v24_is_v23_with_its_features_on() -> None:
 
 @pytest.mark.parametrize("name", STEP_SWITCHES)
 def test_the_step_execution_switches_are_off_before_v24(name: str) -> None:
-    assert [getattr(scaffold.load(s), name) for s in scaffold.SCAFFOLDS] == [False, False, True, False]  # v25: v23's
+    want = [False, False, True, False, False]  # v25 and v26: v23's
+    assert [getattr(scaffold.load(s), name) for s in scaffold.SCAFFOLDS] == want
 
 
 def test_every_scaffold_declares_v24s_keys() -> None:

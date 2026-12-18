@@ -17,6 +17,7 @@ a child's spec never carries them (`holes/tasks.child_spec`).
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Protocol, cast
 
@@ -119,6 +120,39 @@ def leaf_events(spec: Spec, led: Ledger, leaf: str) -> list[Json]:
             }
         )
     return sorted(out, key=lambda e: str(e["at"]))
+
+
+REST_GEN = re.compile(r"-s(\d+)-rest(?:-a\d+)?$")
+
+
+def step_tries(spec: Spec, led: Ledger, leaf: str) -> list[Json]:
+    """The leaf's step tries in this trial, oldest first: each scored try of a hole or in-place task (a free retry and
+    a disproof attempt are none) on the keys of this trial's outlines, as {"attempt", "kind" ("hole" | "rest"), "key",
+    "gen", "index" (the step's, None for the in-place task)}."""
+    trial, alias = spec["trial"], spec["leaf"]
+    out: list[Json] = []
+    seen: set[str] = set()
+    for mm in led.manifests(str(trial), leaf):
+        keys: list[tuple[str, str, int | None]] = [
+            (str(r["key"]), "hole", int(r["index"]))
+            for r in ST.rows_of(mm)
+            if r.get("kind") == "lemma" and r.get("key")
+        ]
+        if mm.get("inplace") and mm.get("base") and mm.get("env"):
+            keys.append((rest_key(mm), "rest", None))
+        for key, kind, index in keys:
+            if key in seen:
+                continue
+            seen.add(key)
+            for a in led.attempts(key):
+                if a.get("trial", trial) != trial or a.get("leaf", alias) != alias or a.get("free_retry"):
+                    continue
+                if a.get("mode") or a.get("asm_repair"):
+                    continue
+                rg = REST_GEN.search(str(a.get("task") or "")) if kind == "rest" else None
+                gen = int(rg.group(1)) if rg else int(a.get("gen") or mm["gen"])
+                out.append({"attempt": a, "kind": kind, "key": key, "gen": gen, "index": index})
+    return sorted(out, key=lambda x: str(x["attempt"].get("at") or ""))
 
 
 def lemma_budget(spec: Spec, led: Ledger, leaf: str, reskeleton: bool) -> Json | None:
@@ -375,16 +409,26 @@ def _uncut(spec: Spec) -> Spec:
     return cast(Spec, {**spec, "reserve_min": None})
 
 
-def clamp(spec: Spec, cap_min: float, floor_min: float) -> Json:
+def clamp(spec: Spec, cap_min: float, floor_min: float, step_floor: float = 0.0) -> Json:
     """The spec with its caps cut to `cap_min` model minutes in all: the fix rounds kept when round 1 still gets
     `floor_min`, else none and round 1 the whole cap. `reserve_min` records the cap. A cut keeps the plan's caps in
-    `leaf_caps`, so the task's children start from those, not from its cut ones."""
+    `leaf_caps`, so the task's children start from those, not from its cut ones. v26 (`step_floors`, `step_floor`
+    > 0): where the fix rounds would leave round 1 at least `floor_min` but under `step_floor`, round 1 gets the
+    floor and only the fix rounds that still fit after it are kept, round 1 taking what is left; round 1 never gets
+    less than without the floor, and no funded minute is left idle."""
     c = dict(ST.obj(spec.get("caps")))
     out: Json = {}
     if cap_min < full_cap_min(_uncut(spec)):
-        fixes = fix_total(spec) * float(c.get("fix_minutes") or 0)
+        fix_min = float(c.get("fix_minutes") or 0)
+        fixes = fix_total(spec) * fix_min
         room = cap_min - precheck_min(spec)  # an outline's pre-check stays reserved
-        if room - fixes >= floor_min:
+        floor_r1 = min(step_floor, float(c.get("minutes") or 0))
+        if floor_min <= room - fixes < floor_r1:  # v26: round 1 raised to its floor, fewer fix rounds
+            k = min(fix_total(spec), max(0, math.floor((room - floor_r1) / fix_min))) if fix_min > 0 else 0
+            c["minutes"] = math.floor(room - k * fix_min)
+            if k < int(c.get("fix_rounds") or 0):
+                c["fix_rounds"] = k
+        elif room - fixes >= floor_min:
             c["minutes"] = math.floor(room - fixes)
         else:
             c.update(minutes=max(1, math.floor(room)), fix_rounds=0)
@@ -621,11 +665,25 @@ def sibling_keep(spec: Spec, t: Mapping[str, Any], waiting: set[str]) -> float:
     return float(per * len(waiting - {own}))
 
 
+def step_floor(t: Mapping[str, Any], tried: bool) -> float:
+    """v26 (`step_floors`): the least round 1 a moderate-hard leaf's step task (hole or in-place, not the assembly
+    repair) gets when the reserve cuts it: the first step's when no step of the leaf was tried in this trial
+    (`tried`), else a later step's; 0 for any other task."""
+    sp = cast(T.Spec, ST.obj(t.get("spec")))
+    fl = ST.scaffold_of(sp).step_floors
+    v5 = ST.obj(sp.get("v5"))
+    if fl is None or not ST.moderate_hard(sp) or v5.get("role") not in ("hole", "rest") or v5.get("asm_repair"):
+        return 0.0
+    return float(fl.later_min if tried else fl.first_min)
+
+
 def allot(spec: Spec, tasks: list[Json], led: Ledger, leaf: str, log: Log) -> tuple[list[Json], list[Json]]:
     """The decision's new tasks funded in order from the free budget: each model task's caps cut to what is left
     (`clamp`), a task the budget cannot give `min_task_min` minutes left out (deferred); assemblies and tasks already
     live pass as they are. v24 (`sibling_reserve_min`): a step's task gets more than its round 1 only from what is
-    left after its untried siblings' reserve (`kept_min`). Returns (the tasks to create, the record of each)."""
+    left after its untried siblings' reserve (`kept_min`). v26 (`step_floors`): a step task's round 1 at least its
+    floor (`step_floor`, `clamp`; `floor` in its record when that raised it). Returns (the tasks to create, the
+    record of each)."""
     ext = extension(spec, led, leaf)
     ext_min = float(ext["min"]) if ext else 0.0
     free = free_min(spec, led, leaf, ext_min)
@@ -634,6 +692,7 @@ def allot(spec: Spec, tasks: list[Json], led: Ledger, leaf: str, log: Log) -> tu
     floor_min = min_task_min(spec)
     live = {str(ST.obj(r).get("id")) for r in ST.items(ST.obj(spec.get("reserve")).get("live"))}
     waiting: set[str] = untried(spec, led, leaf, live) if ST.scaffold_of(spec).sibling_reserve_min else set()
+    tried = bool(step_tries(spec, led, leaf)) if ST.scaffold_of(spec).step_floors else False
     out: list[Json] = []
     rec: list[Json] = []
     for t in tasks:
@@ -651,8 +710,12 @@ def allot(spec: Spec, tasks: list[Json], led: Ledger, leaf: str, log: Log) -> tu
         if a < floor_min:
             rec.append({"task": t["id"], "deferred": True})
             continue
-        out.append({**t, "spec": clamp(sp, a, floor_min)})
+        sf = step_floor(t, tried)
+        cut = clamp(sp, a, floor_min, sf)
+        out.append({**t, "spec": cut})
         rec.append({"task": t["id"], "min": math.floor(a), **({"kept_min": keep} if keep else {})})
+        if sf and cut != clamp(sp, a, floor_min):  # v26: the floor raised its round 1
+            rec[-1]["floor"] = math.floor(sf)
         waiting.discard(_step_of(t) or "")  # funded now: its minutes are out of `free` already
         if on_ext and ext and a > free - ext_min:  # this task uses minutes past the plan's case cap
             rec[-1]["extension"] = ext["why"]

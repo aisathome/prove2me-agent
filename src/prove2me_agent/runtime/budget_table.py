@@ -80,6 +80,7 @@ class Regime:
     case_cap_gpu_h: float | None
     limits: Json = field(default_factory=lambda: cast(Json, {}))
     source: str = ""
+    rubric_class: T.RubricClass | None = None  # the leaf's class (v26's rules hold for moderate-hard leaves only)
 
     def line(self) -> str:
         c = self.caps
@@ -103,6 +104,7 @@ class TableError(ValueError):
 
 
 CAP_KEYS = ("steps", "minutes", "fix_rounds", "fix_steps", "fix_minutes")
+MH_LANE = "moderate_hard"  # the settings' lane whose leaves are moderate-hard
 
 
 def regime_from_settings(doc: Mapping[str, Any], lane: str, source: str = "") -> Regime:
@@ -117,17 +119,30 @@ def regime_from_settings(doc: Mapping[str, Any], lane: str, source: str = "") ->
     except (KeyError, TypeError, ValueError):
         raise TableError(f"settings: the plan needs {', '.join(CAP_KEYS)}") from None
     gpu_h = ln.get("case_cap_gpu_h")
-    return Regime(caps=caps, case_cap_gpu_h=float(gpu_h) if gpu_h else None, source=source or f"lane {lane}")
+    return Regime(
+        caps=caps,
+        case_cap_gpu_h=float(gpu_h) if gpu_h else None,
+        source=source or f"lane {lane}",
+        rubric_class=ST.MODERATE_HARD if lane == MH_LANE else None,
+    )
 
 
-def regime_of_block(caps: Mapping[str, Any], case_cap: Mapping[str, Any] | None, limits: Mapping[str, Any]) -> Regime:
-    """The regime of a plan's block (`post.plan.Block`): its caps, its case cap and its hole limits."""
+def regime_of_block(
+    caps: Mapping[str, Any],
+    case_cap: Mapping[str, Any] | None,
+    limits: Mapping[str, Any],
+    classes: Mapping[str, str] | None = None,
+) -> Regime:
+    """The regime of a plan's block (`post.plan.Block`): its caps, its case cap, its hole limits, and its leaves'
+    class when every leaf of the block is moderate-hard."""
     gpu_h = ST.obj(case_cap).get("gpu_h")
+    mh = bool(classes) and set((classes or {}).values()) == {ST.MODERATE_HARD}
     return Regime(
         caps={k: int(caps[k]) for k in CAP_KEYS},
         case_cap_gpu_h=float(gpu_h) if gpu_h else None,
         limits=dict(limits),
         source="the plan",
+        rubric_class=ST.MODERATE_HARD if mh else None,
     )
 
 
@@ -145,8 +160,8 @@ def plan_regimes(plan: Json) -> list[tuple[scaffold.Scaffold, Regime]]:
             arms.append(P.ab_settings(plan, ps, ps.ab))
         for p, s in arms:
             bk = P.block_settings(p, s, i, b)
-            rg = regime_of_block(bk.caps, bk.case_cap, bk.limits)
-            key = json.dumps([s.sc.scaffold, rg.caps, rg.case_cap_gpu_h, rg.limits], sort_keys=True)
+            rg = regime_of_block(bk.caps, bk.case_cap, bk.limits, bk.classes)
+            key = json.dumps([s.sc.scaffold, rg.caps, rg.case_cap_gpu_h, rg.limits, rg.rubric_class], sort_keys=True)
             out.setdefault(key, (s.sc, rg))
     return list(out.values())
 
@@ -371,7 +386,8 @@ def first_outline(sc: scaffold.Scaffold, rg: Regime) -> Json:
     blk = P.block_settings(plan, ps, 0, {"group": "budget", "selection": "2000-01-01", "leaves": [ALIAS]})
     lf: Json = {"id": ALIAS, "group": "open", "theorem_name": "Budget.table"}
     tid = P.outline_task(TRIAL, LEAF)
-    return {**P.leaf_spec(ps, blk, lf, LEAF, tid, allow_pii=False, isolate=False), "task": tid, "date": "2000-01-01"}
+    spec = {**P.leaf_spec(ps, blk, lf, LEAF, tid, allow_pii=False, isolate=False), "task": tid, "date": "2000-01-01"}
+    return {**spec, "rubric_class": rg.rubric_class} if rg.rubric_class else spec
 
 
 Shape = Literal["steps", "in-place", "beside"]
@@ -514,13 +530,15 @@ def _second(w: World, free: int | None) -> list[Row]:
 
 def _repair(w: World, free: int | None) -> list[Row]:
     """A repair outline after the riskiest step failed with nothing proved, through the gates the leaf's decision
-    passes (`decide.stop_loss`, the lemma budget, the case cap): the table never funds a repair the runtime stops."""
+    passes (v26's first-step rule, `decide.stop_loss`, the lemma budget, the case cap): the table never funds a
+    repair the runtime stops."""
     if not _spent(w, free, STEP_MIN):
         return []
     sp = w.attempt(RISKIEST, "compile_error", STEP_MIN)
     rep: Json = {"depth": 1, "from_gen": 1, "holes": [RISKIEST], "false": []}
     d: Json = {"next": "reskeleton", "holes": [RISKIEST], "repair": rep}
     lin = D.lineage(cast(T.Spec, sp), w.m)
+    d = D.first_step_rule(lin, w.m, ST.statuses(w.led, lin, w.m), w.led, d)
     d = D.gates(lin, w.m, w.led, LEAF, D.stop_loss(lin, w.led, d))
     if d.get("next") != "reskeleton":
         return _stopped("repair outline", free, d)

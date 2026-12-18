@@ -213,6 +213,10 @@
   "sibling_reserve_min": 20,
   "step_order": "shortest",
   "outline_cap": {"first_min": 45, "fix_rounds": 1, "fix_min": 15, "repair_min": 20},
+  "first_step_stop": null,
+  "step_floors": null,
+  "first_outline_stop": null,
+  "sorry_fix_stop": false,
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,

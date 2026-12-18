@@ -352,3 +352,35 @@ def test_v25_sends_v23s_messages() -> None:
     assert pairs and all((a.kind, a.template, a.text) == (b.kind, b.template, b.text) for a, b in pairs)
     pre = precheck.prompt(sc25(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
     assert pre == precheck.prompt(sc23(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
+
+
+# ----------------------------------------------------------------------------- v26: v23's messages
+
+
+@functools.cache
+def sc26() -> scaffold.Scaffold:
+    return scaffold.load("v26")
+
+
+def test_v26_sends_v23s_messages() -> None:
+    """v26's rules decide what a leaf does next, never what a task reads: it pins v23's texts and message ids, and
+    every case renders under v26 as under v23, text and id."""
+    assert sc26().texts.by_name == sc23().texts.by_name and sc26().messages == sc23().messages
+    assert budget_message(sc26()) is None
+
+    def renders(s: scaffold.Scaffold) -> Iterator[prompts.Message]:
+        for leaf in BASES.values():
+            yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), 110, 90)
+        for leaf, steps, minutes in PROMPTS.values():
+            yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), steps, minutes)
+        for leaf, _ in V23_CASES.values():
+            yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), 110, 90)
+        for f in FIXES.values():
+            yield prompts.fix_message(s, prompts.fix_from_json(f))
+        for k in cli.NUDGES:
+            yield cli.nudge(s, k, "Example_lemma")
+
+    pairs = list(zip(renders(sc23()), renders(sc26()), strict=True))
+    assert pairs and all((a.kind, a.template, a.text) == (b.kind, b.template, b.text) for a, b in pairs)
+    pre = precheck.prompt(sc26(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
+    assert pre == precheck.prompt(sc23(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
