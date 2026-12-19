@@ -32,7 +32,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -774,11 +774,18 @@ def check_doc(src: Path) -> dict[str, Any]:
 
 # the trial of a task id a text names (`t29-p2m-1a2b3c-s1-h01`: a proof an earlier trial left in the ledger)
 TRIAL_OF_TASK = re.compile(r"(?<![\w.-])(t\d+[a-z]*)-p2m-[0-9a-f]{6}\b")
+
+
 # the model's paths the checks refuse (its sandbox home, a temporary file, `~/x`) and a runner's, respelled at the same
 # length, as in the sessions part, so no length or offset the holes read moves
-MODEL_PATHS = (
-    (re.compile(r"/home/"), "/hxme/"),
-    (re.compile(r"/Users/"), "/Uxers/"),
+def _account(top: str) -> Callable[[re.Match[str]], str]:
+    """`/home/<name>` to `/hxme/xxxx`: the account's name masked to its length (the sandbox's own, `sbx`, kept)."""
+    return lambda m: top + (m.group(1) if m.group(1) == "sbx" else "x" * len(m.group(1)))
+
+
+MODEL_PATHS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
+    (re.compile(r"/home/([\w.-]*)"), _account("/hxme/")),
+    (re.compile(r"/Users/([\w.-]*)"), _account("/Uxers/")),
     (re.compile(r"/root/"), "/rxot/"),
     (re.compile(r"/tmp/"), "/txp/"),
     (re.compile(r"/srv/"), "/sxv/"),  # a runner's own folders

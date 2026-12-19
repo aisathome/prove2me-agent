@@ -278,7 +278,7 @@ def v26_differences(base: Json, v26: Json) -> list[str]:
       floors, which the committed budget delta report holds);
     - a task only v25 creates without a v26 stop (`V26_STOPS`) or rule E's wait for a live sibling, a task only v26
       creates that is no falsity repair;
-    - other cancels without a v26 stop or rule E's wait."""
+    - other cancels without a v26 stop, and under rule E's wait any cancel v25 does not make."""
     a, b = without_v26(base), without_v26(v26)
     if a == b:
         return []
@@ -311,7 +311,8 @@ def v26_differences(base: Json, v26: Json) -> list[str]:
         role = cast(Json, cast(Json, tb[i]["spec"]).get("v5") or {}).get("role")
         if not (role == "skeleton" and _falsity_repairs(b)):
             out.append(f"task {i} added")
-    if a["cancelled"] != b["cancelled"] and not held:
+    waited = not stopped and _first_step_waits(b)  # a wait cancels nothing v25 would not: the sibling it waits for runs
+    if a["cancelled"] != b["cancelled"] and not (stopped or (waited and set(b["cancelled"]) <= set(a["cancelled"]))):
         out.append("cancels")
     return out
 
@@ -407,6 +408,7 @@ def proved_tasks(doc: Json) -> dict[str, Json]:
             "first": rs[0] if rs else {},
             "rounds": rs,
             "mh": cast(Json, c["spec"]).get("rubric_class") == ST.MODERATE_HARD,
+            "spec": c["spec"],
         }
     return out
 
@@ -422,14 +424,23 @@ def sorry_stop_round(sc: scaffold.Scaffold, p: Json) -> int | None:
 
 
 # A round ends at the first step boundary past its minute cap, so a recorded round can use a little more than the cap
-# it ran under (part of one step's overrun): a proof whose minutes exceed a cap by at most this many model-minutes was
-# made under that cap, and the same cap funds it.
+# it ran under (part of one step's overrun): a proof whose minutes exceed its recorded cap by at most this many
+# model-minutes was made under that cap, and the same cap (or more) funds it. A smaller cap does not.
 OVERRUN_MIN = 0.5
 
 
-def short(funded: float, used: float) -> bool:
-    """`funded` minutes are fewer than a recorded proof's `used` ones: by more than one step's overrun."""
-    return used - funded > OVERRUN_MIN
+def short(funded: float, used: float, cap: float) -> bool:
+    """`funded` minutes do not fund a recorded proof that used `used` under a recorded cap of `cap`: fewer than it
+    used, unless at least that cap and the proof overran the cap by no more than `OVERRUN_MIN`."""
+    return used > funded and not (funded >= cap and used - cap <= OVERRUN_MIN)
+
+
+def _recorded_row(p: Json) -> BT.Row:
+    """The funding the recorded proving task ran under: its own spec under its own scaffold."""
+    sp = cast(Json, p["spec"])
+    name = RAC.SAME_AS[str(sp["scaffold"])]  # research's v21 tasks ran as the package's v22 runs them
+    sc = scaffold.load(cast(scaffold.ScaffoldName, name))
+    return BT.row_of(sc, "riskiest step", {**sp, "scaffold": name}, None, 0.0)
 
 
 def proof_losses(doc: Json, name: str, res: dict[str, Json], base: dict[str, Json] | None = None) -> list[str]:
@@ -455,9 +466,10 @@ def proof_losses(doc: Json, name: str, res: dict[str, Json], base: dict[str, Jso
             first = float(cast(Json, p["first"]).get("model_min") or 0)
             n = int(p["round"])
             why: list[str] = []
-            if short(r.usable, float(p["used"])):
+            rec = _recorded_row(p)
+            if short(r.usable, float(p["used"]), rec.usable):
                 why.append(f"{r.usable} usable min < {p['used']} the proof used")
-            if short(r.r1, first):
+            if short(r.r1, first, rec.r1):
                 why.append(f"round 1 {r.r1} min < {first} the proof's round 1 used")
             if n > r.rounds:
                 why.append(f"proved in round {n}, but the task runs at most {r.rounds}")
