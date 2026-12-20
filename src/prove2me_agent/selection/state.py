@@ -6,11 +6,17 @@
 - `history.json.gz`: `looked` (every theorem an earlier selection looked up: id -> name, or null when only the id is
   known), `taken` (theorems some selection chose: never offered again), `readings` (every reading so far, by name),
   `scan_floor` (where the next window scan stops) and `leaf_ids` (leaf id -> theorem id, to keep leaf ids unique);
-- `yields.json`: per creator [usable leaves, lookups], the base of the creator yield estimates;
+- `yields.json`: per creator [usable leaves, lookups], the base of the creator yield estimates (`counts`), and
+  `folded`: one record per trial that `close` folded in;
 - `definitions.json.gz`: the resolved definitions (slug -> record);
 - the lookup cache (`lookup-cache.json.gz`, or the folder P2M_LOOKUP_CACHE names).
 
-`close` folds a finished run into it.
+`close` folds a finished run into it, once per trial: the state is one lasting folder that every trial's `close`
+advances. The creator counts are the one part a second fold of the same run would change (it would count every lookup
+twice), so the record of a fold is in the same file as the counts and that file is written last: a fold that was
+interrupted left no record and its counts unchanged, and can be run again; a fold with a record is refused. A state
+from before the record has none: it takes the next fold and starts the record there, and the trials folded into it
+earlier are not guarded.
 """
 
 from __future__ import annotations
@@ -25,6 +31,28 @@ from . import rubric
 from .checks import ns_key
 from .shapes import Definition, ReadingRecord, Readings, Row
 from .store import read_json, write_json
+
+
+class FoldRecord(TypedDict):
+    """One trial folded into the state: which trial, when, the run it was (the digest of its result file) and what
+    the fold added."""
+
+    trial: int
+    closed_at: str
+    result_sha256: str
+    lookups: int
+    taken: int
+
+
+class AlreadyFolded(RuntimeError):
+    """The state already holds this trial's fold."""
+
+    def __init__(self, record: FoldRecord, folder: Path | None) -> None:
+        super().__init__(
+            f"trial {record['trial']} is already folded into {folder or 'the state'} "
+            f"(closed {record['closed_at']}, {record['lookups']} lookups, {record['taken']} leaves taken)"
+        )
+        self.record = record
 
 
 class YieldRecord(TypedDict):
@@ -44,20 +72,23 @@ class State:
     definitions: dict[str, Definition]
     folder: Path | None = None
     extra: dict[str, Any] = field(default_factory=dict[str, Any])  # scan_floor, leaf_ids
+    folded: list[FoldRecord] = field(default_factory=list[FoldRecord])  # in the order they were folded
 
     @classmethod
     def load(cls, folder: str | Path) -> State:
         f = Path(folder)
         hist = read_json(f / "history.json.gz", {})
+        yields = read_json(f / "yields.json", {})
         return cls(
             pool=read_json(f / "pool.json.gz", []),
             looked=hist.get("looked", {}),
             taken=set(hist.get("taken", [])),
             readings=hist.get("readings", {}),
-            yields=read_json(f / "yields.json", {}).get("counts", {}),
+            yields=yields.get("counts", {}),
             definitions=read_json(f / "definitions.json.gz", {}),
             folder=f,
             extra={k: hist[k] for k in ("scan_floor", "leaf_ids") if k in hist},
+            folded=yields.get("folded", []),
         )
 
     def save(self, folder: str | Path | None = None) -> None:
@@ -76,8 +107,16 @@ class State:
             },
             indent=None,
         )
-        write_json(f / "yields.json", {"counts": dict(sorted(self.yields.items()))})
         write_json(f / "definitions.json.gz", self.definitions, indent=None)
+        # last, and the counts with the fold record in one file: see the module text
+        write_json(
+            f / "yields.json",
+            {"counts": dict(sorted(self.yields.items())), **({"folded": self.folded} if self.folded else {})},
+        )
+
+    def fold_of(self, trial: int) -> FoldRecord | None:
+        """The record of `trial`'s fold, or None when this state has none."""
+        return next((r for r in self.folded if r["trial"] == trial), None)
 
     def proven_namespaces(self) -> frozenset[str]:
         """Namespaces with a confirmed easy/moderate reading: they may give more than `per_ns` candidates."""
@@ -114,8 +153,24 @@ class State:
         yield_records: list[YieldRecord],
         definitions: Mapping[str, Definition | None],
         taken: Iterable[str],
-    ) -> None:
-        """Fold a finished run in: its lookups, readings, creator counts, definitions and chosen theorems."""
+        *,
+        trial: int,
+        closed_at: str,
+        result_sha256: str,
+    ) -> FoldRecord:
+        """Fold a finished run in: its lookups, readings, creator counts, definitions and chosen theorems, and the
+        record of the fold. A trial with a record is refused (`AlreadyFolded`) before anything changes."""
+        earlier = self.fold_of(trial)
+        if earlier is not None:
+            raise AlreadyFolded(earlier, self.folder)
+        chosen = set(taken)
+        record: FoldRecord = {
+            "trial": trial,
+            "closed_at": closed_at,
+            "result_sha256": result_sha256,
+            "lookups": len(looked),
+            "taken": len(chosen),
+        }
         self.looked.update(looked)
         for n, x in readings.items():
             self.readings[n] = x
@@ -123,4 +178,6 @@ class State:
             k, n = self.yields.get(rec["creator"] or "?", [0, 0])
             self.yields[rec["creator"] or "?"] = [k + int(bool(rec["usable"])), n + 1]
         self.definitions.update({k: v for k, v in definitions.items() if v})
-        self.taken |= set(taken)
+        self.taken |= chosen
+        self.folded.append(record)
+        return record

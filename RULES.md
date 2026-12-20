@@ -110,6 +110,15 @@ A plan is written only when every chosen leaf's status, submissions and decompos
 shortlist refresh in the last 120 minutes and still show it open, unsubmitted and unreduced: the plan never rests on a
 cached fact. The default-lane plan runs the calibration leaf first, then the lane, harder class first.
 
+## Closing a trial (`state.py`, `cli.py`)
+
+| rule | reason |
+|---|---|
+| `close` folds a trial's run into the state once: the fold is recorded (`folded` in `yields.json`: trial, time, the digest of the run's result file, lookups and leaves added), and a trial with a record is refused before anything is written, whether it is the same run or another | the state is one lasting folder; a second fold would count every lookup of the run twice in the creator counts, which order the next trial's lookups |
+| the record is in the file of the creator counts, and that file is written last | the counts are the one part a repeated fold changes; a fold interrupted before that file left no record and unchanged counts, so it can be run again, and one with a record is complete |
+| one `close` at a time on a state (a file lock), reading the state again under the lock; a proposal whose trial is not the settings' is not folded | two closes started together would both pass the check and overwrite each other's counts; settings paired with another trial's run would fold the wrong trial and block the right one |
+| a state with no record (written before the record existed) takes the next fold and starts the record with it; trials folded into it earlier are not guarded | an existing state must keep working, and its earlier folds cannot be reconstructed reliably |
+
 # Runtime rules
 
 Every rule the proving runtime applies to a prove2me task under scaffold v22, with the reason for it. The numbers are

@@ -57,6 +57,15 @@ The settings file is checked against `src/prove2me_agent/selection/data/settings
 error naming it. Put your own prove2me usernames in `selection.own_accounts` (`[]` only if you have none), or theorems
 you created become candidates. The selection itself posts nothing to prove2me; it only reads.
 
+The state is one lasting folder: every trial's `close` advances it in place, so keep a copy if you may want to go
+back. `close` folds a trial once. It records each fold in the state (`folded` in `yields.json`: the trial, the time,
+the SHA-256 of the run's `result.json.gz`, the lookups and leaves it added) and refuses a trial that has a record,
+with an error and before it writes anything, because a second fold would count the run's lookups twice in the creator
+counts. A `close` that was interrupted left no record and can be run again; one `close` runs on a
+state at a time (a lock file, `close.lock`), and a proposal of another trial than the settings' is not folded. A state written before this record
+existed has none: the next `close` is accepted and starts the record, and the trials folded into such a state earlier
+are not guarded, so do not close one of those again.
+
 ### Readers
 
 A first reading and a check can use different backends (`--reader-first`, `--reader-check`, or `P2M_READER_FIRST`,
