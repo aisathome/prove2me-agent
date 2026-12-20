@@ -196,6 +196,19 @@ def rejected_rows(st: Mapping[str, Any], gen: int, text: str | None) -> list[Jso
     return rows
 
 
+def outline_kept(spec: Spec, raw: Path, st: Mapping[str, Any]) -> Json:
+    """What an outline task's run record keeps of its end (`record.outline_keep`): its NOTES.md and, for an outline
+    that was not accepted, our check's reason and each round's (the rows the trial's next outline is told). Read by no
+    decision and shown in no prompt."""
+    final = ST.obj(st.get("final"))
+    rounds = [ST.obj(r) for r in ST.items(st.get("rounds"))]
+    ck = read_json(raw / "check.json")
+    hist = rejected_rows(st, int(ST.obj(spec.get("v5")).get("gen") or 1), None)
+    ended = final.get("check_outcome") or final.get("outcome")  # under `no-progress`, the check's own verdict
+    unwritten = bool(final.get("scored")) and not_written({**ck, "outcome": ended})
+    return RC.outline_keep(final, rounds, notes_head(raw), ck, hist, unwritten)
+
+
 def probe_manifest(raw: Path, sol: Path) -> Json | None:
     """The outline round's manifest of the task's final file (a refused one too), or None."""
     import hashlib
@@ -749,7 +762,7 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
     tasks: list[Json] = []
     probe = bool(spec.get("probe"))
     if role == "skeleton" and not probe:
-        RC.record_outline_run(led, spec, final, rounds)
+        RC.record_outline_run(led, spec, final, rounds, outline_kept(spec, raw, st))
         split = ST.ints(ST.obj(v5.get("repair")).get("split"))
         for i in split:  # v23: how the second try's arm A (a repair that cuts the step) ended
             RL.write(

@@ -8,6 +8,7 @@
     holes/leaves/<trial>/<leaf>/gen<g>.json  an outline's manifest (its holes, keys, the dry assembly; written once)
     holes/leaves/<trial>/<leaf>/gen<g>-asm.json   its assembly's result (gen<g>-asm-a<n>.json: attempt n)
     holes/leaves/<trial>/<leaf>/runs/<task>.json  an outline task's end (its model minutes, accepted or not)
+                                                  with its notes and, when not accepted, why (read by no decision)
     holes/leaves/<trial>/<leaf>/result.json  the leaf proved (or disproved) by an outline or in-place task itself
 
 `<leaf>` is the leaf's id (`p2m-` and 6 hex). A bench or an isolated plan (`ledger_isolate`) has a ledger of its own
