@@ -19,6 +19,7 @@ from index_build import COMMIT, ENV, Thm, build_index, module_of
 
 from prove2me_agent.runtime import index as PI
 from prove2me_agent.runtime import statement_index as SI
+from prove2me_agent.runtime import statement_keys as SK
 from prove2me_agent.runtime.holes import extract as X
 from prove2me_agent.runtime.holes import text as H
 from prove2me_agent.runtime.spec_types import ModelRun
@@ -151,40 +152,40 @@ def names(rows: list[Json]) -> list[str]:
 
 
 def test_keys_are_stable_across_renamings_and_relation_sides() -> None:
-    a = SI.statement_of_text(thm_file("P.a", "(x y : ℕ) (h : x ≥ y) : y + 1 ≤ x + 1"), "P.a")
-    b = SI.statement_of_text(thm_file("P.b", "(u v : ℕ) (h : v ≤ u) : v + 1 ≤ u + 1"), "P.b")
+    a = SK.statement_of_text(thm_file("P.a", "(x y : ℕ) (h : x ≥ y) : y + 1 ≤ x + 1"), "P.a")
+    b = SK.statement_of_text(thm_file("P.b", "(u v : ℕ) (h : v ≤ u) : v + 1 ≤ u + 1"), "P.b")
     assert a is not None and b is not None
     assert a["keys"]["struct"] == b["keys"]["struct"] and a["keys"]["sig"] != b["keys"]["sig"]
     assert a["name"] == "P.a" and a["imports"] == ["Mathlib", "Definitions.Def_P"]
-    assert SI.struct_form("(a b : ℝ) : a > b") == SI.struct_form("(a b : ℝ) : b < a")
-    assert SI.struct_form("(a b : ℕ) : a = b + 1") == SI.struct_form("(a b : ℕ) : b + 1 = a")
-    assert SI.struct_form("(p : Prop) : ∀ x : ℕ, x = x → p") == SI.struct_form("(p : Prop) (x : ℕ) (h : x = x) : p")
-    assert SI.struct_form("(s : Set ℕ) : ∀ x ∈ s, x = x").endswith("∀ x ∈ #0 , x = x")
-    assert SI.struct_form("[inst : Fintype α] (s : Finset α) : s = s").startswith("e #0")
-    assert SI.iff_halves("(a : ℕ) : a = 1 ↔ 1 = a") == ["(a : ℕ) (_h : a = 1) : 1 = a", "(a : ℕ) (_h : 1 = a) : a = 1"]
-    assert SI.iff_halves("(a : ℕ) : ∀ b, a = b ↔ b = a") == []
-    assert SI.constants("(s : Finset ℕ) : ∑ i ∈ s, f i = s.card") == ["Finset", "Nat", "card"]
-    assert SI.fts_body("(n : ℕ) : Nat.succ n = n + 1") == "Nat Nat.succ"
-    assert SI.i64("ffffffffffffffff" + "0" * 48) == -1 and SI.i64("7" + "0" * 63) == 0x7 << 60
-    assert SI.statement_of_text("import Mathlib\n\ndef d : ℕ := 1\n") is None
+    assert SK.struct_form("(a b : ℝ) : a > b") == SK.struct_form("(a b : ℝ) : b < a")
+    assert SK.struct_form("(a b : ℕ) : a = b + 1") == SK.struct_form("(a b : ℕ) : b + 1 = a")
+    assert SK.struct_form("(p : Prop) : ∀ x : ℕ, x = x → p") == SK.struct_form("(p : Prop) (x : ℕ) (h : x = x) : p")
+    assert SK.struct_form("(s : Set ℕ) : ∀ x ∈ s, x = x").endswith("∀ x ∈ #0 , x = x")
+    assert SK.struct_form("[inst : Fintype α] (s : Finset α) : s = s").startswith("e #0")
+    assert SK.iff_halves("(a : ℕ) : a = 1 ↔ 1 = a") == ["(a : ℕ) (_h : a = 1) : 1 = a", "(a : ℕ) (_h : 1 = a) : a = 1"]
+    assert SK.iff_halves("(a : ℕ) : ∀ b, a = b ↔ b = a") == []
+    assert SK.constants("(s : Finset ℕ) : ∑ i ∈ s, f i = s.card") == ["Finset", "Nat", "card"]
+    assert SK.fts_body("(n : ℕ) : Nat.succ n = n + 1") == "Nat Nat.succ"
+    assert SK.i64("ffffffffffffffff" + "0" * 48) == -1 and SK.i64("7" + "0" * 63) == 0x7 << 60
+    assert SK.statement_of_text("import Mathlib\n\ndef d : ℕ := 1\n") is None
 
 
 def test_binders_quantifiers_and_set_builders() -> None:
-    toks = SI.tokens("∀ (x : ℕ) (y : ℕ), ∃! z, {w | w = x} = {v : ℕ // v = y} ∧ fun t => t")
-    assert {"x", "y", "z", "w", "v", "t"} <= SI.bound_in(toks) and "∃!" in toks and "=>" in toks
-    assert SI.is_ident("x") and not SI.is_ident("") and not SI.is_ident("fun") and SI.is_ident(".foo")
-    assert SI.base("Set.Ici") == "Ici" and SI.base(".toReal") == "toReal" and SI.head("A.b") == "A"
+    toks = SK.tokens("∀ (x : ℕ) (y : ℕ), ∃! z, {w | w = x} = {v : ℕ // v = y} ∧ fun t => t")
+    assert {"x", "y", "z", "w", "v", "t"} <= SK.bound_in(toks) and "∃!" in toks and "=>" in toks
+    assert SK.is_ident("x") and not SK.is_ident("") and not SK.is_ident("fun") and SK.is_ident(".foo")
+    assert SK.base("Set.Ici") == "Ici" and SK.base(".toReal") == "toReal" and SK.head("A.b") == "A"
     peeled = "(p : Prop) : ∀ (x : ℕ) (y : ℕ) z, x = y → z = x → p"
-    assert SI.struct_form(peeled) == SI.struct_form("(p : Prop) (x y : ℕ) (z : _) (h1 : x = y) (h2 : z = x) : p")
-    assert SI.struct_form("(p : Prop) : ∀ x : ℕ x = x").endswith("∀ x : Nat x = x")  # no comma: left as it is
-    assert SI.struct_form("(f : ℕ → ℕ) : fun x => f x = f").endswith("fun x => #0 x = #0")
-    assert "[" not in SI.struct_form("[Fintype α] [DecidableEq α] (s : Finset α) : s.card = s.card")
-    assert SI.struct_form(": True") == " ⊢ True" and SI.struct_form("x y") == SI.struct_form("x y")
-    assert SI.struct_form("(a : ℕ) : ¬ a > 1") == "e #0 : Nat ⊢ ¬ #0 > 1"  # a negation is left as it is
-    assert SI.struct_form("(a b : ℕ) : a = b ∧ b = a") == "e #0 : Nat ; e #1 : Nat ⊢ #0 = #1 ∧ #1 = #0"
-    assert SI.struct_form("(x : ℝ) : ↑x = x.toNNReal") == "e #0 : Real ⊢ #0 = #0.toNNReal"
-    assert SI.struct_form("{a} (b) : a = b") == SI.struct_form("(a : _) (b : _) : a = b")
-    assert SI.constants("(x : ℝ) : x.toNNReal = 1 ∧ (2 : ℕ) = 2") == ["Nat", "Real", "toNNReal"]
+    assert SK.struct_form(peeled) == SK.struct_form("(p : Prop) (x y : ℕ) (z : _) (h1 : x = y) (h2 : z = x) : p")
+    assert SK.struct_form("(p : Prop) : ∀ x : ℕ x = x").endswith("∀ x : Nat x = x")  # no comma: left as it is
+    assert SK.struct_form("(f : ℕ → ℕ) : fun x => f x = f").endswith("fun x => #0 x = #0")
+    assert "[" not in SK.struct_form("[Fintype α] [DecidableEq α] (s : Finset α) : s.card = s.card")
+    assert SK.struct_form(": True") == " ⊢ True" and SK.struct_form("x y") == SK.struct_form("x y")
+    assert SK.struct_form("(a : ℕ) : ¬ a > 1") == "e #0 : Nat ⊢ ¬ #0 > 1"  # a negation is left as it is
+    assert SK.struct_form("(a b : ℕ) : a = b ∧ b = a") == "e #0 : Nat ; e #1 : Nat ⊢ #0 = #1 ∧ #1 = #0"
+    assert SK.struct_form("(x : ℝ) : ↑x = x.toNNReal") == "e #0 : Real ⊢ #0 = #0.toNNReal"
+    assert SK.struct_form("{a} (b) : a = b") == SK.struct_form("(a : _) (b : _) : a = b")
+    assert SK.constants("(x : ℝ) : x.toNNReal = 1 ∧ (2 : ℕ) = 2") == ["Nat", "Real", "toNNReal"]
 
 
 def test_theorem_sig_finds_the_named_theorem_levels_and_namespaces() -> None:
@@ -194,35 +195,35 @@ def test_theorem_sig_finds_the_named_theorem_levels_and_namespaces() -> None:
         "theorem _root_.t3 : 1 = 1 := rfl\nend A\n"
         "theorem t4 (n : ℕ) : n = n\n  | 0 => rfl\n  | k + 1 => rfl\n"
     )
-    t = SI.theorem_sig(text, "A.B.t1")
+    t = SK.theorem_sig(text, "A.B.t1")
     assert t is not None and t.name == "A.B.t1" and t.sig == ": True"
-    t2 = SI.theorem_sig(text, "A.t2")
+    t2 = SK.theorem_sig(text, "A.t2")
     assert t2 is not None and t2.levels == ["u"] and t2.sig == "(α : Sort u) : α = α"
-    t3 = SI.theorem_sig(text, "t3")
+    t3 = SK.theorem_sig(text, "t3")
     assert t3 is not None and t3.name == "t3"
-    last = SI.theorem_sig(text)
+    last = SK.theorem_sig(text)
     assert last is not None and last.name == "t4" and last.sig == "(n : ℕ) : n = n"
-    assert SI.theorem_sig("def x := 1\n") is None
-    ctxt = SI.context_of(text, t2.cmd, t2.cmds, ["u", "v"])
+    assert SK.theorem_sig("def x := 1\n") is None
+    ctxt = SK.context_of(text, t2.cmd, t2.cmds, ["u", "v"])
     assert "open A" in ctxt and "universe u v" in ctxt
 
 
 def test_the_resolver_and_opens() -> None:
-    assert SI.opens_of(["open A B", "open scoped C", "open D hiding x", "open E in", "set_option a b"]) == [
+    assert SK.opens_of(["open A B", "open scoped C", "open D hiding x", "open E in", "set_option a b"]) == [
         "A",
         "B",
         "D",
         "E",
     ]
     fulls = {"dbl": {"P.dbl"}, "sqrt": {"Real.sqrt"}}.get
-    r = SI.resolver(fulls, ["P"], ["Real"])
+    r = SK.resolver(fulls, ["P"], ["Real"])
     assert r("dbl") == "P.dbl" and r("sqrt") == "Real.sqrt" and r("ℕ") == "Nat" and r(".x") == ".x"
     assert r("_root_.dbl") == "P.dbl" and r("Other.dbl") == "Other.dbl"
-    assert SI.resolver(None, [], [])("ℝ") == "Real"
+    assert SK.resolver(None, [], [])("ℝ") == "Real"
 
 
 def test_strip_header_keeps_the_code() -> None:
-    assert SI.strip_header(HEADER + "\nimport Mathlib\n-- later\n") == "import Mathlib\n-- later\n"
+    assert SK.strip_header(HEADER + "\nimport Mathlib\n-- later\n") == "import Mathlib\n-- later\n"
 
 
 # ----------------------------------------------------------------------------- the published index

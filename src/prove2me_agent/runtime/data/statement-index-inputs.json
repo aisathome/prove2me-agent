@@ -1,0 +1,15 @@
+{
+ "_doc": "The Formalpedia input of `p2m-runtime statement-index build`: the wrapper that runs a build clones `repo` at `branch` with the sparse set `sparse`, and passes `<checkout>/<env_dir>` as --src, the checkout's commit as --commit and the first YYYY-MM-DD in that commit's subject as --date. `manifest` is the export's own record of the snapshot.",
+ "repo": "https://github.com/prove2me/formalpedia.git",
+ "branch": "main",
+ "env_dir": "envs/0df444a",
+ "sparse": [
+  "/MANIFEST.json",
+  "/README.md",
+  "/envs/0df444a/Theorems/",
+  "/envs/0df444a/Definitions/",
+  "/envs/0df444a/index-*.jsonl",
+  "/envs/0df444a/graph-*.jsonl"
+ ],
+ "manifest": "MANIFEST.json"
+}
