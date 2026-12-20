@@ -473,8 +473,14 @@ def test_the_selections_own_settings_file_approves_the_plans_it_writes(tmp_path:
     f = root / "trials" / "selection-t35.json"
     f.write_text(json.dumps(d))
     plan = P.load(root / "plans" / "t35.json")
-    del plan["per_source"]  # the selection takes one leaf per source
     assert A.unapproved(plan, f) is None
+    # the limit per source is checked for a plan with default-lane leaves, against the settings' own
+    with_leaves = {**plan, "blocks": [{"lane": "default"}]}
+    assert plan["per_source"] == 2 and d["selection"]["per_source"] == 1
+    assert A.plan_mismatch(with_leaves, A.load(f, 35)) == ["per_source: plan 2, settings 1"]
+    d["selection"]["per_source"] = 2
+    f.write_text(json.dumps(d))
+    assert A.plan_mismatch(with_leaves, A.load(f, 35)) == [] and A.unapproved(plan, f) is None
     assert A.unapproved(P.load(root / "plans" / "t35-mh.json"), f) is None
     d["approved"] = None
     f.write_text(json.dumps(d))
@@ -482,6 +488,21 @@ def test_the_selections_own_settings_file_approves_the_plans_it_writes(tmp_path:
     d["lanes"]["default"]["bogus"] = 1
     f.write_text(json.dumps(d))
     with pytest.raises(A.ApprovalError, match="bogus"):
+        A.load(f, 35)
+
+
+def test_earlier_two_lane_settings_approve_one_leaf_per_source(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    d: Json = json.loads((Path(__file__).resolve().parents[2] / "examples" / "settings.json").read_text())
+    d.update(trial=35, approved="approved: a synthetic trial for the tests")
+    del d["selection"]["leaves"], d["selection"]["per_source"]
+    d["selection"]["lane"], d["lanes"]["moderate_hard"]["leaves"] = 14, 8
+    f = root / "trials" / "selection-t35.json"
+    f.write_text(json.dumps(d))
+    assert A.load(f, 35)["selection"] == {"per_source": 1}
+    d["selection"]["per_source"] = 2  # the key came with the one trial size: a file mixing the two is refused
+    f.write_text(json.dumps(d))
+    with pytest.raises(A.ApprovalError, match="selection: False schema does not allow 2"):
         A.load(f, 35)
 
 

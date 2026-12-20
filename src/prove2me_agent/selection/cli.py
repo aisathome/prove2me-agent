@@ -125,6 +125,12 @@ def _existing_ids(st: State) -> dict[str, str]:
 def cmd_write(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
     res = read_json(a.run / "result.json.gz")
     now = utcnow()
+    over = choose.over_limit(res["assign"]["default"] + res["moderate_hard"] + res["assign"]["reserves"], s.per_source)
+    if over:
+        raise SystemExit(
+            f"write: the run's choice has more leaves than selection/per_source {s.per_source} allows from: "
+            f"{', '.join(over)}. The settings changed since the run: choose again with `run`, or restore them"
+        )
     if not a.dry_run:
         snap: Snapshot = read_json(a.run / "shortlist.json.gz") or empty_snapshot()
         probs = proposal.shortlist_problems(
@@ -190,9 +196,9 @@ def _fold(a: argparse.Namespace, s: Settings, st: State, res: dict[str, Any], di
     recs: list[YieldRecord] = [
         {"creator": x["created_by"], "usable": choose.yield_usable(x, s.platform_broken)} for x in res["items"]
     ]
-    taken: list[str] = [
-        x["theorem_id"] for x in sel.get("leaves", []) + sel.get("reserves", []) + sel.get("moderate_hard", [])
-    ]
+    # the trial's leaves only: a reserve was not run, so it is not taken and a later trial may have it in hand
+    chosen: list[dict[str, str]] = sel.get("leaves", []) + sel.get("moderate_hard", [])
+    taken = [x["theorem_id"] for x in chosen]
     st.close(
         looked,
         read_json(a.run / "readings.json", {}),
@@ -203,12 +209,7 @@ def _fold(a: argparse.Namespace, s: Settings, st: State, res: dict[str, Any], di
         closed_at=utcnow(),
         result_sha256=digest,
     )
-    st.extra.setdefault("leaf_ids", {}).update(
-        {
-            x["leaf_id"]: x["theorem_id"]
-            for x in sel.get("leaves", []) + sel.get("reserves", []) + sel.get("moderate_hard", [])
-        }
-    )
+    st.extra.setdefault("leaf_ids", {}).update({x["leaf_id"]: x["theorem_id"] for x in chosen})
     st.save()
     print(f"close: trial {s.trial}: {len(looked)} lookups, {len(taken)} leaves taken into {st.folder}")
 

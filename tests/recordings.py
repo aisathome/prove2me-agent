@@ -62,9 +62,10 @@ LOCAL_DETAIL = TESTS.parent / "work" / "recordings" / DETAIL  # where update-exp
 DIGESTED = ("eligible", "ranked", "items")  # the long lists: only their sha256 is in git
 FIRST = 10  # a digest mismatch lists this many of each kind of difference
 # Settings keys made required after trials 31 and 32 were recorded, with the value each recorded run used. Their
-# settings held no `own_accounts`, and their decisions were reproduced with none, so the list is empty. The replays
-# add these keys to the recorded settings (`converted`); the package itself has no default for any of them.
-ADDED_SINCE_RECORDED: dict[str, object] = {"own_accounts": []}
+# settings held no `own_accounts`, and their decisions were reproduced with none, so the list is empty; both took one
+# leaf per source. The replays add these keys to the recorded settings (`converted`); the package itself has no default
+# for any of them.
+ADDED_SINCE_RECORDED: dict[str, object] = {"own_accounts": [], "per_source": 1}
 # Trials 31 and 32 were recorded with two separately sized lanes (`selection.lane`, `lanes.moderate_hard.leaves`); a
 # trial has one size now. Each recording gets the number of leaves its run took: both ran out of rows with the
 # easy/moderate lane short, so the replay looks up what the run did and its moderate-hard leaves fill the same places.

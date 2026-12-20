@@ -135,6 +135,7 @@ def selection_record(s: Settings, result: Result, existing: dict[str, str], asof
         "rules": {
             "submissions_out": s.rule,
             "leaves": s.size,
+            "per_source": s.per_source,
             "fill_order": list(choose.FILL_ORDER),
             "reserves": s.reserves,
             "per_ns": s.per_ns,
@@ -188,6 +189,7 @@ def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
         f"t{s.trial}.json": {
             **_plan_head(s, lanes["default"]),
             "case_cap": {"gpu_h": lanes["default"]["case_cap_gpu_h"]},
+            "per_source": s.per_source,
             "text": f"Trial {s.trial} runs scaffold {lanes['default']['scaffold']} on {len(xs)} easy or moderate open "
             "leaves (the default lane) and the calibration leaf.",
             "blocks": [
@@ -250,6 +252,10 @@ def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def per_source_text(n: int) -> str:
+    return "one leaf per source" if n == 1 else f"at most {n} easy or moderate leaves per source"
+
+
 def markdown(sel: dict[str, Any]) -> str:
     """proposal.md: what was searched, what was chosen and why, for the person who approves it."""
     s = sel["search"]
@@ -270,7 +276,7 @@ def markdown(sel: dict[str, Any]) -> str:
         "",
         f"## Leaves ({len(chosen)} of {sel['rules']['leaves']}, shortfall {sel['shortfall']})",
         "",
-        "Filled easy first, then moderate, then moderate-hard, one leaf per source: "
+        f"Filled easy first, then moderate, then moderate-hard, {per_source_text(sel['rules']['per_source'])}: "
         + ", ".join(f"{n} {c}" for c, n in sel["filled"].items())
         + ".",
         "",

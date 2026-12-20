@@ -41,8 +41,9 @@ def _validator(package: str, name: str) -> Draft202012Validator:
 
 
 def _from_selection(d: Json) -> Json:
-    """A p2m-selection/1 file in the p2m-trial/1 shape this module checks: one leaf per source, the lanes' scaffold,
-    cap and pins."""
+    """A p2m-selection/1 file in the p2m-trial/1 shape this module checks: the leaves per source, the lanes'
+    scaffold, cap and pins. Earlier settings (two lane sizes) had no such key: they took one leaf per source."""
+    sel = cast(Json, d["selection"])
     lanes = cast(Json, d["lanes"])
 
     def lane(x: Json) -> Json:
@@ -53,7 +54,7 @@ def _from_selection(d: Json) -> Json:
         "trial": d["trial"],
         "approved": d.get("approved"),
         "plan": d["plan"],
-        "selection": {"per_source": 1},
+        "selection": {"per_source": 1 if "lane" in sel else sel["per_source"]},
         "lanes": {"default": lane(lanes["default"]), "moderate_hard": lane(lanes["moderate_hard"])},
     }
 

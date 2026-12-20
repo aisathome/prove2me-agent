@@ -5,7 +5,7 @@ moderate, then moderate-hard: `choose`).
 
 Per chunk of CHUNK rows in lookup order: the cheap lookups; a first reading of every readable unread candidate; a
 check reading of every easy/moderate first reading; the parent check of every readable confirmed easy/moderate
-candidate. It stops looking up once the usable easy/moderate sources reach the target (the trial's size + reserves),
+candidate. It stops looking up once the usable easy/moderate leaves reach the target (the trial's size + reserves),
 or when fewer than MIN_LEFT requests of the budget are left. When the trial is still short then, the moderate-hard
 candidates that would fill it get their parent check (`mh_fill`).
 
@@ -225,8 +225,10 @@ class Run:
         self.rank_info["eligible"] = len(rows)
         return self.ranked
 
-    def _usable_sources(self) -> int:
-        return len({x["source"] for x in self.items() if checks.usable(x)})
+    def _usable_leaves(self) -> int:
+        """The usable easy and moderate leaves a trial could take: at most `per_source` of each source."""
+        n = Counter(x["source"] for x in self.items() if checks.usable(x))
+        return sum(min(k, self.settings.per_source) for k in n.values())
 
     def lookups(self) -> str:
         """Look up and read the ranked rows chunk by chunk. Returns why it stopped: target, budget or rows."""
@@ -253,7 +255,7 @@ class Run:
                         self.lk.parent(x["row"], self.snap)
                         parented.add(x["theorem_id"])
             self._save()
-            if self._usable_sources() >= self.settings.target:
+            if self._usable_leaves() >= self.settings.target:
                 return "target"
         return "rows"
 
@@ -267,7 +269,7 @@ class Run:
         tried: set[str] = set()
         while True:
             cands = self.candidates()
-            f = choose.fill(cands, self.settings.size, self.settings.reserves)
+            f = choose.fill(cands, self.settings.size, self.settings.reserves, self.settings.per_source)
             taken = f["default"] + f["moderate_hard"] + f["reserves"]
             srcs = {x["source"] for x in taken}
             todo: list[Candidate] = []
@@ -313,7 +315,7 @@ class Run:
     def result(self, stopped: str = "rows") -> Result:
         its = self.items()
         rc = self.recheck_items([*self.settings.in_hand, *self._mh_in_hand()])
-        f = choose.fill(rc + its, self.settings.size, self.settings.reserves)
+        f = choose.fill(rc + its, self.settings.size, self.settings.reserves, self.settings.per_source)
         return {
             "stopped": stopped,
             "ranking": self.rank_info,

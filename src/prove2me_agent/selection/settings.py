@@ -37,6 +37,7 @@ class EnvironmentSettings(TypedDict):
 
 class SelectionSettings(TypedDict):
     leaves: int
+    per_source: int
     reserves: int
     lookup_budget: int
     req_per_usable: float
@@ -178,6 +179,11 @@ class Settings:
     def size(self) -> int:
         """The leaves the trial takes, whatever their class."""
         return self.sel["leaves"]
+
+    @property
+    def per_source(self) -> int:
+        """The most easy and moderate leaves one source gives; a moderate-hard leaf is its source's only one."""
+        return self.sel["per_source"]
 
     @property
     def reserves(self) -> int:

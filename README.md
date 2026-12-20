@@ -12,10 +12,10 @@ message it sends a model. The runtime's task loop follows.
 Chooses open theorems from [prove2me](https://prove2.me) for a proving trial: which leaves a model should try, read
 and classified before any GPU time is spent on them.
 
-A trial wants a fixed number of *leaves* (open theorems with no accepted reduction), one per source paper: as many as
-it can find that a model can be expected to prove, and harder ones for the places left. prove2me holds tens of thousands of open theorems, and each costs API
-requests to check and a model reading to classify, so the selection spends a request budget where usable leaves are
-most likely:
+A trial wants a fixed number of *leaves* (open theorems with no accepted reduction), only a few from any
+one paper: as many as it can find that a model can be expected to prove, and harder ones for the places left. prove2me
+holds tens of thousands of open theorems, and each costs API requests to check and a model reading to classify, so the
+selection spends a request budget where usable leaves are most likely:
 
 1. **Scan** the theorems created since the last scan and drop, for good, what the listing alone rules out
    (wrong environment, too young, a famous open problem, personal data, ...). The rest joins the pool.
@@ -25,8 +25,8 @@ most likely:
    the first fact that puts the theorem out; a cache keeps every answer for the next run.
 4. **Read**: a model classifies every clean candidate against a fixed rubric (`src/prove2me_agent/selection/data/rubric.md`);
    easy and moderate readings are checked by a second reading with the full definitions.
-5. **Choose** the trial's leaves, one per source, in fill order: easy first, then moderate, then moderate-hard, up to
-   the trial's size (`selection.leaves`). **Write** the proposal: `selection.json`, `proposal.md` and the plan files a
+5. **Choose** the trial's leaves, a limited number per source, in fill order: easy first, then moderate, then
+   moderate-hard, up to the trial's size (`selection.leaves`). **Write** the proposal: `selection.json`, `proposal.md` and the plan files a
    trial runner reads.
 
 Every rule, and why it is there, is in [RULES.md](RULES.md).
@@ -56,8 +56,10 @@ the lookup cache and every finished reading. Nothing is posted anywhere.
 
 The settings file is checked against `src/prove2me_agent/selection/data/settings.schema.json`; `examples/settings.json`
 (trial 32's, with one trial size) is a complete example. The keys the selection reads are required: one left out stops the run with an
-error naming it. `selection.leaves` is the trial's size and `selection.reserves` the leaves kept in reserve; one run
-gives the whole trial, whatever its mix of classes, and the proposal counts each class and the shortfall. Settings
+error naming it. `selection.leaves` is the trial's size and `selection.reserves` the leaves kept in reserve;
+`selection.per_source` is the most easy and moderate leaves one paper gives (a moderate-hard leaf is always its
+paper's only one). One run gives the whole trial, whatever its mix of classes, and the proposal counts each class and
+the shortfall. Settings
 written for two separately sized lanes (`selection.lane` with `lanes.moderate_hard.leaves`) are refused with a message
 that says so; the runtime still posts a trial approved under them. Put your own prove2me usernames in `selection.own_accounts` (`[]` only if you have none), or theorems
 you created become candidates. The selection itself posts nothing to prove2me; it only reads.

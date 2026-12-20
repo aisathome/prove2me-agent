@@ -105,15 +105,18 @@ is not one of them.
   class, non-orphans come before orphans. Within those, easy and moderate leaves keep the candidates' order (leaves
   in hand first, then lookup order), and moderate-hard leaves are ordered check-read first, then not uncertain, small
   closure, few definitions, leaves in hand, lookup order.
-- **The trial** takes the first leaf of each source (one paper or file) in fill order, up to its size. One leaf per
-  source, across the classes, keeps the trial from measuring one paper. So a source gives its easiest usable leaf.
-- **Reserves** (`selection.reserves`) are the next leaves in fill order from sources the trial did not take; they may
-  be of any of the three classes.
+- **The trial** takes the leaves in fill order, up to its size, within a limit per source (one paper or file), which
+  keeps it from measuring one paper: at most `selection.per_source` easy and moderate leaves, and a moderate-hard leaf
+  only from a source that gives no other. At 1 a source gives its easiest usable leaf. At 2 a second easy or moderate
+  leaf goes before a moderate-hard one: usable easy and moderate leaves are scarce and come from few papers, so a
+  limit of one leaves some out while moderate-hard leaves take their places.
+- **Reserves** (`selection.reserves`) are the next leaves in fill order, within the same limits (the trial's leaves and
+  the reserves count together); they may be of any of the three classes.
 - **Shortfall**: when the three classes together do not fill the trial, the proposal says how many leaves are missing
   and takes no leaf of another class.
-- The run stops looking up when the usable easy and moderate sources reach the trial's size plus the reserves (the
-  trial then needs no moderate-hard leaf), when the rows run out, or when fewer than 3 requests of the budget are
-  left. The budget is what the leaves still wanted cost lately, times 1.5, at most the settings' cap.
+- The run stops looking up when the usable easy and moderate leaves, counted within the limit per source, reach the
+  trial's size plus the reserves (the trial then needs no moderate-hard leaf), when the rows run out, or when
+  fewer than 3 requests of the budget are left. The budget is what the leaves still wanted cost lately, times 1.5, at most the settings' cap.
 - The lookups check parents only for easy and moderate candidates. When the lookups end with the trial or its reserves
   short, the best moderate-hard candidates without a parent check get theirs, one per source not yet taken and as many
   as leaves are missing, until nothing is missing, no candidate is left or the budget is spent. The moderate-hard leaves in
@@ -128,7 +131,8 @@ shortlist refresh in the last 120 minutes and still show it open, unsubmitted an
 cached fact. The trial's leaves go into two plans, by class: the easy and moderate leaves with the calibration leaf
 (the default lane), and the moderate-hard leaves (the moderate-hard lane). The first runs the calibration leaf first,
 then its leaves, harder class first: the run order is not the fill order. Writing a proposal removes a plan file an
-earlier write left that the proposal no longer has.
+earlier write left that the proposal no longer has. A saved choice that takes more from a source than the settings
+allow now is refused: the plan would state a limit its leaves do not keep.
 
 ## Closing a trial (`state.py`, `cli.py`)
 
@@ -136,6 +140,7 @@ earlier write left that the proposal no longer has.
 |---|---|
 | `close` folds a trial's run into the state once: the fold is recorded (`folded` in `yields.json`: trial, time, the digest of the run's result file, lookups and leaves added), and a trial with a record is refused before anything is written, whether it is the same run or another | the state is one lasting folder; a second fold would count every lookup of the run twice in the creator counts, which order the next trial's lookups |
 | the record is in the file of the creator counts, and that file is written last | the counts are the one part a repeated fold changes; a fold interrupted before that file left no record and unchanged counts, so it can be run again, and one with a record is complete |
+| only the trial's own leaves are recorded as taken, not its reserves | a reserve was not run: "taken" means a trial ran it, and a later trial may have it in hand |
 | one `close` at a time on a state (a file lock), reading the state again under the lock; a proposal whose trial is not the settings' is not folded | two closes started together would both pass the check and overwrite each other's counts; settings paired with another trial's run would fold the wrong trial and block the right one |
 | a state with no record (written before the record existed) takes the next fold and starts the record with it; trials folded into it earlier are not guarded | an existing state must keep working, and its earlier folds cannot be reconstructed reliably |
 
