@@ -116,6 +116,14 @@ through this package's screens, the lookups, the leaves taken, the readings, the
 the lookup cache. `migration.json` in the state folder records the counts. `work/` is git-ignored: keep the state
 there or anywhere outside the repository.
 
+### Earlier runs, for the previously-failed half
+
+`p2m-select failed-pool --tasks tasks.json.gz --trials t21-t45 --run DIR` writes `DIR/leaf-runs.json`: one record per
+(trial, leaf) from a saved task list (`p2m-runtime tasks list --public --json`), offline, with how far each run got
+and whether it proved the leaf. A run proved its leaf when its outline, an in-place `rest` task or its assembly ended
+`proved` (`proved_by`, `proved_role`); a proved hole is one step only. `--trials` takes names and `tA-tB` ranges,
+comma-separated.
+
 ### Requests
 
 The prove2me client waits 0.5 s before every request, backs off 60 s on a 429 or 5xx and stops the run on a second

@@ -10,6 +10,8 @@
     p2m-select close   --settings tN.json --run DIR     fold the run into the state
     p2m-select migrate-state [--from DIR] [--lookup-cache FILE] --settings tN.json --state DIR
                                                         a state folder from the research files
+    p2m-select failed-pool --tasks FILE --trials t21-t45[,bench-...] --run DIR
+                                                        DIR/leaf-runs.json from a saved task list, offline
 
 The state folder is --state or P2M_STATE_DIR; the prove2me key is P2M_API_KEY; the readers are --reader-first and
 --reader-check, or P2M_READER_FIRST and P2M_READER_CHECK (default: qwen first, claude-code check; see config.py).
@@ -27,7 +29,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import api, choose, headless, migrate, proposal, readers, scan
+from . import api, choose, failed_pool, headless, migrate, proposal, readers, scan
 from .cache import Cache
 from .config import READERS, RESEARCH_LOOKUP_CACHE, Config
 from .lookups import empty_snapshot
@@ -240,12 +242,33 @@ def cmd_migrate(a: argparse.Namespace, cfg: Config) -> None:
     print(f"migrate-state: the state is in {a.state}")
 
 
+def cmd_failed_pool(a: argparse.Namespace) -> None:
+    if a.tasks is None or a.trials is None or a.run is None:
+        raise SystemExit("failed-pool: give --tasks, --trials and --run")
+    if not a.tasks.exists():
+        raise SystemExit(f"failed-pool: no task list at {a.tasks}")
+    try:
+        trials = failed_pool.trials_of(a.trials)
+        tasks = failed_pool.tasks_of(read_json(a.tasks))
+    except ValueError as e:
+        raise SystemExit(f"failed-pool: {e}") from None
+    runs = failed_pool.leaf_runs(tasks, trials)
+    write_json(a.run / "leaf-runs.json", runs)
+    proved = [x for x in runs if x["proved"]]
+    by_rest = sum(1 for x in proved if x["proved_role"] == "rest")
+    still_open = sum(1 for x in runs if not x["proved"] and x["open_tasks"])
+    print(
+        f"failed-pool: {len(runs)} leaf-runs, {len(proved)} proved ({by_rest} by an in-place rest task), "
+        f"{still_open} unproved with open tasks; {a.run / 'leaf-runs.json'}"
+    )
+
+
 COMMANDS = {"scan": cmd_scan, "run": cmd_run, "refresh": cmd_refresh, "write": cmd_write, "close": cmd_close}
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="p2m-select", description=(__doc__ or "").split("\n\n")[0])
-    ap.add_argument("command", choices=(*COMMANDS, "migrate-state"))
+    ap.add_argument("command", choices=(*COMMANDS, "migrate-state", "failed-pool"))
     ap.add_argument("--settings", type=Path)
     ap.add_argument("--run", "--out", dest="run", type=Path, help="the run folder")
     ap.add_argument("--state", type=Path, help="the state folder (default: P2M_STATE_DIR)")
@@ -273,7 +296,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rev", help="migrate-state: the Mathlib revision the pool must match")
     ap.add_argument("--own-account", action="append", help="migrate-state: our prove2me username (repeatable)")
     ap.add_argument("--force", action="store_true", help="migrate-state: replace an existing state")
+    ap.add_argument("--tasks", type=Path, help="failed-pool: the saved task list (JSON, or .gz)")
+    ap.add_argument("--trials", help="failed-pool: the trials to read, e.g. t21-t45,bench-t29-v21")
     a = ap.parse_args(argv)
+    if a.command == "failed-pool":
+        cmd_failed_pool(a)
+        return 0
     cfg = Config.from_env()
     a.state = a.state or cfg.state_dir
     if a.state is None:
