@@ -43,7 +43,7 @@ from prove2me_agent.runtime.holes import resume as RS
 from prove2me_agent.runtime.holes import rules as RL
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes import tasks as TK
-from prove2me_agent.runtime.holes.ledger import Ledger
+from prove2me_agent.runtime.holes.ledger import Ledger, TrialTries
 
 Json = dict[str, Any]
 Spec = T.ModelRun  # this module runs after a claimed task's rounds: its spec has the worker's `task` and `date`
@@ -96,12 +96,14 @@ class World:
     sleep: Callable[[float], None] = time.sleep
 
 
-def step_world(w: World) -> World:
-    """The world of one task step (`after_run`, `assemble`, `closed_hole`): its ledger as a snapshot, so the step's
-    decisions read each object once (`ledger.Snapshot`). The snapshot lives as long as the step's call, no longer;
-    the step drops what it holds (`forget`) after each wait in which other hosts may have written: the outline's
-    extraction, a Lean check, a model call, a create's retry."""
-    return replace(w, led=w.led.snapshot())
+def step_world(w: World, spec: T.Spec) -> World:
+    """The world of one task step (`after_run`, `assemble`, `closed_hole`, `adopt_outline`): its ledger as a snapshot,
+    so the step's decisions read each object once (`ledger.Snapshot`). The snapshot lives as long as the step's call,
+    no longer; the step drops what it holds (`forget`) after each wait in which other hosts may have written: the
+    outline's extraction, a Lean check, a model call, a create's retry. Under `try_scope: trial` (v27) the step
+    reads the snapshot as its trial does (`state.tries`): every decision, budget and task of the step counts this
+    trial's tries of a step; the outline's extraction keeps the ledger of its own (`World.extract`)."""
+    return replace(w, led=ST.tries(w.led.snapshot(), spec))
 
 
 # ----------------------------------------------------------------------------- the model's files
@@ -584,6 +586,58 @@ def _outline_rules(w: World, spec: Spec, m: Mapping[str, Any], raw: Path) -> Non
         )
 
 
+def scope_lines(w: World, spec: Spec, m: Mapping[str, Any]) -> int:
+    """v27 (`try_scope: trial`): one `try_scope` line per step of the accepted outline that is not proved and has
+    tries of other trials set aside (the in-place gaps too, `kind` rest): those tries (task, trial, outcome, failure,
+    whether each kept a file and notes), the status the step would have had with them (`env_status`) and the one it
+    has (`status`), and the number of its next try. Returns the lines written; none under `try_scope: env`."""
+    led = w.led
+    if not isinstance(led, TrialTries) or not RL.on(spec):
+        return 0
+    att = ST.limits(spec)[0]
+    keys: list[tuple[str, Json, int | None]] = [
+        (str(r["key"]), r, int(r["index"])) for r in ST.rows_of(m) if r.get("kind") == "lemma" and r.get("key")
+    ]
+    if m.get("inplace") and m.get("base") and m.get("env"):
+        keys.append((A.rest_key(dict(m)), {}, None))
+    n, seen = 0, set[str]()
+    for key, row, index in keys:
+        aside = ST.by_time(led.set_aside(key))
+        if not aside or led.proof(key) or key in seen:  # two rows of one statement share a key: one line, the first's
+            continue
+        seen.add(key)
+        if index is None:
+            now, env = ST.rest_status(led, m), ST.rest_status(led.unscoped(), m)
+        else:
+            now = ST.hole_status(led, row, att, True)["status"]
+            env = ST.hole_status(led.unscoped(), row, att, True)["status"]
+        RL.write(
+            led,
+            spec,
+            "try_scope",
+            hole=key,
+            inputs={
+                "gen": m["gen"],
+                "kind": "rest" if index is None else "hole",
+                "index": index,
+                "tries": [
+                    {
+                        "task": a.get("task"),
+                        "trial": a.get("trial"),
+                        "outcome": a.get("outcome"),
+                        "failure": a.get("failure"),
+                        "file": bool(a.get("last_text")),
+                        "notes": bool(a.get("notes") or a.get("said") or a.get("said_session")),
+                    }
+                    for a in aside
+                ],
+            },
+            outcome={"set_aside": len(aside), "env_status": env, "status": now, "try": len(led.attempts(key)) + 1},
+        )
+        n += 1
+    return n
+
+
 def reused_steps(led: Ledger, m: Mapping[str, Any]) -> list[int]:
     """v24 (`resume`): the outline's lemma steps that start proved by a model's proof (an earlier trial's, reused by
     their statement key), not by the pre-pass."""
@@ -669,6 +723,7 @@ def _accepted_outline(
         return []
     if not probe:
         _outline_rules(w, spec, m, raw)
+        scope_lines(w, spec, m)
         patch = D.precheck_patch(dspec, m, w.led)
         if patch is not None:
             g = D.gates(dspec, m, w.led, ST.ledger_leaf(spec), patch)
@@ -753,7 +808,7 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
     `ask`: the step pre-check's model call (None: no pre-check). Returns the result's `score.v5` record."""
     v5 = ST.obj(spec.get("v5"))
     role, order = ST.role_of(spec), int(spec.get("order") or 0)
-    w = step_world(w)
+    w = step_world(w, spec)
     led = w.led
     final = ST.obj(st.get("final"))
     rounds = [ST.obj(r) for r in ST.items(st.get("rounds"))]
@@ -970,7 +1025,7 @@ def assemble(spec: Spec, lf: Json, raw: Path, w: World) -> Json:
     ledger; a proof gets its explanation. {"outcome", "detail", "check_outcome", "fp" (the proof's imports, for its
     leaf.json), "next" (a failed assembly's decision: its repair, or the end; else None)}."""
     v5 = ST.obj(spec.get("v5"))
-    w = step_world(w)
+    w = step_world(w, spec)
     m = ST.manifest_of(w.led, spec, v5.get("gen"))
     asm = raw / "assembly"
     if m is None:
@@ -1075,7 +1130,7 @@ def closed_hole(spec: Spec, raw: Path, raw_ref: str, w: World) -> Json | None:
     """A hole task whose step the ledger has closed already (another task, the pre-pass, an import, a reuse) ends at
     its start, no model: outcome `closed`; the leaf's next tasks follow from the ledger as after any hole task. The
     result (without provenance), or None when the step is open."""
-    w = step_world(w)
+    w = step_world(w, spec)
     by = closed_by(w.led, spec) or reuse_at_start(w, spec, raw)
     if not by:
         return None
@@ -1165,7 +1220,7 @@ def adopt_outline(spec: Spec, lf: Json, raw: Path, raw_ref: str, w: World) -> Js
     if (raw / "rounds.json").exists():  # resumed after its model ran: it goes on as the model's outline
         lf["v24_resume"] = {**rs, "mode": "fresh", "fallback": "model_ran"}
         return None
-    w = step_world(w)
+    w = step_world(w, spec)
     src = ST.obj(rs.get("from"))
     have = w.led.manifests(str(src.get("trial")), ST.ledger_leaf(spec))
     old = next((x for x in have if x.get("gen") == src.get("gen")), None)
@@ -1196,6 +1251,7 @@ def adopt_outline(spec: Spec, lf: Json, raw: Path, raw_ref: str, w: World) -> Js
     m = RC.commit_outline(w.led, {**m, **RS.manifest_fields(spec, lf)}, spec)
     RC.record_outline_run(w.led, spec, {"outcome": "outline"}, [])
     _outline_rules(w, spec, m, raw)
+    scope_lines(w, spec, m)
     out: Json = {"role": "skeleton", "gen": 1, "adopted": True, "reused": reused}
     out.update(holes=m["n"], lemmas=m["lemmas"], inplace=m["inplace"])
     dspec, rstate = with_reserve(w, spec)

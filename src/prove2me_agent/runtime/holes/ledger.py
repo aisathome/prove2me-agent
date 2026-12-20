@@ -26,6 +26,10 @@ ledger through a `Snapshot`: each object and each listing is fetched once, and t
 What another host writes meanwhile is seen by the next step, or after `forget`, which a step calls after each of its
 long waits (a Lean check, a model call). A write-once that lost its race is never answered from the snapshot: the
 object is read from the store again, so the loser reads the winner's record as before.
+
+Tries: a statement's attempts are kept per environment, whichever trial made them (`all_attempts`). What a leaf's
+decisions read is `attempts`: the same list, unless the task's scaffold scopes tries to the trial (`try_scope`,
+`TrialTries`), where another trial's try that neither proved the step nor showed or claimed it false is set aside.
 """
 
 from __future__ import annotations
@@ -198,7 +202,7 @@ class Ledger:
     def _k(self, *parts: str) -> str:
         return self.prefix + "/".join(parts)
 
-    def snapshot(self) -> Snapshot:
+    def snapshot(self) -> Ledger:
         """This ledger read through a memo, for one task step (the module's docstring)."""
         return Snapshot(self)
 
@@ -236,9 +240,18 @@ class Ledger:
     def add_attempt(self, key: str, task: str, rec: Json) -> None:
         self.st.put(self._k(self.env, key, "attempts", f"{task}.json"), _dumps(rec))
 
-    def attempts(self, key: str) -> list[Json]:
+    def all_attempts(self, key: str) -> list[Json]:
+        """Every attempt of the statement in this environment, whichever trial made it."""
         pre = self._k(self.env, key, "attempts") + "/"
         return [json.loads(self.st.get(k)) for k in self.st.list(pre) if k.endswith(".json")]
+
+    def attempts(self, key: str) -> list[Json]:
+        """The statement's attempts as a leaf's decisions read them: every one (`TrialTries` sets some aside)."""
+        return self.all_attempts(key)
+
+    def unscoped(self) -> Ledger:
+        """This ledger with every trial's tries (itself; `TrialTries` gives the ledger it reads)."""
+        return self
 
     def same_statement(self, sig_key: str) -> list[str]:
         """Keys of the same statement in any context."""
@@ -308,6 +321,56 @@ class Ledger:
         n, k = found[-1]
         rec: Json = json.loads(self.st.get(k))
         return {**rec, "attempt": n}
+
+
+def env_wide(a: Mapping[str, Any]) -> bool:
+    """An attempt every trial reads, whatever the scope of tries: a proof (a proved step is reused), a step shown
+    false (a disproof our check accepted, plausible's counterexample) and a session that ended on the model's claim
+    that the step is false (an outline with such a step is refused at its gate, in every trial)."""
+    return (
+        a.get("outcome") in ("proved", "rest_done", "disproved")
+        or a.get("failure") == "false"
+        or bool(a.get("claimed_false"))
+    )
+
+
+def of_trial(a: Mapping[str, Any], trial: str) -> bool:
+    """The attempt is `trial`'s: by its `trial`; a record without one (none the package writes) by its task's id
+    (`<trial>-<leaf>-...`), and one that names neither is taken as the trial's own."""
+    t = a.get("trial")
+    if t is not None:
+        return str(t) == trial
+    task = str(a.get("task") or "")
+    return not task or task.startswith(trial + "-")
+
+
+class TrialTries(Ledger):
+    """A ledger as one trial's decisions read it under `try_scope: trial`: the same store, objects and writes, but
+    `attempts` leaves out another trial's tries that are not `env_wide`: a step such a try failed is open again, on
+    its first try, in this trial. Everything else of the environment stays: proofs, statements, the steps shown or
+    claimed false, the manifests and records of every trial. `set_aside` names what was left out; `unscoped` is the
+    ledger underneath (what a resume, the carry and the free-retry grant read)."""
+
+    def __init__(self, led: Ledger, trial: str) -> None:
+        base = led.unscoped()
+        super().__init__(base.st, base.env, base.prefix, base.legacy)
+        self._base, self.trial = base, trial
+
+    def attempts(self, key: str) -> list[Json]:
+        return [a for a in self.all_attempts(key) if of_trial(a, self.trial) or env_wide(a)]
+
+    def set_aside(self, key: str) -> list[Json]:
+        """The other trials' tries of the statement that `attempts` leaves out."""
+        return [a for a in self.all_attempts(key) if not (of_trial(a, self.trial) or env_wide(a))]
+
+    def unscoped(self) -> Ledger:
+        return self._base
+
+    def snapshot(self) -> Ledger:
+        return TrialTries(self._base.snapshot(), self.trial)
+
+    def forget(self) -> None:
+        self._base.forget()
 
 
 class Snapshot(Ledger):

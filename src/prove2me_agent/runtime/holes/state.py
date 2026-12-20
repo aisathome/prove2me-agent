@@ -10,7 +10,9 @@ A leaf's tasks (ids from `<trial>-<leaf id>`):
     asm       <outline>-asm[-a<n>]         the assembly: no model, our full check
 
 The records are the research runtime's (`holes/ledger.py`); a step's status counts every attempt of the same
-statement in the same environment, whichever leaf or trial made it.
+statement in the same environment, whichever leaf or trial made it. Under `try_scope: trial` (v27) the decisions read
+the ledger through `tries`: another trial's try that neither proved the step nor showed or claimed it false is set
+aside, so the step is open, on its first try, in each trial.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from prove2me_agent.runtime import scaffold as S
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import text as H
 from prove2me_agent.runtime.holes.assemble import rest_key
-from prove2me_agent.runtime.holes.ledger import Ledger
+from prove2me_agent.runtime.holes.ledger import Ledger, TrialTries
 
 Json = dict[str, Any]
 Spec = T.Spec
@@ -74,6 +76,22 @@ def scaffold_of(spec: Spec) -> S.Scaffold:
 def moderate_hard(spec: Spec) -> bool:
     """The leaf's rubric class is moderate-hard (v26's rules hold for those leaves only; a probe is none)."""
     return spec.get("rubric_class") == MODERATE_HARD and not spec.get("probe")
+
+
+def tries(led: Ledger, spec: Spec) -> Ledger:
+    """The ledger as the task's leaf decides from it, by its scaffold's `try_scope`: `env`, the ledger as it is (a
+    step's tries are every trial's); `trial` (v27), this trial's view of it (`ledger.TrialTries`: a step's status,
+    its try number, its second try, its disproof attempt and the untried siblings count this trial's tries, with the
+    proofs and the steps shown or claimed false of every trial). A view of the same trial is returned as it is."""
+    scope = scaffold_of(spec).try_scope
+    match scope:
+        case "env":
+            return led
+        case "trial":
+            trial = str(spec["trial"])
+            return led if isinstance(led, TrialTries) and led.trial == trial else TrialTries(led, trial)
+        case _:
+            assert_never(scope)
 
 
 def obj(x: object) -> Json:

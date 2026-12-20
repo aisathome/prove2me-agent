@@ -58,7 +58,9 @@ def statement_sha256(lf: Mapping[str, Any]) -> str | None:
 
 
 def env_ledger(led: Ledger, env: str) -> Ledger:
-    """The ledger of environment `env` in the same store (this one for its own)."""
+    """The ledger of environment `env` in the same store (this one for its own), with every trial's tries whatever
+    the task's `try_scope`: a resume classifies the earlier trial's outline by that trial's own tries."""
+    led = led.unscoped()
     return led if env == led.env else Ledger(led.st, env, led.prefix, led.legacy)
 
 

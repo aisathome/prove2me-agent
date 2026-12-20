@@ -202,13 +202,14 @@ def check_error_infra(
 ) -> Json:
     """A `check_error` or `infra` end as unscored infrastructure: failure `infra`, `unscored`, `free_retry` when it is
     the first of its kind on this step from another task, and `kept`: our check's verdict and the files it judged.
-    {} for any other outcome."""
+    {} for any other outcome. The free retry is granted once per statement in the environment, whatever the scope
+    of tries (`all_attempts`): a statement our check cannot judge gets one free task, not one in every trial."""
     if outcome not in ("check_error", "infra"):
         return {}
     task = ST.obj(spec.get("v5")).get("task")  # the same task recorded again (a resume) keeps its own retry
     first = not any(
         a.get("free_retry") and a.get("task") != task and a.get("unscored", "check_error") == outcome
-        for a in led.attempts(key)
+        for a in led.all_attempts(key)
     )
     ck = check or {}
     fs = {n: t for n, t in (files or {}).items() if t is not None}

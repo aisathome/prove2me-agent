@@ -130,7 +130,9 @@ are declared in full in `src/prove2me_agent/runtime/data/scaffolds/`: v22; v23, 
 v23 with the features of [RULES.md, Scaffold v24](RULES.md#scaffold-v24-declared-features-v22-and-v23-declare-each-one-off)
 turned on; v25, which is v23 with only v24's resume and depth-first order
 ([RULES.md, Scaffold v25](RULES.md#scaffold-v25-v23-with-two-of-v24s-features)), its budget v23's; and v26, which is
-v25 with three rules for moderate-hard leaves ([RULES.md, Scaffold v26](RULES.md#scaffold-v26-v25-with-three-rules-for-moderate-hard-leaves)); a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
+v25 with three rules for moderate-hard leaves ([RULES.md, Scaffold v26](RULES.md#scaffold-v26-v25-with-three-rules-for-moderate-hard-leaves)); and v27,
+which is v26 with a step's tries counted per trial and the earlier trials' outline records in the outline's prompt
+([RULES.md, Scaffold v27](RULES.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records)); a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
 
 - the **task spec** contract, `data/task-spec.schema.json` (version 2): a poster checks a spec with it before posting,
   and the runtime refuses one that does not validate;
@@ -227,6 +229,18 @@ texts and is claimed as v25 is. `p2m-runtime budget-table --settings S --scaffol
 posts it alone or as the A/B arm of a v25 or v23 plan; those scaffolds log what rule E would have done (a `first_step`
 rule line, `applied` false) and decide as before. The rules are in
 [RULES.md, Scaffold v26](RULES.md#scaffold-v26-v25-with-three-rules-for-moderate-hard-leaves).
+
+### Scaffold v27
+
+v27 is v26 with two keys, each for every leaf. `try_scope: trial`: a leaf's decisions count this trial's tries of a
+step, so a step an earlier trial failed is open again on a full first try; proofs, steps shown or claimed false and
+the free retry stay shared by every trial, and a resume still reads what the earlier trial's steps did. Each step
+with tries set aside writes a `try_scope` rule line. `earlier_outlines`: an outline's first prompt says what the
+earlier trials' outline tasks of the leaf recorded (accepted or not, our check's reasons, the task's notes), newest
+first, at most 4 tasks and 2,500 characters. Its budget table is v26's (`p2m-runtime budget-table --settings S
+--scaffold v27 --against v26` prints no delta), it is claimed as v26 is, and a plan posts it alone or as an A/B arm.
+The rules are in
+[RULES.md, Scaffold v27](RULES.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records).
 
 ### Use
 

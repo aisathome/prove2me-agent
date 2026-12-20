@@ -5,7 +5,8 @@
 - `task_leaf`: the leaf under the task's own name (its id is the task id, so the tree, the sandbox and the evidence
   are the task's), with what its role adds: a hole task runs its hole's leaf (the spec's, else the ledger's), and
   v23's arm B starts from the try it continues (its file as the seed, its notes as `continued`); an outline after the
-  first gets the earlier outlines' steps and findings, an in-place task its seed and lines (`holes.seed`).
+  first gets the earlier outlines' steps and findings, an in-place task its seed and lines (`holes.seed`); under
+  v27's `earlier_outlines` every outline gets what the earlier trials' outline tasks recorded (`v27_outlines`).
   `full=False` is the id and paths only, without the ledger (cleanup, checkpoints).
 - `refuse_platform_imports`: a leaf that pins platform imports goes back to the queue (the check cannot stub them).
 - `leaf_imports`: the leaf's Formalpedia imports for this run: an assembly repair's imports added, then the imports
@@ -213,6 +214,23 @@ def _offered(x: object) -> P.Offered | None:
     )
 
 
+def _earlier(x: Json) -> P.EarlierOutline:
+    """v27: one earlier trial's outline task as the leaf holds it (`holes.seed.earlier_outlines`)."""
+    return P.EarlierOutline(
+        trial=str(x.get("trial") or ""),
+        gen=int(x.get("gen") or 1),
+        accepted=bool(x.get("accepted")),
+        outcome=_opt_str(x.get("outcome")),
+        reasons=tuple(
+            P.EarlierReason(round=_opt_int(r.get("round")), outcome=_opt_str(r.get("outcome")), text=str(r["text"]))
+            for r in (ST.obj(v) for v in ST.items(x.get("reasons")))
+        ),
+        not_written=bool(x.get("not_written")),
+        time_cap=bool(x.get("time_cap")),
+        notes=_opt_str(x.get("notes") or None),
+    )
+
+
 def _outline_task(lf: Json) -> P.OutlineTask:
     rep = ST.obj(lf.get("v13_repair"))
     history = [ST.obj(r) for r in ST.items(lf.get("v16_rejected"))]
@@ -241,6 +259,7 @@ def _outline_task(lf: Json) -> P.OutlineTask:
         seeded_from_outline=bool(lf.get("seed_text")),
         offered=_offered(lf.get("v13_offered")),
         carry=bool(lf.get("v13_carry")),
+        earlier=tuple(_earlier(ST.obj(x)) for x in ST.items(lf.get("v27_outlines"))),
     )
 
 

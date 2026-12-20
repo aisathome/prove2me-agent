@@ -15,7 +15,7 @@ from aisathome_harness.checkpoint import StoreError
 
 from prove2me_agent.runtime import store as S
 from prove2me_agent.runtime.holes import ledger as HL
-from prove2me_agent.runtime.holes.ledger import DirStore, Ledger, Memo, Snapshot, Store
+from prove2me_agent.runtime.holes.ledger import DirStore, Ledger, Memo, Store
 
 Json = dict[str, Any]
 T, LEAF = "t9", "p2m-abc123"
@@ -60,7 +60,7 @@ def mem() -> MemStore:
     return MemStore()
 
 
-def pair(mem: MemStore) -> tuple[Ledger, Snapshot]:
+def pair(mem: MemStore) -> tuple[Ledger, Ledger]:
     """(another host's ledger, this step's snapshot) over the same store."""
     other = Ledger(mem, "env")
     return other, other.snapshot()

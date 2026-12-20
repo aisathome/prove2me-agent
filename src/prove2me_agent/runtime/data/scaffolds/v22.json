@@ -204,6 +204,8 @@
   "step_floors": null,
   "first_outline_stop": null,
   "sorry_fix_stop": false,
+  "try_scope": "env",
+  "earlier_outlines": null,
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,
