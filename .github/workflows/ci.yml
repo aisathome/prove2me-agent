@@ -34,11 +34,13 @@ jobs:
       - name: Install
         run: uv sync --locked --group dev
       # The runtime's tests need the AIs@home harness (stdlib only, not on PyPI): the release the runners use, pinned
-      # by commit. `uv run` leaves it in place (an inexact sync).
+      # by commit in tests/harness.lock with its version (tests/unit/test_harness_pin.py holds the stubs in typings/
+      # and every scaffold's harness_min to it). `uv run` leaves it in place (an inexact sync).
       - name: Install the harness
-        run: >-
-          uv pip install --no-deps
-          "aisathome-harness @ git+https://github.com/aisathome/aisathome@daf18b04281f006d0a4d2d755c804d7648bbfb36#subdirectory=harness"
+        run: |
+          commit="$(jq -er .commit tests/harness.lock)"
+          uv pip install --no-deps \
+            "aisathome-harness @ git+https://github.com/aisathome/aisathome@${commit}#subdirectory=harness"
       - name: Lint
         run: uv run --locked ruff check . && uv run --locked ruff format --check .
       - name: Workflow lint
