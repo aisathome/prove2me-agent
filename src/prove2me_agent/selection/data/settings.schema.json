@@ -25,9 +25,10 @@
       "additionalProperties": false,
       "required": ["reserves", "lookup_budget", "req_per_usable", "per_ns", "per_ns_proven", "submissions_out", "in_hand", "mh_in_hand", "own_accounts", "platform_broken"],
       "properties": {
-        "leaves": {"type": "integer", "minimum": 0, "description": "The trial's size: the leaves it takes, one per source, filled easy first, then moderate, then moderate-hard. The calibration leaf is not counted."},
+        "leaves": {"type": "integer", "minimum": 0, "description": "The trial's size: the leaves it takes, filled easy first, then moderate, then moderate-hard. The calibration leaf is not counted."},
+        "per_source": {"type": "integer", "minimum": 1, "description": "The most easy and moderate leaves one source (a paper or file) gives the trial and its reserves. A moderate-hard leaf is always its source's only one."},
         "lane": {"type": "integer", "minimum": 0, "description": "Earlier settings only (two separately sized lanes): the easy/moderate leaves wanted. Still valid, so a trial approved under it can be posted; a selection does not run from it."},
-        "reserves": {"type": "integer", "minimum": 0, "description": "Leaves kept in reserve: the next ones in fill order, from sources the trial did not take."},
+        "reserves": {"type": "integer", "minimum": 0, "description": "Leaves kept in reserve: the next ones in fill order, within the same limits per source."},
         "lookup_budget": {"type": "integer", "minimum": 0, "description": "The most prove2me requests the run may make."},
         "req_per_usable": {"type": "number", "exclusiveMinimum": 0, "description": "Requests one usable leaf cost lately; sizes the budget."},
         "per_ns": {"type": "integer", "minimum": 1, "description": "The most candidates a namespace gives, counting earlier lookups."},
@@ -39,8 +40,8 @@
         "platform_broken": {"$ref": "#/$defs/theorems", "description": "Theorems whose proofs prove2me's own check rejects; {} when there are none."}
       },
       "if": {"required": ["lane"]},
-      "then": {"properties": {"leaves": false}},
-      "else": {"required": ["leaves"]}
+      "then": {"properties": {"leaves": false, "per_source": false}},
+      "else": {"required": ["leaves", "per_source"]}
     },
     "lanes": {
       "type": "object",

@@ -95,6 +95,19 @@ def test_a_state_without_a_record_takes_a_fold_and_records_it(
     assert read_json(old_state / "yields.json")["folded"] == [rec]  # with the counts, in the one file
 
 
+def test_the_reserves_are_not_taken(run: Path, old_state: Path) -> None:
+    f = run / "proposal" / "selection.json"
+    sel = json.loads(f.read_text())
+    sel["reserves"] = [{"leaf_id": "p2m-000002", "theorem_id": "t2"}]
+    sel["moderate_hard"] = [{"leaf_id": "p2m-000003", "theorem_id": "t3"}]
+    f.write_text(json.dumps(sel))
+    assert close(run, old_state) == 0
+    st = State.load(old_state)
+    assert st.taken == {"t0", "t1", "t3"} and st.folded[0]["taken"] == 2
+    assert st.extra["leaf_ids"] == {"p2m-000001": "t1", "p2m-000003": "t3"}
+    assert "t2" in st.looked  # it was looked up, so it comes back only as a leaf in hand
+
+
 def test_a_second_fold_is_refused_and_changes_nothing(run: Path, old_state: Path, tmp_path: Path) -> None:
     assert close(run, old_state) == 0
     before = files(old_state)

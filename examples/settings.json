@@ -75,6 +75,7 @@
   "own_accounts": [],
   "per_ns": 3,
   "per_ns_proven": 8,
+  "per_source": 1,
   "platform_broken": {
    "ae1f4e6a-543a-4637-8ebe-c73d133eea1d": "burau_cfPair_tail_of_div_zero",
    "cecf23cd-2040-40a8-8fc0-8aaf877837cf": "burau_cfList_Lm_mul",

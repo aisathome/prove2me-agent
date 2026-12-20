@@ -4,9 +4,9 @@ moderate-hard.
 
 The candidates are the leaves in hand, then the lookups in lookup order. The fill order puts every usable easy leaf
 first, then every usable moderate one, then the moderate-hard ones; within a class non-orphans come before orphans.
-The trial takes the first leaf of each source in that order, up to its size; the reserves are the next leaves of
-sources not yet taken. One leaf per source keeps a trial from measuring one paper. A moderate-hard leaf is so chosen
-only for a place the easy and moderate leaves leave open.
+The trial takes the leaves in that order, up to its size, and the reserves are the next ones. A source gives at most
+`per_source` easy and moderate leaves, and a moderate-hard leaf only when it gives no other: the limit keeps a trial
+from measuring one paper. A moderate-hard leaf is so chosen only for a place the easy and moderate leaves leave open.
 
 Moderate-hard leaves: readings whose only hard signal is `long_chain` (no analysis, no structure), with no flag, no
 false-statement risk, not trivial, no likely proof by reuse, and a complete parent check. Their order within the
@@ -15,6 +15,7 @@ class: check-read, not uncertain, a small closure, few definitions, lookup order
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TypedDict
 
 from . import rubric
@@ -67,14 +68,16 @@ def fill_order(cands: list[Candidate]) -> list[Candidate]:
     return out
 
 
-def fill(cands: list[Candidate], size: int, reserves: int) -> Fill:
-    """The trial's leaves and reserves: the first leaf of each source in fill order, `size` leaves, then `reserves`
-    more. `cands` are in candidate order: the leaves in hand, then the lookups."""
+def fill(cands: list[Candidate], size: int, reserves: int, per_source: int) -> Fill:
+    """The trial's leaves and reserves: `size` leaves in fill order, then `reserves` more. A source gives at most
+    `per_source` easy and moderate leaves to both together, and a moderate-hard leaf only when it gives no other.
+    `cands` are in candidate order: the leaves in hand, then the lookups; a theorem that is in both is one leaf."""
     chosen: list[Candidate] = []
     res: list[Candidate] = []
-    srcs: set[str] = set()
+    given: Counter[str] = Counter()
+    seen: set[str] = set()
     for x in fill_order(cands):
-        if x["source"] in srcs:
+        if x["theorem_id"] in seen or given[x["source"]] >= (1 if is_mh(x) else per_source):
             continue
         if len(chosen) < size:
             chosen.append(x)
@@ -82,13 +85,21 @@ def fill(cands: list[Candidate], size: int, reserves: int) -> Fill:
             res.append(x)
         else:
             break
-        srcs.add(x["source"])
+        given[x["source"]] += 1
+        seen.add(x["theorem_id"])
     return {
         "default": [x for x in chosen if not is_mh(x)],
         "moderate_hard": [x for x in chosen if is_mh(x)],
         "reserves": res,
         "shortfall": max(0, size - len(chosen)),
     }
+
+
+def over_limit(leaves: list[Candidate], per_source: int) -> list[str]:
+    """The sources that give `leaves` more than the limit allows ([] for a choice `fill` makes at `per_source`)."""
+    n = Counter(x["source"] for x in leaves)
+    mh = {x["source"] for x in leaves if is_mh(x)}
+    return sorted(s for s, k in n.items() if k > (1 if s in mh else per_source))
 
 
 def is_mh(x: Candidate) -> bool:

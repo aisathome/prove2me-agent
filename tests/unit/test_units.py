@@ -17,6 +17,7 @@ from prove2me_agent.common.prove2me import Answer
 from prove2me_agent.selection import (
     api,
     choose,
+    cli,
     facts,
     lean,
     proposal,
@@ -367,7 +368,7 @@ def names(xs: list[Candidate]) -> list[str]:
 
 def test_fill_takes_one_leaf_per_source() -> None:
     cands = [cand("a1", "A"), cand("a2", "A"), cand("b1", "B"), cand("c1", "C", flags=["x"])]
-    f = choose.fill(cands, size=3, reserves=1)
+    f = choose.fill(cands, size=3, reserves=1, per_source=1)
     assert names(f["default"]) == ["a1", "b1"] and f["shortfall"] == 1
     assert f["reserves"] == [] and f["moderate_hard"] == []
 
@@ -375,24 +376,24 @@ def test_fill_takes_one_leaf_per_source() -> None:
 def test_fill_prefers_easy_over_moderate() -> None:
     # candidate order (in hand, then lookup order) decides only within a class
     cands = [cand("m1", "M", "moderate"), cand("m2", "N", "moderate"), cand("e1", "E"), cand("e2", "F")]
-    f = choose.fill(cands, size=3, reserves=0)
+    f = choose.fill(cands, size=3, reserves=0, per_source=1)
     assert names(f["default"]) == ["e1", "e2", "m1"] and f["shortfall"] == 0
     # a source gives its easiest usable leaf, whichever was looked up first
     both = [cand("am", "A", "moderate"), cand("ae", "A"), cand("bm", "B", "moderate")]
-    assert names(choose.fill(both, size=2, reserves=0)["default"]) == ["ae", "bm"]
+    assert names(choose.fill(both, size=2, reserves=0, per_source=1)["default"]) == ["ae", "bm"]
 
 
 def test_fill_takes_moderate_hard_only_for_what_easy_and_moderate_leave() -> None:
     hard = [cand(f"h{k}", f"H{k}", "moderate-hard") for k in range(4)]
     em = [cand("m1", "M", "moderate"), cand("e1", "E")]
-    f = choose.fill(hard + em, size=4, reserves=0)
+    f = choose.fill(hard + em, size=4, reserves=0, per_source=1)
     assert names(f["default"]) == ["e1", "m1"] and names(f["moderate_hard"]) == ["h0", "h1"] and f["shortfall"] == 0
     # enough easy and moderate leaves: no moderate-hard leaf, however many there are
     full = [cand(f"e{k}", f"E{k}") for k in range(3)] + [cand("m1", "M", "moderate")]
-    f = choose.fill(hard + full, size=4, reserves=0)
+    f = choose.fill(hard + full, size=4, reserves=0, per_source=1)
     assert names(f["default"]) == ["e0", "e1", "e2", "m1"] and f["moderate_hard"] == []
     # one leaf per source across the classes: a source's moderate-hard leaf is not a second leaf of it
-    f = choose.fill([cand("e1", "E"), cand("eh", "E", "moderate-hard"), cand("h", "H", "moderate-hard")], 3, 0)
+    f = choose.fill([cand("e1", "E"), cand("eh", "E", "moderate-hard"), cand("h", "H", "moderate-hard")], 3, 0, 1)
     assert names(f["default"]) == ["e1"] and names(f["moderate_hard"]) == ["h"] and f["shortfall"] == 1
 
 
@@ -406,9 +407,9 @@ def test_fill_puts_non_orphans_first_within_each_class_only() -> None:
         cand("h", "H", "moderate-hard"),
     ]
     assert names(choose.fill_order(cands)) == ["e", "eo", "m", "mo", "h", "ho"]
-    f = choose.fill(cands, size=3, reserves=0)
+    f = choose.fill(cands, size=3, reserves=0, per_source=1)
     assert names(f["default"]) == ["e", "eo", "m"]  # an easy orphan before a moderate non-orphan
-    f = choose.fill(cands, size=6, reserves=0)
+    f = choose.fill(cands, size=6, reserves=0, per_source=1)
     assert names(f["default"]) == ["e", "eo", "m", "mo"] and names(f["moderate_hard"]) == ["h", "ho"]
 
 
@@ -421,10 +422,10 @@ def test_fill_reports_the_shortfall_when_the_three_classes_run_out() -> None:
         cand("u", "U", "moderate-hard", parent_checked=False),
         cand("r", "R", "moderate", reuse_likely=True),
     ]
-    f = choose.fill(cands, size=5, reserves=2)
+    f = choose.fill(cands, size=5, reserves=2, per_source=1)
     assert names(f["default"]) == ["e", "m"] and names(f["moderate_hard"]) == ["h"]
     assert f["shortfall"] == 2 and f["reserves"] == []
-    assert choose.fill([], size=0, reserves=0)["shortfall"] == 0
+    assert choose.fill([], size=0, reserves=0, per_source=1)["shortfall"] == 0
 
 
 def test_fill_reserves_continue_the_fill_order_from_other_sources() -> None:
@@ -436,10 +437,69 @@ def test_fill_reserves_continue_the_fill_order_from_other_sources() -> None:
         cand("h1", "D", "moderate-hard"),
         cand("h2", "E", "moderate-hard"),
     ]
-    f = choose.fill(cands, size=2, reserves=2)
+    f = choose.fill(cands, size=2, reserves=2, per_source=1)
     assert names(f["default"]) == ["e1", "m1"] and f["moderate_hard"] == []
     assert names(f["reserves"]) == ["m2", "h1"] and f["shortfall"] == 0  # never a second leaf of a taken source
-    assert choose.fill(cands, size=2, reserves=0)["reserves"] == []
+    assert choose.fill(cands, size=2, reserves=0, per_source=1)["reserves"] == []
+
+
+def test_fill_takes_more_easy_and_moderate_leaves_of_a_source_when_the_settings_say_so() -> None:
+    cands = [
+        cand("a1", "A"),
+        cand("a2", "A", "moderate"),
+        cand("a3", "A", "moderate"),
+        cand("ah", "A", "moderate-hard"),
+        cand("b1", "B", "moderate"),
+        cand("c1", "C", "moderate-hard"),
+        cand("c2", "C", "moderate-hard"),
+        cand("d1", "D", "moderate-hard"),
+    ]
+    one = choose.fill(cands, size=3, reserves=0, per_source=1)
+    assert names(one["default"]) == ["a1", "b1"] and names(one["moderate_hard"]) == ["c1"]
+    # the second easy or moderate leaf of a source goes before a moderate-hard one; the third does not go
+    two = choose.fill(cands, size=3, reserves=0, per_source=2)
+    assert names(two["default"]) == ["a1", "a2", "b1"] and two["moderate_hard"] == []
+    # a moderate-hard leaf is always its source's only one
+    full = choose.fill(cands, size=8, reserves=0, per_source=2)
+    assert names(full["moderate_hard"]) == ["c1", "d1"] and full["shortfall"] == 3
+    # the trial and its reserves count together
+    res = choose.fill(cands, size=1, reserves=3, per_source=2)
+    assert names(res["default"]) == ["a1"] and names(res["reserves"]) == ["a2", "b1", "c1"]
+
+
+def test_fill_takes_a_theorem_once_when_it_is_in_hand_and_looked_up() -> None:
+    cands = [cand("a1", "A"), cand("a1", "A"), cand("b1", "B", "moderate")]
+    f = choose.fill(cands, size=3, reserves=1, per_source=2)
+    assert names(f["default"]) == ["a1", "b1"] and f["shortfall"] == 1 and f["reserves"] == []
+
+
+def test_over_limit_names_the_sources_a_choice_takes_too_much_from() -> None:
+    xs = [cand("a1", "A"), cand("a2", "A"), cand("b1", "B"), cand("c", "C", "moderate-hard")]
+    assert choose.over_limit(xs, 2) == [] and choose.over_limit(xs, 1) == ["A"]
+    assert choose.over_limit([*xs, cand("ch", "C", "moderate-hard"), cand("bh", "B", "moderate-hard")], 2) == ["B", "C"]
+
+
+def test_write_refuses_a_choice_made_under_a_looser_limit(tmp_path: Path) -> None:
+    from prove2me_agent.selection.store import write_json
+
+    assign = {"default": [cand("a1", "A"), cand("a2", "A")], "reserves": [], "shortfall": 0}
+    write_json(tmp_path / "run" / "result.json.gz", {"assign": assign, "moderate_hard": []}, indent=None)
+    (tmp_path / "s.json").write_text(json.dumps(settings_dict()))  # per_source 1
+    args = ["write", "--settings", str(tmp_path / "s.json"), "--run", str(tmp_path / "run"), "--state", str(tmp_path)]
+    with pytest.raises(SystemExit, match=r"more leaves than selection/per_source 1 allows from: A\."):
+        cli.main([*args, "--dry-run"])
+    assert not (tmp_path / "run" / "dry-run").exists()
+
+
+@pytest.mark.parametrize(("per_source", "leaves"), [(1, 1), (2, 2), (3, 3), (4, 3)])
+def test_the_lookups_count_the_usable_leaves_the_trial_could_take(
+    per_source: int, leaves: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = run_of(2, FakeClient({"x": {}}, []))
+    run.settings.raw["selection"]["per_source"] = per_source
+    found = [cand("a1", "A"), cand("a2", "A"), cand("a3", "A", "moderate"), cand("h", "H", "moderate-hard")]
+    monkeypatch.setattr(run, "items", lambda: found)
+    assert run._usable_leaves() == leaves
 
 
 def test_moderate_hard_leaves_keep_their_order_within_the_class() -> None:
@@ -451,7 +511,7 @@ def test_moderate_hard_leaves_keep_their_order_within_the_class() -> None:
         cand("near", "N", "moderate-hard", rank=2),
         cand("flagged", "G", "moderate-hard", flags=["x"]),
     ]
-    assert names(choose.fill(xs, size=4, reserves=0)["moderate_hard"]) == ["near", "far", "unchecked"]
+    assert names(choose.fill(xs, size=4, reserves=0, per_source=1)["moderate_hard"]) == ["near", "far", "unchecked"]
 
 
 def run_of(size: int, client: FakeClient) -> Any:
@@ -532,7 +592,7 @@ def test_the_proposal_is_one_trial_and_a_leafs_lane_follows_its_class() -> None:
     d["selection"] |= {"leaves": 3, "reserves": 1}
     d["lanes"]["default"]["case_cap_gpu_h"], d["lanes"]["moderate_hard"]["case_cap_gpu_h"] = 2.0, 2.5
     s = Settings.from_dict(d)
-    f = choose.fill(cands, s.size, s.reserves)
+    f = choose.fill(cands, s.size, s.reserves, s.per_source)
     res: Any = {
         "stopped": "rows",
         "ranking": {"eligible": 5, "prescreened": {}},
@@ -556,7 +616,11 @@ def test_the_proposal_is_one_trial_and_a_leafs_lane_follows_its_class() -> None:
     assert list(lane["blocks"][1]["classes"].values()) == ["moderate", "easy"]
     assert list(mh["blocks"][0]["classes"].values()) == ["moderate-hard"]
     assert list(lane["blocks"][1]["orphans"]) == [sel["leaves"][0]["leaf_id"]]
+    assert lane["per_source"] == s.per_source == 1 and sel["rules"]["per_source"] == 1
     md = proposal.markdown(sel)
+    assert "moderate-hard, one leaf per source: 1 easy" in md
+    two = {**sel, "rules": {**sel["rules"], "per_source": 2}}
+    assert "moderate-hard, at most 2 easy or moderate leaves per source: 1 easy" in proposal.markdown(two)
     assert "## Leaves (3 of 3, shortfall 0)" in md and "1 easy, 1 moderate, 1 moderate-hard." in md
     rows = [ln for ln in md.splitlines() if ln.startswith("| p2m-")]
     assert [ln.split(" | ")[2] for ln in rows] == ["easy", "moderate", "moderate-hard", "moderate-hard"]
@@ -645,10 +709,10 @@ def test_the_settings_types_list_the_keys_the_schema_does() -> None:
         set(lane["properties"]) | (set(mh["properties"]) - {"leaves"}),
         set(lane["required"]) | set(mh["required"]),
     )
-    assert top["selection"]["else"] == {"required": ["leaves"]} and "leaves" not in mh["required"]
+    assert top["selection"]["else"] == {"required": ["leaves", "per_source"]} and "leaves" not in mh["required"]
 
 
-@pytest.mark.parametrize("key", ["leaves", "own_accounts", "per_ns", "platform_broken"])
+@pytest.mark.parametrize("key", ["leaves", "own_accounts", "per_ns", "per_source", "platform_broken"])
 def test_settings_without_a_selection_key_fail_and_name_it(key: str) -> None:
     d = settings_dict()
     del d["selection"][key]
@@ -677,6 +741,7 @@ def two_lane_dict() -> dict[str, Any]:
     """Settings as they were written for two separately sized lanes."""
     d = settings_dict()
     d["selection"]["lane"] = d["selection"].pop("leaves")
+    del d["selection"]["per_source"]
     d["lanes"]["moderate_hard"]["leaves"] = 8
     return d
 
