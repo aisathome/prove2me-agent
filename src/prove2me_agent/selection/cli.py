@@ -19,6 +19,10 @@ The state folder is --state or P2M_STATE_DIR; the prove2me key is P2M_API_KEY; t
 from __future__ import annotations
 
 import argparse
+import fcntl
+import gzip
+import hashlib
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -29,7 +33,7 @@ from .config import READERS, RESEARCH_LOOKUP_CACHE, Config
 from .lookups import empty_snapshot
 from .settings import Settings
 from .shapes import Row, Snapshot
-from .state import State, YieldRecord
+from .state import AlreadyFolded, State, YieldRecord
 from .store import read_json, utcnow, write_json, write_text
 
 
@@ -137,8 +141,46 @@ def cmd_write(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> Non
     print(f"write: {out}")
 
 
+def _refuse_fold(e: AlreadyFolded, run: Path, digest: str | None) -> SystemExit:
+    if digest is None:
+        which = f"{run} has no result to compare"
+    elif digest == e.record["result_sha256"]:
+        which = f"{run} is the run that was folded"
+    else:
+        which = f"{run} is another run than the one that was folded"
+    return SystemExit(f"close: {e}; {which}. A trial is folded once: nothing was written.")
+
+
 def cmd_close(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
-    res = read_json(a.run / "result.json.gz")
+    result = a.run / "result.json.gz"
+    data = result.read_bytes() if result.exists() else None
+    digest = hashlib.sha256(data).hexdigest() if data is not None else None
+    earlier = st.fold_of(s.trial)
+    if earlier is not None:
+        raise _refuse_fold(AlreadyFolded(earlier, st.folder), a.run, digest)
+    if data is None or digest is None:
+        raise SystemExit(f"close: no result in {a.run}: nothing to fold")
+    # one close at a time on a state: the state is read again under the lock, so a close that ran meanwhile is seen
+    a.state.mkdir(parents=True, exist_ok=True)
+    with open(a.state / "close.lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        st = State.load(a.state)
+        try:
+            _fold(a, s, st, json.loads(gzip.decompress(data)), digest)
+        except AlreadyFolded as e:
+            raise _refuse_fold(e, a.run, digest) from None
+
+
+def _fold(a: argparse.Namespace, s: Settings, st: State, res: dict[str, Any], digest: str) -> None:
+    sel: dict[str, Any] = read_json(a.run / "proposal" / "selection.json") or {}
+    if sel and sel.get("trial") != s.trial:
+        raise SystemExit(
+            f"close: the proposal in {a.run} is trial {sel.get('trial')}'s, the settings are trial {s.trial}'s: "
+            "nothing was written"
+        )
+    earlier = st.fold_of(s.trial)
+    if earlier is not None:
+        raise AlreadyFolded(earlier, st.folder)
     snap = read_json(a.run / "snapshot.json.gz")
     sc = read_json(a.run / "scan.json.gz")
     if sc and sc["complete"]:
@@ -149,11 +191,19 @@ def cmd_close(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> Non
     recs: list[YieldRecord] = [
         {"creator": x["created_by"], "usable": choose.yield_usable(x, s.platform_broken)} for x in res["items"]
     ]
-    sel: dict[str, Any] = read_json(a.run / "proposal" / "selection.json") or {}
     taken: list[str] = [
         x["theorem_id"] for x in sel.get("leaves", []) + sel.get("reserves", []) + sel.get("moderate_hard", [])
     ]
-    st.close(looked, read_json(a.run / "readings.json", {}), recs, read_json(a.run / "definitions.json.gz", {}), taken)
+    st.close(
+        looked,
+        read_json(a.run / "readings.json", {}),
+        recs,
+        read_json(a.run / "definitions.json.gz", {}),
+        taken,
+        trial=s.trial,
+        closed_at=utcnow(),
+        result_sha256=digest,
+    )
     st.extra.setdefault("leaf_ids", {}).update(
         {
             x["leaf_id"]: x["theorem_id"]
@@ -161,7 +211,7 @@ def cmd_close(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> Non
         }
     )
     st.save()
-    print(f"close: {len(looked)} lookups, {len(taken)} leaves taken into {st.folder}")
+    print(f"close: trial {s.trial}: {len(looked)} lookups, {len(taken)} leaves taken into {st.folder}")
 
 
 def cmd_migrate(a: argparse.Namespace, cfg: Config) -> None:
