@@ -251,6 +251,7 @@ p2m-runtime worker [--submit] [--once]    # the queue worker (runner)
 p2m-runtime reconcile [--since DAY]       # the submit tasks' results against the gateway's
 p2m-runtime release claims --claim-kinds p2m-v17   # or p2m-v18, the canary kind
 p2m-runtime release package --tree T --out O --commit C   # the env key from the tree's own data/lean-env/
+p2m-runtime statement-index build --src ENV --commit C --date DAY --out DIR   # the statement index of an export
 ```
 
 The operator's commands (`runtime/ops/`) run on the operator's machine. Each reads only the configuration it needs:
@@ -281,6 +282,29 @@ prove2me or may have; so running it twice creates nothing the second time.
 needs the AIs@home harness (`aisathome_harness`, 0.4.1 or later) on the Python path, and the package's own
 dependencies: `jsonschema` and what it pulls in (one of them, `rpds-py`, is a compiled wheel). The Lean environment
 and the sandbox's knowledge mount ship in the package (`runtime/data/`).
+
+### The statement index
+
+A task asks the statement index whether its statement is already stated or proved on prove2me, and what it may
+import (`runtime/statement_index.py`). The index is one SQLite file per commit of Formalpedia, prove2me's public
+Apache-2.0 export, and this package builds it (`runtime/statement_index_build.py`):
+
+```sh
+p2m-runtime statement-index inputs        # the export's repository, branch, environment folder and sparse paths
+p2m-runtime statement-index build --src CHECKOUT/envs/0df444a --commit SHA --date YYYY-MM-DD --out DIR
+p2m-runtime statement-index digest DIR/index.sqlite   # a content digest: equal for two builds of one export
+```
+
+`build` reads a checkout of the export (statements and definitions, no proofs: `inputs` lists the paths), takes about
+an hour on one core per half million theorems, needs no Lean, model or harness, and writes `DIR/index.sqlite` and
+`DIR/build.json`. Cloning the export, the schedule and publishing the file to the runners are the operator's. The
+builder and the reader compute a statement's keys with the same functions (`runtime/statement_keys.py`), a test
+builds an index and looks it up with the reader, and another pins the keys of known statements: a change that would
+make a published index stop matching fails there. The export's two layouts are both read, by the builder and by a
+task: the flat one (`Theorems/Thm_<slug>.lean`) and the sharded one (`Theorems/hex_XX/hex_YY/Thm_<slug>.lean`, with
+module names to match). A leaf's text and a workspace keep the platform's flat module names, so a statement has the
+same keys under either layout and a file fetched from a sharded export is written with flat imports. The rules are in
+[RULES.md, The statement index's builder](RULES.md#the-statement-indexs-builder-statement_index_buildpy-statement_keyspy).
 
 ### Configuration
 
@@ -421,6 +445,8 @@ src/prove2me_agent/runtime/
   records.py    JSON record helpers
   safefs.py     reading a model's files without following links out of the tree
   index.py      the statement index's interface and its import helpers
+  statement_keys.py         a statement's index keys, constants and full-text body (builder and reader)
+  statement_index_build.py  the statement index's builder (data/statement-index-inputs.json)
   check/
     lean.py     the Lean interface (workspace, build, kernel replay), the kernel's verdict, Lean's errors
     scan.py     the file scan: forbidden words, options, imports

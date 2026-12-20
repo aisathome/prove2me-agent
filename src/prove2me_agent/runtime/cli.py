@@ -5,6 +5,7 @@ p2m-runtime worker [--submit] [--once]    the queue worker (instance `submit` or
 p2m-runtime run-task SPEC OUT ERR         the worker's child: one task to its end (also cleanup-task, checkpoint-task)
 p2m-runtime reconcile [--since DATE]      the submit tasks' results against the gateway's (exit 1: some left wrong)
 p2m-runtime release write DIR --commit C  DIR/RELEASE.json (also: release claims, release show, release package)
+p2m-runtime statement-index build ...     the statement index from a checkout of the export (also: inputs, digest)
 p2m-runtime scaffold show                 the scaffold declaration, as loaded and checked
 p2m-runtime spec check FILE...            check task specs against the contract (exit 1 on any error)
 p2m-runtime release check FILE            check a RELEASE.json against its schema (also: release schema, eligible)
@@ -28,11 +29,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, assert_never, cast, get_args
 
-from prove2me_agent.runtime import config, ops, prompts, release, scaffold, spec
+from prove2me_agent.runtime import config, ops, prompts, release, scaffold, spec, statement_keys
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -447,6 +449,37 @@ def cmd_release(a: argparse.Namespace) -> int:
             raise SystemExit(f"release: claims, write, package or show; not {other!r}")
 
 
+def cmd_statement_index(a: argparse.Namespace) -> int:
+    from prove2me_agent.runtime import statement_index_build as B
+
+    match a.action:
+        case "inputs":
+            print(json.dumps(B.inputs(), indent=1))
+            return 0
+        case "build":
+            if not release.COMMIT_RE.fullmatch(a.commit):
+                print("--commit: 40 hex (the export's commit)", file=sys.stderr)
+                return 2
+            if not B.DATE_RE.fullmatch(a.date):
+                print("--date: YYYY-MM-DD (the export's snapshot day)", file=sys.stderr)
+                return 2
+            if not a.src.is_dir() or not any(a.src.glob("index-*.jsonl")):
+                print(f"--src {a.src}: no index-*.jsonl (the export's environment folder)", file=sys.stderr)
+                return 1
+            st = B.build(a.src, a.commit, a.date, a.out, a.key_env, a.limit)
+            print(json.dumps({k: v for k, v in st.items() if k != "examples"}, indent=1, ensure_ascii=False))
+            return 0
+        case "digest":
+            try:
+                print(json.dumps(B.digest(a.path), indent=1, ensure_ascii=False))
+            except (ValueError, OSError, sqlite3.Error) as e:
+                print(e, file=sys.stderr)
+                return 1
+            return 0
+        case other:
+            raise SystemExit(f"statement-index: inputs, build or digest; not {other!r}")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="p2m-runtime",
@@ -549,6 +582,19 @@ def main(argv: list[str] | None = None) -> int:
         help="package: a lake-manifest.json that must give the tree's own environment key (default: the tree's own)",
     )
     p.set_defaults(fn=cmd_release)
+    p = sub.add_parser("statement-index", help="build the statement index from a checkout of the export")
+    acts = p.add_subparsers(dest="action", required=True)
+    acts.add_parser("inputs", help="the export selection a build reads (repo, branch, sparse paths, env folder)")
+    q = acts.add_parser("build", help="OUT/index.sqlite and OUT/build.json; prints the counts")
+    q.add_argument("--src", type=Path, required=True, help="the export's environment folder: <checkout>/<env_dir>")
+    q.add_argument("--commit", required=True, help="the export's commit (40 hex)")
+    q.add_argument("--date", required=True, help="the export's snapshot day, YYYY-MM-DD")
+    q.add_argument("--out", type=Path, required=True, help="the output folder")
+    q.add_argument("--key-env", default=statement_keys.KEY_ENV, help="the key environment (default: the ledger's)")
+    q.add_argument("--limit", type=int, help="stop after this many theorems (a trial build)")
+    q = acts.add_parser("digest", help="an index's content digest: equal for two builds of the same export")
+    q.add_argument("path", type=Path, help="an index.sqlite")
+    p.set_defaults(fn=cmd_statement_index)
     ops.register(sub)
     a = ap.parse_args(argv)
     if a.fn is cmd_child:
