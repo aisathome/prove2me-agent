@@ -101,6 +101,20 @@ def _sum(rows: list[Json], key: str) -> Any:
     return sum(r.get(key) or 0 for r in rows)
 
 
+def round_tokens(rounds: list[Json]) -> Json | None:
+    """The rounds' own token counts summed (`rounds.round_tokens`: every step_finish of the rounds, output plus
+    reasoning as `completion`, input plus cache as `prompt`), which a trial's summary sets against the rounds' model
+    minutes. They differ from `tokens_out` (the session export's output tokens, a compaction's summary included). None
+    when a round has no count (a record from before the count, events that could not be read)."""
+    if not rounds or not all(isinstance(r.get("completion_tokens"), int) for r in rounds):
+        return None
+    return {
+        "completion": _sum(rounds, "completion_tokens"),
+        "prompt": _sum(rounds, "prompt_tokens"),
+        "steps_without_usage": _sum(rounds, "steps_without_usage"),
+    }
+
+
 def leaf_row(lf: Json, raw: Path) -> tuple[Json, str]:
     """The leaf's line of the results table from its evidence in `raw`, and the final outcome's name."""
     rounds, final = leaf_rounds(raw)
@@ -143,6 +157,7 @@ def leaf_row(lf: Json, raw: Path) -> tuple[Json, str]:
         "tokens_in": usage.get("prompt"),
         "tokens_cached": usage.get("cached_read"),
         "tokens_out": usage.get("completion"),
+        "round_tokens": round_tokens(rounds),
         "detail": rounds[-1].get("detail") if rounds else None,
     }
     return row, name

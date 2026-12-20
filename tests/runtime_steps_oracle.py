@@ -76,7 +76,7 @@ def decided(doc: Json, tmp: Path, name: str) -> dict[str, Json]:
             try:
                 vh = LooseRoundHost(key, rnd["verdict"]["calls"])
                 v = rounds.verdict(raw, rnd["rm"], rnd["files"][f"check.round{n}.json"], n, sc, vh)
-                res["verdict"] = RR.steady(v.record())
+                res["verdict"] = RR.steady(RR.unadded(v.record()))  # without the token counts research lacks
             except rounds.Pause as e:
                 res["verdict"] = {"pause": str(e)}
             except Exception as e:  # noqa: BLE001 - one round's error is its result

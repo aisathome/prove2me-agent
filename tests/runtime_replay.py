@@ -79,6 +79,24 @@ def steady(x: Any) -> Any:
     return x
 
 
+def unadded(rec: Any) -> Any:
+    """A verdict record without what this package's record adds to research's: the round's token counts
+    (`rounds.TOKEN_KEYS`, a record no decision reads)."""
+    if not isinstance(rec, dict):
+        return rec
+    return {k: v for k, v in cast(Json, rec).items() if k not in rounds.TOKEN_KEYS}
+
+
+def step_finishes(rnd: Json) -> int:
+    """The round's step_finish events from its `events_start` (the trace keeps each event's type, not its usage)."""
+    start = int(cast(Json, rnd["rm"]).get("events_start") or 0)
+    off, n = 0, 0
+    for ln in cast(list[str], rnd["events"]):
+        n += off >= start and ln.startswith('{"type":"step_finish"')
+        off += len(ln.encode()) + 1
+    return n
+
+
 def sc() -> scaffold.Scaffold:
     return scaffold.load("v22")
 
@@ -487,6 +505,12 @@ def replay_round(c: Json, rnd: Json, tmp: Path) -> None:
     except rounds.Pause as e:
         got = ["Pause", str(e)]
     want = rnd["verdict"]["expect"]
+    if got[0] == "ok":
+        rec = cast(Json, got[1])
+        tokens = {k: rec.get(k) for k in rounds.TOKEN_KEYS}
+        if tokens != {"completion_tokens": 0, "prompt_tokens": 0, "steps_without_usage": step_finishes(rnd)}:
+            raise Mismatch(f"{name}: token counts {tokens}, {step_finishes(rnd)} steps without usage in the trace")
+        got = ["ok", unadded(rec)]
     if steady(got) != steady(want):
         raise Mismatch(f"{name}: verdict {json.dumps(steady(got))[:1500]}\nresearch {json.dumps(steady(want))[:1500]}")
     vh.done()

@@ -7,7 +7,8 @@ round (`check`), asks for the next round's message (`feedback`), runs a round th
 the task's side of that loop:
 
 - `round_plan`: the fix rounds and their caps (a hole or in-place task gets extra rounds while it improves).
-- `verdict`: the round's record from our check's result and the session's run record: the round's measures, its
+- `verdict`: the round's record from our check's result and the session's run record: the round's measures (its
+  completion and prompt tokens among them, `round_tokens`, a record no decision reads), its
   preemptions (a pause, not a failure), the `sorry`s left against the round before, Lean's error count, the
   claimed-false exit and the re-read nudge, and whether the round was the model's at all (`not_the_models`).
 - `feedback`: the fix message for the next round, or None when the task stops there (not fixable, claimed false, a
@@ -61,6 +62,7 @@ ROUND_FILES = (
 )
 CHECK_KEYS = ("shape", "salvage", "plan", "scratch_rescue", "neg")  # our check's fields a record keeps when set
 _EVENT = re.compile(r'\{"type":"(step_start|error|retry)","timestamp":(\d+)')
+TOKEN_KEYS = ("completion_tokens", "prompt_tokens", "steps_without_usage")  # a round's token counts (`round_tokens`)
 
 
 class Pause(Exception):
@@ -220,6 +222,39 @@ def round_preemptions(raw: Path, rm: Json, end_s: float | None = None) -> Json:
     return out
 
 
+def round_tokens(raw: Path, rm: Json) -> Json:
+    """The round's token usage, a record only (no decision reads it): the sum over the step_finish events of the
+    round's own attempt, from its `events_start`, or for a round the endpoint consumed and the harness ran again from
+    where the retry began (`retry_from`): the consumed attempt keeps its own record, so the two records sum to the
+    session's usage once. `completion_tokens`: output plus reasoning; `prompt_tokens`: input plus cache read and
+    write (`watches.step_usage`); `steps_without_usage`: the steps whose event reports no usage, which add nothing
+    (never estimated). A request that failed or was preempted ends in no step_finish of its own and adds nothing, nor
+    does a step a stop left open; a step opencode retried adds what its answering attempt reported. Every count None
+    when the round's events cannot be read."""
+    retry = obj(rm.get("retry_from")).get("events_offset")
+    start = retry if isinstance(retry, int) and not isinstance(retry, bool) else rm.get("events_start")
+    try:
+        with open(raw / EVENTS, "rb") as fh:
+            fh.seek(int(start or 0))
+            lines = fh.read().decode(errors="replace").splitlines()
+    except (OSError, TypeError, ValueError):
+        return dict.fromkeys(TOKEN_KEYS)
+    out = prompt = missing = 0
+    for ln in lines:
+        if not ln.startswith('{"type":"step_finish"'):
+            continue
+        try:
+            ev = json.loads(ln)
+        except ValueError:
+            ev = None
+        u = watches.step_usage(cast(Json, ev)) if isinstance(ev, dict) else None
+        if u is None:
+            missing += 1
+            continue
+        out, prompt = out + u[0], prompt + u[1]
+    return {"completion_tokens": out, "prompt_tokens": prompt, "steps_without_usage": missing}
+
+
 def code_of(text: str) -> str:
     return watches.code_of(text)
 
@@ -342,6 +377,7 @@ def record_round(raw: Path, rm: Json, res: Json, n: int, host: RoundHost) -> Jso
         "steps": cls["round_steps"],
         "step_cap": rm.get("step_cap"),
         "model_min": round(rm["model_s"] / 60, 1) if rm.get("model_s") is not None else None,
+        **round_tokens(raw, rm),
         "awake_min": round((rm.get("active_s") or 0) / 60, 1),
         "cap": rm.get("cap"),
         "first_edit_nudge": fe if n == 1 else None,

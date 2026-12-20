@@ -465,8 +465,25 @@ def test_summary_rows_and_tables() -> None:
     g = SM.group_counts(rs)["open-hard"]
     assert (g["scored"], g["proved"], g["proved_by_round"]) == (2, 1, {"1": 1})
     arms = SM.by_scaffold(rs)
-    assert arms["v25"] == {"tasks": 2, "leaves": 1, "proved": 1, "leaves_accepted": 1, "gpu_h": 1.5}
-    assert arms["v23"] == {"tasks": 2, "leaves": 1, "proved": 0, "leaves_accepted": 0, "gpu_h": 2.17}
+    no_tokens = {"completion_tokens": 0, "tokens_per_model_min": None}  # scores from before the round's counts
+    assert arms["v25"] == {
+        "tasks": 2,
+        "leaves": 1,
+        "proved": 1,
+        "leaves_accepted": 1,
+        "gpu_h": 1.5,
+        **no_tokens,
+        "tasks_without_tokens": 1,
+    }
+    assert arms["v23"] == {
+        "tasks": 2,
+        "leaves": 1,
+        "proved": 0,
+        "leaves_accepted": 0,
+        "gpu_h": 2.17,
+        **no_tokens,
+        "tasks_without_tokens": 2,
+    }
 
 
 def test_summarize_checks_the_submit_results() -> None:
@@ -520,6 +537,76 @@ def test_cap_effect_on_the_default_lane() -> None:
     assert ce["accepted_over"] == [{"leaf": "p2m-aaaaaa", "theorem": "Foo.bar", "gpu_h": 2.33}]
     assert ce["gpu_h_above"] == 0.33 and ce["gpu_h_above_accepted"] == 0.33 and ce["accepted"] == 1
     assert "accepted with more than 2.0 GPU-h: 1" in "\n".join(SM.cap_effect_md(ce))
+
+
+def counted(t: Json, completion: int, missing: int = 0) -> Json:
+    """A model task whose score carries its rounds' token counts."""
+    t["result"]["score"]["round_tokens"] = {"completion": completion, "prompt": 1, "steps_without_usage": missing}
+    return t
+
+
+def test_summary_sets_completion_tokens_against_model_minutes() -> None:
+    a = counted(model_task("t40-p2m-aaaaaa-s1", "v26", "proved", 100), 300_000)
+    a["labels"]["lane"] = a["spec"]["lane"] = "default"
+    b = counted(model_task("t40-p2m-aaaaaa-s1-h01", "v26", "unfinished", 50), 60_000)
+    b["spec"] = {**b["spec"], "lane": "default"}
+    old = model_task("t40-p2m-bbbbbb-s1", "v26", "unfinished", 30)  # a score from before the counts
+    old["spec"] = {**old["spec"], "lane": "default"}
+    crashed: Json = {
+        "id": "t40-p2m-bbbbbb-s2",
+        "state": "failed",
+        "labels": {"scaffold": "v26", "leaf": "p2m-bbbbbb"},
+        "spec": {"lane": "default"},
+        "live": {"model_ms": 120000},
+    }
+    rs = SM.rows([a, b, old, crashed])
+    by_id = {r["id"]: r for r in rs}
+    assert (by_id[a["id"]]["completion_tokens"], by_id[a["id"]]["tokens_per_model_min"]) == (300_000, 3000)
+    assert (by_id[b["id"]]["completion_tokens"], by_id[b["id"]]["tokens_per_model_min"]) == (60_000, 1200)
+    for t in (old, crashed):
+        assert by_id[t["id"]]["completion_tokens"] is None and by_id[t["id"]]["tokens_per_model_min"] is None
+    counts = {"completion_tokens": 360_000, "tokens_per_model_min": 2400}  # 360,000 over 150 counted minutes
+    assert SM.by_scaffold(rs)["v26"] == {
+        "tasks": 4,
+        "leaves": 2,
+        "proved": 1,
+        "leaves_accepted": 0,
+        "gpu_h": 3.03,
+        **counts,
+        "tasks_without_tokens": 2,
+    }
+    ce = SM.cap_effect(rs, 2.0, "t30")
+    leaves = {x["leaf"]: x for x in ce["per_leaf"]}
+    assert {k: leaves["p2m-aaaaaa"][k] for k in SM.TOKEN_FIELDS} == {**counts, "tasks_without_tokens": 0}
+    assert {k: leaves["p2m-bbbbbb"][k] for k in SM.TOKEN_FIELDS} == {
+        "completion_tokens": 0,
+        "tokens_per_model_min": None,
+        "tasks_without_tokens": 2,
+    }
+    assert ce["tokens"] == {**counts, "tasks_without_tokens": 2}
+    md = "\n".join(SM.table_md(rs, SM.group_counts(rs)) + SM.scaffold_md(SM.by_scaffold(rs)) + SM.cap_effect_md(ce))
+    assert "| model min | completion tokens | tokens/model min |" in md
+    assert "| 100 | 300000 | 3000 |" in md and "| 30 | - | - |" in md
+    assert "| v26 | 4 | 2 | 1 | 0 | 3.03 | 360000 | 2400 | 2 |" in md
+    assert "- completion tokens: 360000 over the lane's tasks with a full count, 2400 per model minute (2 task(s)" in md
+
+
+def test_a_short_count_shows_its_tokens_and_no_rate() -> None:
+    a = counted(model_task("t40-p2m-aaaaaa-s1", "v26", "proved", 100), 300_000)
+    b = counted(model_task("t40-p2m-aaaaaa-s2", "v26", "unfinished", 50), 60_000, missing=3)
+    rs = SM.rows([a, b])
+    short = next(r for r in rs if r["id"] == b["id"])
+    assert (short["completion_tokens"], short["tokens_per_model_min"], short["steps_without_usage"]) == (
+        60_000,
+        None,
+        3,
+    )
+    arm = SM.by_scaffold(rs)["v26"]
+    assert {k: arm[k] for k in SM.TOKEN_FIELDS} == {
+        "completion_tokens": 300_000,
+        "tokens_per_model_min": 3000,
+        "tasks_without_tokens": 1,
+    }
 
 
 # ----------------------------------------------------------------------------- campaigns
