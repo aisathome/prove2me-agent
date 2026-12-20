@@ -60,6 +60,19 @@ def test_after_proved(proof: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "bench",
+    [{"trial": "bench-t90-v27"}, {"ledger_isolate": True}],
+    ids=["a bench's trial", "an isolated ledger"],
+)
+def test_a_bench_task_never_adds_a_submit_task(proof: Path, bench: dict[str, Any]) -> None:
+    # even with submit auto in its spec (the poster refuses that for a bench): the bench's runner never submits
+    q = cast(Any, T.FakeQueue())
+    spec = {**SPEC, **bench, "submit": "auto"}
+    assert SB.skip_reason(spec) == "a bench task"
+    assert SB.after_proved(spec, proof, proof, q, log=NOLOG) == {"skipped": "a bench task"} and q.created == []
+
+
 class Creds:
     def get(self) -> tuple[str, str, str | None]:
         return "AKIDEXAMPLE", "secret-key", "session-token"

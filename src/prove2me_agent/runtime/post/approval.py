@@ -6,8 +6,16 @@ p2m-trial/1, or the selection's own, p2m-selection/1): the file must be there, c
 null until the trial is approved), and the plan must be made from it: the plan's settings as the file's `plan`, its
 scaffold, case cap and pins those of the default lane (or of a split's arm) or of the moderate-hard leaves, and its A/B
 (`ab`, its other scaffold) the lane's (`lanes.<lane>.ab`), none when the lane has none. A block or
-a lane entry may not change an approved setting, and a block's own case cap may only be tighter. The poster refuses
-every other plan: a trial before 21, a bench, a paired run's bench (this runtime does not post those).
+a lane entry may not change an approved setting, and a block's own case cap may only be tighter.
+
+A paired run's bench `bench-t<N>-<scaffold>` (`paired_with` t<N>) is posted under trial N's settings file when its
+default lane names a two-bench pairing (`lanes.default.paired`: `control`, the lane's scaffold, `candidate`, and
+`benches`, exactly bench-t<N>-<control> and bench-t<N>-<candidate>): the trial's approval covers both arms. Each arm's
+plan is the trial's `plan` settings but `submit` "off", its own ledger (`ledger_isolate`), its arm's scaffold and pins
+(the lane's for the control, the candidate scaffold's own for the candidate), the lane's case cap, no setting of its
+own (a block's neither), no calibration block, and the same blocks as the other arm's plan beside it
+(`plans/<other bench>.json`, which must pass too), so both arms run the same leaves in the same orders. The poster
+refuses every other plan: a trial before 21, any other bench.
 """
 
 from __future__ import annotations
@@ -59,9 +67,29 @@ def _from_selection(d: Json) -> Json:
     }
 
 
+PAIRED_BENCH = re.compile(r"bench-t(?P<n>\d+)-(?P<arm>v\d+)")
+# what a paired bench's plan may say besides the trial's `plan` settings (and `_` notes): no setting of its own
+PAIRED_KEYS = frozenset(
+    {"trial", "scaffold", "submit", "case_cap", "ledger_isolate", "paired_with", "pins", "text", "blocks"}
+)
+# what a paired bench's block may say besides the trial's `plan` settings (and `_` notes): its leaves and their place,
+# a tighter case cap; no setting of its own (a probe, the thinking, the hole limits) the approval does not name
+PAIRED_BLOCK_KEYS = frozenset(
+    {"group", "selection", "leaves", "order", "lane", "classes", "rubric", "orphans", "case_cap"}
+)
+LAST_BANDED = 999  # a trial's band (post/plan.py: N x 1000) is given to trials up to 999
+
+
 def trial_number(trial_id: str) -> int | None:
     m = re.fullmatch(r"t(\d+)", trial_id)
     return int(m.group(1)) if m else None
+
+
+def settings_trial(plan: Json) -> int | None:
+    """The trial whose settings file approves `plan`: its own t<N>, or the trial a paired bench names in its id."""
+    trial_id = str(plan.get("trial") or "")
+    m = PAIRED_BENCH.fullmatch(trial_id)
+    return int(m["n"]) if m else trial_number(trial_id)
 
 
 def load(path: Path, n: int) -> Json:
@@ -171,11 +199,131 @@ def _overrides(plan: Json, settings: Json, cap: object) -> list[str]:
     return out
 
 
-def unapproved(plan: Json, settings_file: Path) -> str | None:
-    """Why `plan` may not be posted, else None."""
+def pairing(d: Json) -> Json | None:
+    """The settings' two-bench pairing (`lanes.default.paired` with `benches`), else None."""
+    pr = cast(Json, d["lanes"]["default"]).get("paired")
+    return cast(Json, pr) if isinstance(pr, dict) and "benches" in pr else None
+
+
+def pairing_errors(d: Json) -> list[str]:
+    """What is wrong with the settings' two-bench pairing: the control must be the lane's scaffold, the candidate
+    another scaffold this runtime runs, and `benches` exactly the two arms' ids."""
+    pr = pairing(d)
+    if pr is None:
+        return ["no two-bench pairing (lanes.default.paired with `control`, `candidate` and `benches`)"]
+    lane = cast(Json, d["lanes"]["default"])
+    ctl, cand, benches = pr.get("control"), pr.get("candidate"), pr.get("benches")
+    out: list[str] = []
+    if ctl != lane["scaffold"]:
+        out.append(f"lanes.default.paired.control: {ctl!r}, the lane's scaffold is {lane['scaffold']!r}")
+    if cand == ctl or candidate_pins(str(cand)) is None:
+        out.append(f"lanes.default.paired.candidate: {cand!r}, not another scaffold this runtime runs")
+    want = sorted(f"bench-t{d['trial']}-{x}" for x in (ctl, cand))
+    if not (isinstance(benches, list) and sorted(map(str, cast(list[Any], benches))) == want and len(set(want)) == 2):
+        out.append(f"lanes.default.paired.benches: {benches!r}, not the two arms {want}")
+    return out
+
+
+def paired_mismatch(plan: Json, d: Json, other: Json | None) -> list[str]:
+    """Where a paired bench's plan differs from what trial `d` approved for that arm, and from the other arm's plan
+    (`other`, None when it is not beside it), which must be a plan of the other arm that would pass too."""
+    out = _arm_mismatch(plan, d)
+    benches = cast(list[str], cast(Json, pairing(d))["benches"])
+    other_id = next((b for b in benches if b != plan.get("trial")), None)
+    if other is None:
+        return [*out, "the other arm's plan is not beside it (plans/<other bench>.json): both arms are posted together"]
+    errs: list[Any] = list(_validator("prove2me_agent.runtime", "plan.schema.json").iter_errors(cast(Any, other)))  # pyright: ignore[reportUnknownMemberType]
+    if errs or other.get("trial") != other_id:
+        return [*out, f"plans/{other_id}.json: not a plan of {other_id}"]
+    theirs = _arm_mismatch(other, d)
+    if theirs:
+        out.append(f"the other arm's plan ({other_id}) differs from the settings: " + "; ".join(theirs))
+    if other.get("blocks") != plan.get("blocks"):
+        out.append(f"blocks: not those of {other_id} (both arms run the same leaves in the same orders)")
+    return out
+
+
+def _arm_mismatch(plan: Json, d: Json) -> list[str]:
+    """Where one arm's plan differs from what trial `d` approved for it."""
+    pr = cast(Json, pairing(d))
+    lane = cast(Json, d["lanes"]["default"])
+    arm = PAIRED_BENCH.fullmatch(str(plan["trial"]))
+    sc = arm["arm"] if arm else None
+    settings = cast(Json, d["plan"])
+    out = [
+        f"{k}: plan {plan.get(k)!r}, settings {v!r}" for k, v in settings.items() if k != "submit" and plan.get(k) != v
+    ]
+    want: Json = {
+        "scaffold": sc,
+        "pins": lane["pins"] if sc == pr["control"] else candidate_pins(str(sc)),
+        "submit": "off",
+        "ledger_isolate": True,
+        "paired_with": f"t{d['trial']}",
+        "case_cap": {"gpu_h": lane["case_cap_gpu_h"]} if lane["case_cap_gpu_h"] else None,
+    }
+    out += [f"{k}: plan {plan.get(k)!r}, want {v!r}" for k, v in want.items() if plan.get(k) != v]
+    extra = sorted(k for k in plan if k not in PAIRED_KEYS and k not in settings and not k.startswith("_"))
+    if extra:
+        out.append(f"keys a paired bench may not set: {extra}")
+    blocks = cast(list[Json], plan.get("blocks") or [])
+    if any(b.get("lane") == "calibration" or b.get("group") == "calibration" for b in blocks):
+        out.append("a calibration block: the calibration leaf runs in the trial, not in its benches")
+    for i, b in enumerate(blocks):
+        own = sorted(k for k in b if k not in PAIRED_BLOCK_KEYS and k not in settings and not k.startswith("_"))
+        if own:
+            out.append(f"block {i}: keys a paired bench may not set: {own}")
+    cap = cast(Json, plan.get("case_cap") or {}).get("gpu_h")
+    return out + _overrides(plan, settings, cap)
+
+
+def _paired_unapproved(plan: Json, settings_file: Path, plans_dir: Path | None) -> str:
+    """Why a paired bench's plan may not be posted, else "" (see the module's docstring)."""
     trial_id = str(plan.get("trial") or "")
-    if plan.get("paired_with") or re.fullmatch(r"bench-t\d+-v\d+", trial_id):
-        return f"{trial_id}: a paired run's bench, which this runtime does not post (the in-trial A/B replaces benches)"
+    m = PAIRED_BENCH.fullmatch(trial_id)
+    if m is None:
+        pw = plan.get("paired_with")
+        return f"{trial_id}: paired_with {pw!r}, but not a paired run's bench id (bench-t<N>-<scaffold>)"
+    n = int(m["n"])
+    if plan.get("paired_with") != f"t{n}":
+        return (
+            f"{trial_id}: a paired run's bench names its trial t{n} in `paired_with`, not {plan.get('paired_with')!r}"
+        )
+    if not FIRST <= n <= LAST_BANDED:
+        return f"{trial_id}: a paired run's bench of a trial from {FIRST} to {LAST_BANDED} (its trial's band)"
+    try:
+        d = load(settings_file, n)
+    except ApprovalError as e:
+        return f"{trial_id}: a paired run's bench needs its trial's settings: {e}"
+    line = d["approved"]
+    if not (isinstance(line, str) and line.strip()):
+        return f"{settings_file.name} has no approval line (`approved`): trial {n} and its benches are not approved"
+    bad = pairing_errors(d)
+    if not bad and trial_id not in cast(list[str], cast(Json, pairing(d))["benches"]):
+        bad = [f"lanes.default.paired.benches does not name {trial_id}"]
+    if bad:
+        return f"{trial_id}: a paired run's bench, but {settings_file.name}: " + "; ".join(bad)
+    benches = cast(list[str], cast(Json, pairing(d))["benches"])
+    other_id = next(b for b in benches if b != trial_id)
+    other: Json | None = None
+    if plans_dir is not None and (plans_dir / f"{other_id}.json").is_file():
+        try:
+            other = cast(Json, json.loads((plans_dir / f"{other_id}.json").read_text(encoding="utf-8")))
+        except ValueError:
+            other = None
+    bad = paired_mismatch(plan, d, other)
+    return (
+        f"the paired bench differs from {settings_file.name} or its other arm (make both again from the approved "
+        "settings): " + "; ".join(bad)
+        if bad
+        else ""
+    )
+
+
+def unapproved(plan: Json, settings_file: Path, plans_dir: Path | None = None) -> str | None:
+    """Why `plan` may not be posted, else None. `plans_dir`: the folder of a paired bench's other arm's plan."""
+    trial_id = str(plan.get("trial") or "")
+    if plan.get("paired_with") or PAIRED_BENCH.fullmatch(trial_id):
+        return _paired_unapproved(plan, settings_file, plans_dir) or None
     n = trial_number(trial_id)
     if n is None or n < FIRST:
         return f"{trial_id}: the poster posts trials t<N> (N >= {FIRST}) under their approved settings only"

@@ -47,7 +47,7 @@
               "required": ["candidate"],
               "properties": {"candidate": {"type": "string", "pattern": "^v[0-9]+$"}}
             },
-            "paired": {"type": "object"},
+            "paired": {"type": "object", "description": "a paired run: each leaf on two scaffolds, in two benches (`control` the lane's scaffold, `candidate`, `benches`: their two ids; post/approval.py)"},
             "ab": {"type": "object", "required": ["scaffold"], "properties": {"scaffold": {"type": "string", "pattern": "^v[0-9]+$"}}, "description": "an A/B within the lane's plan: the other scaffold its leaves are split with"}
           }
         },
