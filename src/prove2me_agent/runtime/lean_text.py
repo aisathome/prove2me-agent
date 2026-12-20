@@ -321,6 +321,71 @@ def skeleton(preamble: str, formal: str, form: str) -> str | None:
     )
 
 
+# what takes a `:=` of its own inside a statement, and a declaration of a given name anywhere on a line (after
+# `set_option ... in` too)
+_BINDS_PROOF = re.compile(r"(?<![\w.'])(?:let|have|set|letI|haveI)(?![\w'])")
+_NAMED_DECL = r"(?<![\w.'])(?:theorem|lemma)[ \t\n]+(_root_\.)?{name}(?=\.\{{|[\s(:{{\[⦃]|$)"
+_SORRY_PROOF = re.compile(r":=\s*(?:by\s+)?sorry\s*(?:end\b[^\n]*\s*)*")
+
+
+def _proof_at(code: str, start: int) -> int:
+    """The offset of the `:=` that starts the proof of the declaration at `start`, or -1: the first one outside
+    brackets that no `let`/`have`/`set` (`letI`, `haveI`) of its own bracket level takes. Unlike `_assign_at` (which
+    the skeleton keeps as it is), a `have :=` inside brackets (`⟨k, by have := h; omega⟩`) takes the `:=` beside it,
+    not the proof's."""
+    binds, i = [0], start
+    while i < len(code) - 1:
+        c = code[i]
+        m = _BINDS_PROOF.match(code, i)
+        if c in _OPEN:
+            binds.append(0)
+        elif c in _CLOSE:
+            if len(binds) > 1:
+                binds.pop()
+        elif m:
+            binds[-1] += 1
+            i = m.end()
+            continue
+        elif code.startswith(":=", i):
+            if binds[-1]:
+                binds[-1] -= 1
+            elif len(binds) == 1:
+                return i
+        i += 1
+    return -1
+
+
+def target_statement(formal: str) -> str | None:
+    """The binders and type of the theorem a formal statement declares, as written (comments blanked), from its name
+    to its proof. None unless that proof is `sorry` and ends the statement (only `end` lines after it): the cut is
+    then the statement's end for certain, whatever `:=` the statement has inside."""
+    code = blank_comments(formal)
+    m = DECL_RE.search(code)
+    if not m:
+        return None
+    assign = _proof_at(code_mask(formal, literals=True), m.end(2))
+    if assign < 0 or not _SORRY_PROOF.fullmatch(code, assign):
+        return None
+    return code[m.end(2) : assign]
+
+
+def solution_statement(text: str, name: str = "solution") -> str | None:
+    """The binders and type of a solution file's theorem `name` as written (comments blanked), from its name to its
+    proof's `:=`: the one declaration of that name outside every namespace, or written `_root_.<name>`. None when
+    there is none, more than one, or no proof after it."""
+    code = blank_comments(text)
+    found = [
+        m
+        for m in re.finditer(_NAMED_DECL.format(name=re.escape(name)), code)
+        if m.group(1) or not namespace_at(code[: m.start()])
+    ]
+    if len(found) != 1:
+        return None
+    start = found[0].end()
+    assign = _proof_at(code_mask(text, literals=True), start)
+    return code[start:assign] if assign >= 0 else None
+
+
 def code_of(text: str) -> str:
     """A Lean file's code for comparison: comments blanked, whitespace runs collapsed."""
     return " ".join(blank_comments(text).split())

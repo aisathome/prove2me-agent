@@ -274,7 +274,7 @@ def setup_run(sc: Json, root: Path, task: str) -> tuple[Path, Path, K.DirStore, 
     src = raw / "2030-01-01" / PROOF_TASK / "assembly"
     if not sc.get("no_proof"):
         src.mkdir(parents=True)
-        (src / "leaf.json").write_text(json.dumps(LEAF))
+        (src / "leaf.json").write_text(json.dumps(sc.get("leaf", LEAF)))
         (src / "solution.lean").write_text(sc.get("proof_sol", SOL))
         (src / "explanation.md").write_text(sc.get("proof_expl", "By rfl."))
         (src / "check.json").write_text(json.dumps(sc.get("check", CHECK)))
@@ -284,7 +284,7 @@ def setup_run(sc: Json, root: Path, task: str) -> tuple[Path, Path, K.DirStore, 
             (src.parent / "formalpedia-leaf.json").write_text(json.dumps({"imports": [imp]}))
     m = raw / "2030-01-01-t90" / "mirror" / "Theorems" / "Thm_Foo_bar.lean"
     m.parent.mkdir(parents=True)
-    m.write_text(MIRROR)
+    m.write_text(sc.get("mirror", MIRROR))
     if sc.get("proof_in_store"):
         from prove2me_agent.runtime import store as S
 

@@ -7,6 +7,7 @@ package answers differently on purpose is named in `DIFFERS` with the reason.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -50,6 +51,8 @@ DIFFERS: dict[tuple[str, str], str] = {
     ("pin_misses", "canary"): "a pin miss names both kinds the scaffold may be claimed as",
     ("gateway", "IdError"): "research's IdError is a ValueError; the package raises ValueError",
     ("submit_proof", "no-explanation"): "the reason names no research CLI option (--explanation, v8)",
+    ("submit_run", "check-same-expr-false"): "still refused (the solution does not state the leaf's statement), with "
+    "a reason that says so; research refused every `same_expr` false as 'did not prove this file'",
     ("client", "refresh-401"): "a refused key reads 'prove2me key expired or revoked' (KeyRejected), not 'prove2me "
     "auth: HTTP 401', so it is easy to find in a log",
 }
@@ -68,6 +71,10 @@ FIXED: dict[str, str] = {
     "bundle: install into an existing folder": "the mark is claimed atomically and what an earlier install left must "
     "equal the bundle, else nothing is made present (research kept any existing entry under its own mark)",
 }
+OTHER_WORDS = (
+    "the solution's type equals the target's by the kernel but is not the same expression (same_expr: false), "
+    "and `theorem solution` does not state the leaf's statement in the same words"
+)
 RESEARCH_KINDS = "other, p2m-v7, p2m-v8, p2m-v9, p2m-v17, p2m-v18"
 BASE = "https://p2m.invalid/api/v1"
 
@@ -334,7 +341,12 @@ def test_submit_run(case: dict[str, Any], tmp_path: Path) -> None:
     except Transient as e:
         # research's fake raised with the path cut at the theorem's id; the live client names the whole path
         got = {"raised": re.sub(r"/theorems/[0-9a-f-]+", "/theorems", f"Transient: {e}")}
-    assert got == {k: case[k] for k in ("result", "raised") if k in case}
+    want = {k: case[k] for k in ("result", "raised") if k in case}
+    if sc["name"] == "check-same-expr-false":  # DIFFERS submit_run check-same-expr-false
+        assert want["result"]["score"]["reason"] == "our full check did not prove this file (check.json: proved)"
+        why = f"our full check (check.json): {OTHER_WORDS}"
+        want["result"]["score"].update(reason=why, detail=why)
+    assert got == want
     d = raw / T.DATE / spec["task"]
     files = sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file()) if d.exists() else []
     assert files == case["files"]
@@ -565,7 +577,7 @@ def run_submit(sc: dict[str, Any], root: Path, spec: dict[str, Any] | None = Non
     g = T.load("submit_run")
     spec = {**g["spec"], **(spec or {})}
     work, _raw, st, pmd = T.setup_run(sc, root, spec["task"])
-    server = T.Server({**sc, "theorem": T.THM})
+    server = T.Server({**sc, "theorem": sc.get("theorem", T.THM)})
     rechecks: list[Any] = []
 
     def recheck(leaf: Any, solution: Path, out: Path) -> dict[str, Any]:
@@ -609,6 +621,80 @@ def test_fixed_a_refused_post_is_checked_again(tmp_path: Path) -> None:
     assert not SB.post_made(d)
     (d / "submit.json").write_text("[]")
     assert not SB.post_made(d)
+
+
+# ----------------------------------------------------------------------------- a type equal only by the kernel
+
+# A statement with tactic blocks in it, as two refused proofs had: each module elaborates its own proof terms, so the
+# kernel replay finds the types equal (the check passes) and not the same expression (`same_expr` false).
+DEFEQ_STATEMENT = (
+    "{n : Nat} (f : Fin (n + 1) → Nat) (k : Nat) (hk : k < n) :\n"
+    "    f ⟨k, by omega⟩ = f (Fin.castLE (by omega) (⟨k, by have := hk; omega⟩ : Fin n))"
+)
+DEFEQ_FORMAL = f"namespace Foo\n\n/-- The doc comment. -/\ntheorem bar {DEFEQ_STATEMENT} := by sorry\n\nend Foo\n"
+DEFEQ_LEAF = {**T.LEAF, "formal_statement": DEFEQ_FORMAL}
+DEFEQ_LIVE = {**T.THM, "formal_statement": DEFEQ_FORMAL}
+DEFEQ_HEAD = (
+    "open Foo\n\nnamespace P2MHole01_0a1b2c3d\ntheorem solution (n : Nat) : n = n := rfl\nend P2MHole01_0a1b2c3d\n\n"
+    "-- the assembled proof\ntheorem solution "
+)
+DEFEQ_SOL = DEFEQ_HEAD + " ".join(DEFEQ_STATEMENT.split()) + " := by\n  have h := hk\n  rfl\n"
+DEFEQ_OTHER_SOL = DEFEQ_HEAD + DEFEQ_STATEMENT.replace("f ⟨k, by omega⟩ =", "f (Fin.mk k (by omega)) =") + " := rfl\n"
+SAME = {"outcome": "proved", "proved": True, "same_expr": True, "verified": SB.VERIFIED}
+DEFEQ = {**SAME, "same_expr": False}
+
+
+def run_defeq(sol: str, check: dict[str, Any], recheck: dict[str, Any], root: Path) -> tuple[Any, T.Server, list[Any]]:
+    """SB.run on a proof of DEFEQ_LEAF: `sol` with `check` as its stored check and `recheck` as the check's answer
+    before the post; prove2me accepts what is posted."""
+    g = T.load("submit_run")
+    accepted = next(c["scenario"] for c in g["cases"] if c["scenario"]["name"] == "accepted")
+    world = {"leaf": DEFEQ_LEAF, "mirror": DEFEQ_FORMAL, "theorem": DEFEQ_LIVE}  # one statement everywhere
+    sc = {**accepted, **world, "proof_sol": sol, "check": check, "recheck": recheck}
+    sha = hashlib.sha256(sol.encode()).hexdigest()
+    return run_submit(sc, root, {"proof": {**g["spec"]["proof"], "solution_sha256": sha}})
+
+
+@pytest.mark.parametrize(("check", "recheck"), [(DEFEQ, DEFEQ), (SAME, DEFEQ), (DEFEQ, SAME)])
+def test_a_type_equal_by_the_kernel_is_posted_when_the_solution_states_the_leafs_statement(
+    check: dict[str, Any], recheck: dict[str, Any], tmp_path: Path
+) -> None:
+    res, server, rechecks = run_defeq(DEFEQ_SOL, check, recheck, tmp_path)
+    assert res["outcome"] == "accepted" and rechecks and ["POST", "/verify"] in server.log
+
+
+def test_a_type_equal_by_the_kernel_is_refused_when_the_solution_states_it_in_other_words(tmp_path: Path) -> None:
+    res, server, rechecks = run_defeq(DEFEQ_OTHER_SOL, DEFEQ, DEFEQ, tmp_path / "stored")
+    assert res["outcome"] == "refused" and not rechecks and not server.log
+    assert res["score"]["reason"] == f"our full check (check.json): {OTHER_WORDS}"
+    res, server, rechecks = run_defeq(DEFEQ_OTHER_SOL, SAME, DEFEQ, tmp_path / "again")
+    assert res["outcome"] == "refused" and rechecks and not server.log
+    assert res["score"]["reason"] == f"our check, run again before the post: {OTHER_WORDS}"
+    # a check that is not the verified one is refused as before, whatever the solution states
+    res, _server, rechecks = run_defeq(DEFEQ_SOL, {**DEFEQ, "verified": "old"}, DEFEQ, tmp_path / "old")
+    assert res["outcome"] == "refused" and not rechecks and "not the verified one" in res["score"]["reason"]
+
+
+def test_the_same_expression_is_posted_whatever_the_solutions_words(tmp_path: Path) -> None:
+    res, server, _rechecks = run_defeq(DEFEQ_OTHER_SOL, SAME, SAME, tmp_path)
+    assert res["outcome"] == "accepted" and ["POST", "/verify"] in server.log
+
+
+def test_the_solution_states_the_leafs_statement_only_at_the_top_level() -> None:
+    assert SB.states_leaf(DEFEQ_LEAF, DEFEQ_SOL) and not SB.states_leaf(DEFEQ_LEAF, DEFEQ_OTHER_SOL)
+    assert not SB.states_leaf(T.LEAF, DEFEQ_SOL)  # a leaf without its statement
+    assert not SB.states_leaf(DEFEQ_LEAF, T.SOL)  # no `theorem solution`
+    same = " ".join(DEFEQ_STATEMENT.split())
+    decoy = f"namespace A\ntheorem solution {same} := by\n  rfl\nend A\ntheorem solution : True := trivial\n"
+    assert not SB.states_leaf(DEFEQ_LEAF, decoy)  # the statement's words under another name
+    root = f"namespace A\ntheorem _root_.solution {same} := by\n  rfl\nend A\n"
+    assert SB.states_leaf(DEFEQ_LEAF, root)
+    assert not SB.states_leaf(DEFEQ_LEAF, root + f"theorem solution {same} := by\n  rfl\n")  # two of them
+    assert not SB.states_leaf(DEFEQ_LEAF, f"/- theorem solution {same} := by rfl -/\n")  # only in a comment
+    assert SB.states_leaf(DEFEQ_LEAF, f"set_option maxHeartbeats 400000 in theorem solution {same} := by\n  rfl\n")
+    # a `:=` taken for the proof's on both sides would compare two cut statements: the leaf's must end in `sorry`
+    cut = {**T.LEAF, "formal_statement": "theorem bar : haveI' x := 1; x = 1 := by sorry\n"}
+    assert not SB.states_leaf(cut, "theorem solution : haveI' x := 1; x = 2 := by\n  rfl\n")
 
 
 @pytest.mark.parametrize("sub", ["../../2030-01-01-t90", "/etc", "assembly/../..", "a\\b"])

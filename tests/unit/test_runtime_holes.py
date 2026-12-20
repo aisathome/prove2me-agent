@@ -55,6 +55,31 @@ def test_the_target_and_skeleton_helpers() -> None:
     assert lean_text.code_of("theorem a : 1 = 1 := rfl -- c\n") == lean_text.code_of("theorem a : 1 = 1 := rfl\n")
 
 
+def test_a_theorems_statement_as_written() -> None:
+    stmt = "(n : ℕ) (h : 0 < n) :\n    (⟨n - 1, by have := h; omega⟩ : Fin n).val = let m := n; m - 1"
+    formal = f"namespace N\n/-- theorem doc := by -/\ntheorem t {stmt} := by\n  sorry\n\nend N\n"
+    assert lean_text.target_statement(formal) == f" {stmt} "
+    assert lean_text.target_statement(f"theorem t {stmt} := sorry") == f" {stmt} "
+    assert (
+        lean_text.target_statement("theorem t.{u} (α : Type u) : α = α := by sorry\n") == ".{u} (α : Type u) : α = α "
+    )
+    # a proof that is not `sorry`, text after it, or a `:=` the scan takes for the proof's: no statement
+    assert lean_text.target_statement(f"theorem t {stmt} := by\n  simp\n") is None
+    assert lean_text.target_statement(f"theorem t {stmt} := by sorry\ntheorem u : True := trivial\n") is None
+    assert lean_text.target_statement("theorem t : letI x := 1; x = 1 := by sorry\n") == " : letI x := 1; x = 1 "
+    assert lean_text.target_statement("theorem t : True ∧ show 1 = 1 from (by rfl : 1 = 1) := by sorry\n") is not None
+    assert lean_text.target_statement("def t : ℕ := sorry\n") is None
+    sol = f"namespace H\ntheorem solution : True := trivial\nend H\ntheorem solution {stmt} :=\n  fun x => x\n"
+    assert lean_text.solution_statement(sol) == f" {stmt} "
+    assert lean_text.solution_statement(f"set_option maxHeartbeats 400000 in theorem solution {stmt} := by\n") == (
+        f" {stmt} "
+    )
+    assert lean_text.solution_statement(f"theorem solution.{{u}} {stmt} := rfl") == f".{{u}} {stmt} "
+    assert lean_text.solution_statement(sol, "t") is None
+    assert lean_text.solution_statement("theorem solution (n : ℕ) : n = n\n") is None  # no proof
+    assert lean_text.solution_statement("theorem solution_neg : True := trivial\ndef solution : ℕ := 1\n") is None
+
+
 def test_explicit_universes_stay_after_the_renamed_target() -> None:
     stmt = "namespace N\ntheorem t.{u} (α : Type u) : α = α := by\n  sorry\nend N\n"
     renamed, full, target = lean_text.rename_target("", stmt)
