@@ -506,3 +506,61 @@ def test_v27_first_prompt(case: str, snap: SnapshotAssertion) -> None:
     assert f"# {m.kind} ({m.template}), v27, as a diff from the same leaf without it\n\n{diff}" == snap
     old = [prompts.first_prompt(sc26(), prompts.leaf_from_json(x), 110, 90).text for x in (with_, without)]
     assert old[0] == old[1] == base.text
+
+
+# ----------------------------------------------------------------------------- v28: the budget in tokens
+
+
+@functools.cache
+def sc28() -> scaffold.Scaffold:
+    return scaffold.load("v28")
+
+
+# the texts v28 pins in its own version: each states a budget in tokens (or says a cap was time or tokens)
+V28_TEXTS = ("fix/budget", "prompt/earlier-outline-time-cap", "prompt/false-exit", "prompt/frame")
+
+
+def test_v28_states_each_budget_in_tokens() -> None:
+    """v28 sends v27's messages but where one states a budget: there it says the tokens of the model's own output
+    (the minutes at the anchor, 3,000 a minute), and the prompt and the fix message carry new ids. Every other text
+    is v27's, pinned as it is."""
+    assert {k: v for k, v in sc28().texts.by_name.items() if k not in V28_TEXTS} == {
+        k: v for k, v in sc27().texts.by_name.items() if k not in V28_TEXTS
+    }
+    assert set(sc28().texts.by_name) == set(sc27().texts.by_name)
+    assert all(sc28().texts.text(k) != sc27().texts.text(k) for k in V28_TEXTS)
+    pairs = list(zip(every_render(sc27()), every_render(sc28()), strict=True))
+    changed = 0
+    for a, b in pairs:
+        assert a.kind == b.kind
+        old, new = a.text.splitlines(), b.text.splitlines()
+        assert len(old) == len(new)
+        for x, y in zip(old, new, strict=True):
+            if x != y:
+                changed += 1
+                assert "minutes" in x and "tokens" in y and "minutes" not in y, (x, y)
+    assert changed
+    assert {(a.kind, a.template, b.template) for a, b in pairs if a.template != b.template} == {
+        ("prompt", "p2m/prompt/v27", "p2m/prompt/v28"),
+        ("fix", "p2m/fix/v3", "p2m/fix/v4"),
+    }
+
+
+# (a v28 message, the same under v27)
+V28_CASES: dict[str, Callable[[scaffold.Scaffold], prompts.Message]] = {
+    "outline": lambda s: prompts.first_prompt(s, prompts.leaf_from_json(BASES["outline"]), 110, 110),
+    "hole": lambda s: prompts.first_prompt(s, prompts.leaf_from_json(BASES["hole"]), 110, 90),
+    "fix": lambda s: prompts.fix_message(s, prompts.fix_from_json(next(iter(FIXES.values())))),
+    "earlier-outlines": lambda s: prompts.first_prompt(
+        s, prompts.leaf_from_json(V27_CASES["earlier-outlines"][0]), 110, 90
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(V28_CASES))
+def test_v28_budget_text(case: str, snap: SnapshotAssertion) -> None:
+    """A v28 message as a diff from v27's: the budget sentence in tokens."""
+    a, b = V28_CASES[case](sc27()), V28_CASES[case](sc28())
+    diff = "".join(difflib.unified_diff(shown(a).splitlines(True), shown(b).splitlines(True), "v27", case, n=1))
+    assert diff
+    assert f"# {b.kind} ({b.template}), v28, as a diff from v27\n\n{diff}" == snap

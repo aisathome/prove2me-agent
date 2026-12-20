@@ -30,6 +30,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, assert_never, cast
 
+from prove2me_agent.runtime import meter as M
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.check import scan as S
 from prove2me_agent.runtime.holes import assemble as A
@@ -373,6 +374,8 @@ def fund(
     (their minutes go into the ledger first); with the reserve unknown no model task is created. Returns (the tasks
     to create, the record: {"allotted"} or {"unknown", "held"}, and `stranded` when nothing is left to start them)."""
     if state == "off" or not tasks:
+        if state == "ok" and ST.scaffold_of(spec).budget_unit is not None:  # v28: an end still records their spend
+            B.record_cancelled(spec, w.led, ST.obj(spec.get("reserve")), list(cancelled))
         return tasks, None
     if state == "unknown":
         keep = [t for t in tasks if ST.obj(ST.obj(t.get("spec")).get("v5")).get("role") in B.NO_MODEL_ROLES]
@@ -592,14 +595,20 @@ def _outline_rules(w: World, spec: Spec, m: Mapping[str, Any], raw: Path) -> Non
     runs = w.led.outline_runs(str(spec["trial"]), ST.ledger_leaf(spec))
     none: Json = {}
     run = next((r for r in runs if r.get("task") == spec.get("task")), none)
-    minutes = float(run.get("model_min") or 0)
+    minutes = M.spent_min(ST.scaffold_of(spec), run)  # v28: in budget-minutes
     lemmas = int(m.get("lemmas") or 0)
     if minutes < dg.minutes and lemmas <= dg.max_lemmas:
+        tokens = ST.scaffold_of(spec).budget_unit is not None
         RL.write(
             w.led,
             spec,
             "depth_gate",
-            inputs={"model_min": round(minutes, 1), "lemmas": lemmas, "steps": m.get("n")},
+            inputs={
+                "model_min": round(M.true_min(run), 1),
+                **({"budget_min": round(minutes, 1)} if tokens else {}),
+                "lemmas": lemmas,
+                "steps": m.get("n"),
+            },
             outcome={"logged": True, "limits": {"minutes": dg.minutes, "max_lemmas": dg.max_lemmas}},
         )
 
@@ -870,7 +879,8 @@ def after_run(spec: Spec, lf: Json, raw: Path, st: Mapping[str, Any], w: World, 
         case "skeleton":
             tasks = _skeleton_end(w, spec, lf, raw, st, dspec, ask, out)
         case "rest" if outcome in ("proved", "disproved"):
-            RC.record_rest(led, spec, str(outcome), None)
+            # v28: with its rounds, so the leaf's spend counts the task that proved it (v22 to v27 record none)
+            RC.record_rest(led, spec, str(outcome), None, rounds=rounds if M.unit(ST.scaffold_of(spec)) else None)
             _leaf_result(w, spec, lf, raw, str(outcome), out)
         case "rest" if v5.get("asm_repair"):
             ck = read_json(raw / "check.json")

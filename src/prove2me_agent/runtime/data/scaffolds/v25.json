@@ -212,6 +212,7 @@
   "try_scope": "env",
   "earlier_outlines": null,
   "precheck_defs": null,
+  "budget_unit": null,
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,

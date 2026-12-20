@@ -1,0 +1,1 @@
+- It reached its cap (time or tokens).

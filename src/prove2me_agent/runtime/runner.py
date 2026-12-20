@@ -44,7 +44,7 @@ from aisathome_harness.lean.toolchain import LeanToolchain
 from aisathome_harness.sandbox import container
 
 from prove2me_agent.common import pii
-from prove2me_agent.runtime import lean_text, prepare, prompts, rounds, scaffold, session, steps, watches
+from prove2me_agent.runtime import lean_text, meter, prepare, prompts, rounds, scaffold, session, steps, watches
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.check import lean as L
 from prove2me_agent.runtime.check import outline as O
@@ -431,10 +431,21 @@ def files_host(t: TaskRun) -> FilesHost:
     return FilesHost(tree=t.tree, home=t.home, state=t.state)
 
 
-def loop_session(t: TaskRun, plan: SessionPlan, sb: object, minutes: int) -> TaskLoopSession:
-    """The harness's session for one call of `minutes` model minutes, with a fresh task session (its state lives in
-    the evidence folder). Its awake ceiling is the scaffold's for those minutes (`session.awake_ceiling`)."""
-    ts = TaskSession(plan=plan, raw=t.raw, host=files_host(t), rules=CheckRules(limits=t.sc.outline), log=t.log)
+def loop_session(t: TaskRun, plan: SessionPlan, sb: object, minutes: int, retry: bool = False) -> TaskLoopSession:
+    """The harness's session for one call of a round of `minutes` (model minutes; v28: budget-minutes, the round's
+    model-time cap its time backstop, `meter.wall_min`), with a fresh task session (its state lives in the evidence
+    folder) holding v28's token cap (`meter.token_cap`; `retry`: the call runs a consumed round again). Its awake
+    ceiling is the scaffold's for its model-time cap (`session.awake_ceiling`)."""
+    ts = TaskSession(
+        plan=plan,
+        raw=t.raw,
+        host=files_host(t),
+        rules=CheckRules(limits=t.sc.outline),
+        log=t.log,
+        token_cap=meter.token_cap(t.sc, minutes),
+        retry=retry,
+    )
+    wall = meter.wall_min(t.sc, minutes)
     tid = task_id(t.lf)
     keep = plan.keep_tokens
 
@@ -455,9 +466,7 @@ def loop_session(t: TaskRun, plan: SessionPlan, sb: object, minutes: int) -> Tas
         state=t.state,
         prompt=t.prompt,
         sandbox=sb,
-        timing=loop.Timing(
-            preempt_wait_cap_s=plan.preempt_wait_cap_s, awake_ceiling=session.awake_ceiling(t.sc, minutes)
-        ),
+        timing=loop.Timing(preempt_wait_cap_s=plan.preempt_wait_cap_s, awake_ceiling=session.awake_ceiling(t.sc, wall)),
         model_options=dict(plan.model_options),
         first_edit_step=plan.first_edit_step,
         first_edit_targets=list(plan.targets),
@@ -564,7 +573,10 @@ class Calls:
             require_opencode(sb)
             t.prepare()
             plan = session_plan(t)  # the seeded file is prepare's
-        loop.run_session(loop_session(t, plan, sb, minutes), t.base_url, str(t.key_file), t.model, minutes, steps, **kw)
+        if kw.get("resume"):  # the harness takes a resumed round's caps from its record: so does its token cap
+            minutes = meter.recorded_minutes(t.sc, t.raw, minutes)
+        ls = loop_session(t, plan, sb, minutes, retry=kw.get("retry") is True)
+        loop.run_session(ls, t.base_url, str(t.key_file), t.model, meter.wall_min(t.sc, minutes), steps, **kw)
 
     def start(self) -> None:
         caps = caps_of(self.t.spec)

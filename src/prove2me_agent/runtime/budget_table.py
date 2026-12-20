@@ -393,6 +393,34 @@ def first_outline(sc: scaffold.Scaffold, rg: Regime) -> Json:
 Shape = Literal["steps", "in-place", "beside"]
 
 
+def spent(sc: scaffold.Scaffold, minutes: float) -> Json:
+    """A record's spend of `minutes` of the leaf's budget: its model minutes, and under v28 its tokens at the anchor
+    (`metered_tokens`, what the budget reads), so the table funds a v28 leaf through its token reading."""
+    u = sc.budget_unit
+    return {"model_min": float(minutes), **({"metered_tokens": round(minutes * u.tokens_per_min)} if u else {})}
+
+
+def unit_line(sc: scaffold.Scaffold, rg: Regime) -> str | None:
+    """v28: what the table's minutes are (`budget_unit`): budget-minutes of completion tokens, the case cap in tokens,
+    and the time backstop on a round and on the leaf; None for a scaffold whose minutes are model minutes."""
+    u = sc.budget_unit
+    if u is None:
+        return None
+    b = u.time_backstop
+    cap, leaf = "", ""
+    if rg.case_cap_gpu_h:
+        x = sc.extension
+        ext = x.total_gpu_h if x is not None and x.total_gpu_h > rg.case_cap_gpu_h else 0
+        cap = f" (the case cap {rg.case_cap_gpu_h:g} GPU-h: {round(rg.budget_min() * u.tokens_per_min):,} tokens)"
+        leaf = f" and the leaf at {b * rg.case_cap_gpu_h:g} GPU-h" + (
+            f" ({b * ext:g} with the extension)" if ext else ""
+        )
+    return (
+        f"unit: a minute below is a budget-minute of {u.tokens_per_min:,} completion tokens{cap}; time backstop: the "
+        f"model's own time ends a round at {b} x its minutes{leaf}"
+    )
+
+
 @dataclass
 class World:
     """A leaf's ledger at one free-budget level: the outline accepted, `spent` minutes of the cap used."""
@@ -424,14 +452,14 @@ class World:
         """The outline's own run: `minutes` of the leaf's budget."""
         tid = str(self.spec["task"])
         rec: Json = {"task": tid, "gen": 1, "trial": TRIAL, "leaf": ALIAS, "outcome": "outline", "accepted": True}
-        self.led.put_outline_run(TRIAL, LEAF, tid, {**rec, "model_min": float(minutes), "at": STAMP})
+        self.led.put_outline_run(TRIAL, LEAF, tid, {**rec, **spent(self.sc, minutes), "at": STAMP})
 
     def attempt(self, i: int, outcome: str, minutes: float) -> Json:
         """Step i's first try, `outcome` (proved: its proof in the ledger; else a failure that kept its file)."""
         r = ST.rows_of(self.m)[i]
         tid = ST.hole_task_id(ST.skel_id(cast(T.Spec, self.spec), 1), i)
         rec: Json = {"task": tid, "trial": TRIAL, "leaf": ALIAS, "gen": 1, "attempt": 1, "outcome": outcome}
-        rec.update(model_min=float(minutes), at=LATER)
+        rec.update(**spent(self.sc, minutes), at=LATER)
         if outcome == "proved":
             self.led.put_proof(str(r["key"]), {"text": "p", "task": tid})
         else:
@@ -613,6 +641,7 @@ def render(sc: scaffold.Scaffold, rg: Regime) -> str:
     lines = [
         f"budget table: scaffold {sc.scaffold}",
         f"settings: {rg.line()}",
+        *([u] if (u := unit_line(sc, rg)) else []),
         (
             f"leaf: an outline of {STEPS} lemma steps, step {RISKIEST + 1} riskiest; a first try takes {STEP_MIN} min "
             "where a row follows one"

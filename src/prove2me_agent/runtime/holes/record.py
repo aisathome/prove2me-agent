@@ -48,6 +48,8 @@ OUTLINE_KEPT = ("notes", "refusal")  # what an outline's run record keeps for a 
 MANIFEST_DROPS = ("task", "date", "worker", "v5", "hole_leaf", "why", "task_fields", "reserve", "reserve_min")
 CHECK_FIELDS = ("outcome", "axioms", "same_expr", "build_s", "env")
 RESTATE = re.compile(r"^\s*RESTATE:\s*step\s+(\d+)\s*:?\s*(.*)$", re.I | re.M)
+# a round's cap that is its budget's: the time cap, v24's box (round 1's time cap), v28's token cap and its backstop
+CAPS_REACHED = ("time", "box", "tokens", "time_backstop")
 ERROR_LINE = re.compile(r"^error: (?:\./)*Solutions/\S+?:\d+:\d+:", re.M)
 
 
@@ -56,16 +58,21 @@ def _minutes(rounds: list[Json] | None) -> float:
 
 
 def tokens(rounds: list[Json] | None) -> Json:
-    """The rounds' completion tokens (`rounds.round_tokens`), a record no decision reads: `completion_tokens`, and
-    `steps_without_usage` when a step reported none. {} when a round has no count (a record from before the count,
-    events that could not be read): a reader takes a record without it as not counted."""
+    """The rounds' completion tokens (`rounds.round_tokens`): `completion_tokens`, and `steps_without_usage` when a
+    step reported none, a record no decision reads; {} when a round has no count (a record from before the count,
+    events that could not be read): a reader takes a record without it as not counted. v28 (`meter.round_fields`):
+    `metered_tokens`, what the leaf's budget reads (`meter.spent_min`), when every round has its count."""
     rs = rounds or []
+    metered: Json = {}
+    if rs and all(isinstance(r.get("metered_tokens"), int) for r in rs):
+        metered["metered_tokens"] = sum(int(r["metered_tokens"]) for r in rs)
     if not rs or not all(isinstance(r.get("completion_tokens"), int) for r in rs):
-        return {}
+        return metered
     missing = sum(int(r.get("steps_without_usage") or 0) for r in rs)
     return {
         "completion_tokens": sum(int(r["completion_tokens"]) for r in rs),
         **({"steps_without_usage": missing} if missing else {}),
+        **metered,
     }
 
 
@@ -132,7 +139,7 @@ def outline_refusal(
             out["salvage_detail"] = str(refused["detail"]).strip()[:REFUSAL_TEXT_MAX]
         if ck.get("file") == "neg":
             out["file"] = "neg"
-    if any(r.get("cap") in ("time", "box") for r in rounds or []):
+    if any(r.get("cap") in CAPS_REACHED for r in rounds or []):
         out["time_cap"] = True
     last = ST.obj((rounds or [{}])[-1])
     if last.get("cap"):  # what cut the last round: the time cap, the awake ceiling, a watch
@@ -316,7 +323,7 @@ def record_hole(
         "failure": None
         if out == "proved"
         else FAILURE.get(out, out),  # dispatch: ok (any other outcome is its own kind)
-        "time_cap": any(r.get("cap") in ("time", "box") for r in rounds),  # v24's box is round 1's time cap
+        "time_cap": any(r.get("cap") in CAPS_REACHED for r in rounds),  # v24's box is round 1's time cap
         "rounds": len(rounds),
         "steps": sum(int(r.get("steps") or 0) for r in rounds),
         "model_min": _minutes(rounds),
@@ -353,7 +360,10 @@ def record_hole(
             "model_min_after_claim",
             "limits",
         )
-        rec.update(claimed_false={k: claim.get(k) for k in keys}, failure="claimed_false", ends_hole=True)
+        kept = {k: claim.get(k) for k in keys}
+        if "tokens_after_claim" in claim:  # v28: the claim's budget counted in tokens
+            kept["tokens_after_claim"] = claim["tokens_after_claim"]
+        rec.update(claimed_false=kept, failure="claimed_false", ends_hole=True)
         if notes_text and notes_text.strip():
             rec["said"] = notes_text.strip()[: ST.SAID_MAX]
     rec.update(check_error_infra(led, key, spec, out, check, files))

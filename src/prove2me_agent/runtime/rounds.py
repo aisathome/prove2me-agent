@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, assert_never, cast, get_args
 
-from prove2me_agent.runtime import prompts, steps, watches
+from prove2me_agent.runtime import meter, prompts, steps, watches
 from prove2me_agent.runtime.holes import budget
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.prompts import Fixable, Message, Role
@@ -321,7 +321,8 @@ def not_the_models(raw: Path, rm: Json, rec: Json, n: int, sc: Scaffold) -> str 
     """Why a scored, failed round is not the model's result, or None. `context_overflow`: round 1 ended on the
     endpoint's context-overflow error (its last event, no cap reached); the task starts again from its file.
     `short_round`: the round ended by an error exit below `short_round_unscored.frac` of its step cap and of its
-    minute cap, with at least `short_round_unscored.errors` gateway errors that were not preemptions."""
+    minute cap (v28: of its token cap), with at least `short_round_unscored.errors` gateway errors that were not
+    preemptions."""
     if rec.get("outcome") in SUCCESS:
         return None
     ev = round_events(raw, rm)
@@ -334,6 +335,8 @@ def not_the_models(raw: Path, rm: Json, rec: Json, n: int, sc: Scaffold) -> str 
     cfg = sc.short_round_unscored
     steps, cap = int(rec.get("steps") or 0), int(rm.get("step_cap") or 0)
     mins, mcap = float(rec.get("model_min") or 0), float(rm.get("wall_cap_min") or 0)
+    if sc.budget_unit is not None:  # v28: the round's budget is its token cap
+        mins, mcap = float(rec.get("metered_tokens") or 0), float(rec.get("token_cap") or 0)
     errs = int(rec.get("gateway_errors") or 0)
     pre = rec if rec.get("preempted") is not None else round_preemptions(raw, rm)
     errs -= int(pre.get("preempt_errors", pre.get("preempted")) or 0)
@@ -437,6 +440,8 @@ def verdict(raw: Path, rm: Json, res: Json, n: int, sc: Scaffold, host: RoundHos
         waited = int(float(rm.get("preempt_wait_s") or 0) / 60 + 0.5)
         raise Pause(f"preempted: waited {waited} min for the endpoint in round {n}")
     rec = record_round(raw, rm, res, n, host)
+    if sc.budget_unit is not None:  # v28: the round's tokens and token cap; the harness's time cap is the backstop
+        rec.update(meter.round_fields(sc, raw, rm), cap=meter.cap_label(sc, rec.get("cap")))
     rec.update(round_preemptions(raw, rm))
     if (
         rec.get("unscored") == "infra"

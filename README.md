@@ -140,7 +140,9 @@ turned on; v25, which is v23 with only v24's resume and depth-first order
 ([RULES.md, Scaffold v25](RULES.md#scaffold-v25-v23-with-two-of-v24s-features)), its budget v23's; and v26, which is
 v25 with three rules for moderate-hard leaves ([RULES.md, Scaffold v26](RULES.md#scaffold-v26-v25-with-three-rules-for-moderate-hard-leaves)); and v27,
 which is v26 with a step's tries counted per trial and the earlier trials' outline records in the outline's prompt
-([RULES.md, Scaffold v27](RULES.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records)); a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
+([RULES.md, Scaffold v27](RULES.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records)); and v28,
+which is v27 with its caps counted in completion tokens
+([RULES.md, Scaffold v28](RULES.md#scaffold-v28-v27-with-its-caps-counted-in-completion-tokens)); a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
 
 - the **task spec** contract, `data/task-spec.schema.json` (version 2): a poster checks a spec with it before posting,
   and the runtime refuses one that does not validate;
@@ -249,6 +251,16 @@ first, at most 4 tasks and 2,500 characters. Its budget table is v26's (`p2m-run
 --scaffold v27 --against v26` prints no delta), it is claimed as v26 is, and a plan posts it alone or as an A/B arm.
 The rules are in
 [RULES.md, Scaffold v27](RULES.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records).
+
+### Scaffold v28
+
+v28 is v27 with its caps counted in completion tokens (`budget_unit`): every cap keeps its number, read as
+budget-minutes of 3,000 completion tokens (round 1 of 110 minutes: 330,000 tokens; a 2.5 GPU-h case cap: 450,000).
+A round ends at the end of the step that reaches its token cap; the model's own time still ends a round at 2 x its
+budget-minutes and a leaf at 2 x its case cap. The texts state the budget in tokens. Its budget table is v27's with a
+unit line (`p2m-runtime budget-table --settings S --scaffold v28 --against v27` prints no delta), and it simulates as
+v27. Its status records carry token fields that a gateway accepts from aisathome/aisathome#295 on. The rules are in
+[RULES.md, Scaffold v28](RULES.md#scaffold-v28-v27-with-its-caps-counted-in-completion-tokens).
 
 ### Use
 

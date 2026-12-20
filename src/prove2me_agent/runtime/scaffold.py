@@ -4,13 +4,14 @@
 A scaffold is a JSON file under `data/scaffolds/`, checked against `data/scaffold.schema.json` when it is loaded:
 every key is required and no other key is allowed, so a setting can never come from a default in code. Its `texts`
 pin every text its messages are rendered from by file and sha256; loading reads them and fails when one is missing or
-changed (`templates.load`). The package knows six scaffolds, v22 to v27; v23 and v24 are each the one before plus
+changed (`templates.load`). The package knows seven scaffolds, v22 to v28; v23 and v24 are each the one before plus
 the features its declaration turns on (each one a key that the earlier ones declare off), v25 is v23 with two of
 v24's features on (`resume` and `depth_first`) and every other key v23's, and v26 is v25 with three rules of its own
 for moderate-hard leaves (`first_step_stop` applied, `step_floors`, `first_outline_stop`) and a fourth it declares
 off (`sorry_fix_stop`, kept for an A/B); v27 is v26 with a step's tries scoped to the trial (`try_scope`), the
 earlier trials' outline records in the outline's prompt (`earlier_outlines`), no pre-check patch for a moderate leaf
-(`precheck_patch.verdicts_by_class`) and the leaf's definitions in the pre-check's prompt (`precheck_defs`). RULES.md
+(`precheck_patch.verdicts_by_class`) and the leaf's definitions in the pre-check's prompt (`precheck_defs`); v28 is v27
+with its caps counted in completion tokens (`budget_unit`, `runtime/meter.py`) and the texts that state them. RULES.md
 (part "Runtime") gives the reason for each setting; the code names the setting.
 """
 
@@ -28,7 +29,7 @@ import jsonschema
 from prove2me_agent.runtime import templates
 from prove2me_agent.runtime.templates import MESSAGE_KINDS, OPTIONAL_KINDS, MessageKind, Texts
 
-ScaffoldName = Literal["v22", "v23", "v24", "v25", "v26", "v27"]
+ScaffoldName = Literal["v22", "v23", "v24", "v25", "v26", "v27", "v28"]
 SCAFFOLDS: tuple[ScaffoldName, ...] = get_args(ScaffoldName)
 
 
@@ -296,6 +297,20 @@ class EarlierOutlines:
     chars: int
 
 
+BudgetCount = Literal["completion_tokens"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class BudgetUnit:
+    """v28: a task's caps count `count` (completion tokens: output plus reasoning), `tokens_per_min` of them per
+    budget-minute; every cap key keeps its number, read in budget-minutes. The model's own time still ends a round at
+    `time_backstop` x its budget-minutes, and a leaf at `time_backstop` x its case cap in GPU-hours (`meter.py`)."""
+
+    count: BudgetCount
+    tokens_per_min: int
+    time_backstop: int  # a whole multiple (the schema's `multipleOf`), so a round's time cap is whole minutes
+
+
 @dataclass(frozen=True, kw_only=True)
 class Resume:
     """v24: a leaf an earlier trial ran starts from that trial's record (`holes/resume.py`): the earlier outline with
@@ -374,6 +389,8 @@ class Scaffold:
     try_scope: TryScope  # whose tries a step's status and try number count: the environment's, or this trial's
     earlier_outlines: EarlierOutlines | None  # the earlier trials' outline records in an outline's prompt
     precheck_defs: PrecheckDefs | None  # the leaf's definitions in the step pre-check's prompt
+    # v28's feature (meter.py, session.py, rounds.py, holes/budget.py, prompts.py): what the caps count
+    budget_unit: BudgetUnit | None  # None: model minutes; else completion tokens per budget-minute
     post: Post
 
 
@@ -396,6 +413,8 @@ def _file(name: ScaffoldName) -> str:
             return "v26.json"
         case "v27":
             return "v27.json"
+        case "v28":
+            return "v28.json"
         case _:
             assert_never(name)
 
@@ -412,6 +431,11 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         texts = templates.load(doc["scaffold"], doc["texts"])
     except templates.TemplateError as e:
         raise ScaffoldError(str(e)) from None
+    if doc["budget_unit"] is not None and doc["step_continuation"]:
+        raise ScaffoldError(
+            f"scaffold {doc['scaffold']}: a token budget (`budget_unit`) with v24's step box and continuation "
+            f"(`step_continuation`) is not built: the box counts model minutes"
+        )
     shows = doc["precheck_defs"] is not None
     if ("defs" in templates.fields(texts.text("precheck"))) != shows or ("precheck-defs" in texts.by_name) != shows:
         raise ScaffoldError(
@@ -486,6 +510,11 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         try_scope=doc["try_scope"],
         earlier_outlines=EarlierOutlines(**eo) if (eo := doc["earlier_outlines"]) is not None else None,
         precheck_defs=PrecheckDefs(**pd) if (pd := doc["precheck_defs"]) is not None else None,
+        budget_unit=BudgetUnit(
+            count=bu["count"], tokens_per_min=int(bu["tokens_per_min"]), time_backstop=int(bu["time_backstop"])
+        )
+        if (bu := doc["budget_unit"]) is not None
+        else None,
         post=Post(
             statement_index=doc["post"]["statement_index"],
             index=doc["post"]["index"],

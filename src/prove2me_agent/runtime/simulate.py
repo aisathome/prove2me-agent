@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any, Literal, assert_never, cast
 
 from prove2me_agent.runtime import budget_table as BT
+from prove2me_agent.runtime import meter as M
 from prove2me_agent.runtime import outcome as O
 from prove2me_agent.runtime import rounds, scaffold, steps
 from prove2me_agent.runtime import spec_types as T
@@ -373,7 +374,7 @@ class Leaf:
                 res = PA.assemble(cast(PA.Spec, spec), self.lf(), raw, self.w)
                 self.last = {"next": ST.obj(res.get("next")).get("next"), "end": res.get("outcome")}
             else:
-                st = self.task(spec, raw)
+                st = self.metered(self.task(spec, raw))
                 self.last = PA.after_run(cast(PA.Spec, spec), self.lf(), raw, st, self.w)
             t["state"] = "done"
             shutil.rmtree(raw, ignore_errors=True)
@@ -414,6 +415,19 @@ class Leaf:
                 raise SimError("the simulated outlines have no in-place gaps")
             case _:
                 assert_never(role)
+
+    def metered(self, st: Json) -> Json:
+        """v28 (`budget_unit`): each round's tokens at the anchor (`metered_tokens`, what the leaf's budget reads) and
+        its cap as the token watch records it (`tokens`). The outcome model's minutes are read as budget-minutes: the
+        anchor is the recorded tokens per model minute, so a recorded minute is a budget-minute."""
+        u = self.sc.budget_unit
+        if u is None:
+            return st
+        for r in (ST.obj(x) for x in ST.items(st.get("rounds"))):
+            r["metered_tokens"] = round(float(r.get("model_min") or 0) * u.tokens_per_min)
+            if r.get("cap") == "time":
+                r["cap"] = M.TOKEN_CAP
+        return st
 
     def _spend(self, minutes: float) -> float:
         m = round(max(0.1, minutes), 1)

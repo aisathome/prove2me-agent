@@ -172,7 +172,7 @@ def test_v27_is_v26_with_its_keys_and_their_texts() -> None:
     assert v27.try_scope == "trial"
     caps = scaffold.EarlierOutlines(tasks=4, reasons=2, reason_chars=400, notes_chars=500, chars=2500)
     assert v27.earlier_outlines == caps and caps.chars < P.OFFERED_MAX / 2  # small next to the carry
-    for name in scaffold.SCAFFOLDS[:-1]:
+    for name in scaffold.SCAFFOLDS[: scaffold.SCAFFOLDS.index("v27")]:
         sc = scaffold.load(name)
         assert (sc.try_scope, sc.earlier_outlines) == ("env", None)
     # the texts: v26's, each as pinned there but the pre-check's, the six parts of the new section and the pre-check's

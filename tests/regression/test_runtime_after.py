@@ -25,7 +25,7 @@ import runtime_after_corpus as RAC
 import runtime_scaffold_oracle as OR
 
 # each later scaffold and the scaffold its budget is compared with (its committed delta report)
-LATER = (("v23", "v24"), ("v23", "v25"), ("v25", "v26"), ("v26", "v27"))
+LATER = (("v23", "v24"), ("v23", "v25"), ("v25", "v26"), ("v26", "v27"), ("v27", "v28"))
 # v24 shipped with recorded proofs it could not have funded and stop-loss stops on recorded proved leaves: its budget
 # cut round 1 under what a round-1 proof used, capped a second try that proved in 44 minutes at 15, and ran no
 # continuation where a proof needed a fix round; its stop-loss ended three leaves the recording went on to prove. It
@@ -251,6 +251,41 @@ def test_v27_decides_as_v26_but_where_another_trials_tries_are_set_aside(
         if a.get("trial") not in (None, cast(RAC.Json, c["spec"])["trial"])
     ]
     assert elsewhere and {a.get("outcome") for a in elsewhere} == {"proved"}  # other trials' proofs: every trial's
+
+
+def test_v28_decides_as_v27_where_no_token_count_is_recorded(
+    every: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
+) -> None:
+    """v28 is v27 with its caps counted in completion tokens (`budget_unit`). The corpus's recorded rounds carry no
+    token count (the rounds record one from a later release on), so v28 reads each recorded round, attempt and run at
+    the anchor (a model minute is a budget-minute) and decides as v27, record for record, but for what v28 adds to its
+    records (`without_v28`): tokens, a rule line's budget-minutes, the awake ceiling's backstop (8 -> 4) and the
+    spend of an in-place task that proved its leaf. The pre-check answers do carry their completion tokens: a case
+    whose end writes such a pre-check run counts its tokens, and only there may the leaf's spend, and with it the
+    reserve and the caps a task gets, move (the committed budget report lists them; `proof_losses` and `new_stops`
+    hold the recorded proofs)."""
+    v27, v28 = decisions("v27"), decisions("v28")
+    assert not [k for k, v in v28.items() if "error" in v]
+    assert OR.v28_unexplained(v27, v28) == []
+    counted = {k: OR.precheck_tokens(v) for k, v in v28.items() if OR.precheck_tokens(v)}
+    assert counted  # the corpus's pre-check answers report their tokens
+    for recs in counted.values():
+        assert all(0 < int(r["metered_tokens"]) < 10**6 for r in recs)
+    moved = sorted(k for k in counted if OR.without_v28(v28[k]) != OR.without_v28(v27[k]))
+    for k in moved:  # where the leaf's spend moved: the tasks made are v27's, their minutes from the reserve
+        a, b = OR.without_v28(v27[k]), OR.without_v28(v28[k])
+        assert [t["id"] for t in a["tasks"]] == [t["id"] for t in b["tasks"]]
+        assert a["cancelled"] == b["cancelled"]
+    rests = [
+        cast(RAC.Json, w["rec"])
+        for v in v28.values()
+        if "error" not in v
+        for w in v["writes"]
+        if "/attempts/" in str(w["key"])
+        and str(cast(RAC.Json, w["rec"]).get("task") or "").endswith("-rest")
+        and cast(RAC.Json, w["rec"]).get("outcome") in ("proved", "disproved")
+    ]
+    assert rests and all(isinstance(r.get("model_min"), float) for r in rests)  # the proving task's spend is kept
 
 
 def test_the_sorry_stop_check_sees_proofs_after_a_sorry_round(every: RAC.Json) -> None:

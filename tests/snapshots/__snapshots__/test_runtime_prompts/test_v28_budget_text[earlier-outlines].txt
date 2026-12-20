@@ -1,0 +1,18 @@
+# prompt (p2m/prompt/v28), v28, as a diff from v27
+
+--- v27
++++ earlier-outlines
+@@ -1,2 +1,2 @@
+-# prompt (p2m/prompt/v27)
++# prompt (p2m/prompt/v28)
+ 
+@@ -106,3 +106,3 @@
+ 
+-- It reached its time cap.
++- It reached its cap (time or tokens).
+ - Our check, round 1: **compile_error**: error: line 4
+@@ -165,3 +165,3 @@
+ 
+-At most 110 steps and 90 minutes of your own time. This task ends when the outline compiles with its `sorry`s. End with a short report in
++At most 110 steps and 270,000 tokens of your own output (thinking included). This task ends when the outline compiles with its `sorry`s. End with a short report in
+ `~/NOTES.md`: proved, disproved or neither, the approach, and what is missing.

@@ -1,0 +1,18 @@
+# prompt (p2m/prompt/v28), v28, as a diff from v27
+
+--- v27
++++ hole
+@@ -1,2 +1,2 @@
+-# prompt (p2m/prompt/v27)
++# prompt (p2m/prompt/v28)
+ 
+@@ -116,3 +116,3 @@
+ Then write the disproof in `Solutions/Neg_Toy_halves_add_h1c0ffee.lean` (see "If the statement is false") and check it. A disproof that checks ends the task
+-as **disproved**. If it does not check within about 25 steps (20 minutes of your time) after those lines,
++as **disproved**. If it does not check within about 25 steps (60,000 tokens of your output) after those lines,
+ the task ends there by itself: the step is not tried again, and your two lines go to the next outline as a claim,
+@@ -150,3 +150,3 @@
+ 
+-At most 110 steps and 90 minutes of your own time. Progress is the number of `sorry`s left in `Solutions/Sol_Toy_halves_add_h1c0ffee.lean`: we count them after every round, and we stop early when a round after our first check leaves the file unchanged. End with a short report in
++At most 110 steps and 270,000 tokens of your own output (thinking included). Progress is the number of `sorry`s left in `Solutions/Sol_Toy_halves_add_h1c0ffee.lean`: we count them after every round, and we stop early when a round after our first check leaves the file unchanged. End with a short report in
+ `~/NOTES.md`: proved, disproved or neither, the approach, and what is missing.
