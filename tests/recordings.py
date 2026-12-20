@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import fcntl
 import hashlib
 import json
 import os
@@ -137,9 +138,23 @@ def fetch() -> Path:
         raise Unavailable(f"no {LOCK.name}")
     lk = lock()
     folder = CACHE / lk["version"]
-    if (folder / ".sha256").exists() and (folder / ".sha256").read_text().strip() == lk["sha256"]:
+    if _current(folder, lk):
         return folder
     CACHE.mkdir(parents=True, exist_ok=True)
+    with open(CACHE / ".lock", "w") as held:  # parallel test processes: one downloads, the others wait for it
+        fcntl.flock(held, fcntl.LOCK_EX)
+        if not _current(folder, lk):
+            _unpack(lk, folder)
+    return folder
+
+
+def _current(folder: Path, lk: dict[str, Any]) -> bool:
+    mark = folder / ".sha256"
+    return mark.exists() and mark.read_text().strip() == lk["sha256"]
+
+
+def _unpack(lk: dict[str, Any], folder: Path) -> None:
+    """The locked corpus, downloaded, checked and unpacked as `folder`."""
     with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
         tar = Path(tmp) / "download" / lk["asset"]
         tar.parent.mkdir()
@@ -159,7 +174,6 @@ def fetch() -> Path:
         if folder.exists():
             shutil.rmtree(folder)
         out.replace(folder)
-    return folder
 
 
 _root: Path | Unavailable | None = None

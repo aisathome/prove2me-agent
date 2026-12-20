@@ -71,7 +71,8 @@ jobs:
           P2M_CORPUS_REQUIRED: "1"
           # a missing harness fails the runtime's tests instead of skipping them
           P2M_HARNESS_REQUIRED: "1"
+        # One process per core; a file's tests stay in one process, which makes their shared replays once (loadfile).
         # syrupy fails on a missing prompt snapshot and on one no test uses; coverage fails under fail_under.
         run: |
-          uv run --locked coverage run -m pytest
+          uv run --locked pytest -n auto --dist loadfile --cov --cov-report= --durations=15
           uv run --locked coverage report

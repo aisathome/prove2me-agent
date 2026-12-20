@@ -134,7 +134,7 @@ def test_an_edited_text_file_is_refused(monkeypatch: pytest.MonkeyPatch) -> None
 
     monkeypatch.setattr(templates, "read", edited)
     with pytest.raises(scaffold.ScaffoldError, match=r"fix/budget\.md has sha256"):
-        scaffold.load("v22")
+        scaffold.from_dict(declaration())
 
 
 def test_a_pin_to_a_missing_file_is_refused() -> None:
