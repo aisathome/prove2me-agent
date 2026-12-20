@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -597,3 +598,179 @@ def test_preserve_thinking_is_a_bench_arm_a_plan_may_set() -> None:
     assert "preserve_thinking" not in plain
     on = P.tasks({**plan, "preserve_thinking": True}, root).tasks[0]["spec"]
     assert on["preserve_thinking"] is True and {k: v for k, v in on.items() if k != "preserve_thinking"} == plain
+
+
+# ----------------------------------------------------------------------------- a paired run's two benches
+
+PAIRED = ("bench-t35-v22", "bench-t35-v23")
+
+
+def paired_root(tmp_path: Path) -> Path:
+    """The fixture with trial 35 paired: its settings name two benches (v22, the lane's scaffold, and v23), and each
+    arm's plan runs the same two leaves under the trial's settings, submit off, its own ledger."""
+    root = copy_root(tmp_path)
+    pairing = {"control": "v22", "candidate": "v23", "benches": list(PAIRED), "why": "synthetic"}
+    edit(root / "trials" / "t35.json", lambda d: d["lanes"]["default"].update(paired=pairing))
+    lane = json.loads((root / "plans" / "t35.json").read_text())
+    mh = json.loads((root / "plans" / "t35-mh.json").read_text())
+    blocks = [{**b, "group": "open", "lane": "default", "order": i + 1} for i, b in enumerate(mh["blocks"][:2])]
+    settings = {k: lane[k] for k in json.loads((root / "trials" / "t35.json").read_text())["plan"]}
+    for bench, sc in zip(PAIRED, ("v22", "v23"), strict=True):
+        plan = {
+            "trial": bench,
+            "scaffold": sc,
+            **settings,
+            "submit": "off",
+            "case_cap": {"gpu_h": 2.0},
+            "ledger_isolate": True,
+            "paired_with": "t35",
+            "pins": lane["pins"] if sc == "v22" else A.candidate_pins(sc),
+            "text": f"Trial 35's {sc} arm.",
+            "_notes": ["synthetic"],
+            "blocks": blocks,
+        }
+        (root / "plans" / f"{bench}.json").write_text(json.dumps(plan, indent=1) + "\n")
+    return root
+
+
+def test_a_paired_runs_two_benches_are_posted_under_the_trials_approval(tmp_path: Path) -> None:
+    root = paired_root(tmp_path)
+    q, st, gw = FakeQueue(), DirStore(tmp_path / "store"), FakeCampaigns()
+    for bench in PAIRED:
+        assert (
+            A.unapproved(P.load(root / "plans" / f"{bench}.json"), root / "trials" / "t35.json", root / "plans") is None
+        )
+        assert PC.run(opts(root / "plans" / f"{bench}.json", dry_run=False), services(q, st, gw), lambda _: None) == 0
+    arms = {b: [t for t in q.tasks.values() if t["spec"]["trial"] == b] for b in PAIRED}
+    assert [len(ts) for ts in arms.values()] == [2, 2]
+    for bench, sc in zip(PAIRED, ("v22", "v23"), strict=True):
+        for t in arms[bench]:
+            sp = t["spec"]
+            assert t["id"] == f"{bench}-{sp['leaf_id']}-s1" and sp["scaffold"] == sc
+            assert sp["ledger_isolate"] is True and "submit" not in sp and sp["band"] == 35000
+
+    # the same leaves in the same orders (the trial's band), the same kind: the arms interleave in the claim order
+    def by_leaf(b: str) -> dict[str, tuple[int, str]]:
+        return {t["spec"]["leaf_id"]: (t["order"], t["kind"]) for t in arms[b]}
+
+    assert by_leaf(PAIRED[0]) == by_leaf(PAIRED[1])
+    assert gw.campaigns == {} and gw.priority == {}  # a bench has no campaign and no priority record of its own
+
+
+def paired_refusal(
+    tmp_path: Path, plan_change: Json | None = None, settings: Callable[[Json], object] | None = None
+) -> str:
+    root = paired_root(tmp_path)
+    if settings is not None:
+        edit(root / "trials" / "t35.json", settings)
+    if plan_change is not None:
+
+        def change(d: Json) -> None:  # None: the key left out
+            for k, v in plan_change.items():
+                d.pop(k, None) if v is None else d.update({k: v})
+
+        edit(root / "plans" / f"{PAIRED[1]}.json", change)
+    with pytest.raises(SystemExit) as e:
+        PC.run(opts(root / "plans" / f"{PAIRED[1]}.json", dry_run=False), no_services(), lambda _: None)
+    return str(e.value)
+
+
+def _unapproved(d: Json) -> None:
+    d["approved"] = None
+
+
+def _without_pairing(d: Json) -> None:
+    del d["lanes"]["default"]["paired"]
+
+
+def _other_bench(d: Json) -> None:
+    d["lanes"]["default"]["paired"]["benches"] = ["bench-t35-v22", "bench-t35-v24"]
+    d["lanes"]["default"]["paired"]["candidate"] = "v24"
+
+
+def _research_pairing(d: Json) -> None:  # one bench beside the trial's own arm: not a two-bench pairing
+    d["lanes"]["default"]["paired"] = {"candidate": "v23", "bench": "bench-t35-v23", "why": "synthetic"}
+
+
+@pytest.mark.parametrize(
+    ("plan_change", "settings", "says"),
+    [
+        (None, _unapproved, r"t35\.json has no approval line"),
+        (None, _without_pairing, "no two-bench pairing"),
+        (None, _research_pairing, "no two-bench pairing"),
+        (None, _other_bench, "does not name bench-t35-v23"),
+        ({"ledger_isolate": False}, None, "ledger_isolate: plan False, want True"),
+        ({"submit": "auto"}, None, "submit: plan 'auto', want 'off'"),
+        ({"submit": None}, None, "submit: plan None, want 'off'"),
+        ({"paired_with": "t34"}, None, "names its trial t35 in `paired_with`"),
+        ({"trial": "bench-t34-v23"}, None, "names its trial t34 in `paired_with`"),
+        ({"trial": "bench-t35-v24"}, None, "does not name bench-t35-v24"),
+        ({"trial": "bench-35-v23"}, None, "not a paired run's bench id"),
+        ({"trial": "bench-t1000-v23", "paired_with": "t1000"}, None, "of a trial from 21 to 999"),
+        ({"scaffold": "v22", "pins": None}, None, "scaffold: plan 'v22', want 'v23'"),
+        ({"steps": 100}, None, "steps: plan 100, settings 110"),
+        ({"case_cap": {"gpu_h": 3.0}}, None, r"case_cap: plan \{'gpu_h': 3\.0\}, want \{'gpu_h': 2\.0\}"),
+        ({"thinking_budget": 4096}, None, r"keys a paired bench may not set: \['thinking_budget'\]"),
+    ],
+)
+def test_a_paired_bench_is_refused_unless_the_trial_approved_it(
+    tmp_path: Path, plan_change: Json | None, settings: Callable[[Json], object] | None, says: str
+) -> None:
+    assert re.search(says, paired_refusal(tmp_path, plan_change, settings))
+
+
+def test_a_trial_file_missing_refuses_its_benches(tmp_path: Path) -> None:
+    root = paired_root(tmp_path)
+    (root / "trials" / "t35.json").unlink()
+    with pytest.raises(SystemExit, match=r"needs its trial's settings: no trial settings file t35\.json"):
+        PC.run(opts(root / "plans" / f"{PAIRED[1]}.json", dry_run=False), no_services(), lambda _: None)
+
+
+def test_both_arms_must_run_the_same_blocks(tmp_path: Path) -> None:
+    root = paired_root(tmp_path)
+    edit(root / "plans" / f"{PAIRED[0]}.json", lambda d: d["blocks"].pop())
+    for bench in PAIRED:
+        with pytest.raises(SystemExit, match="blocks: not those of bench-t35-v2"):
+            PC.run(opts(root / "plans" / f"{bench}.json", dry_run=False), no_services(), lambda _: None)
+    (root / "plans" / f"{PAIRED[0]}.json").unlink()
+    with pytest.raises(SystemExit, match="the other arm's plan is not beside it"):
+        PC.run(opts(root / "plans" / f"{PAIRED[1]}.json", dry_run=False), no_services(), lambda _: None)
+
+
+def test_a_paired_bench_runs_no_calibration_leaf(tmp_path: Path) -> None:
+    root = paired_root(tmp_path)
+    cal = json.loads((root / "plans" / "t35.json").read_text())["blocks"][0]
+    for bench in PAIRED:
+        edit(root / "plans" / f"{bench}.json", lambda d: d["blocks"].append({**cal, "case_cap": {"gpu_h": 1.5}}))
+    with pytest.raises(SystemExit, match="the calibration leaf runs in the trial, not in its benches"):
+        PC.run(opts(root / "plans" / f"{PAIRED[1]}.json", dry_run=False), no_services(), lambda _: None)
+
+
+def test_a_bench_plan_never_submits(tmp_path: Path) -> None:
+    root = paired_root(tmp_path)
+    plan = P.load(root / "plans" / f"{PAIRED[0]}.json")
+    for change in ({"submit": "auto"}, {"trial": "bench-x", "paired_with": None, "submit": "auto"}):
+        with pytest.raises(P.PlanError, match="submit must be off"):
+            P.tasks({**plan, **change}, root)
+
+
+def test_the_other_arms_plan_must_pass_too(tmp_path: Path) -> None:
+    root = paired_root(tmp_path)
+    other = root / "plans" / f"{PAIRED[0]}.json"
+    blocks = json.loads(other.read_text())["blocks"]
+    other.write_text(json.dumps({"blocks": blocks}))  # its blocks alone: no plan
+    with pytest.raises(SystemExit, match=r"plans/bench-t35-v22\.json: not a plan of bench-t35-v22"):
+        PC.run(opts(root / "plans" / f"{PAIRED[1]}.json", dry_run=False), no_services(), lambda _: None)
+    paired_root(tmp_path / "again")
+    root = tmp_path / "again" / "trial"
+    edit(root / "plans" / f"{PAIRED[0]}.json", lambda d: d.update(submit="auto"))
+    with pytest.raises(SystemExit, match=r"the other arm's plan \(bench-t35-v22\) differs .*submit: plan 'auto'"):
+        PC.run(opts(root / "plans" / f"{PAIRED[1]}.json", dry_run=False), no_services(), lambda _: None)
+
+
+def test_a_paired_benchs_blocks_set_nothing_the_approval_does_not_name(tmp_path: Path) -> None:
+    root = paired_root(tmp_path)
+    for bench in PAIRED:  # the same in both arms, still not approved: outline probes only
+        edit(root / "plans" / f"{bench}.json", lambda d: d["blocks"][0].update(probe=True))
+    with pytest.raises(SystemExit, match=r"block 0: keys a paired bench may not set: \['probe'\]"):
+        PC.run(opts(root / "plans" / f"{PAIRED[1]}.json", dry_run=False), no_services(), lambda _: None)

@@ -510,6 +510,9 @@ def tasks(plan: Json, root: Path, allow_pii: bool = False) -> Tasks:
     ps = plan_settings(plan)
     reg = Registry(root / "leaves.jsonl")
     isolate = ledger_isolate(plan, ps.trial)
+    if ps.submit_auto and (ps.trial.startswith("bench") or isolate):
+        # a bench's proofs are a measurement in a ledger of its own; its runners never submit them either
+        raise PlanError(f"plan: {ps.trial} is a bench (or keeps its own ledger): submit must be off")
     out: list[Json] = []
     left: list[str] = []
     pii: list[tuple[str, str]] = []

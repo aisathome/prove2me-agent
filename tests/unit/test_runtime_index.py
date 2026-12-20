@@ -777,3 +777,40 @@ def test_index_leaf_gates_only_a_first_skeleton_and_never_calibration(ctx: SI.Ct
             assert "P.twin" not in [i["name"] for i in lf["fp"]["imports"]]
         else:
             assert not (raw / "formalpedia.json").exists()
+
+
+def bench_spec(**kw: Any) -> ModelRun:
+    """An isolated bench's first outline task: trial bench-<...>, its own ledger, no submit."""
+    sp: Json = {**spec(), "trial": "bench-t1-v22", "ledger_isolate": True, **kw}
+    return cast(ModelRun, sp)
+
+
+def test_an_isolated_bench_runs_a_leaf_proved_on_the_platform(tmp_path: Path, fetch: Fetcher) -> None:
+    # the gate would end the task (`formalpedia_proved`); a paired bench measures the scaffolds on such leaves
+    p = tmp_path / "self.sqlite"
+    build_index(p, [Thm("P.main", thm_file("P.main", SIG_MAIN))], DEFN)
+    c = SI.context(tmp_path / "w", p, fetch)
+    assert c is not None
+    raw = tmp_path / "raw"
+    res, lf = SI.index_leaf(bench_spec(), leaf(), raw, "ref", c, FakeOps().ops(), logger()[1], False)
+    assert res is None and "P.main" in lf["fp"]["exclude"]
+    gate = json.loads((raw / "formalpedia.json").read_text())["gate"]
+    assert gate["action"] == "run" and gate["self"] and gate["bench"] and "calibration" not in gate
+    assert not (raw / "solution.lean").exists()
+
+
+def test_an_isolated_bench_is_offered_none_of_its_statements_copies(ctx: SI.Ctx, tmp_path: Path) -> None:
+    res, lf = SI.index_leaf(bench_spec(), leaf(), tmp_path / "raw", "ref", ctx, FakeOps().ops(), logger()[1], False)
+    assert res is None and "P.twin" not in [i["name"] for i in lf["fp"]["imports"]]  # not confirmed through it either
+    assert "P.twin" in lf["fp"]["exclude"]
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [{"trial": "t1"}, {"ledger_isolate": False}, {"submit": "auto"}],
+    ids=["a trial", "a shared ledger", "submit auto"],
+)
+def test_only_an_isolated_bench_that_never_submits_skips_the_gate(ctx: SI.Ctx, tmp_path: Path, kw: Json) -> None:
+    assert not SI.measured_bench(bench_spec(**kw))
+    res, _ = SI.index_leaf(bench_spec(**kw), leaf(), tmp_path / "raw", "ref", ctx, FakeOps().ops(), logger()[1], False)
+    assert res is not None and res["outcome"] == "formalpedia_import"

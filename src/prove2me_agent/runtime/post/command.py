@@ -97,7 +97,7 @@ def root_of(o: Options) -> Path:
 def settings_file(o: Options, root: Path, plan: Json) -> Path:
     if o.trial_file is not None:
         return o.trial_file
-    n = A.trial_number(str(plan.get("trial") or ""))
+    n = A.settings_trial(plan)  # a paired bench's: its trial's
     return root / "trials" / (f"t{n}.json" if n is not None else "none.json")
 
 
@@ -112,7 +112,7 @@ def run(o: Options, services: Services, out: Out = _print) -> int:
 def _run(o: Options, services: Services, out: Out) -> int:
     plan = P.load(o.plan)
     root = root_of(o)
-    why = A.unapproved(plan, settings_file(o, root, plan))
+    why = A.unapproved(plan, settings_file(o, root, plan), plans_dir=o.plan.resolve().parent)
     if why:
         if not o.dry_run:
             raise SystemExit(f"post (nothing posted): {why}")

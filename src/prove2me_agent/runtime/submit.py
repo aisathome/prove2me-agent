@@ -133,8 +133,8 @@ def skip_reason(spec: Mapping[str, Any], agent: str = "") -> str | None:
         return "the plan's submit is not auto"
     if spec.get("v") != 2 or not spec.get("leaf_id"):
         return "not a v7+ task (spec v2 with a leaf id)"
-    if spec.get("bench"):
-        return "a bench task"
+    if spec.get("bench") or str(spec.get("trial") or "").startswith("bench") or spec.get("ledger_isolate"):
+        return "a bench task"  # a bench's trial is bench-<...> (post/approval.py); an isolated ledger is a bench's
     if spec.get("group") == "calibration":
         return "a calibration leaf"
     if agent == "codex" or "codex" in str(spec.get("trial") or ""):

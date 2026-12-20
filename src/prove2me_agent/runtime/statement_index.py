@@ -21,7 +21,8 @@ What a task does with it (scaffold v22):
 
 - The gate (`leaf_gate`, `index_leaf`): an outline task's first skeleton of a leaf. The leaf itself Proved on the
   platform: no task. Another Proved theorem with its statement: our Lean check through the import (`confirm_leaf`),
-  then no model task. A calibration leaf is never gated.
+  then no model task. A calibration leaf is never gated, nor is an isolated bench's leaf that never submits
+  (`measured_bench`); neither is offered its own statement's copies.
 - Imports (`build_fp`, `write_ws`): prove2me accepts a proof whose `import Theorems.Thm_<slug>` are all Proved. In a
   workspace each imported theorem becomes `Theorems/Thm_<slug>.lean` with its statement as an `axiom` of the same
   name (`axiom_stub`), so `#print axioms` names the ones a proof uses, and `Theorems/P2M_ALLOWED` lists them for the
@@ -934,6 +935,22 @@ def _calibration(spec: T.ModelRun, lf: Json) -> bool:
     return spec["group"] == "calibration" or lf.get("group") == "calibration"
 
 
+def measured_bench(spec: Mapping[str, Any]) -> bool:
+    """An isolated bench's task that never submits (trial bench-<...>, `ledger_isolate`, no `submit`): a paired run
+    measures the scaffolds on leaves that may be Proved on prove2me already, by us or by others. The gate treats its
+    leaf as a calibration leaf: it always runs, and none of its own statement's copies is offered (the leaf's own
+    proof in the export would end the measurement)."""
+    return (
+        str(spec.get("trial") or "").startswith("bench")
+        and bool(spec.get("ledger_isolate"))
+        and spec.get("submit") != "auto"
+    )
+
+
+def _measured(spec: T.ModelRun, lf: Json) -> bool:
+    return _calibration(spec, lf) or measured_bench(spec)
+
+
 def _confirm(ctx: Ctx, g: Json, lf: Json, raw: Path, ops: X.Ops, rec: Json) -> tuple[Json | None, Json]:
     """The confirm path of the gate: (the confirmed proof's record or None, the leaf with the hits' imports)."""
     names: list[str] = g.get("confirm") or g["exact"]
@@ -972,7 +989,10 @@ def index_leaf(
         return None, lf
     v5: Mapping[str, Any] = spec.get("v5") or {}
     if v5.get("role") == "skeleton" and int(v5.get("gen") or 1) == 1:
-        g = leaf_gate(ctx, lf, _calibration(spec, lf))
+        g = leaf_gate(ctx, lf, _measured(spec, lf))
+        if measured_bench(spec) and not _calibration(spec, lf):
+            g.pop("calibration", None)
+            g["bench"] = True
         raw.mkdir(parents=True, exist_ok=True)
         rec: Json = {"gate": g, "at": X.now()}
         outcome: str | None = None
@@ -994,7 +1014,7 @@ def index_leaf(
         if outcome:
             log(f"[{spec['task']}] {outcome}: {g.get('by') or ''}; no model task")
             return _gated(spec, g, outcome, raw_ref), lf
-    lf = enrich_leaf(ctx, lf, _calibration(spec, lf), plain_only=True)
+    lf = enrich_leaf(ctx, lf, _measured(spec, lf), plain_only=True)
     fp = R.obj(lf, "fp")
     raw.mkdir(parents=True, exist_ok=True)
     (raw / "formalpedia-leaf.json").write_text(_dump({k: v for k, v in fp.items() if k != "prompt"}))
