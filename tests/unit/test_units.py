@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Any, NotRequired, cast, get_origin, get_type_hints
 
+import jsonschema
 import pytest
 from fakes import FakeClient
 
@@ -334,7 +335,7 @@ def test_failed_definition_is_not_cached() -> None:
 
 
 def cand(name: str, source: str, cls: str = "easy", **kw: Any) -> Candidate:
-    signals = {"easy": ["standard", "short_chain"], "moderate-hard": ["long_chain"]}[cls]
+    signals = {"easy": ["standard", "short_chain"], "moderate": [], "moderate-hard": ["long_chain"], "hard": []}[cls]
     x: dict[str, Any] = {
         "theorem_id": name,
         "theorem_name": name,
@@ -360,19 +361,210 @@ def cand(name: str, source: str, cls: str = "easy", **kw: Any) -> Candidate:
     return cast(Candidate, x)  # only the keys the choice reads
 
 
-def test_assign_one_per_source() -> None:
+def names(xs: list[Candidate]) -> list[str]:
+    return [x["theorem_name"] for x in xs]
+
+
+def test_fill_takes_one_leaf_per_source() -> None:
     cands = [cand("a1", "A"), cand("a2", "A"), cand("b1", "B"), cand("c1", "C", flags=["x"])]
-    a = choose.assign(choose.ordered([], cands), lane=3, reserves=1)
-    assert [x["theorem_name"] for x in a["default"]] == ["a1", "b1"] and a["shortfall"] == 1 and a["reserves"] == []
+    f = choose.fill(cands, size=3, reserves=1)
+    assert names(f["default"]) == ["a1", "b1"] and f["shortfall"] == 1
+    assert f["reserves"] == [] and f["moderate_hard"] == []
 
 
-def test_mh_picks_prefers_non_orphans_and_new_sources() -> None:
-    xs = [
-        cand("o", "O", "moderate-hard", orphan=True),
-        cand("l", "L", "moderate-hard"),
-        cand("n", "N", "moderate-hard"),
+def test_fill_prefers_easy_over_moderate() -> None:
+    # candidate order (in hand, then lookup order) decides only within a class
+    cands = [cand("m1", "M", "moderate"), cand("m2", "N", "moderate"), cand("e1", "E"), cand("e2", "F")]
+    f = choose.fill(cands, size=3, reserves=0)
+    assert names(f["default"]) == ["e1", "e2", "m1"] and f["shortfall"] == 0
+    # a source gives its easiest usable leaf, whichever was looked up first
+    both = [cand("am", "A", "moderate"), cand("ae", "A"), cand("bm", "B", "moderate")]
+    assert names(choose.fill(both, size=2, reserves=0)["default"]) == ["ae", "bm"]
+
+
+def test_fill_takes_moderate_hard_only_for_what_easy_and_moderate_leave() -> None:
+    hard = [cand(f"h{k}", f"H{k}", "moderate-hard") for k in range(4)]
+    em = [cand("m1", "M", "moderate"), cand("e1", "E")]
+    f = choose.fill(hard + em, size=4, reserves=0)
+    assert names(f["default"]) == ["e1", "m1"] and names(f["moderate_hard"]) == ["h0", "h1"] and f["shortfall"] == 0
+    # enough easy and moderate leaves: no moderate-hard leaf, however many there are
+    full = [cand(f"e{k}", f"E{k}") for k in range(3)] + [cand("m1", "M", "moderate")]
+    f = choose.fill(hard + full, size=4, reserves=0)
+    assert names(f["default"]) == ["e0", "e1", "e2", "m1"] and f["moderate_hard"] == []
+    # one leaf per source across the classes: a source's moderate-hard leaf is not a second leaf of it
+    f = choose.fill([cand("e1", "E"), cand("eh", "E", "moderate-hard"), cand("h", "H", "moderate-hard")], 3, 0)
+    assert names(f["default"]) == ["e1"] and names(f["moderate_hard"]) == ["h"] and f["shortfall"] == 1
+
+
+def test_fill_puts_non_orphans_first_within_each_class_only() -> None:
+    cands = [
+        cand("eo", "EO", orphan=True),
+        cand("e", "E"),
+        cand("mo", "MO", "moderate", orphan=True),
+        cand("m", "M", "moderate"),
+        cand("ho", "HO", "moderate-hard", orphan=True),
+        cand("h", "H", "moderate-hard"),
     ]
-    assert [x["theorem_name"] for x in choose.mh_picks(xs, 2, {"L"})] == ["n", "l"]
+    assert names(choose.fill_order(cands)) == ["e", "eo", "m", "mo", "h", "ho"]
+    f = choose.fill(cands, size=3, reserves=0)
+    assert names(f["default"]) == ["e", "eo", "m"]  # an easy orphan before a moderate non-orphan
+    f = choose.fill(cands, size=6, reserves=0)
+    assert names(f["default"]) == ["e", "eo", "m", "mo"] and names(f["moderate_hard"]) == ["h", "ho"]
+
+
+def test_fill_reports_the_shortfall_when_the_three_classes_run_out() -> None:
+    cands = [
+        cand("e", "E"),
+        cand("m", "M", "moderate"),
+        cand("h", "H", "moderate-hard"),
+        cand("x", "X", "hard"),  # no other class fills a place
+        cand("u", "U", "moderate-hard", parent_checked=False),
+        cand("r", "R", "moderate", reuse_likely=True),
+    ]
+    f = choose.fill(cands, size=5, reserves=2)
+    assert names(f["default"]) == ["e", "m"] and names(f["moderate_hard"]) == ["h"]
+    assert f["shortfall"] == 2 and f["reserves"] == []
+    assert choose.fill([], size=0, reserves=0)["shortfall"] == 0
+
+
+def test_fill_reserves_continue_the_fill_order_from_other_sources() -> None:
+    cands = [
+        cand("e1", "A"),
+        cand("e2", "A"),
+        cand("m1", "B", "moderate"),
+        cand("m2", "C", "moderate"),
+        cand("h1", "D", "moderate-hard"),
+        cand("h2", "E", "moderate-hard"),
+    ]
+    f = choose.fill(cands, size=2, reserves=2)
+    assert names(f["default"]) == ["e1", "m1"] and f["moderate_hard"] == []
+    assert names(f["reserves"]) == ["m2", "h1"] and f["shortfall"] == 0  # never a second leaf of a taken source
+    assert choose.fill(cands, size=2, reserves=0)["reserves"] == []
+
+
+def test_moderate_hard_leaves_keep_their_order_within_the_class() -> None:
+    unchecked = cand("unchecked", "U", "moderate-hard")
+    cast(dict[str, Any], unchecked["reading"])["checked_by"] = None
+    xs = [
+        cand("far", "F", "moderate-hard", rank=9),
+        unchecked,
+        cand("near", "N", "moderate-hard", rank=2),
+        cand("flagged", "G", "moderate-hard", flags=["x"]),
+    ]
+    assert names(choose.fill(xs, size=4, reserves=0)["moderate_hard"]) == ["near", "far", "unchecked"]
+
+
+def run_of(size: int, client: FakeClient) -> Any:
+    from prove2me_agent.selection.pipeline import Run
+
+    d = settings_dict()
+    d["selection"] |= {"leaves": size, "reserves": 0, "in_hand": {}, "mh_in_hand": {}}
+    ids = [f"t{k}" for k in range(3)]
+    rows: list[Any] = [
+        {"theorem_id": t, "theorem_name": f"S{t}.lemma", "status": "Open", "prerank": k, "preamble": ""}
+        for k, t in enumerate(ids)
+    ]
+    readings: Any = {f"S{t}.lemma": {"signals": ["long_chain"], "reader": "r", "checked_by": "c"} for t in ids}
+    st = State(pool=rows, looked={}, taken=set(), readings=readings, yields={}, definitions={})
+    run = Run(Settings.from_dict(d), st, client, readers.RecordedReader({}), Cache("any"), now=NOW, log=lambda _m: None)
+    for t in ids:  # as the lookups leave a moderate-hard candidate: looked up clean, no parent check
+        run.snap["subs"][t] = []
+        run.snap["decomp"][t] = {"decompositions": []}
+        run.snap["detail"][t] = {"status": "Open"}
+        run.looked.append(t)
+    return run
+
+
+def test_a_short_trial_parent_checks_the_moderate_hard_leaves_it_needs() -> None:
+    answers: dict[str, Any] = {f"/theorems/t{k}/missions": {"missions": []} for k in range(3)}
+    client = FakeClient({"x": answers}, [])
+    run = run_of(2, client)
+    assert run.result()["moderate_hard"] == [] and run.result()["assign"]["shortfall"] == 2
+    run.mh_fill()
+    res = run.result()
+    assert names(res["moderate_hard"]) == ["St0.lemma", "St1.lemma"] and res["assign"]["shortfall"] == 0
+    assert client.paths == ["/theorems/t0/missions", "/theorems/t1/missions"]  # two places, two checks
+    run.mh_fill()
+    assert len(client.paths) == 2  # a full trial asks nothing more
+
+
+def test_the_parent_checks_of_a_short_trial_go_on_past_a_failed_one_and_stop_at_the_budget() -> None:
+    answers: dict[str, Any] = {f"/theorems/t{k}/missions": {"missions": []} for k in (1, 2)}  # t0's lookup fails
+    client = FakeClient({"x": answers}, [])
+    run = run_of(2, client)
+    run.mh_fill()
+    assert names(run.result()["moderate_hard"]) == ["St1.lemma", "St2.lemma"] and len(client.paths) == 3
+    spent = FakeClient({"x": answers}, [], cap=0)
+    run = run_of(2, spent)
+    run.budget = 0
+    run.mh_fill()
+    assert spent.paths == [] and run.result()["assign"]["shortfall"] == 2
+    # one request left is enough for a check that needs one
+    last = FakeClient({"x": {"/theorems/t0/missions": {"missions": []}}}, [])
+    run = run_of(1, last)
+    run.budget = 1
+    run.mh_fill()
+    assert last.paths == ["/theorems/t0/missions"] and names(run.result()["moderate_hard"]) == ["St0.lemma"]
+
+
+def test_writing_the_plans_removes_a_plan_the_proposal_no_longer_has(tmp_path: Path) -> None:
+    from prove2me_agent.selection import headless
+
+    headless.write_plans(tmp_path / "plans", {"t9.json": {"a": 1}, "t9-mh.json": {"b": 2}})
+    headless.write_plans(tmp_path / "plans", {"t9.json": {"a": 3}})
+    assert [p.name for p in (tmp_path / "plans").iterdir()] == ["t9.json"]
+    assert json.loads((tmp_path / "plans" / "t9.json").read_text()) == {"a": 3}
+
+
+def test_the_proposal_is_one_trial_and_a_leafs_lane_follows_its_class() -> None:
+    def leaf(k: int, source: str, cls: str, **kw: Any) -> Candidate:
+        tid = f"{k:06x}00-0000-0000-0000-000000000000"
+        return cand(f"{source}.lemma", source, cls, theorem_id=tid, row={"theorem_id": tid}, created_by="c", **kw)
+
+    cands = [
+        leaf(1, "H1", "moderate-hard"),
+        leaf(2, "M", "moderate"),
+        leaf(3, "E", "easy", orphan=True),
+        leaf(4, "H2", "moderate-hard"),
+        leaf(5, "H3", "moderate-hard"),
+    ]
+    d = settings_dict()
+    d["selection"] |= {"leaves": 3, "reserves": 1}
+    d["lanes"]["default"]["case_cap_gpu_h"], d["lanes"]["moderate_hard"]["case_cap_gpu_h"] = 2.0, 2.5
+    s = Settings.from_dict(d)
+    f = choose.fill(cands, s.size, s.reserves)
+    res: Any = {
+        "stopped": "rows",
+        "ranking": {"eligible": 5, "prescreened": {}},
+        "ranked": [],
+        "lookups": {},
+        "requests": 0,
+        "items": cands,
+        "usable": [],
+        "assign": {"default": f["default"], "reserves": f["reserves"], "shortfall": f["shortfall"]},
+        "moderate_hard": f["moderate_hard"],
+    }
+    sel = proposal.selection_record(s, res, {}, NOW, dry_run=True)
+    assert [x["source"] for x in sel["leaves"]] == ["E", "M"] and [x["source"] for x in sel["moderate_hard"]] == ["H1"]
+    assert sel["filled"] == {"easy": 1, "moderate": 1, "moderate-hard": 1} and sel["shortfall"] == 0
+    assert sel["rules"]["leaves"] == 3 and sel["rules"]["fill_order"] == ["easy", "moderate", "moderate-hard"]
+    assert [(x["source"], x["lane"]) for x in sel["reserves"]] == [("H2", "hard-reserve")]
+    plans = proposal.plans(s, sel)
+    lane, mh = plans[f"t{s.trial}.json"], plans[f"t{s.trial}-mh.json"]
+    # the cap is the class's lane's, wherever the leaf stands in the fill; the run order is harder first
+    assert lane["case_cap"] == {"gpu_h": 2.0} and mh["case_cap"] == {"gpu_h": 2.5}
+    assert list(lane["blocks"][1]["classes"].values()) == ["moderate", "easy"]
+    assert list(mh["blocks"][0]["classes"].values()) == ["moderate-hard"]
+    assert list(lane["blocks"][1]["orphans"]) == [sel["leaves"][0]["leaf_id"]]
+    md = proposal.markdown(sel)
+    assert "## Leaves (3 of 3, shortfall 0)" in md and "1 easy, 1 moderate, 1 moderate-hard." in md
+    rows = [ln for ln in md.splitlines() if ln.startswith("| p2m-")]
+    assert [ln.split(" | ")[2] for ln in rows] == ["easy", "moderate", "moderate-hard", "moderate-hard"]
+    assert rows[0].endswith("| orphan |") and rows[3].endswith("| reserve |")
+    short = proposal.selection_record(
+        Settings.from_dict(d | {"selection": d["selection"] | {"leaves": 9}}), res, {}, NOW, True
+    )
+    assert short["shortfall"] == 6 and "(3 of 9, shortfall 6)" in proposal.markdown(short)
 
 
 def test_leaf_id_and_shortlist() -> None:
@@ -412,13 +604,11 @@ def settings_dict():
 
 def test_settings_schema() -> None:
     s = Settings.from_dict(settings_dict())
-    assert s.mh_leaves == 8 and s.rule == "accepted_or_pending"
-    assert s.budget() == min(2300, 4050)
+    assert s.size == 20 and s.target == 20 + s.reserves and s.rule == "accepted_or_pending"
+    assert s.budget() == min(2300, 5800)
     d = settings_dict()
-    d["lanes"]["moderate_hard"]["leaves"] = 20
-    assert Settings.from_dict(d).mh_leaves == 20
-    d["lanes"]["moderate_hard"]["leaves"] = 21
-    with pytest.raises(SettingsError, match="leaves"):
+    d["selection"]["leaves"] = -1
+    with pytest.raises(SettingsError, match=r"^selection/leaves: "):
         Settings.from_dict(d)
     d = settings_dict()
     d["selection"]["in_hand"] = dict(list(d["selection"]["mh_in_hand"].items())[:1])
@@ -446,14 +636,19 @@ def test_the_settings_types_list_the_keys_the_schema_does() -> None:
         (settings.CalibrationSettings, top["calibration"]),
         (settings.PlanSettings, top["plan"]),
     ):
-        assert keys(td) == (set(part["properties"]), set(part["required"])), td.__name__
+        # the keys of the earlier two-lane settings are in the schema (the runtime still posts such a file) and
+        # not in the types: the selection refuses a file that holds one
+        props = set(part["properties"]) - ({"lane"} if td is settings.SelectionSettings else set())
+        required = set(part["required"]) | set(part.get("else", {}).get("required", []))
+        assert keys(td) == (props, required), td.__name__
     assert keys(settings.ModerateHardLaneSettings) == (
-        set(lane["properties"]) | set(mh["properties"]),
+        set(lane["properties"]) | (set(mh["properties"]) - {"leaves"}),
         set(lane["required"]) | set(mh["required"]),
     )
+    assert top["selection"]["else"] == {"required": ["leaves"]} and "leaves" not in mh["required"]
 
 
-@pytest.mark.parametrize("key", ["own_accounts", "per_ns", "platform_broken"])
+@pytest.mark.parametrize("key", ["leaves", "own_accounts", "per_ns", "platform_broken"])
 def test_settings_without_a_selection_key_fail_and_name_it(key: str) -> None:
     d = settings_dict()
     del d["selection"][key]
@@ -478,7 +673,46 @@ def test_settings_lanes_reject_unknown_keys(lane: str) -> None:
         Settings.from_dict(d)
 
 
-def test_settings_only_the_moderate_hard_lane_has_leaves() -> None:
+def two_lane_dict() -> dict[str, Any]:
+    """Settings as they were written for two separately sized lanes."""
+    d = settings_dict()
+    d["selection"]["lane"] = d["selection"].pop("leaves")
+    d["lanes"]["moderate_hard"]["leaves"] = 8
+    return d
+
+
+def test_two_lane_settings_are_refused_with_what_to_write_instead() -> None:
+    with pytest.raises(SettingsError) as e:
+        Settings.from_dict(two_lane_dict())
+    assert str(e.value).startswith("selection/lane and lanes/moderate_hard/leaves: settings for two separately sized")
+    assert "give selection/leaves" in str(e.value) and "easy first, then moderate, then moderate-hard" in str(e.value)
+    d = settings_dict()  # the new size with a left-over lane size is not read as either
+    d["lanes"]["moderate_hard"]["leaves"] = 8
+    with pytest.raises(SettingsError, match=r"^lanes/moderate_hard/leaves: .* remove it and give selection/leaves"):
+        Settings.from_dict(d)
+    d = settings_dict()
+    d["selection"]["lane"] = 14
+    with pytest.raises(SettingsError, match=r"^selection/lane: "):
+        Settings.from_dict(d)
+
+
+def test_two_lane_settings_are_still_a_valid_file_for_the_runtime() -> None:
+    # a trial approved under them is posted from that file: the schema takes either shape, never a mix or neither
+    v = jsonschema.Draft202012Validator(settings.schema())
+
+    def errors(d: dict[str, Any]) -> list[Any]:
+        return list(v.iter_errors(d))  # pyright: ignore[reportUnknownMemberType] - jsonschema's own overloads
+
+    assert errors(two_lane_dict()) == [] and errors(settings_dict()) == []
+    mixed = two_lane_dict()
+    mixed["selection"]["leaves"] = 20
+    assert [list(e.path) for e in errors(mixed)] == [["selection"]]
+    neither = settings_dict()
+    del neither["selection"]["leaves"]
+    assert [e.message for e in errors(neither)] == ["'leaves' is a required property"]
+
+
+def test_settings_lane_keys() -> None:
     d = settings_dict()
     d["lanes"]["default"]["leaves"] = 3
     with pytest.raises(SettingsError, match=r"^lanes/default: .*'leaves' was unexpected"):

@@ -23,10 +23,11 @@
     "selection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["lane", "reserves", "lookup_budget", "req_per_usable", "per_ns", "per_ns_proven", "submissions_out", "in_hand", "mh_in_hand", "own_accounts", "platform_broken"],
+      "required": ["reserves", "lookup_budget", "req_per_usable", "per_ns", "per_ns_proven", "submissions_out", "in_hand", "mh_in_hand", "own_accounts", "platform_broken"],
       "properties": {
-        "lane": {"type": "integer", "minimum": 0, "description": "Default-lane leaves wanted (one per source)."},
-        "reserves": {"type": "integer", "minimum": 0},
+        "leaves": {"type": "integer", "minimum": 0, "description": "The trial's size: the leaves it takes, one per source, filled easy first, then moderate, then moderate-hard. The calibration leaf is not counted."},
+        "lane": {"type": "integer", "minimum": 0, "description": "Earlier settings only (two separately sized lanes): the easy/moderate leaves wanted. Still valid, so a trial approved under it can be posted; a selection does not run from it."},
+        "reserves": {"type": "integer", "minimum": 0, "description": "Leaves kept in reserve: the next ones in fill order, from sources the trial did not take."},
         "lookup_budget": {"type": "integer", "minimum": 0, "description": "The most prove2me requests the run may make."},
         "req_per_usable": {"type": "number", "exclusiveMinimum": 0, "description": "Requests one usable leaf cost lately; sizes the budget."},
         "per_ns": {"type": "integer", "minimum": 1, "description": "The most candidates a namespace gives, counting earlier lookups."},
@@ -36,7 +37,10 @@
         "mh_in_hand": {"$ref": "#/$defs/theorems"},
         "own_accounts": {"type": "array", "items": {"type": "string"}, "description": "Our prove2me usernames: their theorems are not candidates. Required, so that a missing list cannot let them through; [] when there are none."},
         "platform_broken": {"$ref": "#/$defs/theorems", "description": "Theorems whose proofs prove2me's own check rejects; {} when there are none."}
-      }
+      },
+      "if": {"required": ["lane"]},
+      "then": {"properties": {"leaves": false}},
+      "else": {"required": ["leaves"]}
     },
     "lanes": {
       "type": "object",
@@ -52,9 +56,9 @@
         },
         "moderate_hard": {
           "$ref": "#/$defs/lane",
-          "required": ["leaves", "campaign_part"],
+          "required": ["campaign_part"],
           "properties": {
-            "leaves": {"type": "integer", "minimum": 0, "maximum": 20},
+            "leaves": {"type": "integer", "minimum": 0, "maximum": 20, "description": "Earlier settings only: the moderate-hard leaves wanted, beside selection.lane. Moderate-hard leaves now fill what easy and moderate leave of selection.leaves."},
             "campaign_part": {"type": "string"}
           },
           "unevaluatedProperties": false

@@ -136,8 +136,7 @@ def cmd_write(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> Non
     sel = proposal.selection_record(s, res | {"usable": res["usable"]}, _existing_ids(st), now, a.dry_run)
     write_json(out / "selection.json", sel)
     write_text(out / "proposal.md", proposal.markdown(sel))
-    for name, plan in proposal.plans(s, sel).items():
-        write_json(out / "plans" / name, plan)
+    headless.write_plans(out / "plans", proposal.plans(s, sel))
     print(f"write: {out}")
 
 
@@ -260,7 +259,12 @@ def main(argv: list[str] | None = None) -> int:
         help="let the Claude Code reader run without a terminal or with a CI variable set",
     )
     ap.add_argument("--readings", type=Path, help="saved readings for --reader recorded")
-    ap.add_argument("--mh-parent", type=int, default=0, help="parent-check this many moderate-hard candidates")
+    ap.add_argument(
+        "--mh-parent",
+        type=int,
+        default=0,
+        help="parent-check this many more moderate-hard candidates than a short trial needs",
+    )
     ap.add_argument("--floor", help="the first scan's lower bound (later scans continue from the state)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--from", dest="source", type=Path, help="migrate-state: the research folder")

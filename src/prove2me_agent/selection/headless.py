@@ -75,6 +75,16 @@ def result_record(res: Result) -> dict[str, Any]:
     return out
 
 
+def write_plans(folder: Path, plans: Mapping[str, Any]) -> None:
+    """A proposal's plan files, and no other: a plan an earlier write left there (the moderate-hard plan of a trial
+    that now takes no such leaf) is removed, so it cannot be posted with leaves the proposal no longer holds."""
+    for old in folder.glob("*.json") if folder.is_dir() else ():
+        if old.name not in plans:
+            old.unlink()
+    for name, plan in plans.items():
+        write_json(folder / name, plan)
+
+
 def run(
     s: Settings,
     st: State,
@@ -158,6 +168,7 @@ def run(
             r.rank()
             write_json(out / "ranking.json.gz", {"ranked": [x["theorem_id"] for x in r.ranked], "info": r.rank_info})
         why = r.lookups()
+        r.mh_fill()
         if mh_parent:
             r.mh_parent(mh_parent)
         with r.timed("choose and write"):
@@ -180,12 +191,11 @@ def run(
     d = out / "dry-run"
     write_json(d / "selection.json", sel)
     write_text(d / "proposal.md", proposal.markdown(sel))
-    for name, plan in proposal.plans(s, sel).items():
-        write_json(d / "plans" / name, plan)
+    write_plans(d / "plans", proposal.plans(s, sel))
     write_json(out / PROGRESS, rec)
     log(
-        f"run: stopped on {res['stopped']}; {len(res['items'])} looked up, {len(res['usable'])} usable; lane "
-        f"{len(res['assign']['default'])}, moderate-hard {len(res['moderate_hard'])}; {rec['requests']} requests; "
+        f"run: stopped on {res['stopped']}; {len(res['items'])} looked up, {len(res['usable'])} usable; leaves "
+        f"{sel['filled']} of {s.size}, short {sel['shortfall']}; {rec['requests']} requests; "
         f"reader calls {rec['reader']['calls']}; {rec['wall_s']} s; proposal in {d}"
     )
     return sel

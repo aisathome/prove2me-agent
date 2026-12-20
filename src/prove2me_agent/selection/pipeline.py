@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""One selection run: recheck the leaves in hand, rank the pool, look up and read in chunks until the lane is full or
-the rows or the budget run out, then choose the lane and the moderate-hard leaves.
+"""One selection run: recheck the leaves in hand, rank the pool, look up and read in chunks until easy and moderate
+leaves fill the trial or the rows or the budget run out, then choose the trial's leaves in fill order (easy, then
+moderate, then moderate-hard: `choose`).
 
 Per chunk of CHUNK rows in lookup order: the cheap lookups; a first reading of every readable unread candidate; a
 check reading of every easy/moderate first reading; the parent check of every readable confirmed easy/moderate
-candidate. It stops looking up once the usable sources reach the target (lane + reserves), or when fewer than
-MIN_LEFT requests of the budget are left.
+candidate. It stops looking up once the usable easy/moderate sources reach the target (the trial's size + reserves),
+or when fewer than MIN_LEFT requests of the budget are left. When the trial is still short then, the moderate-hard
+candidates that would fill it get their parent check (`mh_fill`).
 
 A reader may leave a candidate unread when its output could not be read (`readers`): the run records it in
 `unreadable` and does not ask again. `stats` holds the seconds spent per stage and the reader calls per stage;
@@ -43,6 +45,15 @@ class Stats(TypedDict):
     reader_batches: Counter[str]
 
 
+class Assignment(TypedDict):
+    """The trial's easy and moderate leaves, the reserves in fill order (any class), and how many leaves the whole
+    trial is short after its moderate-hard leaves (`Result.moderate_hard`)."""
+
+    default: list[Candidate]
+    reserves: list[Candidate]
+    shortfall: int
+
+
 class Result(TypedDict):
     """What a run found and chose (`Run.result`)."""
 
@@ -53,7 +64,7 @@ class Result(TypedDict):
     requests: int
     items: list[Candidate]
     recheck: list[Candidate]
-    assign: choose.Assignment
+    assign: Assignment
     moderate_hard: list[Candidate]
     readings: Readings
     usable: list[Candidate]
@@ -181,11 +192,22 @@ class Run:
     def recheck_items(self, ids: Iterable[str]) -> list[Candidate]:
         return [self._item(self.rows[t], self.recheck_snap, None) for t in ids if t in self.rows]
 
+    def _mh_in_hand(self) -> list[str]:
+        return [t for t in self.settings.mh_in_hand if t not in self.settings.in_hand]
+
+    def candidates(self) -> list[Candidate]:
+        """Every candidate of the run in candidate order: the leaves in hand as rechecked, then the lookups."""
+        return self.recheck_items([*self.settings.in_hand, *self._mh_in_hand()]) + self.items()
+
+    def _budget_left(self, need: int = MIN_LEFT) -> bool:
+        # the cap as it is now: a caller may lower `budget` after the run was made
+        return self.client.requests + need <= (self._cap if self.budget is None else self.budget)
+
     # ------------------------------------------------------------------ steps
 
     def recheck(self) -> None:
         """The leaves in hand (default lane and moderate-hard), fetched live again with their parent check."""
-        ids = list(self.settings.in_hand) + [t for t in self.settings.mh_in_hand if t not in self.settings.in_hand]
+        ids = [*self.settings.in_hand, *self._mh_in_hand()]
         rows = [self.rows[t] for t in ids if t in self.rows]
         with self.timed("recheck"):
             self.lk.refresh(rows, self.recheck_snap)
@@ -213,8 +235,7 @@ class Run:
         for k in range(0, len(self.ranked), CHUNK):
             with self.timed("lookups"):
                 for r in self.ranked[k : k + CHUNK]:
-                    # the cap as it is now: a caller may lower `budget` after the run was made
-                    if self.client.requests + MIN_LEFT > (self._cap if self.budget is None else self.budget):
+                    if not self._budget_left():
                         return "budget"
                     try:
                         self.lk.lookup(r, self.snap)
@@ -236,10 +257,44 @@ class Run:
                 return "target"
         return "rows"
 
+    def mh_fill(self) -> None:
+        """The parent checks the fill still needs. The lookups check parents only for easy/moderate candidates, and
+        a moderate-hard leaf is chosen only with a complete one. So while the trial and its reserves are short: the
+        best moderate-hard candidates of the lookups without a parent check, one per source not yet taken, as many
+        as leaves are missing, get theirs; then the fill is made again (a check may find a proved parent or an
+        orphan). It ends when nothing is missing, no such candidate is left, or the budget is spent: a parent check
+        may take as few as two requests, so it goes on to the last request, not to the lookups' margin."""
+        tried: set[str] = set()
+        while True:
+            cands = self.candidates()
+            f = choose.fill(cands, self.settings.size, self.settings.reserves)
+            taken = f["default"] + f["moderate_hard"] + f["reserves"]
+            srcs = {x["source"] for x in taken}
+            todo: list[Candidate] = []
+            for x in choose.mh_candidates(self.items()):
+                if len(taken) + len(todo) >= self.settings.target:
+                    break
+                if not x["parent_checked"] and x["theorem_id"] not in tried and x["source"] not in srcs:
+                    todo.append(x)
+                    srcs.add(x["source"])
+            if not todo:
+                return
+            try:
+                with self.timed("parent checks"):
+                    for x in todo:
+                        if not self._budget_left(1):
+                            return
+                        tried.add(x["theorem_id"])
+                        self.lk.parent(x["row"], self.snap)
+            except api.BudgetSpent:
+                return
+            finally:
+                self._save()
+
     def mh_parent(self, k: int) -> None:
-        """The parent check of the best `k` moderate-hard candidates from the lookups that do not have one yet (the
-        lookups check parents only for easy/moderate candidates). An optional step: the moderate-hard leaves in hand
-        are parent-checked by the recheck."""
+        """The parent check of the best `k` moderate-hard candidates from the lookups that do not have one yet, beyond
+        those `mh_fill` checks. An optional step: the moderate-hard leaves in hand are parent-checked by the
+        recheck."""
         xs = [x for x in choose.mh_candidates(self.items()) if not x["parent_checked"]][:k]
         with self.timed("parent checks"):
             for x in xs:
@@ -250,17 +305,15 @@ class Run:
         self.recheck()
         self.rank()
         why = self.lookups()
+        self.mh_fill()
         if mh_parent:
             self.mh_parent(mh_parent)
         return self.result(why)
 
     def result(self, stopped: str = "rows") -> Result:
         its = self.items()
-        rc = self.recheck_items(self.settings.in_hand)
-        mh_rc = self.recheck_items(t for t in self.settings.mh_in_hand if t not in self.settings.in_hand)
-        a = choose.assign(choose.ordered(rc, its), self.settings.lane, self.settings.reserves)
-        lane_sources = {x["source"] for x in a["default"] + a["reserves"]}
-        picks = choose.mh_picks(its + mh_rc, self.settings.mh_leaves, lane_sources)
+        rc = self.recheck_items([*self.settings.in_hand, *self._mh_in_hand()])
+        f = choose.fill(rc + its, self.settings.size, self.settings.reserves)
         return {
             "stopped": stopped,
             "ranking": self.rank_info,
@@ -268,9 +321,9 @@ class Run:
             "lookups": dict(self.lk.counts),
             "requests": self.client.requests,
             "items": its,
-            "recheck": rc + mh_rc,
-            "assign": a,
-            "moderate_hard": picks,
+            "recheck": rc,
+            "assign": {"default": f["default"], "reserves": f["reserves"], "shortfall": f["shortfall"]},
+            "moderate_hard": f["moderate_hard"],
             "readings": self.readings,
             "usable": [x for x in its if checks.usable(x)],
             "unreadable": {k: dict(v) for k, v in self.unreadable.items()},

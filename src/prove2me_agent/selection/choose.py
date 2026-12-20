@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Choosing the leaves from the candidate records: the default lane and the moderate-hard leaves.
+"""Choosing a trial's leaves from the candidate records: one trial size, filled easy first, then moderate, then
+moderate-hard.
 
-Default lane: candidates in order (the leaves in hand first, then the lookups in lookup order; orphans after every
-non-orphan), the first usable leaf of each source, up to the lane size; then reserves the same way from sources not
-in the lane. One leaf per source keeps a lane from measuring one paper.
+The candidates are the leaves in hand, then the lookups in lookup order. The fill order puts every usable easy leaf
+first, then every usable moderate one, then the moderate-hard ones; within a class non-orphans come before orphans.
+The trial takes the first leaf of each source in that order, up to its size; the reserves are the next leaves of
+sources not yet taken. One leaf per source keeps a trial from measuring one paper. A moderate-hard leaf is so chosen
+only for a place the easy and moderate leaves leave open.
 
 Moderate-hard leaves: readings whose only hard signal is `long_chain` (no analysis, no structure), with no flag, no
-false-statement risk, not trivial, no likely proof by reuse, and a complete parent check. Preferred: check-read, not
-uncertain, a small closure, few definitions, lookup order; then non-orphans before orphans and sources not in the
-default lane first; one per source.
+false-statement risk, not trivial, no likely proof by reuse, and a complete parent check. Their order within the
+class: check-read, not uncertain, a small closure, few definitions, lookup order.
 """
 
 from __future__ import annotations
@@ -17,40 +19,18 @@ from typing import TypedDict
 
 from . import rubric
 from .checks import usable
-from .shapes import Candidate, Reading
+from .shapes import Candidate, Reading, ReadingClass
+
+FILL_ORDER: tuple[ReadingClass, ...] = (*rubric.DEFAULT_CLASSES, "moderate-hard")  # the classes a trial takes
 
 
-class Assignment(TypedDict):
-    """The default lane, its reserves, and how many leaves the lane is short."""
+class Fill(TypedDict):
+    """A trial's leaves by class, its reserves in fill order, and how many leaves the trial is short."""
 
-    default: list[Candidate]
+    default: list[Candidate]  # the easy leaves, then the moderate ones
+    moderate_hard: list[Candidate]
     reserves: list[Candidate]
     shortfall: int
-
-
-def ordered(in_hand: list[Candidate], looked: list[Candidate]) -> list[Candidate]:
-    out = in_hand + looked
-    return [x for x in out if not x["orphan"]] + [x for x in out if x["orphan"]]
-
-
-def assign(cands: list[Candidate], lane: int, reserves: int) -> Assignment:
-    ok = [x for x in cands if usable(x)]
-    chosen: list[Candidate] = []
-    res: list[Candidate] = []
-    srcs: set[str] = set()
-    for x in ok:
-        if len(chosen) >= lane:
-            break
-        if x["source"] not in srcs:
-            chosen.append(x)
-            srcs.add(x["source"])
-    for x in ok:
-        if len(res) >= reserves:
-            break
-        if x["source"] not in srcs and x not in chosen:
-            res.append(x)
-            srcs.add(x["source"])
-    return {"default": chosen, "reserves": res, "shortfall": max(0, lane - len(chosen))}
 
 
 def mh_candidates(items: list[Candidate]) -> list[Candidate]:
@@ -74,20 +54,46 @@ def mh_candidates(items: list[Candidate]) -> list[Candidate]:
     return [x for x, _ in out]
 
 
-def mh_picks(items: list[Candidate], k: int, lane_sources: set[str]) -> list[Candidate]:
-    xs = sorted(
-        (x for x in mh_candidates(items) if x["parent_checked"]),
-        key=lambda x: (x["orphan"], x["source"] in lane_sources),
-    )
+def fill_order(cands: list[Candidate]) -> list[Candidate]:
+    """Every candidate a trial may take, in the order it takes them: class by class (`FILL_ORDER`), non-orphans
+    before orphans within a class, and within those the candidates' own order (moderate-hard: `mh_candidates`)."""
+    by_class: dict[ReadingClass, list[Candidate]] = {
+        c: [x for x in cands if usable(x) and (rd := x["reading"]) and rd["class"] == c] for c in rubric.DEFAULT_CLASSES
+    }
+    by_class["moderate-hard"] = [x for x in mh_candidates(cands) if x["parent_checked"]]
     out: list[Candidate] = []
-    srcs: set[str] = set()
-    for x in xs:
-        if len(out) == k:
-            break
-        if x["source"] not in srcs:
-            out.append(x)
-            srcs.add(x["source"])
+    for c in FILL_ORDER:
+        out += [x for x in by_class[c] if not x["orphan"]] + [x for x in by_class[c] if x["orphan"]]
     return out
+
+
+def fill(cands: list[Candidate], size: int, reserves: int) -> Fill:
+    """The trial's leaves and reserves: the first leaf of each source in fill order, `size` leaves, then `reserves`
+    more. `cands` are in candidate order: the leaves in hand, then the lookups."""
+    chosen: list[Candidate] = []
+    res: list[Candidate] = []
+    srcs: set[str] = set()
+    for x in fill_order(cands):
+        if x["source"] in srcs:
+            continue
+        if len(chosen) < size:
+            chosen.append(x)
+        elif len(res) < reserves:
+            res.append(x)
+        else:
+            break
+        srcs.add(x["source"])
+    return {
+        "default": [x for x in chosen if not is_mh(x)],
+        "moderate_hard": [x for x in chosen if is_mh(x)],
+        "reserves": res,
+        "shortfall": max(0, size - len(chosen)),
+    }
+
+
+def is_mh(x: Candidate) -> bool:
+    rd = x["reading"]
+    return rd is not None and rd["class"] == "moderate-hard"
 
 
 def yield_usable(x: Candidate, broken: frozenset[str] = frozenset()) -> bool:

@@ -35,7 +35,8 @@ instead of the download.
 `tests/expected/<trial>.json` holds:
 
 - `start`, the time the recorded run started (the replay runs at it);
-- `lane` and `moderate_hard`, the leaves by name;
+- `lane` and `moderate_hard`, the trial's leaves by name in fill order: the easy and moderate ones, and the
+  moderate-hard ones;
 - `counts`: the eligible pool, the ranked rows, the rows looked up, the candidates among them, those read, the classes
   of those read, and how many are checked, parent-checked, orphans and usable;
 - `prescreened` and `skips`, the pre-screen and skip counts by reason (trial 32 also keeps `recorded_skips`, below);
@@ -56,7 +57,7 @@ differs and that there is no list to compare with.
 
 | file | what |
 |---|---|
-| `settings.json` | the trial's settings |
+| `settings.json` | the trial's settings as recorded, with two lane sizes; the replays give them one trial size, the leaves the recorded run took (`recordings.converted`) |
 | `pool.json.gz` | the eligible pool rows and the leaves in hand: id, name, creator, pre-rank, and what the replays read of their text |
 | `history.json.gz` | earlier lookups in those rows' namespaces (counted by namespace), earlier readings there (signals) |
 | `yields.json` | the creator counts the ranking started from |

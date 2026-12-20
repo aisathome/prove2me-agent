@@ -53,17 +53,27 @@ def decisions(replay: Replay) -> dict[str, Any]:
 
 @pytest.mark.parametrize("name", recordings.TRIALS)
 def test_recorded_settings_lack_only_the_keys_added_since(name: str) -> None:
-    # the conversion adds exactly the keys made required after the recording, and changes nothing it holds
+    # the conversion adds exactly the keys made required after the recording and gives the two lane sizes as the
+    # trial's one size; it changes nothing else the recording holds
     recorded = read_json(recording(name) / "settings.json")
     missing = sorted(set(recordings.ADDED_SINCE_RECORDED) - set(recorded["selection"]))
+    with pytest.raises(
+        SettingsError, match=r"^selection/lane and lanes/moderate_hard/leaves: .* give selection/leaves"
+    ):
+        Settings.from_dict(recorded)  # two lane sizes: the selection does not run from them
+    conv = recordings.converted(recorded)
     if missing:
         with pytest.raises(SettingsError, match=f"'{missing[0]}' is a required property"):
-            Settings.from_dict(recorded)
-    conv = recordings.converted(recorded)
+            Settings.from_dict({**conv, "selection": {k: v for k, v in conv["selection"].items() if k != missing[0]}})
+    size = recordings.RECORDED_SIZE[recorded["trial"]]
+    assert size <= recorded["selection"]["lane"] + recorded["lanes"]["moderate_hard"]["leaves"]
     added = {k: v for k, v in conv["selection"].items() if k not in recorded["selection"]}
-    assert added == {k: recordings.ADDED_SINCE_RECORDED[k] for k in missing}
-    assert {**conv, "selection": None} == {**recorded, "selection": None}
-    assert {k: conv["selection"][k] for k in recorded["selection"]} == recorded["selection"]
+    assert added == {"leaves": size} | {k: recordings.ADDED_SINCE_RECORDED[k] for k in missing}
+    kept = {k: v for k, v in recorded["selection"].items() if k != "lane"}
+    assert {k: conv["selection"][k] for k in kept} == kept and "lane" not in conv["selection"]
+    mh = {k: v for k, v in recorded["lanes"]["moderate_hard"].items() if k != "leaves"}
+    assert conv["lanes"] == {**recorded["lanes"], "moderate_hard": mh}
+    assert {**conv, "selection": None, "lanes": None} == {**recorded, "selection": None, "lanes": None}
 
 
 def same_digest(trial: str, key: str, dec: dict[str, Any], exp: dict[str, Any]) -> None:
@@ -133,19 +143,21 @@ def test_expected_counts_match_the_recorded_runs() -> None:
     the summaries in git, so it runs without the recordings too."""
     t31 = recordings.expected("t31")
     assert t31["counts"]["ranked"] == 607 and t31["counts"]["eligible"] == 2773
+    # the leaves the recorded run took, in fill order: its two easy leaves, then the moderate ones in lookup order
     assert t31["lane"] == [
+        "CatalyticLorenzRE.lemma_12",
+        "ZSZLPCodes.lemma_D_2",
         "ColourCodeMWD.lemma_5",
         "OrderTrotter.lemma_1",
         "RightEntanglement.sec_2_3_confusability_graph",
         "ModularHypQEC.eq_S62",
         "BrandaoWitnessEnt.proposition_2",
-        "CatalyticLorenzRE.lemma_12",
-        "ZSZLPCodes.lemma_D_2",
         "CoupledLayerCodes.lemma_1",
     ]
+    assert len(t31["moderate_hard"]) == 4 and len(t31["lane"]) + 4 == recordings.RECORDED_SIZE[31]
     t32 = recordings.expected("t32")
     assert t32["counts"]["ranked"] == 48 and t32["counts"]["eligible"] == 2462
-    assert len(t32["moderate_hard"]) == 8
+    assert len(t32["moderate_hard"]) == 8 and len(t32["lane"]) + 8 == recordings.RECORDED_SIZE[32]
     for exp in (t31, t32):
         c = exp["counts"]
         assert c["read"] == sum(c["classes"].values()) and c["usable"] <= c["read"] <= c["candidates"]

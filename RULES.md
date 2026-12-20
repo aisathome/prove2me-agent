@@ -63,7 +63,7 @@ decides "reuse likely" and the caps), submissions, decompositions and status aft
 
 ## After the lookups (`checks.py`)
 
-A looked-up theorem is a candidate; any flag below keeps it out of every lane.
+A looked-up theorem is a candidate; any flag below keeps it out of the trial.
 
 | flag | reason |
 |---|---|
@@ -81,7 +81,8 @@ A looked-up theorem is a candidate; any flag below keeps it out of every lane.
 A theorem whose closure names a definition that does not exist (or could not be fetched) is not a candidate and does
 not count as a lookup in its creator's yield.
 
-**Orphans** (a mission's main theorem was proved without this leaf) are allowed, but come after every non-orphan.
+**Orphans** (a mission's main theorem was proved without this leaf) are allowed and marked in the proposal and the
+plan, but come after every non-orphan of their class.
 
 ## Readings (`readers.py`, `data/rubric.md`)
 
@@ -92,23 +93,42 @@ confirmed easy/moderate candidate; an incomplete parent check keeps a leaf out.
 
 ## Choosing (`choose.py`)
 
-- **Usable**: no flag, a complete parent check, a check-read easy or moderate reading with no false-statement risk,
-  not likely a proof by reuse, not trivial.
-- **Default lane**: candidates in order (leaves in hand first, then lookup order, orphans after non-orphans), the
-  first usable leaf of each source (one paper or file), up to the lane size; then reserves the same way. One leaf per
-  source keeps the lane from measuring one paper.
-- **Moderate-hard leaves** (at most 20): readings whose only hard signal is `long_chain`, unflagged, not trivial, no
-  false-statement risk, not reuse-likely, parent-checked. Check-read first, then not uncertain, small closure, few
-  definitions, lookup order; non-orphans and sources outside the default lane first; one per source.
-- The run stops looking up when the usable sources reach the lane plus reserves, when the rows run out, or when fewer
-  than 3 requests of the budget are left. The budget is what the leaves still wanted cost lately, times 1.5, at most
-  the settings' cap.
+A trial has one size (`selection.leaves` in the settings, 20 in the example), and it is filled **easy first, then
+moderate, then moderate-hard**: a harder leaf takes only a place the easier classes leave open. The calibration leaf
+is not one of them.
+
+- **Usable** (easy and moderate): no flag, a complete parent check, a check-read easy or moderate reading with no
+  false-statement risk, not likely a proof by reuse, not trivial.
+- **Moderate-hard leaves**: readings whose only hard signal is `long_chain`, unflagged, not trivial, no
+  false-statement risk, not reuse-likely, parent-checked.
+- **Fill order**: every usable easy leaf, then every usable moderate leaf, then the moderate-hard leaves. Within a
+  class, non-orphans come before orphans. Within those, easy and moderate leaves keep the candidates' order (leaves
+  in hand first, then lookup order), and moderate-hard leaves are ordered check-read first, then not uncertain, small
+  closure, few definitions, leaves in hand, lookup order.
+- **The trial** takes the first leaf of each source (one paper or file) in fill order, up to its size. One leaf per
+  source, across the classes, keeps the trial from measuring one paper. So a source gives its easiest usable leaf.
+- **Reserves** (`selection.reserves`) are the next leaves in fill order from sources the trial did not take; they may
+  be of any of the three classes.
+- **Shortfall**: when the three classes together do not fill the trial, the proposal says how many leaves are missing
+  and takes no leaf of another class.
+- The run stops looking up when the usable easy and moderate sources reach the trial's size plus the reserves (the
+  trial then needs no moderate-hard leaf), when the rows run out, or when fewer than 3 requests of the budget are
+  left. The budget is what the leaves still wanted cost lately, times 1.5, at most the settings' cap.
+- The lookups check parents only for easy and moderate candidates. When the lookups end with the trial or its reserves
+  short, the best moderate-hard candidates without a parent check get theirs, one per source not yet taken and as many
+  as leaves are missing, until nothing is missing, no candidate is left or the budget is spent. The moderate-hard leaves in
+  hand are parent-checked with the recheck.
+- A leaf's lane follows its class, not its place in the list: easy and moderate leaves run under the default lane's
+  scaffold, pins and case cap, moderate-hard leaves under the moderate-hard lane's (`lanes` in the settings).
 
 ## Writing the plan (`proposal.py`)
 
 A plan is written only when every chosen leaf's status, submissions and decompositions were fetched live by one
 shortlist refresh in the last 120 minutes and still show it open, unsubmitted and unreduced: the plan never rests on a
-cached fact. The default-lane plan runs the calibration leaf first, then the lane, harder class first.
+cached fact. The trial's leaves go into two plans, by class: the easy and moderate leaves with the calibration leaf
+(the default lane), and the moderate-hard leaves (the moderate-hard lane). The first runs the calibration leaf first,
+then its leaves, harder class first: the run order is not the fill order. Writing a proposal removes a plan file an
+earlier write left that the proposal no longer has.
 
 ## Closing a trial (`state.py`, `cli.py`)
 
