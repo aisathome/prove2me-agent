@@ -204,6 +204,21 @@ def turn_tokens(ev: Json) -> int:
         return 0
 
 
+def step_usage(ev: Json) -> tuple[int, int] | None:
+    """A step_finish event's usage as the endpoint reported it: (completion tokens, output plus reasoning, as
+    `turn_tokens` counts them; prompt tokens, input plus cache read and write, as the harness's steps.jsonl counts
+    them). None when the step reports none: no token counts, a count that is no number, or every count 0 (a request
+    that was answered always has a prompt, so all zeros means the endpoint sent no usage)."""
+    t = _d(_d(ev.get("part")).get("tokens") or ev.get("tokens"))
+    cache = _d(t.get("cache"))
+    try:
+        out = int(t.get("output") or 0) + int(t.get("reasoning") or 0)
+        prompt = int(t.get("input") or 0) + int(cache.get("read") or 0) + int(cache.get("write") or 0)
+    except (TypeError, ValueError):
+        return None
+    return (out, prompt) if out or prompt else None
+
+
 def _tool(ev: Json) -> tuple[str, Json, str]:
     """(tool, input, output) of a tool_use event; ("", {}, "") when it is not one."""
     part = _d(ev.get("part"))

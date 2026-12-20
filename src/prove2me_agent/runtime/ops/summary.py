@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """`tasks summary`: a trial's results table from its tasks on the gateway, as the research runtime's queue summary
-made it (the same rows, field names and tables, so summaries from either compare).
+made it (the same rows, field names and tables, so summaries from either compare), with the rounds' completion tokens
+added (below).
 
 From the keyed list each task's whole record is read: a finished model task's row is its result's score (the leaf's
 row, `leafrow.leaf_row`); a submit task's row carries its reason and prove2me's verdict; an open or crashed one is a
@@ -15,6 +16,13 @@ settings file's `report`, else 1.5 GPU-h of trials 24-26).
 A row's GPU minutes (`gpu_min`) are a done task's `result.model_min` (the outline pre-check included, which the
 score's minutes leave out), else the gateway's live counter (`live.model_ms`), which restarts with each try and which
 compaction clears: such minutes are a lower bound (`gpu_min_partial`).
+
+A row's completion tokens (`completion_tokens`) are its rounds' own counts (the score's `round_tokens`), and
+`tokens_per_model_min` sets them against the same rounds' model minutes (the score's `model_min`: the outline pre-check,
+which has no count, left out), so trials compare across fleets. A task with steps that reported no usage
+(`steps_without_usage`) shows the tokens counted but no rate: its count is short. The scaffold and the lane leaf totals
+add the tasks with a full count and their minutes; `tasks_without_tokens` counts the tasks with model minutes and no
+full count (a record from before the count, steps without usage, a crashed task's live counter).
 """
 
 from __future__ import annotations
@@ -35,6 +43,8 @@ LEAF_OF = re.compile(r"^(?P<trial>.+?)-(?P<leaf>p2m-[0-9a-f]{6,8})-")  # a trial
 CAP_EPS_MIN = 1e-6  # a leaf at exactly the reference is not over it (float sums)
 NOT_RUN = "not run"
 UNFINISHED_OUTCOMES = (NOT_RUN, "crashed, not scored", "cancelled")
+LEAF_FIELDS = ("leaf", "theorem", "gpu_h", "above", "accepted", "partial_tasks")  # a lane leaf's row in cap_effect
+TOKEN_FIELDS = ("completion_tokens", "tokens_per_model_min", "tasks_without_tokens")
 
 
 def task_gpu_min(t: Mapping[str, Any]) -> Json:
@@ -51,6 +61,39 @@ def task_gpu_min(t: Mapping[str, Any]) -> Json:
             return {"gpu_min": None, "gpu_min_live": False, "gpu_min_partial": False}
         return {"gpu_min": 0.0, "gpu_min_live": False, "gpu_min_partial": t.get("state") in ("failed", "cancelled")}
     return {"gpu_min": ms / 60000.0, "gpu_min_live": True, "gpu_min_partial": tries > 1}
+
+
+def task_tokens(sc: Mapping[str, Any]) -> Json:
+    """{"completion_tokens", "tokens_per_model_min", "steps_without_usage"} of a task's score (see the module
+    docstring); None for each without a count, and no rate for a count that is short."""
+    rt = obj_of(sc.get("round_tokens"))
+    if rt.get("completion") is None:
+        return {"completion_tokens": None, "tokens_per_model_min": None, "steps_without_usage": None}
+    tok, mins, missing = int(rt["completion"]), float(sc.get("model_min") or 0), int(rt.get("steps_without_usage") or 0)
+    rate = round(tok / mins) if mins > 0 and not missing else None
+    return {"completion_tokens": tok, "tokens_per_model_min": rate, "steps_without_usage": missing}
+
+
+class TokenSum:
+    """The completion tokens of a set of rows and the model minutes of those with a full count (`task_tokens`), and
+    the rows with model minutes and no full count."""
+
+    def __init__(self) -> None:
+        self.tokens, self.minutes, self.without = 0, 0.0, 0
+
+    def add(self, r: Mapping[str, Any]) -> None:
+        if r.get("completion_tokens") is not None and not r.get("steps_without_usage"):
+            self.tokens += int(r["completion_tokens"])
+            self.minutes += float(r.get("model_min") or 0)
+        elif _minutes(r) > 0:
+            self.without += 1
+
+    def fields(self) -> Json:
+        return {
+            "completion_tokens": self.tokens,
+            "tokens_per_model_min": round(self.tokens / self.minutes) if self.minutes > 0 else None,
+            "tasks_without_tokens": self.without,
+        }
 
 
 def _unscored_outcome(t: Mapping[str, Any]) -> str:
@@ -80,7 +123,9 @@ def rows(tasks: list[Json]) -> list[Json]:
         gpu = task_gpu_min(t)
         group = sp.get("group") or sc.get("group") or lb.get("group")
         if sc.get("rounds") is not None:
-            out.append({**sc, "id": t["id"], "group": group, "leaf_id": leaf, **lane, **served, **gpu})
+            out.append(
+                {**sc, "id": t["id"], "group": group, "leaf_id": leaf, **lane, **served, **gpu, **task_tokens(sc)}
+            )
             continue
         detail = sc.get("detail") or sc.get("reason") or sc.get("verdict_text") or t.get("error")
         out.append(
@@ -105,6 +150,9 @@ def rows(tasks: list[Json]) -> list[Json]:
                 "library_search_share": None,
                 "long_turns": 0,
                 "gateway_errors": 0,
+                "completion_tokens": None,
+                "tokens_per_model_min": None,
+                "steps_without_usage": None,
                 "detail": detail,
                 "submit": t.get("kind") == SUBMIT_KIND or is_submit(sp),
                 **lane,
@@ -168,7 +216,15 @@ def by_scaffold(rs: list[Json]) -> dict[str, Json]:
         if not sc:
             continue
         g = out.setdefault(
-            str(sc), {"tasks": 0, "leaves": set[str](), "proved": 0, "accepted": set[str](), "model_min": 0.0}
+            str(sc),
+            {
+                "tasks": 0,
+                "leaves": set[str](),
+                "proved": 0,
+                "accepted": set[str](),
+                "model_min": 0.0,
+                "tokens": TokenSum(),
+            },
         )
         if _is_submit_row(r):
             if submit_accepted(r) and r.get("leaf_id"):
@@ -179,6 +235,7 @@ def by_scaffold(rs: list[Json]) -> dict[str, Json]:
             g["leaves"].add(str(r["leaf_id"]))
         g["proved"] += r["outcome"] == "proved"
         g["model_min"] += _minutes(r)
+        g["tokens"].add(r)
     return {
         k: {
             "tasks": v["tasks"],
@@ -186,6 +243,7 @@ def by_scaffold(rs: list[Json]) -> dict[str, Json]:
             "proved": v["proved"],
             "leaves_accepted": len(v["accepted"]),
             "gpu_h": round(v["model_min"] / 60, 2),
+            **v["tokens"].fields(),
         }
         for k, v in sorted(out.items())
     }
@@ -208,16 +266,28 @@ def cap_effect(rs: list[Json], ref: float = CAP_REFERENCE[0], ref_of: str = CAP_
         if (leaf := leaf_of(r)) and (r.get("lane") == "default" if has_lane else r.get("group") == "open")
     }
     leaves: dict[str, Json] = {}
+    lane_tokens = TokenSum()
     for r in rs:
         leaf = leaf_of(r)
         if leaf is None or leaf not in lane:
             continue
         lf = leaves.setdefault(
-            leaf, {"leaf": leaf, "theorem": None, "model_min": 0.0, "accepted": False, "tasks": 0, "partial_tasks": 0}
+            leaf,
+            {
+                "leaf": leaf,
+                "theorem": None,
+                "model_min": 0.0,
+                "accepted": False,
+                "tasks": 0,
+                "partial_tasks": 0,
+                "tokens": TokenSum(),
+            },
         )
         lf["tasks"] += 1
         lf["partial_tasks"] += bool(r.get("gpu_min_partial"))
         lf["model_min"] += _minutes(r)
+        lf["tokens"].add(r)
+        lane_tokens.add(r)
         if r.get("theorem") and r["theorem"] != "p2m_hole" and not lf["theorem"]:
             lf["theorem"] = r["theorem"]
         if "-submit-" in str(r["id"]) and submit_accepted(r):
@@ -226,6 +296,7 @@ def cap_effect(rs: list[Json], ref: float = CAP_REFERENCE[0], ref_of: str = CAP_
     for lf in leaves.values():
         lf["gpu_h"] = round(lf["model_min"] / 60, 2)
         lf["above"] = round(max(0.0, lf["model_min"] - limit) / 60, 2)
+        lf.update(lf.pop("tokens").fields())
     xs = sorted(leaves.values(), key=lambda x: -x["model_min"])
     over = [x for x in xs if x["accepted"] and x["model_min"] > limit]
 
@@ -243,7 +314,8 @@ def cap_effect(rs: list[Json], ref: float = CAP_REFERENCE[0], ref_of: str = CAP_
         "gpu_h_above_not_accepted": above([x for x in xs if not x["accepted"]]),
         "gpu_h_lane": round(sum(x["model_min"] for x in xs) / 60, 2),
         "partial_tasks": sum(x["partial_tasks"] for x in xs),
-        "per_leaf": [{k: x[k] for k in ("leaf", "theorem", "gpu_h", "above", "accepted", "partial_tasks")} for x in xs],
+        "tokens": lane_tokens.fields(),
+        "per_leaf": [{k: x[k] for k in (*LEAF_FIELDS, *TOKEN_FIELDS)} for x in xs],
     }
 
 
@@ -302,10 +374,10 @@ def table_md(rs: list[Json], groups: dict[str, Json]) -> list[str]:
     md = [
         (
             "| leaf | group | theorem | final | rounds (outcome each) | holes per round | steps | model min "
-            "| awake min | first write (r1) | Lean runs | p2m-check calls | library-search share | long turns "
-            "| gateway errors |"
+            "| completion tokens | tokens/model min | awake min | first write (r1) | Lean runs | p2m-check calls "
+            "| library-search share | long turns | gateway errors |"
         ),
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rs:
         fin = (
@@ -316,7 +388,8 @@ def table_md(rs: list[Json], groups: dict[str, Json]) -> list[str]:
         md.append(
             f"| {r['id']} | {r.get('group') or ''} | `{r.get('theorem') or ''}` | {fin} | "
             f"{r.get('rounds', 0)}: {', '.join(r.get('round_outcomes') or [])} | {_holes(r.get('holes_by_round'))} | "
-            f"{r.get('steps', 0)} | {r.get('model_min', 0)} | {r.get('awake_min', 0)} | "
+            f"{r.get('steps', 0)} | {r.get('model_min', 0)} | {_dash(r.get('completion_tokens'))} | "
+            f"{_dash(r.get('tokens_per_model_min'))} | {r.get('awake_min', 0)} | "
             f"{r.get('first_write_step') or '-'} | {_dash(r.get('lean_runs'))} | {_dash(r.get('checks'))} | "
             f"{r.get('library_search_share')} | {r.get('long_turns', 0)} | {r.get('gateway_errors', 0)} |"
         )
@@ -340,11 +413,15 @@ def table_md(rs: list[Json], groups: dict[str, Json]) -> list[str]:
 
 def scaffold_md(arms: dict[str, Json]) -> list[str]:
     md = [
-        "| scaffold | model tasks | leaves | tasks proved | leaves accepted | GPU-h |",
-        "|---|---|---|---|---|---|",
+        (
+            "| scaffold | model tasks | leaves | tasks proved | leaves accepted | GPU-h | completion tokens "
+            "| tokens/model min | tasks without tokens |"
+        ),
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     md += [
-        f"| {k} | {v['tasks']} | {v['leaves']} | {v['proved']} | {v['leaves_accepted']} | {v['gpu_h']} |"
+        f"| {k} | {v['tasks']} | {v['leaves']} | {v['proved']} | {v['leaves_accepted']} | {v['gpu_h']} | "
+        f"{v['completion_tokens']} | {_dash(v['tokens_per_model_min'])} | {v['tasks_without_tokens']} |"
         for k, v in arms.items()
     ]
     return md
@@ -352,6 +429,7 @@ def scaffold_md(arms: dict[str, Json]) -> list[str]:
 
 def cap_effect_md(ce: Json) -> list[str]:
     ref = ce["ref_gpu_h"]
+    tk = ce["tokens"]
     names = (
         ", ".join(f"{x['leaf']}{' ' + x['theorem'] if x['theorem'] else ''} {x['gpu_h']}" for x in ce["accepted_over"])
         or "none"
@@ -373,6 +451,11 @@ def cap_effect_md(ce: Json) -> list[str]:
         f"- GPU-h spent above {ref}: {'at least ' if ce.get('partial_tasks') else ''}{ce['gpu_h_above']} over the "
         f"lane ({ce['gpu_h_above_accepted']} on accepted leaves, {ce['gpu_h_above_not_accepted']} on the others)"
         + lower,
+        (
+            f"- completion tokens: {tk['completion_tokens']} over the lane's tasks with a full count, "
+            f"{_dash(tk['tokens_per_model_min'])} per model minute ({tk['tasks_without_tokens']} task(s) with model "
+            "minutes and no full count)"
+        ),
     ]
 
 

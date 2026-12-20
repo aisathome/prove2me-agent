@@ -55,6 +55,20 @@ def _minutes(rounds: list[Json] | None) -> float:
     return round(sum(float(r.get("model_min") or 0) for r in rounds or []), 1)
 
 
+def tokens(rounds: list[Json] | None) -> Json:
+    """The rounds' completion tokens (`rounds.round_tokens`), a record no decision reads: `completion_tokens`, and
+    `steps_without_usage` when a step reported none. {} when a round has no count (a record from before the count,
+    events that could not be read): a reader takes a record without it as not counted."""
+    rs = rounds or []
+    if not rs or not all(isinstance(r.get("completion_tokens"), int) for r in rs):
+        return {}
+    missing = sum(int(r.get("steps_without_usage") or 0) for r in rs)
+    return {
+        "completion_tokens": sum(int(r["completion_tokens"]) for r in rs),
+        **({"steps_without_usage": missing} if missing else {}),
+    }
+
+
 # ----------------------------------------------------------------------------- the outline's manifest
 
 
@@ -182,6 +196,7 @@ def record_outline_run(
         "outcome": out,
         "accepted": out == "outline",
         "model_min": _minutes(rounds),
+        **tokens(rounds),
         "at": E.now(),
         **{k: v for k, v in (keep or {}).items() if k in OUTLINE_KEPT},
     }
@@ -305,6 +320,7 @@ def record_hole(
         "rounds": len(rounds),
         "steps": sum(int(r.get("steps") or 0) for r in rounds),
         "model_min": _minutes(rounds),
+        **tokens(rounds),
         "model": spec.get("model") or "agent",
         "scaffold": spec["scaffold"],
         "at": E.now(),
@@ -375,7 +391,7 @@ def record_rest(
         **check_error_infra(led, key, spec, outcome, check, files),
     }
     if rounds is not None:
-        rec.update(trial=spec["trial"], leaf=spec["leaf"], model_min=_minutes(rounds))
+        rec.update(trial=spec["trial"], leaf=spec["leaf"], model_min=_minutes(rounds), **tokens(rounds))
     if outcome not in ("rest_done", "proved", "disproved"):
         if left is not None:
             rec["left"] = int(left)
@@ -420,6 +436,7 @@ def record_asm_repair(
         "gen": v5.get("gen"),
         "asm_repair": v5.get("asm_repair"),
         "model_min": _minutes(rounds),
+        **tokens(rounds),
         **check_error_infra(led, key, spec, outcome, check, files),
     }
     rs = restate_of(notes) if outcome not in ("proved", "disproved") else None
