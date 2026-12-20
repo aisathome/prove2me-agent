@@ -198,8 +198,12 @@ The tests have four layers:
 
 - Runtime dependencies stay few (today: `jsonschema`; `anthropic` as an extra). A new one needs a reason in the pull
   request. The runtime's worker also needs the AIs@home harness, which the runners carry (stdlib only, not on PyPI):
-  CI installs the release the runners use, pinned by commit (`.github/workflows/ci.yml`), and sets
+  CI installs the release the runners use, pinned by commit and version in `tests/harness.lock`, and sets
   `P2M_HARNESS_REQUIRED=1` so the runtime's tests never skip there. Its typed surface is in `typings/`.
+  `tests/unit/test_harness_pin.py` fails when the three drift apart: the installed harness is not the lock's
+  version, it is below a scaffold's `harness_min` (a floor for the runners, not the tested version), or a stub names
+  something the installed harness lacks or shapes differently. Moving the pin is one change: the lock, the stubs it
+  breaks, and the version in the stubs' header.
 - `uv.lock` pins everything, the dev tools included; CI installs with `--locked`, so a lock that does not match
   `pyproject.toml` fails.
 - GitHub Actions are pinned by full commit SHA with the tag in a comment, and the token is read-only. Dependabot
