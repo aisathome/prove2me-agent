@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """The step pre-check: one short model call on an accepted outline, judging each open step fine, doubtful or false as
-written (`step_precheck`). Its answer only orders the outline's first tasks (the flagged steps first, the riskiest
-alone while the slots are full: `state.riskiest`); no step is dropped on it.
+written (`step_precheck`). Its answer orders the outline's first tasks (the flagged steps first, the riskiest alone
+while the slots are full: `state.riskiest`); from v23 a flagged step may also send the outline back for one patch round
+(`decide.precheck_patch`, by the leaf's rubric class from v27).
 
-The prompt is the scaffold's text `precheck` (`data/prompts/precheck.md`), filled with the theorem, its informal
-statement, the outline and the steps. The call goes to the task's model endpoint, without tools, with the scaffold's
-token, thinking and time limits; a failed call orders nothing.
+The prompt is the scaffold's text `precheck` (`data/prompts/precheck.md`; v27's `precheck.v27.md`), filled with the
+theorem, its informal statement, the outline and the steps; from v27 (`precheck_defs`) also the leaf's definitions
+(the text `precheck-defs`: the statement preamble's own definitions, then its definition modules, at most the declared
+characters). The call goes to the task's model endpoint, without tools, with the scaffold's token, thinking and time
+limits; a failed call orders nothing.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import IO, Any
 
+from prove2me_agent.runtime import lean_text
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.scaffold import Scaffold, StepPrecheck
 
@@ -32,6 +36,7 @@ OUTLINE_MAX = 12000  # characters of the outline in the prompt
 PRECHECK_NL_MAX = 1500  # characters of the informal statement
 SIG_MAX = 1200  # characters of each step's statement
 WHY_MAX = 400  # characters of each verdict's reason kept
+CUT = "-- [... cut]"  # the line that ends a text cut to its limit
 TEMPERATURE = 0.6  # the pre-check's sampling (a judgement, not a proof search)
 TOP_P = 0.95
 # one answer line per step; every `\s` a space or tab, so a verdict without a reason never takes the next line
@@ -49,21 +54,44 @@ def steps(m: Mapping[str, Any], max_steps: int) -> list[Json]:
     return rows[:max_steps]
 
 
-def prompt(sc: Scaffold, lf: Mapping[str, Any], m: Mapping[str, Any], rows: list[Json]) -> str:
+def defs_part(sc: Scaffold, lf: Mapping[str, Any], defs: Mapping[str, str]) -> str:
+    """v27 (`precheck_defs`): the prompt's part with the leaf's definitions, or "" when the leaf has none to show: the
+    statement preamble when it declares anything itself (whatever it imports), then each definition module (`defs`,
+    name -> Lean text, as the task's workspace has them), at most `chars` characters in all, the cut line included,
+    cut at a line."""
+    cfg = sc.precheck_defs
+    if cfg is None:
+        return ""
+    pre = str(lf.get("preamble") or "").strip()
+    blocks = [f"-- the statement's preamble\n{pre}"] if pre and lean_text.declares(pre) else []
+    blocks += [f"-- Definitions/Def_{name}.lean\n{text.strip()}" for name, text in defs.items() if text.strip()]
+    if not blocks:
+        return ""
+    body = "\n\n".join(blocks)
+    if len(body) > cfg.chars:
+        body = body[: max(0, cfg.chars - len(CUT) - 1)].rsplit("\n", 1)[0] + "\n" + CUT
+    return sc.texts.render("precheck-defs", defs=body)
+
+
+def prompt(
+    sc: Scaffold, lf: Mapping[str, Any], m: Mapping[str, Any], rows: list[Json], defs: Mapping[str, str] | None = None
+) -> str:
     nl = str(lf.get("natural_language_statement") or "").strip()
     outline = str(m.get("outline") or "")
     if len(outline) > OUTLINE_MAX:
-        outline = outline[:OUTLINE_MAX].rsplit("\n", 1)[0] + "\n-- [... cut]"
+        outline = outline[:OUTLINE_MAX].rsplit("\n", 1)[0] + "\n" + CUT
     body = "\n\n".join(
         f"STEP {int(r['index']) + 1}:\n```lean\nexample {str(r['sig'])[:SIG_MAX]} := sorry\n```" for r in rows
     )
-    return sc.texts.render(
-        "precheck",
-        theorem=str(lf.get("theorem_name") or "?"),
-        nl=("Informal statement: " + nl[:PRECHECK_NL_MAX]) if nl else "",
-        outline=outline.strip(),
-        steps=body,
-    )
+    values: dict[str, str | int] = {
+        "theorem": str(lf.get("theorem_name") or "?"),
+        "nl": ("Informal statement: " + nl[:PRECHECK_NL_MAX]) if nl else "",
+        "outline": outline.strip(),
+        "steps": body,
+    }
+    if sc.precheck_defs is not None:  # v27: the text has the definitions' place
+        values["defs"] = defs_part(sc, lf, defs or {})
+    return sc.texts.render("precheck", **values)
 
 
 def parse(text: str | None, indexes: list[int]) -> Json:
@@ -78,14 +106,17 @@ def parse(text: str | None, indexes: list[int]) -> Json:
     return out
 
 
-def precheck(sc: Scaffold, lf: Mapping[str, Any], m: Mapping[str, Any], ask: Ask) -> tuple[Json, Json] | None:
+def precheck(
+    sc: Scaffold, lf: Mapping[str, Any], m: Mapping[str, Any], ask: Ask, defs: Mapping[str, str] | None = None
+) -> tuple[Json, Json] | None:
     """(the pre-check's record, the model's answer) of an accepted outline, or None when it has fewer than two open
-    steps (nothing to order). The record: {"steps": {index: {"verdict", "why"}}, "judged", "asked", "model_s",
-    "usage", "prompt_sha256", "error"?, "order": the flagged steps, false first}. Never raises on the answer."""
+    steps (nothing to order). `defs`: the leaf's definition modules (v27's prompt shows them). The record: {"steps":
+    {index: {"verdict", "why"}}, "judged", "asked", "model_s", "usage", "prompt_sha256", "error"?, "order": the
+    flagged steps, false first}. Never raises on the answer."""
     rows = steps(m, sc.step_precheck.max_steps)
     if len(rows) < 2:
         return None
-    p = prompt(sc, lf, m, rows)
+    p = prompt(sc, lf, m, rows, defs)
     a = ask(p) or {}
     found = parse(a.get("text"), [int(r["index"]) for r in rows])
     rec: Json = {

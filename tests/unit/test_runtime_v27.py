@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Scaffold v27: v26 with two features, each its own key, for every leaf (RULES.md, "Scaffold v27").
+"""Scaffold v27: v26 with two features, each its own key, for every leaf (RULES.md, "Scaffold v27"), and two
+changes to the step pre-check (`precheck_patch.verdicts_by_class`, `precheck_defs`), tested in
+`test_runtime_v27_precheck.py`.
 
 - `try_scope: trial`: a leaf's decisions count this trial's tries of a step. Another trial's try that neither proved
   the step nor showed or claimed it false is set aside (`ledger.TrialTries`), so a step an earlier trial failed is
@@ -51,8 +53,10 @@ from prove2me_agent.runtime.spec_types import ModelRun
 Json = dict[str, Any]
 ROOT = Path(__file__).resolve().parents[2]
 SETTINGS: Json = json.loads((ROOT / "examples" / "settings.json").read_text())
-V27_KEYS = {"try_scope", "earlier_outlines"}
+V27_KEYS = {"try_scope", "earlier_outlines", "precheck_patch", "precheck_defs"}
+CHANGED_TEXTS = {"precheck"}  # v27's pre-check text (`precheck.v27.md`, tests/unit/test_runtime_v27_precheck.py)
 NEW_TEXTS = {
+    "precheck-defs",
     "prompt/earlier-outlines",
     "prompt/earlier-outline-accepted",
     "prompt/earlier-outline-refused",
@@ -161,7 +165,7 @@ def scope_lines(led: Ledger) -> list[Json]:
 # ----------------------------------------------------------------------------- the declaration
 
 
-def test_v27_is_v26_with_its_two_keys_and_the_texts_of_one() -> None:
+def test_v27_is_v26_with_its_keys_and_their_texts() -> None:
     d26, d27 = scaffold.declaration("v26"), scaffold.declaration("v27")
     assert {k for k in d27 if d27[k] != d26[k]} == {"scaffold", "messages", "texts", *V27_KEYS}
     v26, v27 = scaffold.load("v26"), scaffold.load("v27")
@@ -171,21 +175,31 @@ def test_v27_is_v26_with_its_two_keys_and_the_texts_of_one() -> None:
     for name in scaffold.SCAFFOLDS[:-1]:
         sc = scaffold.load(name)
         assert (sc.try_scope, sc.earlier_outlines) == ("env", None)
-    # the texts: v26's, each as pinned there, and the six parts of the new section; one new message id, the prompt's
+    # the texts: v26's, each as pinned there but the pre-check's, the six parts of the new section and the pre-check's
+    # definitions part; one new message id, the prompt's (the pre-check is no session message: its record keeps the
+    # prompt's sha256)
     assert set(d27["texts"]) - set(d26["texts"]) == NEW_TEXTS
-    assert {k: v for k, v in d27["texts"].items() if k not in NEW_TEXTS} == d26["texts"]
+    assert {k for k in d26["texts"] if d27["texts"][k] != d26["texts"][k]} == CHANGED_TEXTS
+    assert {k: v for k, v in d27["texts"].items() if k not in NEW_TEXTS | CHANGED_TEXTS} == {
+        k: v for k, v in d26["texts"].items() if k not in CHANGED_TEXTS
+    }
     assert {k for k in v27.messages if v27.messages[k] != v26.messages[k]} == {"prompt"}
     assert v27.messages["prompt"] == "p2m/prompt/v27"
 
 
 @pytest.mark.parametrize("key", sorted(V27_KEYS))
 def test_each_key_is_declared_alone(key: str) -> None:
-    """Either feature without the other is a declaration that loads, and neither moves a row of the budget table:
-    the table's leaf starts from nothing, and neither key funds, cuts or orders a task."""
-    d = copy.deepcopy(scaffold.declaration("v26"))
-    d[key] = scaffold.declaration("v27")[key]
+    """Each feature without the others is a declaration that loads, and none moves a row of the budget table: the
+    table's leaf starts from nothing, and no key funds or cuts a task (the pre-check patch starts a repair outline,
+    which the table's rows of a repair already show)."""
+    d, d27 = copy.deepcopy(scaffold.declaration("v26")), scaffold.declaration("v27")
+    d[key] = d27[key]
+    pre = {k: d27["texts"][k] for k in ("precheck", "precheck-defs")}  # the pre-check's texts: `precheck_defs`'
     if key == "earlier_outlines":
-        d["texts"], d["messages"] = scaffold.declaration("v27")["texts"], scaffold.declaration("v27")["messages"]
+        d["texts"] = {**{k: v for k, v in d27["texts"].items() if k not in pre}, "precheck": d["texts"]["precheck"]}
+        d["messages"] = d27["messages"]
+    if key == "precheck_defs":
+        d["texts"] = {**d["texts"], **pre}
     one = scaffold.from_dict(d)
     v26, v27 = scaffold.load("v26"), scaffold.load("v27")
     for lane in ("moderate_hard", "default"):

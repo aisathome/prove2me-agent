@@ -30,7 +30,7 @@ Rule = Literal[
     "source_extract",  # a hole cut out by its source text (item 1)
     "beside_inplace",  # lemma steps started beside the riskiest in-place task (item 1)
     "hyp_carry",  # an outline sent back: a lemma drops a leaf hypothesis (item 2a)
-    "precheck_patch",  # the pre-check's false/doubtful steps sent back to the outline (item 2b)
+    "precheck_patch",  # the pre-check's false/doubtful steps sent back to the outline (item 2b); v27: or kept, by class
     "false_claim",  # a hole task ended on its claim that the step is false (item 2c)
     "active_ceiling",  # a round's awake ceiling, queue wait excluded (item 3)
     "extension",  # a task funded past the plan's case cap (item 4)

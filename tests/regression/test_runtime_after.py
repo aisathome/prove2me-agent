@@ -211,17 +211,39 @@ def test_v26_decides_as_v25_but_where_its_rules_say(
 def test_v27_decides_as_v26_but_where_another_trials_tries_are_set_aside(
     every: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
 ) -> None:
-    """v27 is v26 with a step's tries scoped to the trial (`try_scope`) and a section in the outline's prompt
-    (`earlier_outlines`, no decision): a case may decide otherwise only when its ledger holds a try of another trial
-    that the scope sets aside. The corpus holds other trials' proofs (reused, as before) and no such try, so every
-    recorded case decides as under v26, record for record; the shapes the scope is for are decided on invented
-    ledgers (`tests/unit/test_runtime_v27.py`)."""
+    """v27 is v26 with a step's tries scoped to the trial (`try_scope`), a section in the outline's prompt
+    (`earlier_outlines`, no decision), no pre-check patch for a moderate leaf (`precheck_patch.verdicts_by_class`) and
+    the leaf's definitions in the pre-check's prompt (`precheck_defs`, no decision: the recorded answer is replayed,
+    and only the prompt's hash in the pre-check's record differs). A case may decide otherwise only when its ledger
+    holds a try of another trial that the scope sets aside, or it is a moderate leaf's outline whose pre-check flagged
+    a step. The corpus holds other trials' proofs (reused, as before) and no such try, and one such outline, whose
+    patch round v26's gates stopped (the leaf's budget was spent): v27 starts the same first task and writes the rule
+    line that kept the outline. The other cases decide as under v26, record for record; the shapes the scope and the
+    class rule are for are decided on invented ledgers (`tests/unit/test_runtime_v27.py`,
+    `tests/unit/test_runtime_v27_precheck.py`)."""
     v26, v27 = decisions("v26"), decisions("v27")
     assert not [k for k, v in v27.items() if "error" in v]
     assert OR.v27_unexplained(every, v26, v27) == []
     aside = {str(c["case"]): OR.other_trials_tries(c) for c in every["cases"]}
     assert not [k for k, v in aside.items() if v]  # a corpus with such a case: say here what v27 does with it
-    assert v27 == v26
+    cases = {str(c["case"]): c for c in every["cases"]}
+    by_class = sorted(k for k in v26 if OR.precheck_by_class(cases[k], v26[k], v27[k]))
+    assert by_class == ["skeleton-30"]  # a corpus with another: say here what v27 does with it
+    for k in by_class:
+        a, b = OR.without_precheck_prompt(v26[k]), OR.without_precheck_prompt(v27[k])
+        assert {f: a[f] for f in ("next", "created", "cancelled", "tasks")} == {
+            f: b[f] for f in ("next", "created", "cancelled", "tasks")
+        }
+        (line26,) = [w["rec"] for w in a["writes"] if OR.rule_name(str(w["key"])) == "precheck_patch"]
+        (line27,) = [w["rec"] for w in b["writes"] if OR.rule_name(str(w["key"])) == "precheck_patch"]
+        assert line26["outcome"] == {"patched": False, "holes": [1], "stopped": "budget_spent"}
+        assert line27["outcome"] == {"patched": False, "holes": [1], "by_class": True}
+        assert line27["inputs"] == {**line26["inputs"], "rubric_class": "moderate"}
+        others = [[w for w in r["writes"] if OR.rule_name(str(w["key"])) != "precheck_patch"] for r in (a, b)]
+        assert others[0] == others[1]  # every other record as v26 writes it
+    assert {k: OR.without_precheck_prompt(v) for k, v in v27.items() if k not in by_class} == {
+        k: OR.without_precheck_prompt(v) for k, v in v26.items() if k not in by_class
+    }
     elsewhere = [
         a
         for c in every["cases"]

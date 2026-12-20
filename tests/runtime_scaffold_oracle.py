@@ -341,11 +341,42 @@ def attempts_in(case: Json) -> dict[str, Json]:
     return {k: cast(Json, json.loads(str(t))) for k, t in led.items() if "/attempts/" in k}
 
 
+def without_precheck_prompt(result: Json) -> Json:
+    """`result` without its pre-check records' prompt hash: v27's pre-check reads its own text (`precheck_defs`), so
+    the hash of what it was sent differs from v26's while its recorded answer, and every decision read from it, is the
+    same."""
+    if "error" in result:
+        return result
+    writes: list[Json] = []
+    for w in cast(list[Json], result["writes"]):
+        rec = w["rec"]
+        if isinstance(rec, dict) and isinstance(pc := cast(Json, rec).get("precheck"), dict):
+            rec = {**cast(Json, rec), "precheck": {k: v for k, v in cast(Json, pc).items() if k != "prompt_sha256"}}
+        writes.append({**w, "rec": rec})
+    return {**result, "writes": writes}
+
+
+def precheck_by_class(case: Json, v26: Json, v27: Json) -> bool:
+    """A moderate leaf's outline end whose pre-check flagged a step: v26 sends it to a patch round (or its gates stop
+    the patch), v27 keeps the outline (`precheck_patch.verdicts_by_class`) and says so in its rule line."""
+    if cast(Json, case["spec"]).get("rubric_class") != "moderate" or "error" in v26 or "error" in v27:
+        return False
+    lines = [w["rec"] for w in cast(list[Json], v27["writes"]) if rule_name(str(w["key"])) == "precheck_patch"]
+    return any(ST.obj(r.get("outcome")).get("by_class") for r in lines)
+
+
 def v27_unexplained(doc: Json, v26: dict[str, Json], v27: dict[str, Json]) -> list[str]:
-    """The cases v27 decides otherwise than v26 (records, tasks, orders or cancels) whose ledger holds no try of
-    another trial that v27 sets aside. v27's other key changes a prompt, never a decision."""
+    """The cases v27 decides otherwise than v26 (records, tasks, orders or cancels), its pre-check's prompt hash left
+    out, whose ledger holds no try of another trial that v27 sets aside and that are no moderate leaf's pre-check
+    (`precheck_by_class`). v27's other keys change a prompt, never a decision."""
     cases = {str(c.get("case") or c.get("task")): c for c in cast(list[Json], doc["cases"])}
-    return sorted(k for k in v26 if v27[k] != v26[k] and not other_trials_tries(cases[k]))
+    return sorted(
+        k
+        for k in v26
+        if without_precheck_prompt(v27[k]) != without_precheck_prompt(v26[k])
+        and not other_trials_tries(cases[k])
+        and not precheck_by_class(cases[k], v26[k], v27[k])
+    )
 
 
 def expected_v23() -> Json:

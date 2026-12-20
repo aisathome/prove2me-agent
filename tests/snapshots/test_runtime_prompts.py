@@ -411,10 +411,14 @@ def sc27() -> scaffold.Scaffold:
 
 def test_v27_sends_v26s_messages_under_a_new_prompt_id() -> None:
     """A task no earlier trial's outline record reaches reads what it reads under v26, word for word: v27 pins every
-    text of v26 as it is and adds the parts of one section. The first prompt carries a new message id (its text can
-    hold the section); every other message keeps its id."""
-    assert {k: v for k, v in sc27().texts.by_name.items() if k in sc26().texts.by_name} == sc26().texts.by_name
+    text of v26 as it is but the step pre-check's, and adds the parts of one section and the pre-check's definitions.
+    The first prompt carries a new message id (its text can hold the section); every other message keeps its id. The
+    pre-check (no session message) reads v27's own text (`test_v27_precheck_prompt`)."""
+    v26_texts = {k: v for k, v in sc26().texts.by_name.items() if k != "precheck"}
+    assert {k: v for k, v in sc27().texts.by_name.items() if k in v26_texts} == v26_texts
+    assert sc27().texts.text("precheck") != sc26().texts.text("precheck")
     assert sorted(set(sc27().texts.by_name) - set(sc26().texts.by_name)) == [
+        "precheck-defs",
         "prompt/earlier-outline-accepted",
         "prompt/earlier-outline-not-written",
         "prompt/earlier-outline-notes",
@@ -428,7 +432,24 @@ def test_v27_sends_v26s_messages_under_a_new_prompt_id() -> None:
         ("prompt", "p2m/prompt/v23", "p2m/prompt/v27")
     }
     pre = precheck.prompt(sc27(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
-    assert pre == precheck.prompt(sc26(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
+    assert pre != precheck.prompt(sc26(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
+
+
+# the leaf's definitions as v27's pre-check reads them: a preamble that declares one itself, and a module
+PRECHECK_DEFS_LEAF: Json = {
+    **PRECHECK_LEAF,
+    "preamble": "import Mathlib\n\nnamespace Example\n\ndef top (a b : Nat) : Nat := max a b\n",
+}
+PRECHECK_DEFS: dict[str, str] = {"Example_Weight": "import Mathlib\n\ndef Example.weight (n : Nat) : Nat := 2 * n\n"}
+
+
+@pytest.mark.parametrize("case", ["definitions", "none"])
+def test_v27_precheck_prompt(case: str, snap: SnapshotAssertion) -> None:
+    """v27's pre-check prompt: the corrected last paragraph (a flagged step may be sent back to the outline), and the
+    leaf's definitions when it has any to show; without, the section is left out."""
+    leaf, defs = (PRECHECK_DEFS_LEAF, PRECHECK_DEFS) if case == "definitions" else (PRECHECK_LEAF, {})
+    p = precheck.prompt(sc27(), leaf, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12), defs)
+    assert f"# precheck (precheck, v27: {case})\n\n{p}\n" == snap
 
 
 def earlier(trial: str, gen: int, outcome: str = "refused", **kw: Any) -> Json:

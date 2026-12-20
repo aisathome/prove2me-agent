@@ -81,8 +81,9 @@ CREATE_WAITS_S = (10.0, 30.0, 90.0, 270.0)
 class World:
     """What the holes' stages need from outside: the ledger, the gateway's queue (None: no gateway), the queue's task
     record, Lean (our check, for an assembly and a reuse), the outline's extraction, the model capacity an outline's
-    first tasks would meet (None: unknown), the runtime's release commit, the gateway's text rule, the log, and the
-    wait between a create's tries."""
+    first tasks would meet (None: unknown), the runtime's release commit, the gateway's text rule, the log, the wait
+    between a create's tries, and a leaf's definition modules as its workspace has them (v27's pre-check shows them;
+    none: an empty mapping)."""
 
     led: Ledger
     queue: B.Queue | None
@@ -94,6 +95,7 @@ class World:
     safe_text: SafeText
     log: Log
     sleep: Callable[[float], None] = time.sleep
+    defs: Callable[[Mapping[str, Any]], Mapping[str, str]] = lambda lf: {}
 
 
 def step_world(w: World, spec: T.Spec) -> World:
@@ -533,11 +535,27 @@ def _cancel_after(w: World, spec: Spec, d: Mapping[str, Any] | None, out: Json) 
 
 
 def outline_precheck(
-    spec: Spec, lf: Mapping[str, Any], m: Json, raw: Path, ask: P.Ask, log: Log
+    spec: Spec,
+    lf: Mapping[str, Any],
+    m: Json,
+    raw: Path,
+    ask: P.Ask,
+    log: Log,
+    defs: Callable[[Mapping[str, Any]], Mapping[str, str]] = lambda lf: {},
 ) -> tuple[Json, Json | None]:
     """The step pre-check of an accepted outline, recorded in raw/precheck.json (with the answer) and in the manifest
-    (`precheck`, which orders the first tasks). A failed call orders nothing."""
-    got = P.precheck(ST.scaffold_of(spec), lf, m, ask)
+    (`precheck`, which orders the first tasks). A failed call orders nothing. `defs`: the leaf's definition modules,
+    read only when the scaffold's prompt shows them (`precheck_defs`); a module this host cannot read leaves them out
+    (the pre-check is never a reason for the outline's end to fail)."""
+    sc = ST.scaffold_of(spec)
+    shown: Mapping[str, str] | None = None
+    if sc.precheck_defs is not None:
+        try:
+            shown = defs(lf)
+        except (OSError, ValueError) as e:
+            log(f"[{spec['task']}] pre-check: the leaf's definitions not read ({type(e).__name__}); none shown")
+            shown = {}
+    got = P.precheck(sc, lf, m, ask, shown)
     if got is None:
         return m, None
     rec, a = got
@@ -695,19 +713,19 @@ def _accepted_outline(
             m = {**_extract(w, spec, lf, text, raw / "outline"), **plan}
         busy, out["cancelled"] = siblings_kept(w, spec, m)
         if pre_on and ask is not None:
-            m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
+            m, pc = outline_precheck(spec, lf, m, raw, ask, w.log, w.defs)
         rep = ST.obj(v5.get("repair"))
         split: Json = {"split": {"from_gen": rep.get("from_gen"), "steps": rep["split"]}} if rep.get("split") else {}
         m = RC.commit_outline(w.led, {**m, **plan, "kept_running": sorted(busy), **split, **own}, spec)
     elif m:
         if pre_on and ask is not None:
-            m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
+            m, pc = outline_precheck(spec, lf, m, raw, ask, w.log, w.defs)
         m = RC.commit_outline(w.led, {**m, **plan, **own}, spec)
     else:
         m = {**_extract(w, spec, lf, text, raw / "outline"), **plan}
         if not m.get("rejected"):
             if pre_on and ask is not None:
-                m, pc = outline_precheck(spec, lf, m, raw, ask, w.log)
+                m, pc = outline_precheck(spec, lf, m, raw, ask, w.log, w.defs)
             m = RC.commit_outline(w.led, {**m, **own}, spec)
     out.update(holes=m["n"], lemmas=m["lemmas"], inplace=m["inplace"])
     if lf.get("v24_resume") and not m.get("rejected"):  # v24: the steps the resumed outline kept with their proofs
@@ -737,6 +755,14 @@ def _accepted_outline(
             if g["next"] == "reskeleton":
                 out.update(next="reskeleton", precheck_patch=patch["holes"])
                 return TK.next_tasks(dspec, m, g, w.led, order, w.record)
+        elif kept := D.precheck_unpatched(dspec, m, w.led):  # v27: flagged steps of a class that is not patched
+            RL.write(
+                w.led,
+                spec,
+                "precheck_patch",
+                inputs={"gen": m["gen"], "flagged": kept, "rubric_class": dspec.get("rubric_class")},
+                outcome={"patched": False, "holes": sorted(int(i) for i in kept), "by_class": True},
+            )
     cap = None if probe else w.capacity(spec)
     tasks = [] if probe else D.first_tasks(dspec, m, w.led, order, w.record, busy=busy, capacity=cap)
     if cap is not None:

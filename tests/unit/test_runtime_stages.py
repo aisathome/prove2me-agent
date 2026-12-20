@@ -451,6 +451,12 @@ def test_stage_edges(world: World, tmp_path: Path) -> None:
     w = st.world(sp, None, print)
     m = w.extract(sp, {**st.leaf(sp, True), "v5_role": "skeleton"}, OUTLINE, tmp_path / "outline")
     assert m["n"] == 2
+    # the leaf's definition modules for v27's pre-check: the selection mirror's, as the workspace has them
+    defs_dir = st.mirror(SELECTION) / "Definitions"
+    defs_dir.mkdir(parents=True, exist_ok=True)
+    (defs_dir / "Def_Toy_Q.lean").write_text("def Toy.q : Nat := 1\n")
+    lf0 = {**st.leaf(sp, True), "closure": ["Toy_Q", "Toy_gone"]}
+    assert w.defs(lf0) == {"Toy_Q": "def Toy.q : Nat := 1\n"}
     # our check again before a submit: no environment, then a leaf's definitions missing
     sol = tmp_path / "proof" / "solution.lean"
     sol.parent.mkdir()
