@@ -326,6 +326,41 @@ never ignored):
 | `P2M_LEAN_DIRECT` | 0 | the check's builds without Lake's walk over Mathlib, with Lake's output rebuilt (same verdicts); 1: on |
 | `P2M_S3_ENDPOINT`, `P2M_S3_DIR` | the region's, none | an S3 endpoint; a folder that stands in for the bucket |
 
+### Contracts for operators
+
+Two files pass between this package and whoever runs its runners. Each has a JSON Schema in the package
+(`runtime/data/`) and commands that read and check it, so an operator's tooling does not import the package's code or
+copy its key lists:
+
+| file | written by | read by | schema |
+|---|---|---|---|
+| `RELEASE.json` of a runner package | `p2m-runtime release package` | the operator (publishing, which runners to keep), a worker whose lane names the package | `release.schema.json` |
+| the lane table (`P2M_LANE_TABLE`) | the runner's set-up | the model worker | `lane-table.schema.json` |
+
+```sh
+p2m-runtime release schema                # the schema, as JSON (also: lane-table schema)
+p2m-runtime release check OUT/RELEASE.json     # exit 0, or 1 with every broken rule on standard error
+p2m-runtime lane-table check lane-table.json   # the same for a lane table, before a worker is started on it
+p2m-runtime release eligible OUT/RELEASE.json --tasks tasks.json --claim-kinds p2m-v17   # which tasks a runner takes
+```
+
+- `release package` checks the RELEASE.json it is about to write and writes none that breaks the schema.
+  `release check` adds the rules between the keys (the kinds the eligibility and the scaffolds name are kinds the
+  release claims). It does not open the package's files: comparing `RELEASE-FILES` with what was shipped stays the
+  publisher's check.
+- `release eligible` answers, for each task of a gateway task list (`--tasks FILE`, or `-` for standard input; the
+  list or the object that holds it under `tasks`), why a runner of the release would not take it, with the release's
+  own rule: `{"eligible": N, "tasks": [{"id", "kind", "why"}]}`, `why` null for a task it takes. `--claim-kinds` is a
+  lane's `P2M_CLAIM_KINDS`; `--no-model-workers` and `--no-submit-worker` describe a runner without them. Without a
+  RELEASE.json it uses the installed code's own eligibility. It reads only the file's `eligibility`, so it also
+  answers for an older release.
+- The worker reads a lane table with its own checks, not the schema, so a runner treats a given table as it did
+  before the schema existed. The tests hold the two together over a list of tables: one the worker refuses breaks
+  the schema, and one it reads keeps it, except a `format` of `true`, which the worker reads as 1.
+- Both schemas allow keys they do not name. A new key is added to the schema with the code that writes it (a test
+  compares the two); a key that changes meaning gets a new `manifest` or `format` number. Check a RELEASE.json with
+  the commands of the release that wrote it: a later release's schema requires the keys added since.
+
 ## Development
 
 ```sh
@@ -410,6 +445,7 @@ src/prove2me_agent/runtime/
   submit.py     the submit task: checks, the POST, the verdict, its retry; the submit key from SSM
   results.py    results on the gateway; the reconcile
   release.py    RELEASE.json, the claim rule, the runner package, provenance
+  contracts.py  RELEASE.json and the lane table as schemas (data/release.schema.json, data/lane-table.schema.json)
   post/
     plan.py     a plan's tasks (data/plan.schema.json): caps, pins, the band, the reserve's first cut
     approval.py the trial's settings file: the approval line, the plan made from it
