@@ -15,7 +15,7 @@ uv sync --locked
 uv run ruff check . && uv run ruff format --check .
 uv run basedpyright                               # type check (see "Type checking")
 uv run python tools/check_dispatch.py src tools tests
-uv run coverage run -m pytest && uv run coverage report
+uv run pytest -n auto --dist loadfile --cov --cov-report= && uv run coverage report
 uv run zizmor --offline .github                   # only when you touch .github/
 ```
 

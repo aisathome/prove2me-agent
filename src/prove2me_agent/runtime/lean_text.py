@@ -8,12 +8,21 @@ as the harness's (`aisathome_harness.lean.lexer`), kept here so that the runtime
 
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass
 
 _RAW_STR = re.compile(r'r(#*)"')
 _CHAR = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|.)|[^\\'\n])'")
 _INTERP = re.compile(r"(?<![\w.'])[smf]!\s*$")  # s!, m!, f! and whitespace before the quote
+# the lexer's jumps over characters that start nothing: to the next one `code` looks at, the next end or nested start
+# of a block comment, the next escape, quote or brace of a string
+_PLAIN = re.compile(r"[^-/«\"r'{}]+")
+_BLOCK = re.compile(r"/-|-/")
+_IN_STRING = re.compile(r'[\\"{]')
+_NOT_NEWLINE = re.compile(r"[^\n]")
+# the longest text (characters) whose lexed result is kept: a scan of a workspace's large files must not fill memory
+KEPT_MAX = 1 << 16
 
 # a theorem or lemma declaration: group 1 its head (attributes, modifiers, keyword), group 2 its name (without the
 # `.{u}` of explicit universes, which stays after it)
@@ -43,9 +52,9 @@ class Lexed:
     """A lexed text: the mask, and the spans of its string literals, comments and literal text."""
 
     mask: str
-    strings: list[tuple[int, int, bool]]  # (start, end, interpolated) of every ordinary string literal
-    comments: list[tuple[int, int]]  # every comment (a nested block comment as one)
-    literals: list[tuple[int, int]]  # the literal text of every string, raw string and char literal
+    strings: tuple[tuple[int, int, bool], ...]  # (start, end, interpolated) of every ordinary string literal
+    comments: tuple[tuple[int, int], ...]  # every comment (a nested block comment as one)
+    literals: tuple[tuple[int, int], ...]  # the literal text of every string, raw string and char literal
 
 
 def code_mask(text: str, *, literals: bool) -> str:
@@ -54,17 +63,17 @@ def code_mask(text: str, *, literals: bool) -> str:
     return lex(text, literals=literals).mask
 
 
-def strings(text: str) -> list[tuple[int, int, bool]]:
+def strings(text: str) -> tuple[tuple[int, int, bool], ...]:
     """(start, end, interpolated) of every ordinary string literal (not raw strings, not chars), in order."""
     return lex(text, literals=True).strings
 
 
-def comments(text: str) -> list[tuple[int, int]]:
+def comments(text: str) -> tuple[tuple[int, int], ...]:
     """(start, end) of every comment (line and block comments, a nested block comment as one), in order."""
     return lex(text, literals=True).comments
 
 
-def literal_spans(text: str) -> list[tuple[int, int]]:
+def literal_spans(text: str) -> tuple[tuple[int, int], ...]:
     """(start, end) of the literal text of every string, raw string and char literal, in order (an interpolated
     string's code in braces is not part of it)."""
     return lex(text, literals=True).literals
@@ -78,7 +87,17 @@ def braced_strings(text: str) -> list[int]:
 
 def lex(text: str, *, literals: bool) -> Lexed:
     """Lean's lexer for comments and literals (the harness's `lean.lexer`): the mask (comments blanked, and with
-    `literals` the literal text too) and the spans."""
+    `literals` the literal text too) and the spans. The last results of texts up to `KEPT_MAX` are kept (they cannot
+    be changed): a decision reads the same few texts many times."""
+    return _kept(text, literals) if len(text) <= KEPT_MAX else _lex(text, literals)
+
+
+@functools.lru_cache(maxsize=256)
+def _kept(text: str, literals: bool) -> Lexed:
+    return _lex(text, literals)
+
+
+def _lex(text: str, literals: bool) -> Lexed:
     out = list(text)
     n = len(text)
     spans: list[tuple[int, int, bool]] = []
@@ -90,22 +109,20 @@ def lex(text: str, *, literals: bool) -> Lexed:
             (comment_spans if comment else literal_ranges).append((a, b))
         if not (comment or literals):
             return
-        for k in range(a, b):
-            if out[k] != "\n":
-                out[k] = " "
+        out[a:b] = _NOT_NEWLINE.sub(" ", text[a:b])
 
     def string(i: int, interp: bool) -> int:
         """`i` at the opening quote; returns the index after the closing one."""
         j, seg = i + 1, i  # seg: where the current literal piece starts
-        while j < n:
-            c = text[j]
+        while m := _IN_STRING.search(text, j):
+            j, c = m.start(), m.group()
             if c == "\\":  # dispatch: ok (characters of Lean source, not a closed set of kinds)
                 j += 2
             elif c == '"':
                 blank(seg, j + 1, comment=False)
                 spans.append((i, j + 1, interp))
                 return j + 1
-            elif interp and c == "{":
+            elif interp:  # an open brace
                 blank(seg, j + 1, comment=False)
                 j = code(j + 1, closing=True)  # after the matching close brace
                 seg = j - 1  # the close brace belongs to the literal
@@ -119,6 +136,9 @@ def lex(text: str, *, literals: bool) -> Lexed:
         """Lex code from `i`; with `closing`, stop after the matching close brace and return the index after it."""
         depth = 0
         while i < n:
+            if plain := _PLAIN.match(text, i):
+                i = plain.end()
+                continue
             c = text[i]
             if closing and c == "{":
                 depth += 1
@@ -135,13 +155,12 @@ def lex(text: str, *, literals: bool) -> Lexed:
                 i = j
             elif c == "/" and text.startswith("/-", i):
                 d, j = 1, i + 2
-                while j < n and d:
-                    if text.startswith("/-", j):
-                        d, j = d + 1, j + 2
-                    elif text.startswith("-/", j):
-                        d, j = d - 1, j + 2
-                    else:
-                        j += 1
+                while d:
+                    m = _BLOCK.search(text, j)
+                    if m is None:
+                        j = n
+                        break
+                    d, j = d + (1 if m.group() == "/-" else -1), m.end()
                 blank(i, j, comment=True)
                 i = j
             elif c == "«":
@@ -157,17 +176,15 @@ def lex(text: str, *, literals: bool) -> Lexed:
             elif c == "'" and (i == 0 or not _ident(text[i - 1])) and (m := _CHAR.match(text, i)):
                 blank(i, m.end(), comment=False)
                 i = m.end()
-            elif _ident(c):
-                j = i
-                while j < n and _ident(text[j]) and text[j] != "«":
-                    j += 1
-                i = max(j, i + 1)
+            elif _ident(c):  # an `r` or a quote inside or at the start of an identifier
+                while i < n and _ident(text[i]):
+                    i += 1
             else:
                 i += 1
         return n
 
     code(0, closing=False)
-    return Lexed("".join(out), sorted(spans), sorted(comment_spans), sorted(literal_ranges))
+    return Lexed("".join(out), tuple(sorted(spans)), tuple(sorted(comment_spans)), tuple(sorted(literal_ranges)))
 
 
 def blank_comments(text: str) -> str:

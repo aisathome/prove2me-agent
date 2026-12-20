@@ -14,6 +14,7 @@ off (`sorry_fix_stop`, kept for an A/B). RULES.md
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -289,8 +290,8 @@ class Scaffold:
     claim_kind: str
     harness_min: str
     opencode: Opencode
-    model_options: dict[str, Any]
-    messages: dict[MessageKind, str]
+    model_options: Mapping[str, Any]
+    messages: Mapping[MessageKind, str]
     texts: Texts
     session: Session
     check: Check
@@ -447,6 +448,8 @@ def declaration(name: ScaffoldName) -> dict[str, Any]:
     return json.loads(raw)
 
 
+@functools.cache
 def load(name: ScaffoldName) -> Scaffold:
-    """The scaffold `name`, validated."""
+    """The scaffold `name`, validated. Read once per process: the package's files do not change under it, and every
+    decision asks for its scaffold."""
     return from_dict(declaration(name))
