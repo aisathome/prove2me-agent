@@ -68,6 +68,7 @@ from aisathome_harness.lean import axioms as AX
 from aisathome_harness.project import Project, ProjectStatus, Status, SubmitRefused, Task, Workspace
 
 from prove2me_agent.common.prove2me import SUBMIT, Prove2meClient, Transient, no_redirect_transport, redact
+from prove2me_agent.runtime import lean_text as LT
 from prove2me_agent.runtime import results as R
 from prove2me_agent.runtime import store as S
 
@@ -407,6 +408,38 @@ def statement_of(lean: str) -> str:
     """The binders and type of the target theorem, without the proof (`:= by sorry`)."""
     m = re.search(r"theorem\s+\S+(.*?):=\s*by", lean, re.S)
     return norm(m.group(1)) if m else ""
+
+
+def states_leaf(leaf: Mapping[str, Any], solution: str) -> bool:
+    """Whether the solution's top-level `theorem solution` states the leaf's theorem in the same words: binders and
+    type equal as text, comments blanked and whitespace normalised (`norm`, as the mirror's statement is compared with
+    prove2me's)."""
+    ours = LT.target_statement(str(leaf.get("formal_statement") or ""))
+    theirs = LT.solution_statement(solution)
+    if ours is None or theirs is None or not ours.strip():
+        return False
+    return norm(ours) == norm(theirs)
+
+
+def other_statement(check: Mapping[str, Any], leaf: Mapping[str, Any], solution: Path) -> str | None:
+    """Why a proved, verified check does not show that the solution proves the leaf's statement as written, or None
+    when it does. The kernel replay passes a solution whose type is the target's: the same expression
+    (`same_expr` true), or equal by the kernel's definitional equality (`same_expr` false). The second is what a
+    statement with a tactic block in it gives (`Fin.castLE (by omega) j`: the proof term is elaborated once in the
+    target's module and once in the solution's), and also what a solution that restates the theorem in other words
+    gives. So with `same_expr` false the solution must state the leaf's statement in the same words (`states_leaf`)."""
+    if check.get("same_expr") is not False:
+        return None
+    try:
+        same = states_leaf(leaf, solution.read_text())
+    except (OSError, ValueError):
+        same = False
+    if same:
+        return None
+    return (
+        "the solution's type equals the target's by the kernel but is not the same expression (same_expr: false), "
+        "and `theorem solution` does not state the leaf's statement in the same words"
+    )
 
 
 def codex_control(d: Path, leaf: Mapping[str, Any]) -> str | None:
@@ -1278,7 +1311,7 @@ def _run(
         ck: Json = json.loads((d / "check.json").read_text())
     except (OSError, ValueError):
         ck = {}
-    if ck.get("outcome") != "proved" or ck.get("proved") is False or ck.get("same_expr") is False:
+    if ck.get("outcome") != "proved" or ck.get("proved") is False:
         return res("refused", f"our full check did not prove this file (check.json: {ck.get('outcome')})")
     if ck.get("verified") != VERIFIED:
         return res(
@@ -1286,20 +1319,28 @@ def _run(
             f"the proof's check is not the verified one "
             f"(check.json verified: {ck.get('verified')!r}, want {VERIFIED!r})",
         )
-    posted_before = post_made(d)
     lf: Json = json.loads((d / "leaf.json").read_text())
+    other = other_statement(ck, lf, d / "solution.lean")
+    if other:
+        return res("refused", f"our full check (check.json): {other}")
+    posted_before = post_made(d)
     # a POST made already is never repeated; the leaf's selection names its definitions
     rv: Mapping[str, Any] = (
         {"outcome": "proved", "verified": VERIFIED}
         if posted_before
         else recheck({"selection": spec.get("selection"), **lf}, d / "solution.lean", d / "reverify")
     )
-    if rv.get("outcome") != "proved" or rv.get("verified") != VERIFIED or rv.get("same_expr") is False:
+    if rv.get("outcome") != "proved" or rv.get("verified") != VERIFIED:
         return res(
             "refused",
             f"our check, run again before the post, did not prove this file "
             f"({rv.get('outcome')}: {str(rv.get('detail') or '')[:200]})",
         )
+    other = other_statement(rv, lf, d / "solution.lean")
+    if other:
+        return res("refused", f"our check, run again before the post: {other}")
+    if ck.get("same_expr") is False or rv.get("same_expr") is False:
+        log(f"[{spec['task']}] same_expr false: the solution states the leaf's statement in the same words")
     if p.get("explanation_sha256") and sha256(d / "explanation.md") != p["explanation_sha256"]:
         return res("refused", "the explanation in the evidence is not the one the task names (sha256)")
 
