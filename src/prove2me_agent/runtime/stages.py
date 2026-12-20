@@ -264,6 +264,7 @@ class RunnerStages:
             release=release.release().get("commit"),
             safe_text=G.safe_text,
             log=log,
+            defs=lambda lf: LF.def_texts(lf, self.mirror(str(spec["selection"]))),
         )
 
     def round_check(self, spec: T.ModelRun, lf: Json, tree: Path, raw: Path, at: X.RoundAt) -> Json:

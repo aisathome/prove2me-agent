@@ -351,7 +351,8 @@ every recorded proof and ends only leaves that failed (`tests/regression/test_ru
 
 ## Scaffold v27 (v26 with a step's tries scoped to the trial, and the earlier trials' outline records)
 
-v27 is v26 with two keys of its own; every other key is v26's. Both hold for every leaf, whatever its class: they are
+v27 is v26 with two keys of its own, and two changes to the step pre-check (the last part of this section); every
+other key is v26's. Both keys hold for every leaf, whatever its class: they are
 about a retried leaf, not about its difficulty, and the default lane's decisions read the tries the same way. Each key
 can be declared without the other. Neither moves a row of the budget table (`tests/unit/test_runtime_v27.py`), and
 the recorded tasks decide as under v26, record for record: the corpus holds other trials' proofs and no other trial's
@@ -372,6 +373,23 @@ see either key.
 In a trial, v27's first key is measured by the retried leaves' outlines whose first decision starts no step task, or
 only a step that failed in an earlier trial: there should be none. Proofs on re-posed steps are reported with it,
 not ranked against other steps.
+
+v27 also changes the step pre-check, by two keys v22 to v26 declare as they ran (`verdicts_by_class` empty, and no
+`precheck_defs`). Neither moves a row of the budget table. On the recorded tasks the pre-check's record differs only
+in its prompt's hash (the recorded answer is replayed); the one recorded moderate outline the pre-check flagged had
+its patch round stopped by v26's gates (the leaf's budget was spent), so v27 starts the same task and adds only the
+rule line (`tests/regression/test_runtime_after.py`). The decisions are tested on invented ledgers
+(`tests/unit/test_runtime_v27_precheck.py`), the prompt by its snapshots.
+
+| rule | reason |
+|---|---|
+| a moderate leaf's flagged steps are not sent back (`precheck_patch.verdicts_by_class`: `{"moderate": []}`, an empty list meaning no patch for that class; v23 to v26 declare `{}`): the outline is kept, its steps keep the pre-check's order (the first flagged step is the riskiest, ahead of the in-place gaps only when judged false, as in v22) and run as written. Such an outline writes a `precheck_patch` rule line with `patched` false, `by_class` true, the flagged steps and the class. Moderate-hard and easy leaves, and a leaf with no class, are patched as under v23 to v26 | in the recorded trials before the patch, a moderate leaf's step rated `doubtful` that ran was proved 9 times in 11 (`fine`: 101 in 106), and on moderate leaves 5 of the 9 patch rounds wrote no outline (a median 47 model minutes of a 120-minute cap). On moderate-hard leaves `doubtful` steps were proved 4 times in 14 (3 disproved), the patch's repair outlines were accepted 30 times in 35 and their steps proved 27 times in 50, so the patch stays there; patched easy leaves proved 3 in 4 |
+| the pre-check's prompt shows the leaf's definitions (`precheck_defs`, at most 8,000 characters with the cut line, cut at a line, in a four-backtick fence; v22 to v26 declare null): the statement's preamble when it declares anything itself (whatever it imports), then each definition module the task's workspace has (the outline's own, then the selection's modules of the leaf's closure: the modules the personal-data screen read); a leaf with none gets no section. The prompt is v27's own text (`precheck.v27.md`, with the part `precheck-defs.md`; the earlier scaffolds keep `precheck.md`), and a scaffold declares the key exactly when its text has the definitions' place and it pins the part | the pre-check has no tools, and some `doubtful` reasons said a step could not be checked against the definitions it was given. 8,000 characters (about 2,500 tokens) beside the outline's 12,000 and at most twelve steps of 1,200 keep the prompt near 12,000 tokens; the answer's limits (6,144 tokens, 3,072 of them thinking, 600 s) are unchanged |
+| the prompt's last paragraph says that a step rated DOUBTFUL or FALSE may be sent back to the outline, with the reason, to be restated or replaced before a prover tries it, where `precheck.md` says the answer only orders the steps and no step is dropped | true since v23's patch round; for a moderate leaf under v27 the answer orders the steps only, which "may" covers |
+
+In a trial, the class rule is measured by the moderate leaves' `doubtful` steps: proved / tried, cumulative across
+trials (the `precheck_patch` lines with `by_class` name the steps, their tries say how each ended). Revisit it if
+that falls under about 30 %, or when such steps are disproved more than once.
 
 ## Release safety (`budget_table.py`, `tests/snapshots/test_budget_table.py`, `tests/runtime_scaffold_oracle.py`)
 

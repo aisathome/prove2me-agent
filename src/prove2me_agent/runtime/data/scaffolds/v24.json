@@ -197,7 +197,7 @@
   "source_extract": {"strip_private": true},
   "lemmas_beside_inplace": true,
   "hyp_carry": {"texts": 1, "shown": 8},
-  "precheck_patch": {"verdicts": ["false", "doubtful"]},
+  "precheck_patch": {"verdicts": ["false", "doubtful"], "verdicts_by_class": {}},
   "false_claim_notes": "anywhere",
   "active_ceiling": {"factor": 3, "plus_min": 45, "exclude_queue": true, "backstop": 8},
   "extension": {"total_gpu_h": 3.0, "proved_frac": 0.5, "riskiest_min": 15, "max_left": 2},
@@ -219,6 +219,7 @@
   "sorry_fix_stop": false,
   "try_scope": "env",
   "earlier_outlines": null,
+  "precheck_defs": null,
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,

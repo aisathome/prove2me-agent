@@ -56,6 +56,7 @@
     "sorry_fix_stop",
     "try_scope",
     "earlier_outlines",
+    "precheck_defs",
     "post"
   ],
   "properties": {
@@ -651,7 +652,7 @@
       ]
     },
     "precheck_patch": {
-      "description": "a step the pre-check rates false or doubtful goes back to the outline as a patch round (null: a reorder only)",
+      "description": "a step the pre-check rates one of `verdicts` goes back to the outline as a patch round; `verdicts_by_class` (v27) replaces `verdicts` for a leaf of that rubric class, an empty list meaning a reorder only for that class (null: a reorder only)",
       "oneOf": [
         {
           "type": "null"
@@ -660,7 +661,8 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "verdicts"
+            "verdicts",
+            "verdicts_by_class"
           ],
           "properties": {
             "verdicts": {
@@ -672,6 +674,28 @@
                   "false",
                   "doubtful"
                 ]
+              }
+            },
+            "verdicts_by_class": {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "easy",
+                  "moderate",
+                  "moderate-hard",
+                  "hard",
+                  "research-level"
+                ]
+              },
+              "additionalProperties": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "false",
+                    "doubtful"
+                  ]
+                }
               }
             }
           }
@@ -1054,6 +1078,27 @@
               "type": "integer",
               "minimum": 0
             },
+            "chars": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      ]
+    },
+    "precheck_defs": {
+      "description": "v27: the step pre-check's prompt shows the leaf's definitions (the statement preamble's own, then its `Definitions` modules, as its outline task had them), at most `chars` characters, cut at a line (null: no such section)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "chars"
+          ],
+          "properties": {
             "chars": {
               "type": "integer",
               "minimum": 1

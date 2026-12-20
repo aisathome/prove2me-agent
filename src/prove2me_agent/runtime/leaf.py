@@ -346,12 +346,17 @@ def prompt_leaf(lf: Json, raw: Path) -> P.Leaf:
 def pii_hits(lf: Mapping[str, Any], mirror: Path, prompt_text: str) -> list[Json]:
     """What in the task's first prompt and its definitions (a hole's outline modules, then the selection mirror's
     definition modules) the gateway would take for personal data: [{"kind", "masked", "in"}]."""
+    texts = {"prompt": prompt_text, **{f"Definitions/Def_{s}.lean": t for s, t in def_texts(lf, mirror).items()}}
+    return [{**h, "in": k} for k, t in texts.items() for h in pii.hits(t)]
+
+
+def def_texts(lf: Mapping[str, Any], mirror: Path) -> dict[str, str]:
+    """The leaf's definition modules as its task's workspace has them, by name (`Def_<name>.lean`): a hole's outline
+    modules (`extra_defs`), then the selection mirror's modules of its closure that are on this host."""
     extra = {str(k): str(v) for k, v in ST.obj(lf.get("extra_defs")).items()}
-    texts = {"prompt": prompt_text}
-    for s, t in extra.items():
-        texts[f"Definitions/Def_{s}.lean"] = t
+    out = dict(extra)
     for s in ST.strs(lf.get("closure")):
         p = mirror / "Definitions" / f"Def_{s}.lean"
         if s not in extra and p.exists():
-            texts[f"Definitions/Def_{s}.lean"] = p.read_text()
-    return [{**h, "in": k} for k, t in texts.items() for h in pii.hits(t)]
+            out[s] = p.read_text()
+    return out

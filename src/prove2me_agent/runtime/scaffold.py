@@ -8,9 +8,10 @@ changed (`templates.load`). The package knows six scaffolds, v22 to v27; v23 and
 the features its declaration turns on (each one a key that the earlier ones declare off), v25 is v23 with two of
 v24's features on (`resume` and `depth_first`) and every other key v23's, and v26 is v25 with three rules of its own
 for moderate-hard leaves (`first_step_stop` applied, `step_floors`, `first_outline_stop`) and a fourth it declares
-off (`sorry_fix_stop`, kept for an A/B); v27 is v26 with a step's tries scoped to the trial (`try_scope`) and the
-earlier trials' outline records in the outline's prompt (`earlier_outlines`). RULES.md (part "Runtime") gives the
-reason for each setting; the code names the setting.
+off (`sorry_fix_stop`, kept for an A/B); v27 is v26 with a step's tries scoped to the trial (`try_scope`), the
+earlier trials' outline records in the outline's prompt (`earlier_outlines`), no pre-check patch for a moderate leaf
+(`precheck_patch.verdicts_by_class`) and the leaf's definitions in the pre-check's prompt (`precheck_defs`). RULES.md
+(part "Runtime") gives the reason for each setting; the code names the setting.
 """
 
 from __future__ import annotations
@@ -148,9 +149,25 @@ ClaimNotes = Literal["first_line", "anywhere"]
 
 @dataclass(frozen=True, kw_only=True)
 class PrecheckPatch:
-    """A step the pre-check rates one of `verdicts` sends its reason back to the outline as a patch round (v23)."""
+    """A step the pre-check rates one of `verdicts` sends its reason back to the outline as a patch round (v23).
+    `by_class` (v27): the verdicts for a leaf of that rubric class instead; an empty tuple patches nothing (the
+    pre-check then orders the first tasks only, as in v22)."""
 
     verdicts: tuple[PrecheckVerdict, ...]
+    by_class: Mapping[str, tuple[PrecheckVerdict, ...]]  # rubric class -> its verdicts (the schema names the classes)
+
+    def verdicts_of(self, rubric_class: object) -> tuple[PrecheckVerdict, ...]:
+        """The verdicts that patch a leaf of `rubric_class` (none or a class not listed: `verdicts`)."""
+        if isinstance(rubric_class, str) and rubric_class in self.by_class:
+            return self.by_class[rubric_class]
+        return self.verdicts
+
+
+@dataclass(frozen=True, kw_only=True)
+class PrecheckDefs:
+    """v27: the step pre-check's prompt shows the leaf's definitions, at most `chars` characters (`holes.precheck`)."""
+
+    chars: int
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -356,6 +373,7 @@ class Scaffold:
     # v27's features, for every leaf (holes/ledger.py, holes/state.py, holes/seed.py, prompts.py)
     try_scope: TryScope  # whose tries a step's status and try number count: the environment's, or this trial's
     earlier_outlines: EarlierOutlines | None  # the earlier trials' outline records in an outline's prompt
+    precheck_defs: PrecheckDefs | None  # the leaf's definitions in the step pre-check's prompt
     post: Post
 
 
@@ -394,6 +412,12 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         texts = templates.load(doc["scaffold"], doc["texts"])
     except templates.TemplateError as e:
         raise ScaffoldError(str(e)) from None
+    shows = doc["precheck_defs"] is not None
+    if ("defs" in templates.fields(texts.text("precheck"))) != shows or ("precheck-defs" in texts.by_name) != shows:
+        raise ScaffoldError(
+            f"scaffold {doc['scaffold']}: `precheck_defs`, the pre-check text's {{defs}} field and the text "
+            f"precheck-defs go together"
+        )
     o, w = doc["outline"], doc["write_nudge"]
     return Scaffold(
         scaffold=doc["scaffold"],
@@ -430,7 +454,10 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         step_precheck=StepPrecheck(**doc["step_precheck"]),
         reserve_min_task_min=doc["reserve_caps"]["min_task_min"],
         lemmas_beside_inplace=doc["lemmas_beside_inplace"],
-        precheck_patch=PrecheckPatch(verdicts=tuple(pp["verdicts"]))
+        precheck_patch=PrecheckPatch(
+            verdicts=tuple(pp["verdicts"]),
+            by_class={str(k): tuple(v) for k, v in pp["verdicts_by_class"].items()},
+        )
         if (pp := doc["precheck_patch"]) is not None
         else None,
         false_claim_notes=doc["false_claim_notes"],
@@ -458,6 +485,7 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         sorry_fix_stop=doc["sorry_fix_stop"],
         try_scope=doc["try_scope"],
         earlier_outlines=EarlierOutlines(**eo) if (eo := doc["earlier_outlines"]) is not None else None,
+        precheck_defs=PrecheckDefs(**pd) if (pd := doc["precheck_defs"]) is not None else None,
         post=Post(
             statement_index=doc["post"]["statement_index"],
             index=doc["post"]["index"],

@@ -206,6 +206,7 @@
   "sorry_fix_stop": false,
   "try_scope": "env",
   "earlier_outlines": null,
+  "precheck_defs": null,
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,

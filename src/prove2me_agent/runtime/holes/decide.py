@@ -228,17 +228,9 @@ def almost_done(spec: Spec, m: Mapping[str, Any], st: list[Json], rest: RestStat
     return out
 
 
-def precheck_patch(spec: Spec, m: Mapping[str, Any], led: Ledger) -> Json | None:
-    """v23 (`precheck_patch`): the accepted outline's open lemma steps the pre-check rated one of the declared verdicts
-    go back to the outline as a patch round (a repair seeded with this outline, told each step's verdict and reason)
-    before any step is sent out. None: no flagged open step, no `why` to send, no room for a repair, or this outline is
-    itself a patch (one patch round per outline line)."""
-    cfg = ST.scaffold_of(spec).precheck_patch
-    if cfg is None or not m.get("outline"):
-        return None
-    rep = ST.obj(ST.obj(spec.get("v5")).get("repair"))
-    if rep.get("precheck") or rep.get("split"):  # a patch, or the second try's arm A: no patch of it
-        return None
+def _precheck_flagged(spec: Spec, m: Mapping[str, Any], led: Ledger, verdicts: tuple[str, ...]) -> dict[str, Json]:
+    """The accepted outline's open lemma steps the pre-check rated one of `verdicts`, with a reason: {index: {"verdict",
+    "why"}}."""
     steps = ST.obj(ST.obj(m.get("precheck")).get("steps"))
     st = ST.statuses(led, spec, m)
     open_ = {
@@ -249,8 +241,30 @@ def precheck_patch(spec: Spec, m: Mapping[str, Any], led: Ledger) -> Json | None
     flagged: dict[str, Json] = {}
     for i, v in steps.items():
         verdict, why = ST.obj(v).get("verdict"), str(ST.obj(v).get("why") or "").strip()
-        if verdict in cfg.verdicts and int(i) in open_ and why:
+        if verdict in verdicts and int(i) in open_ and why:
             flagged[str(int(i))] = {"verdict": verdict, "why": why}
+    return flagged
+
+
+def _precheck_patchable(spec: Spec, m: Mapping[str, Any]) -> bool:
+    """The outline may get a patch round: an outline under a scaffold with `precheck_patch`, and no patch or second
+    try's arm A itself (one patch round per outline line)."""
+    if ST.scaffold_of(spec).precheck_patch is None or not m.get("outline"):
+        return False
+    rep = ST.obj(ST.obj(spec.get("v5")).get("repair"))
+    return not (rep.get("precheck") or rep.get("split"))
+
+
+def precheck_patch(spec: Spec, m: Mapping[str, Any], led: Ledger) -> Json | None:
+    """v23 (`precheck_patch`): the accepted outline's open lemma steps the pre-check rated one of the declared verdicts
+    go back to the outline as a patch round (a repair seeded with this outline, told each step's verdict and reason)
+    before any step is sent out. The verdicts are the leaf's rubric class's (`verdicts_by_class`, v27: none for a
+    moderate leaf), else `verdicts`. None: no flagged open step, no `why` to send, no room for a repair, or this
+    outline is itself a patch (one patch round per outline line)."""
+    cfg = ST.scaffold_of(spec).precheck_patch
+    if cfg is None or not _precheck_patchable(spec, m):
+        return None
+    flagged = _precheck_flagged(spec, m, led, cfg.verdicts_of(spec.get("rubric_class")))
     if not flagged:
         return None
     depth = _repair_room(spec)
@@ -264,6 +278,17 @@ def precheck_patch(spec: Spec, m: Mapping[str, Any], led: Ledger) -> Json | None
         "repair": {"depth": depth, "from_gen": m["gen"], "holes": holes, "false": [], "precheck": True},
         "precheck": flagged,
     }
+
+
+def precheck_unpatched(spec: Spec, m: Mapping[str, Any], led: Ledger) -> dict[str, Json]:
+    """v27 (`verdicts_by_class`): the steps `verdicts` would send back that the leaf's rubric class does not; they
+    keep their places (the flagged steps first, `state.riskiest`) and run as written. {} when the class patches as
+    `verdicts` does, or the outline gets no patch round at all."""
+    cfg = ST.scaffold_of(spec).precheck_patch
+    if cfg is None or not _precheck_patchable(spec, m):
+        return {}
+    kept = set(cfg.verdicts) - set(cfg.verdicts_of(spec.get("rubric_class")))
+    return _precheck_flagged(spec, m, led, tuple(v for v in cfg.verdicts if v in kept)) if kept else {}
 
 
 def send_back(spec: Spec, m: Mapping[str, Any], index: int, said: object) -> Json | None:

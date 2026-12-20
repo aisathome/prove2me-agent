@@ -231,6 +231,11 @@ def inline_definitions(preamble: str) -> list[str]:
     return [m.group(2) or m.group(1) for m in _PREAMBLE_DECL.finditer(code)]
 
 
+def declares(preamble: str) -> bool:
+    """The preamble declares something itself (a definition, a structure, an instance, ...), whatever it imports."""
+    return _PREAMBLE_DECL.search(blank_comments(preamble)) is not None
+
+
 # a plain `import M` line (what the check files and the outline's helpers read and write)
 IMPORT_LINE = re.compile(r"^[ \t]*import[ \t]+(\S+)[ \t]*$", re.M)
 
