@@ -85,12 +85,13 @@ def _shadow(w: Json) -> bool:
 
 
 def without_shadow(result: Json) -> Json:
-    """`result` without its shadow lines (`_shadow`): what the scaffold decided and wrote for its decisions. v23's
-    digests are of this (they were made before the shadow log), so a shadow line moves no digest and anything else
-    v23 writes or decides otherwise does."""
+    """`result` without its shadow lines (`_shadow`) and without what an outline's run record keeps for a later
+    outline (`RAC.unkept`: read by no decision): what the scaffold decided and wrote for its decisions. v23's digests
+    are of this (they were made before the shadow log and the kept fields), so neither moves a digest and anything
+    else v23 writes or decides otherwise does."""
     if "error" in result:
         return result
-    return {**result, "writes": [w for w in cast(list[Json], result["writes"]) if not _shadow(w)]}
+    return RAC.unkept({**result, "writes": [w for w in cast(list[Json], result["writes"]) if not _shadow(w)]})
 
 
 def shadow_lines(result: Json) -> list[Json]:

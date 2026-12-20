@@ -725,6 +725,167 @@ def test_an_outline_task_without_an_outline(led: Ledger, tmp_path: Path) -> None
     assert not PA.not_written({"outcome": "refused", "file": "neg", "refused": ["sorry"]})
 
 
+GATE_CHECK: Json = {
+    "outcome": "degenerate_outline",
+    "detail": "step 1 restates the theorem",
+    "gate": {"rule": "restates", "holes": [0]},
+}
+ROUND1: Json = {"round": 1, "outcome": "refused", "detail": "d"}
+# an outline task's end without an accepted outline -> what its run record keeps as `refusal`
+UNACCEPTED: list[tuple[Json, Json, Json]] = [
+    (  # our check refused the file
+        {"final": {"outcome": "refused", "scored": True}, "rounds": [ROUND1]},
+        {"outcome": "refused", "detail": "`X.mk` is declared already"},
+        {"detail": "`X.mk` is declared already", "rounds": [{"round": 1, "outcome": "refused", "text": "d"}]},
+    ),
+    (  # the file is still the seeded statement
+        {"final": {"outcome": "refused", "scored": True}, "rounds": []},
+        {"outcome": "refused", "refused": ["sorry"]},
+        {"not_written": True},
+    ),
+    (  # an outline rule (the gate), after a round that hit its time cap
+        {
+            "final": {"outcome": "degenerate_outline", "scored": True},
+            "rounds": [{"round": 1, "outcome": "degenerate_outline", "detail": "restates", "cap": "time"}],
+        },
+        GATE_CHECK,
+        {
+            "detail": "step 1 restates the theorem",
+            "rule": "restates",
+            "time_cap": True,
+            "cap": "time",
+            "rounds": [{"round": 1, "outcome": "degenerate_outline", "text": "restates"}],
+        },
+    ),
+    (  # the size limits
+        {"final": {"outcome": "inline_proof", "scored": True}, "rounds": []},
+        {"outcome": "inline_proof", "detail": "13 holes", "shape": {"rule": "too_many_holes", "text": "13 holes"}},
+        {"detail": "13 holes", "rule": "too_many_holes"},
+    ),
+    (  # it does not compile, and the salvaged text was no outline either
+        {"final": {"outcome": "compile_error", "scored": True}, "rounds": []},
+        {
+            "outcome": "compile_error",
+            "detail": "unknown identifier",
+            "shape": {"rule": "inline_proof", "text": "feedback"},
+            "salvage": {"refused": {"outcome": "degenerate_outline", "detail": "main gone", "rule": "main_replaced"}},
+        },
+        {"detail": "unknown identifier", "rule": "main_replaced", "salvage_detail": "main gone"},
+    ),
+    (  # a fix round that changed nothing
+        {"final": {"outcome": "no-progress", "check_outcome": "compile_error", "scored": True}, "rounds": []},
+        {"outcome": "compile_error", "detail": "unknown identifier"},
+        {"check_outcome": "compile_error", "detail": "unknown identifier"},
+    ),
+    (  # a fix round that left the seeded statement as it was
+        {"final": {"outcome": "no-progress", "check_outcome": "refused", "scored": True}, "rounds": []},
+        {"outcome": "refused", "refused": ["sorry"]},
+        {"check_outcome": "refused", "not_written": True},
+    ),
+    (  # the harness's wall-clock backstop cut the last round
+        {"final": {"outcome": "refused", "scored": True}, "rounds": [{"round": 1, "cap": "awake ceiling"}]},
+        {"outcome": "refused", "detail": "sorry; axiom"},
+        {"detail": "sorry; axiom", "cap": "awake ceiling"},
+    ),
+    (  # the last round was not the model's
+        {
+            "final": {"outcome": "infra"},
+            "rounds": [{"round": 1, "unscored": "infra", "unscored_why": "context_overflow"}],
+        },
+        {},
+        {"round_unscored": "context_overflow"},
+    ),
+    (  # no file
+        {"final": {"outcome": "no_solution", "scored": True}, "rounds": []},
+        {"outcome": "no_solution", "detail": "no Solutions/ex.lean"},
+        {"detail": "no Solutions/ex.lean"},
+    ),
+    (  # the gateway consumed the round: the check on disk is an earlier round's, so it is not read
+        {"final": {"outcome": "infra"}, "rounds": []},
+        {"outcome": "refused", "detail": "stale"},
+        {},
+    ),
+    (  # our check could not judge the outline here
+        {"final": {"outcome": "check_error", "unscored": "check_error_env"}, "rounds": []},
+        {"outcome": "check_error", "detail": "no toolchain"},
+        {"unscored": "check_error_env", "detail": "no toolchain"},
+    ),
+]
+
+
+def _keeps_nothing(spec: ModelRun, raw: Path, st: Json) -> Json:
+    return {}
+
+
+def _objects(tmp_path: Path, name: str) -> dict[str, Json]:
+    root = tmp_path / name
+    return {str(f.relative_to(root)): json.loads(f.read_text()) for f in sorted(root.rglob("*.json"))}
+
+
+@pytest.mark.parametrize(("st", "check", "why"), UNACCEPTED)
+def test_an_unaccepted_outline_keeps_its_notes_and_why_and_decides_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, st: Json, check: Json, why: Json
+) -> None:
+    """The run record keeps the task's notes and why it ended unaccepted; the decision (the result, the tasks created,
+    every other ledger object) is the one made without them."""
+    raw = outline_raw(tmp_path, None, check_json=json.dumps(check))
+    (raw / "NOTES.md").write_text("\n  The definition clashes with the preamble.  \n" + "x" * 5000)
+    got: list[tuple[Json, list[Json]]] = []
+    for name in ("with", "without"):
+        monkeypatch.setattr(E, "now", lambda: "2000-01-01T00:01:00Z")
+        if name == "without":
+            monkeypatch.setattr(PA, "outline_kept", _keeps_nothing)
+        q = Queue()
+        v5 = PA.after_run(spec(), {"slug": "ex"}, raw, st, world(Ledger(DirStore(tmp_path / name), "env"), q))
+        got.append((v5, q.created))
+    assert got[0] == got[1]
+    have, bare = _objects(tmp_path, "with"), _objects(tmp_path, "without")
+    run = f"holes/leaves/{TRIAL}/{LEAF}/runs/{SKEL1}.json"
+    kept = {k: have[run].pop(k) for k in RC.OUTLINE_KEPT if k in have[run]}
+    assert have == bare and not bare[run]["accepted"]
+    assert kept["notes"].startswith("The definition clashes") and len(kept["notes"]) == ST.SAID_MAX
+    assert kept.get("refusal", {}) == why
+
+
+def test_an_outline_run_record_keeps_notes_for_an_accepted_outline_and_stays_small(led: Ledger, tmp_path: Path) -> None:
+    raw = outline_raw(tmp_path, manifest(led, commit=False))
+    (raw / "NOTES.md").write_text("Cut at the induction step.")
+    st: Json = {"final": {"outcome": "outline"}, "rounds": [{"model_min": 4.0, "cap": "time"}]}
+    PA.after_run(spec(), {"slug": "ex", "theorem_name": "Ex.thm"}, raw, st, world(led, Queue()))
+    (run,) = led.outline_runs(TRIAL, LEAF)
+    assert run["accepted"] and run["notes"] == "Cut at the induction step." and "refusal" not in run
+    # a task that proved the leaf itself keeps nothing: nothing follows it
+    assert RC.outline_keep({"outcome": "proved"}, [], "notes", GATE_CHECK) == {}
+    assert RC.outline_keep({"outcome": "refused"}, [], "  \n", {}) == {}
+    # every text is capped, and only the last rounds are kept: the record stays a few kilobytes
+    long = "é" * 9000
+    rounds: list[Json] = [{"round": n, "outcome": "refused", "text": long, "gen": 1, "x": 1} for n in range(1, 10)]
+    check = {**GATE_CHECK, "outcome": "refused", "detail": long, "gate": {"rule": long}, "file": "neg"}
+    check["salvage"] = {"refused": {"detail": long}}
+    keep = RC.outline_keep({"outcome": "refused", "scored": True}, [{"cap": "box"}], long, check, rounds, True)
+    why = keep["refusal"]
+    assert [r["round"] for r in why["rounds"]] == [4, 5, 6, 7, 8, 9] and set(why["rounds"][0]) == {
+        "round",
+        "outcome",
+        "text",
+    }
+    assert len(why["detail"]) == len(why["salvage_detail"]) == len(why["rounds"][0]["text"]) == RC.REFUSAL_TEXT_MAX
+    assert len(why["rule"]) == RC.REFUSAL_RULE_MAX and why["file"] == "neg" and why["time_cap"] and why["not_written"]
+    rec = RC.record_outline_run(led, spec(task="big"), {"outcome": "refused"}, [], {**keep, "other": long})
+    assert "other" not in rec and len(json.dumps(rec, ensure_ascii=False).encode()) < 32 << 10
+
+
+def test_the_budget_reads_an_outline_run_with_or_without_what_it_keeps(led: Ledger) -> None:
+    """A record from before the kept fields, one with them and one with fields of another shape count the same."""
+    rec: Json = {"task": SKEL1, "gen": 1, "trial": TRIAL, "leaf": "N01", "outcome": "refused", "accepted": False}
+    rec.update(model_min=7.5, at="2000-01-01T00:20:00Z")
+    led.put_outline_run(TRIAL, LEAF, SKEL1, rec)
+    before = B.leaf_events(spec(), led, LEAF)
+    for kept in ({"notes": "n", "refusal": {"detail": "d", "rounds": [{"round": 1}]}}, {"notes": 3, "refusal": "x"}):
+        led.put_outline_run(TRIAL, LEAF, SKEL1, {**rec, **kept})
+        assert B.leaf_events(spec(), led, LEAF) == before and before[0]["min"] == 7.5
+
+
 def test_an_outline_probe_keeps_its_manifest_and_makes_nothing(led: Ledger, tmp_path: Path) -> None:
     m = {**manifest(led, commit=False), "rejected": {"rule": "few_holes"}}
     raw = outline_raw(tmp_path, None)

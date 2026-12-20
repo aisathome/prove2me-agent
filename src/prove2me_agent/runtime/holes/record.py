@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A task's end into the ledger: an accepted outline's manifest, a hole, in-place or assembly-repair try (its attempt,
-and its proof when our check proved it), an outline task's model minutes, the leaf's own result.
+and its proof when our check proved it), an outline task's model minutes (with its notes and why its outline was not
+accepted, kept for a later outline and read by no decision), the leaf's own result.
 
 Every record keeps the research runtime's fields, so the decisions of either runtime read the other's. A `check_error`
 (our check failed) or an `infra` end (the gateway consumed the round) is no failure of the model's: the first one on
@@ -40,6 +41,10 @@ FAILURE = {
 }
 KEPT_MAX = 20000  # a check_error attempt's files kept for a re-judge, in characters each
 LAST_TEXT_MAX = 60000  # an in-place task's last file, kept for its one more try
+REFUSAL_TEXT_MAX = 1500  # an unaccepted outline's reason kept in its run record (and each of its rounds' reasons)
+REFUSAL_ROUNDS_KEEP = 6  # that record's rounds with a reason of their own, the last ones
+REFUSAL_RULE_MAX = 80  # the outline rule's name, a round's cap, why a round was not scored
+OUTLINE_KEPT = ("notes", "refusal")  # what an outline's run record keeps for a later outline; no decision reads them
 MANIFEST_DROPS = ("task", "date", "worker", "v5", "hole_leaf", "why", "task_fields", "reserve", "reserve_min")
 CHECK_FIELDS = ("outcome", "axioms", "same_expr", "build_s", "env")
 RESTATE = re.compile(r"^\s*RESTATE:\s*step\s+(\d+)\s*:?\s*(.*)$", re.I | re.M)
@@ -83,9 +88,90 @@ def commit_outline(led: Ledger, m: Json, spec: Spec | None) -> Json:
     return have if have is not None else m
 
 
-def record_outline_run(led: Ledger, spec: Spec, final: Mapping[str, Any] | None, rounds: list[Json] | None) -> Json:
+def outline_refusal(
+    final: Mapping[str, Any] | None,
+    rounds: list[Json] | None,
+    check: Mapping[str, Any] | None,
+    history: Sequence[Mapping[str, Any]] = (),
+) -> Json:
+    """Why an outline task ended without an accepted outline, in the words the runtime has at its end: our check's
+    reason (`detail`; the outline rule that refused it as `rule`), what the task's end made of the verdict
+    (`check_outcome` under a `no-progress` end, `unscored` for an end that is not the model's), a time cap
+    (`time_cap`), what cut the last round (`cap`) and why that round was not the model's (`round_unscored`), a file
+    that is still the seeded statement (`not_written`) and each round's own reason as the next outline of the trial
+    is told it (`rounds`: the last `REFUSAL_ROUNDS_KEEP`). Every text is capped at `REFUSAL_TEXT_MAX`. The check's
+    fields are read only when the check is the one the task ended on."""
+    fin, ck = ST.obj(final), ST.obj(check)
+    out: Json = {}
+    for k in ("check_outcome", "unscored"):
+        if fin.get(k):
+            out[k] = fin[k]
+    if ck.get("outcome") and ck.get("outcome") in (fin.get("outcome"), fin.get("check_outcome")):
+        if str(ck.get("detail") or "").strip():
+            out["detail"] = str(ck["detail"]).strip()[:REFUSAL_TEXT_MAX]
+        refused = ST.obj(ST.obj(ck.get("salvage")).get("refused"))
+        size = ST.obj(ck.get("shape")) if ck.get("outcome") == "inline_proof" else {}  # else feedback, no refusal
+        rule = ST.obj(ck.get("gate")).get("rule") or size.get("rule") or refused.get("rule")
+        if rule:
+            out["rule"] = str(rule)[:REFUSAL_RULE_MAX]
+        if str(refused.get("detail") or "").strip():  # why the salvaged text was no outline either
+            out["salvage_detail"] = str(refused["detail"]).strip()[:REFUSAL_TEXT_MAX]
+        if ck.get("file") == "neg":
+            out["file"] = "neg"
+    if any(r.get("cap") in ("time", "box") for r in rounds or []):
+        out["time_cap"] = True
+    last = ST.obj((rounds or [{}])[-1])
+    if last.get("cap"):  # what cut the last round: the time cap, the awake ceiling, a watch
+        out["cap"] = str(last["cap"])[:REFUSAL_RULE_MAX]
+    if last.get("unscored"):  # the last round was not the model's: why (a context overflow, the gateway)
+        out["round_unscored"] = str(last.get("unscored_why") or last["unscored"])[:REFUSAL_RULE_MAX]
+    rows = [
+        {
+            k: (str(v)[:REFUSAL_TEXT_MAX] if k == "text" else v)
+            for k in ("round", "outcome", "text")
+            if (v := r.get(k)) is not None
+        }
+        for r in history
+    ]
+    if rows:
+        out["rounds"] = rows[-REFUSAL_ROUNDS_KEEP:]
+    return out
+
+
+def outline_keep(
+    final: Mapping[str, Any] | None,
+    rounds: list[Json] | None,
+    notes: str | None,
+    check: Mapping[str, Any] | None = None,
+    history: Sequence[Mapping[str, Any]] = (),
+    not_written: bool = False,
+) -> Json:
+    """What an outline task's run record keeps beside its minutes, for a later outline of the leaf (nothing reads it
+    yet: no decision and no prompt): its NOTES.md (`notes`, stripped and capped like a step try's), whether its
+    outline was accepted or not (an accepted outline's steps may all fail, and its notes say why it was cut that
+    way), and for an outline that was not accepted why (`refusal`, `outline_refusal`). {} for a task that proved or
+    disproved the leaf itself: nothing follows it."""
+    out = ST.obj(final).get("outcome")
+    if out in ("proved", "disproved"):
+        return {}
+    keep: Json = {}
+    if notes and notes.strip():
+        keep["notes"] = notes.strip()[: ST.SAID_MAX]
+    if out != "outline":
+        why = outline_refusal(final, rounds, check, history)
+        if not_written:
+            why["not_written"] = True
+        if why:
+            keep["refusal"] = why
+    return keep
+
+
+def record_outline_run(
+    led: Ledger, spec: Spec, final: Mapping[str, Any] | None, rounds: list[Json] | None, keep: Json | None = None
+) -> Json:
     """An outline task's end into the leaf's folder (`runs/`): its model minutes count against the budgets whether or
-    not its outline was accepted."""
+    not its outline was accepted. `keep` (`outline_keep`): its notes and why it was not accepted; no decision reads
+    them."""
     v5 = ST.obj(spec.get("v5"))
     out = ST.obj(final).get("outcome")
     rec: Json = {
@@ -97,6 +183,7 @@ def record_outline_run(led: Ledger, spec: Spec, final: Mapping[str, Any] | None,
         "accepted": out == "outline",
         "model_min": _minutes(rounds),
         "at": E.now(),
+        **{k: v for k, v in (keep or {}).items() if k in OUTLINE_KEPT},
     }
     led.put_outline_run(str(spec["trial"]), ST.ledger_leaf(spec), str(rec["task"]), rec)
     return rec

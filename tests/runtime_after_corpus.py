@@ -43,6 +43,7 @@ from prove2me_agent.runtime.check import outline as O
 from prove2me_agent.runtime.check import verdict as V
 from prove2me_agent.runtime.holes import after as PA
 from prove2me_agent.runtime.holes import extract as E
+from prove2me_agent.runtime.holes import record as RC
 from prove2me_agent.runtime.holes import rules as RL
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
@@ -312,13 +313,26 @@ def unshadowed(result: Json) -> Json:
     return {**result, "writes": [w for w in cast(list[Json], result["writes"]) if not shadow(w)]}
 
 
+def unkept(result: Json) -> Json:
+    """A result without what an outline's run record keeps for a later outline (`record.OUTLINE_KEPT`: its notes and
+    why it was not accepted). The recorded runs predate those fields, and no decision reads them."""
+
+    def bare(w: Json) -> Json:
+        rec: object = w["rec"]
+        if "/runs/" not in str(w["key"]) or not isinstance(rec, dict):
+            return w
+        return {**w, "rec": {k: v for k, v in cast(Json, rec).items() if k not in RC.OUTLINE_KEPT}}
+
+    return {**result, "writes": [bare(w) for w in cast(list[Json], result["writes"])]}
+
+
 def results(doc: Json, tmp: Path) -> dict[str, str]:
     """Each case: "ok", or the first difference from what the run left."""
     out: dict[str, str] = {}
     for k, case in enumerate(cast(list[Json], doc["cases"])):
         name = str(case.get("case") or case.get("task"))
         try:
-            got = unshadowed(replay(case, tmp / f"c{k}"))
+            got = unkept(unshadowed(replay(case, tmp / f"c{k}")))
         except Exception as e:  # noqa: BLE001 - one case's error is its result
             out[name] = f"error: {type(e).__name__}: {e}"
             continue
