@@ -1389,8 +1389,8 @@ def primed(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
     `forget` is noted in `events`."""
     step_world, forget = PA.step_world, HL.Snapshot.forget
 
-    def early(w: PA.World) -> PA.World:
-        w2 = step_world(w)
+    def early(w: PA.World, spec: ST.Spec) -> PA.World:
+        w2 = step_world(w, spec)
         w2.led.result(TRIAL, LEAF)
         for i in range(2):
             w2.led.proof(row(1, i)["key"])

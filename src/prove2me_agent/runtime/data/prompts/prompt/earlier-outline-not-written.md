@@ -1,0 +1,1 @@
+- At its end the solution file was as the task had started with it: no new outline had been written into it.

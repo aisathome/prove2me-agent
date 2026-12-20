@@ -25,7 +25,7 @@ import runtime_after_corpus as RAC
 import runtime_scaffold_oracle as OR
 
 # each later scaffold and the scaffold its budget is compared with (its committed delta report)
-LATER = (("v23", "v24"), ("v23", "v25"), ("v25", "v26"))
+LATER = (("v23", "v24"), ("v23", "v25"), ("v25", "v26"), ("v26", "v27"))
 # v24 shipped with recorded proofs it could not have funded and stop-loss stops on recorded proved leaves: its budget
 # cut round 1 under what a round-1 proof used, capped a second try that proved in 44 minutes at 15, and ran no
 # continuation where a proof needed a fix round; its stop-loss ended three leaves the recording went on to prove. It
@@ -206,6 +206,29 @@ def test_v26_decides_as_v25_but_where_its_rules_say(
         assert OR.without_v26(v26[k])["tasks"] == OR.without_v26(v25[k])["tasks"] != []
         (line,) = [w["rec"] for w in v26[k]["writes"] if OR.rule_name(str(w["key"])) == "first_step"]
         assert line["outcome"] == {**line["outcome"], "rule1_would": "falsity_repair", "applied": True}
+
+
+def test_v27_decides_as_v26_but_where_another_trials_tries_are_set_aside(
+    every: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
+) -> None:
+    """v27 is v26 with a step's tries scoped to the trial (`try_scope`) and a section in the outline's prompt
+    (`earlier_outlines`, no decision): a case may decide otherwise only when its ledger holds a try of another trial
+    that the scope sets aside. The corpus holds other trials' proofs (reused, as before) and no such try, so every
+    recorded case decides as under v26, record for record; the shapes the scope is for are decided on invented
+    ledgers (`tests/unit/test_runtime_v27.py`)."""
+    v26, v27 = decisions("v26"), decisions("v27")
+    assert not [k for k, v in v27.items() if "error" in v]
+    assert OR.v27_unexplained(every, v26, v27) == []
+    aside = {str(c["case"]): OR.other_trials_tries(c) for c in every["cases"]}
+    assert not [k for k, v in aside.items() if v]  # a corpus with such a case: say here what v27 does with it
+    assert v27 == v26
+    elsewhere = [
+        a
+        for c in every["cases"]
+        for a in OR.attempts_in(c).values()
+        if a.get("trial") not in (None, cast(RAC.Json, c["spec"])["trial"])
+    ]
+    assert elsewhere and {a.get("outcome") for a in elsewhere} == {"proved"}  # other trials' proofs: every trial's
 
 
 def test_the_sorry_stop_check_sees_proofs_after_a_sorry_round(every: RAC.Json) -> None:

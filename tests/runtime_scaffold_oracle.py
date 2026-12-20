@@ -34,6 +34,7 @@ import runtime_after_corpus as RAC
 
 from prove2me_agent.runtime import budget_table as BT
 from prove2me_agent.runtime import rounds, scaffold, steps
+from prove2me_agent.runtime.holes import ledger as HL
 from prove2me_agent.runtime.holes import rules as RL
 from prove2me_agent.runtime.holes import state as ST
 
@@ -321,6 +322,30 @@ def v26_differences(base: Json, v26: Json) -> list[str]:
 def v26_unexplained(v25: dict[str, Json], v26: dict[str, Json]) -> dict[str, list[str]]:
     out = {k: v26_differences(v25[k], v26[k]) for k in v25}
     return {k: v for k, v in out.items() if v}
+
+
+# ----------------------------------------------------------------------------- v27 against v26
+
+
+def other_trials_tries(case: Json) -> list[str]:
+    """The tries in a case's ledger that v27 sets aside (`try_scope: trial`): another trial's tries of a statement
+    that neither proved it nor showed or claimed it false, as `<key>/<task>`. v27 may decide such a case otherwise
+    than v26; any other case it decides as v26 does."""
+    trial = str(cast(Json, case["spec"])["trial"])
+    return sorted(k for k, a in attempts_in(case).items() if not (HL.of_trial(a, trial) or HL.env_wide(a)))
+
+
+def attempts_in(case: Json) -> dict[str, Json]:
+    """The step tries a case's ledger holds, by their object's key."""
+    led = cast(Json, case.get("ledger") or {})
+    return {k: cast(Json, json.loads(str(t))) for k, t in led.items() if "/attempts/" in k}
+
+
+def v27_unexplained(doc: Json, v26: dict[str, Json], v27: dict[str, Json]) -> list[str]:
+    """The cases v27 decides otherwise than v26 (records, tasks, orders or cancels) whose ledger holds no try of
+    another trial that v27 sets aside. v27's other key changes a prompt, never a decision."""
+    cases = {str(c.get("case") or c.get("task")): c for c in cast(list[Json], doc["cases"])}
+    return sorted(k for k in v26 if v27[k] != v26[k] and not other_trials_tries(cases[k]))
 
 
 def expected_v23() -> Json:

@@ -25,6 +25,7 @@ from __future__ import annotations
 import difflib
 import functools
 from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
 import runtime_cases as rc
@@ -384,3 +385,103 @@ def test_v26_sends_v23s_messages() -> None:
     assert pairs and all((a.kind, a.template, a.text) == (b.kind, b.template, b.text) for a, b in pairs)
     pre = precheck.prompt(sc26(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
     assert pre == precheck.prompt(sc23(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
+
+
+def every_render(s: scaffold.Scaffold) -> Iterator[prompts.Message]:
+    """Every case of this file rendered under a scaffold."""
+    for leaf in BASES.values():
+        yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), 110, 90)
+    for leaf, steps, minutes in PROMPTS.values():
+        yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), steps, minutes)
+    for leaf, _ in V23_CASES.values():
+        yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), 110, 90)
+    for f in FIXES.values():
+        yield prompts.fix_message(s, prompts.fix_from_json(f))
+    for k in cli.NUDGES:
+        yield cli.nudge(s, k, "Example_lemma")
+
+
+# ----------------------------------------------------------------------------- v27: the earlier trials' outline tasks
+
+
+@functools.cache
+def sc27() -> scaffold.Scaffold:
+    return scaffold.load("v27")
+
+
+def test_v27_sends_v26s_messages_under_a_new_prompt_id() -> None:
+    """A task no earlier trial's outline record reaches reads what it reads under v26, word for word: v27 pins every
+    text of v26 as it is and adds the parts of one section. The first prompt carries a new message id (its text can
+    hold the section); every other message keeps its id."""
+    assert {k: v for k, v in sc27().texts.by_name.items() if k in sc26().texts.by_name} == sc26().texts.by_name
+    assert sorted(set(sc27().texts.by_name) - set(sc26().texts.by_name)) == [
+        "prompt/earlier-outline-accepted",
+        "prompt/earlier-outline-not-written",
+        "prompt/earlier-outline-notes",
+        "prompt/earlier-outline-refused",
+        "prompt/earlier-outline-time-cap",
+        "prompt/earlier-outlines",
+    ]
+    pairs = list(zip(every_render(sc26()), every_render(sc27()), strict=True))
+    assert pairs and all((a.kind, a.text) == (b.kind, b.text) for a, b in pairs)
+    assert {(a.kind, a.template, b.template) for a, b in pairs if a.template != b.template} == {
+        ("prompt", "p2m/prompt/v23", "p2m/prompt/v27")
+    }
+    pre = precheck.prompt(sc27(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
+    assert pre == precheck.prompt(sc26(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
+
+
+def earlier(trial: str, gen: int, outcome: str = "refused", **kw: Any) -> Json:
+    e: Json = {"trial": trial, "gen": gen, "accepted": outcome == "outline", "outcome": outcome, "reasons": []}
+    return {**e, "not_written": False, "time_cap": False, "notes": None, **kw}
+
+
+EARLIER: list[Json] = [
+    earlier(
+        "t3",
+        2,
+        time_cap=True,
+        reasons=[
+            {"round": 1, "outcome": "compile_error", "text": "error: line 4\nunknown identifier 'half_le'"},
+            {"round": 2, "outcome": "refused", "text": "the outline's theorem is not the statement's: `0 < n` added"},
+        ],
+        notes="Tried induction on n.\nThe odd case needs `0 < n`, which the statement does not give.",
+    ),
+    earlier("t3", 1, "no-progress", not_written=True),
+    earlier("t2", 1, "outline", notes="Cut into the even and the odd case; the odd case failed twice."),
+    earlier(
+        "t1", 1, reasons=[{"round": None, "outcome": "refused", "text": "`Example.half` has already been declared"}]
+    ),
+]
+REFUSED_BEFORE: Json = PROMPTS["outline-rejected-history"][0]["task"]  # this trial's outlines were refused before
+# (the leaf with the earlier trials' outline tasks, the same leaf without them)
+V27_CASES: dict[str, tuple[Json, Json]] = {
+    # a retried leaf's first outline: no outline of this trial yet
+    "earlier-outlines": (rc.leaf(rc.outline_task(earlier_outlines=EARLIER)), rc.leaf(rc.outline_task())),
+    # one earlier task that kept its notes only
+    "earlier-outlines-notes-only": (
+        rc.leaf(
+            rc.outline_task(earlier_outlines=[earlier("t2", 1, "outline", notes="Three lemmas, the last is hard.")])
+        ),
+        rc.leaf(rc.outline_task()),
+    ),
+    # a later outline of the trial: after what the earlier outlines found, before this trial's own refusals
+    "earlier-outlines-after-a-refusal": (
+        rc.leaf({**REFUSED_BEFORE, "earlier_outlines": EARLIER[:1]}),
+        rc.leaf(dict(REFUSED_BEFORE)),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(V27_CASES))
+def test_v27_first_prompt(case: str, snap: SnapshotAssertion) -> None:
+    """An outline prompt with the earlier trials' outline tasks, as a diff from the same leaf without them; v26
+    renders both leaves alike (it has no such section)."""
+    with_, without = V27_CASES[case]
+    m = prompts.first_prompt(sc27(), prompts.leaf_from_json(with_), 110, 90)
+    base = prompts.first_prompt(sc27(), prompts.leaf_from_json(without), 110, 90)
+    diff = "".join(difflib.unified_diff(shown(base).splitlines(True), shown(m).splitlines(True), "v26", case, n=2))
+    assert diff and not [ln for ln in diff.splitlines()[2:] if ln.startswith("-")]  # the section is added, no more
+    assert f"# {m.kind} ({m.template}), v27, as a diff from the same leaf without it\n\n{diff}" == snap
+    old = [prompts.first_prompt(sc26(), prompts.leaf_from_json(x), 110, 90).text for x in (with_, without)]
+    assert old[0] == old[1] == base.text

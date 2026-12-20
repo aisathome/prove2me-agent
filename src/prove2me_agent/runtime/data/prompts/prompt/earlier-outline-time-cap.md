@@ -1,0 +1,1 @@
+- It reached its time cap.

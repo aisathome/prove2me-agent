@@ -393,6 +393,7 @@ def test_prompt_leaf_outline_task(tmp_path: Path) -> None:
         seeded_from_outline=False,
         offered=None,
         carry=False,
+        earlier=(),
     )
     failed = LF.prompt_leaf(RUN_LEAVES["outline-failed"][0], tmp_path).task
     assert isinstance(failed, P.OutlineTask)

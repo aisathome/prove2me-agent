@@ -4,12 +4,13 @@
 A scaffold is a JSON file under `data/scaffolds/`, checked against `data/scaffold.schema.json` when it is loaded:
 every key is required and no other key is allowed, so a setting can never come from a default in code. Its `texts`
 pin every text its messages are rendered from by file and sha256; loading reads them and fails when one is missing or
-changed (`templates.load`). The package knows five scaffolds, v22 to v26; v23 and v24 are each the one before plus
+changed (`templates.load`). The package knows six scaffolds, v22 to v27; v23 and v24 are each the one before plus
 the features its declaration turns on (each one a key that the earlier ones declare off), v25 is v23 with two of
 v24's features on (`resume` and `depth_first`) and every other key v23's, and v26 is v25 with three rules of its own
 for moderate-hard leaves (`first_step_stop` applied, `step_floors`, `first_outline_stop`) and a fourth it declares
-off (`sorry_fix_stop`, kept for an A/B). RULES.md
-(part "Runtime") gives the reason for each setting; the code names the setting.
+off (`sorry_fix_stop`, kept for an A/B); v27 is v26 with a step's tries scoped to the trial (`try_scope`) and the
+earlier trials' outline records in the outline's prompt (`earlier_outlines`). RULES.md (part "Runtime") gives the
+reason for each setting; the code names the setting.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ import jsonschema
 from prove2me_agent.runtime import templates
 from prove2me_agent.runtime.templates import MESSAGE_KINDS, OPTIONAL_KINDS, MessageKind, Texts
 
-ScaffoldName = Literal["v22", "v23", "v24", "v25", "v26"]
+ScaffoldName = Literal["v22", "v23", "v24", "v25", "v26", "v27"]
 SCAFFOLDS: tuple[ScaffoldName, ...] = get_args(ScaffoldName)
 
 
@@ -261,6 +262,23 @@ class StepFloors:
     later_min: int
 
 
+TryScope = Literal["env", "trial"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class EarlierOutlines:
+    """v27: an outline's first prompt says what the earlier trials' outline tasks of the leaf recorded
+    (`holes.seed.earlier_outlines`, `prompts`): the newest `tasks` of them that kept notes or a reason; of each, the
+    last `reasons` reasons our check gave (`reason_chars` characters each) and its notes (`notes_chars`); the whole
+    section at most `chars` characters, the oldest task dropped first."""
+
+    tasks: int
+    reasons: int
+    reason_chars: int
+    notes_chars: int
+    chars: int
+
+
 @dataclass(frozen=True, kw_only=True)
 class Resume:
     """v24: a leaf an earlier trial ran starts from that trial's record (`holes/resume.py`): the earlier outline with
@@ -335,6 +353,9 @@ class Scaffold:
     step_floors: StepFloors | None  # round 1 at least this when the reserve cuts a step task
     first_outline_stop: int | None  # model minutes after which a leaf with no accepted outline gets no new one
     sorry_fix_stop: bool  # no fix round after a round refused for `sorry` alone (fix rounds follow Lean's errors)
+    # v27's features, for every leaf (holes/ledger.py, holes/state.py, holes/seed.py, prompts.py)
+    try_scope: TryScope  # whose tries a step's status and try number count: the environment's, or this trial's
+    earlier_outlines: EarlierOutlines | None  # the earlier trials' outline records in an outline's prompt
     post: Post
 
 
@@ -355,6 +376,8 @@ def _file(name: ScaffoldName) -> str:
             return "v25.json"
         case "v26":
             return "v26.json"
+        case "v27":
+            return "v27.json"
         case _:
             assert_never(name)
 
@@ -433,6 +456,8 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         step_floors=StepFloors(**sf) if (sf := doc["step_floors"]) is not None else None,
         first_outline_stop=int(fo["model_min"]) if (fo := doc["first_outline_stop"]) is not None else None,
         sorry_fix_stop=doc["sorry_fix_stop"],
+        try_scope=doc["try_scope"],
+        earlier_outlines=EarlierOutlines(**eo) if (eo := doc["earlier_outlines"]) is not None else None,
         post=Post(
             statement_index=doc["post"]["statement_index"],
             index=doc["post"]["index"],

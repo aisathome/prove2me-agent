@@ -1,0 +1,38 @@
+# prompt (p2m/prompt/v27), v27, as a diff from the same leaf without it
+
+--- v26
++++ earlier-outlines
+@@ -97,4 +97,33 @@
+ 
+ 
++## What earlier trials' outline tasks of this theorem recorded
++
++Earlier trials ran outline tasks on this theorem. They are listed newest first, each with what it recorded: whether
++our check accepted its outline, what our check answered when it did not, and the task's own notes. An answer of our
++check is about that task's file at that time. The notes are that task's own words; nothing checked them.
++
++### Trial t3, outline 2: ended `refused`, no outline accepted
++
++- It reached its time cap.
++- Our check, round 1: **compile_error**: error: line 4
++  unknown identifier 'half_le'
++- Our check, round 2: **refused**: the outline's theorem is not the statement's: `0 < n` added
++- Its own notes (`NOTES.md`, the beginning; not checked):
++  Tried induction on n.
++  The odd case needs `0 < n`, which the statement does not give.
++
++### Trial t3, outline 1: ended `no-progress`, no outline accepted
++
++- At its end the solution file was as the task had started with it: no new outline had been written into it.
++
++### Trial t2, outline 1: our check accepted its outline
++
++- Its own notes (`NOTES.md`, the beginning; not checked):
++  Cut into the even and the odd case; the odd case failed twice.
++
++### Trial t1, outline 1: ended `refused`, no outline accepted
++
++- Our check, at its end: **refused**: `Example.half` has already been declared
++
+ ## Lean notes for the outline
+ 

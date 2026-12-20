@@ -1,0 +1,20 @@
+# prompt (p2m/prompt/v27), v27, as a diff from the same leaf without it
+
+--- v26
++++ earlier-outlines-notes-only
+@@ -97,4 +97,15 @@
+ 
+ 
++## What earlier trials' outline tasks of this theorem recorded
++
++Earlier trials ran outline tasks on this theorem. They are listed newest first, each with what it recorded: whether
++our check accepted its outline, what our check answered when it did not, and the task's own notes. An answer of our
++check is about that task's file at that time. The notes are that task's own words; nothing checked them.
++
++### Trial t2, outline 1: our check accepted its outline
++
++- Its own notes (`NOTES.md`, the beginning; not checked):
++  Three lemmas, the last is hard.
++
+ ## Lean notes for the outline
+ 

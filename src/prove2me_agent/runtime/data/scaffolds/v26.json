@@ -209,6 +209,8 @@
   "step_floors": {"first_min": 60, "later_min": 30},
   "first_outline_stop": {"model_min": 60},
   "sorry_fix_stop": false,
+  "try_scope": "env",
+  "earlier_outlines": null,
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,

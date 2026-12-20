@@ -159,6 +159,29 @@ class Offered:
 
 
 @dataclass(frozen=True, kw_only=True)
+class EarlierReason:
+    """One answer of our check to an earlier trial's outline task, in the words the task's record kept."""
+
+    round: int | None  # None: the answer at the task's end
+    outcome: str | None
+    text: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class EarlierOutline:
+    """v27 (`earlier_outlines`): what one outline task of an earlier trial recorded."""
+
+    trial: str
+    gen: int
+    accepted: bool
+    outcome: str | None  # how the task ended
+    reasons: tuple[EarlierReason, ...]  # oldest first; none for an accepted outline
+    not_written: bool  # its file was still the seeded statement at its end
+    time_cap: bool  # it reached its time cap
+    notes: str | None  # its NOTES.md's beginning
+
+
+@dataclass(frozen=True, kw_only=True)
 class Restart:
     """An earlier session of the task that ran out of context: where it stopped and its notes."""
 
@@ -184,6 +207,7 @@ class OutlineTask:
     seeded_from_outline: bool  # the solution file starts as the outline being repaired
     offered: Offered | None
     carry: bool  # the offered results include earlier trials'
+    earlier: tuple[EarlierOutline, ...]  # v27: the earlier trials' outline tasks, newest first (optional in JSON)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -399,6 +423,50 @@ def _rejected_history(tx: Texts, rows: tuple[Refusal, ...]) -> str:
     return tx.render(_PROMPT + "rejected-history", rows="\n".join(out)) if out else ""
 
 
+def _earlier_item(tx: Texts, x: EarlierOutline) -> str:
+    """One earlier outline task: its heading, then what its record kept, each as a list item (a text of several
+    lines indented under its item, as the carried step notes are)."""
+    if x.accepted:
+        out = tx.render(_PROMPT + "earlier-outline-accepted", trial=x.trial, gen=x.gen)
+    else:
+        out = tx.render(_PROMPT + "earlier-outline-refused", trial=x.trial, gen=x.gen, outcome=x.outcome or "refused")
+    rows: list[str] = []
+    if x.not_written:
+        rows.append(tx.render(_PROMPT + "earlier-outline-not-written"))
+    if x.time_cap:
+        rows.append(tx.render(_PROMPT + "earlier-outline-time-cap"))
+    for r in x.reasons:
+        rows.append(
+            tx.render(
+                _PROMPT + "rejected-row",
+                where="Our check, " + (f"round {r.round}" if r.round else "at its end"),
+                outcome=r.outcome or "refused",
+                text=r.text.strip().replace("\n", "\n  "),
+            )
+        )
+    if x.notes and x.notes.strip():
+        rows.append(tx.render(_PROMPT + "earlier-outline-notes", notes=x.notes.strip().replace("\n", "\n  ")))
+    return out + "\n".join(rows) + ("\n" if rows else "")
+
+
+def _earlier_section(sc: Scaffold, earlier: tuple[EarlierOutline, ...]) -> str:
+    """v27 (`earlier_outlines`): what the earlier trials' outline tasks recorded, newest first. The section holds at
+    most `chars` characters: a task that no longer fits is left out with every older one (never cut inside). "" for
+    a scaffold without the section and when no task fits."""
+    cfg, tx = sc.earlier_outlines, sc.texts
+    if cfg is None or not earlier:
+        return ""
+    room = cfg.chars - len(tx.render(_PROMPT + "earlier-outlines", items=""))
+    items: list[str] = []
+    for x in earlier[: cfg.tasks]:
+        item = _earlier_item(tx, x)
+        if len(item) > room:
+            break
+        items.append(item)
+        room -= len(item)
+    return tx.render(_PROMPT + "earlier-outlines", items="".join(items).rstrip("\n")) if items else ""
+
+
 def outline_defs_used(t: HoleTask) -> list[str]:
     """The names the outline's own definition modules define (`def`/`abbrev`) that the step's statement uses."""
     names: list[str] = []
@@ -468,6 +536,7 @@ def _outline_parts(sc: Scaffold, leaf: Leaf, t: OutlineTask, sol: str) -> tuple[
         extra = _failed_section(tx, failed) + _false_steps(tx, failed) + _refused_steps(tx, failed)
         extra += _claimed_steps(tx, failed)
     extra += _offered_section(tx, t.offered, t.carry)
+    extra += _earlier_section(sc, t.earlier)
     if t.rejected_history:
         extra += _rejected_history(tx, t.rejected_history)
     elif t.rejected:
@@ -1094,6 +1163,28 @@ def _failed(x: object, where: str) -> FailedStep:
     )
 
 
+def _earlier(x: object, where: str) -> EarlierOutline:
+    d = _keys(x, ("trial", "gen", "accepted", "outcome", "reasons", "not_written", "time_cap", "notes"), where)
+    reasons = [_keys(v, ("round", "outcome", "text"), where + ".reasons[]") for v in _list(d["reasons"], where)]
+    return EarlierOutline(
+        trial=_str(d["trial"], where),
+        gen=_int(d["gen"], where),
+        accepted=_bool(d["accepted"], where),
+        outcome=_opt_str(d["outcome"], where),
+        reasons=tuple(
+            EarlierReason(
+                round=_opt_int(r["round"], where),
+                outcome=_opt_str(r["outcome"], where),
+                text=_str(r["text"], where),
+            )
+            for r in reasons
+        ),
+        not_written=_bool(d["not_written"], where),
+        time_cap=_bool(d["time_cap"], where),
+        notes=_opt_str(d["notes"], where),
+    )
+
+
 def _offered(x: object, where: str) -> Offered | None:
     if x is None:
         return None
@@ -1140,6 +1231,7 @@ def _task(x: object) -> OutlineTask | HoleTask | RestTask:
                     "carry",
                 ),
                 "task",
+                optional=("earlier_outlines",),
             )
             rep = None
             if d["repair"] is not None:
@@ -1171,6 +1263,12 @@ def _task(x: object) -> OutlineTask | HoleTask | RestTask:
                 seeded_from_outline=_bool(d["seeded_from_outline"], "task.seeded_from_outline"),
                 offered=_offered(d["offered"], "task.offered"),
                 carry=_bool(d["carry"], "task.carry"),
+                earlier=tuple(
+                    _earlier(v, "task.earlier_outlines[]")
+                    for v in _list(
+                        d.get("earlier_outlines") or [], "task.earlier_outlines"
+                    )  # dispatch: ok (optional: v27 only)
+                ),
             )
         case "hole":
             d = _keys(

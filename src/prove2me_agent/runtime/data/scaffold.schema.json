@@ -54,6 +54,8 @@
     "step_floors",
     "first_outline_stop",
     "sorry_fix_stop",
+    "try_scope",
+    "earlier_outlines",
     "post"
   ],
   "properties": {
@@ -63,7 +65,8 @@
         "v23",
         "v24",
         "v25",
-        "v26"
+        "v26",
+        "v27"
       ],
       "description": "the scaffold's name; a task spec names it"
     },
@@ -1010,6 +1013,54 @@
     "sorry_fix_stop": {
       "type": "boolean",
       "description": "off in every scaffold (v26 included): when on, a moderate-hard leaf's hole or in-place task gets no fix round after a round refused for `sorry` alone with no claim that the step is false (fix rounds follow Lean's errors only)"
+    },
+    "try_scope": {
+      "enum": [
+        "env",
+        "trial"
+      ],
+      "description": "whose tries of a step a leaf's decisions count. `env`: every try of the statement in the environment, whichever trial made it. `trial` (v27): this trial's only, so a step an earlier trial failed is open again, on its first try, with no second try or disproof attempt due and counted as untried; the proofs, the steps shown or claimed false and the free retry after an end that was not the model's stay the environment's. Each step with tries set aside writes a `try_scope` rule line"
+    },
+    "earlier_outlines": {
+      "description": "v27: an outline task's first prompt says what the earlier trials' outline tasks of the leaf recorded (accepted or not, our check's reasons, the task's notes), newest first: at most `tasks` tasks, of each its last `reasons` reasons of `reason_chars` characters and `notes_chars` characters of notes, `chars` characters in all, the oldest task dropped first (null: no such section)",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tasks",
+            "reasons",
+            "reason_chars",
+            "notes_chars",
+            "chars"
+          ],
+          "properties": {
+            "tasks": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "reasons": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "reason_chars": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "notes_chars": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "chars": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      ]
     },
     "post": {
       "type": "object",
