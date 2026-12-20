@@ -564,7 +564,9 @@ def _hole_extra(sc: Scaffold, t: HoleTask, sol: str, neg: str, steps: int) -> st
             s="s" if one else "",
         )
     if t.claim_exit:
-        out += tx.render(_PROMPT + "false-exit", neg=neg, steps=sc.false_exit.steps, minutes=sc.false_exit.minutes)
+        out += tx.render(
+            _PROMPT + "false-exit", neg=neg, steps=sc.false_exit.steps, **budget_fields(sc, sc.false_exit.minutes)
+        )
         out += tx.render(_PROMPT + "false-exit-hedge")
     else:
         out += tx.render(_PROMPT + "false-stop", neg=neg, after=tx.render(_PROMPT + "false-stop-after-hole"))
@@ -646,10 +648,19 @@ def first_prompt(sc: Scaffold, leaf: Leaf, steps: int, minutes: int) -> Message:
         neg=neg,
         extra=extra,
         steps=steps,
-        minutes=minutes,
         progress=progress,
+        **budget_fields(sc, minutes),
     )
     return _message(sc, "prompt", body)
+
+
+def budget_fields(sc: Scaffold, minutes: int) -> dict[str, str | int]:
+    """The fields a text states a budget of `minutes` with: `minutes`, or under v28's token budget (`budget_unit`)
+    `tokens`, the minutes in completion tokens, thousands separated (`meter`)."""
+    u = sc.budget_unit
+    if u is None:
+        return {"minutes": minutes}
+    return {"tokens": f"{round(minutes * u.tokens_per_min):,}"}
 
 
 # ----------------------------------------------------------------------------- the fix message
@@ -953,7 +964,7 @@ def fix_message(sc: Scaffold, fx: FixInput) -> Message:
             ask="`#check`" if outline else "`#check`, `exact?`",
         ),
         "",
-        tx.render(_FIX + "budget", steps=fx.steps, minutes=fx.minutes),
+        tx.render(_FIX + "budget", steps=fx.steps, **budget_fields(sc, fx.minutes)),
     ]
     return _message(sc, "fix", "\n".join(out) + "\n")
 
@@ -981,7 +992,7 @@ def continuation_message(sc: Scaffold, fx: FixInput) -> Message:
         "",
         tx.render(_FIX + "todo-continue", sol=sol),
         "",
-        tx.render(_FIX + "budget", steps=fx.steps, minutes=fx.minutes),
+        tx.render(_FIX + "budget", steps=fx.steps, **budget_fields(sc, fx.minutes)),
     ]
     return _message(sc, "fix", "\n".join(out) + "\n")
 

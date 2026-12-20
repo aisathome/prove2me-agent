@@ -1,0 +1,13 @@
+# fix (p2m/fix/v4), v28, as a diff from v27
+
+--- v27
++++ fix
+@@ -1,2 +1,2 @@
+-# fix (p2m/fix/v3)
++# fix (p2m/fix/v4)
+ 
+@@ -53,3 +53,3 @@
+ 
+-This round: at most 20 steps and 20 minutes of your own time. End by updating `~/NOTES.md`.
++This round: at most 20 steps and 60,000 tokens of your own output (thinking included). End by updating `~/NOTES.md`.
+ 

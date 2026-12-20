@@ -997,9 +997,10 @@ def hedges(claim: dict[str, str]) -> list[str]:
 class FalseClaimWatch:
     """A hole task's claim that its step is false: NOTES.md's structured claim (`parse_claim`, not hedged) and the
     negation file in the tree, both present. From the step it first sees both, the model has `steps` steps and
-    `minutes` model minutes; then `poll` is True (at a step's end, or GRACE steps later) and the session's segment ends
-    the session. A claim deleted before then stops the clock; a new one starts it again. State in false_exit.json, so
-    a resumed session keeps the clock; it fires at most once per task."""
+    `minutes` model minutes (v28: `tokens` completion tokens, counted by `count` from the claim's offset); then `poll`
+    is True (at a step's end, or GRACE steps later) and the session's segment ends the session. A claim deleted
+    before then stops the clock; a new one starts it again. State in false_exit.json, so a resumed session keeps the
+    clock; it fires at most once per task."""
 
     def __init__(
         self,
@@ -1010,8 +1011,13 @@ class FalseClaimWatch:
         minutes: float,
         host: Host,
         read: Callable[[str | None], dict[str, str] | None] = parse_claim,
+        tokens: int | None = None,
+        count: Callable[[int], int] | None = None,
     ):
         self.raw, self.events, self.neg, self.host = raw, events, neg, host
+        self.max_tokens, self.count = tokens, count
+        if tokens is not None and count is None:
+            raise ValueError("a false-claim exit counted in tokens needs the token count")
         self.read_claim = read  # parse_claim, or v23's parse_claim_anywhere (`claim_reader`)
         self.max_steps, self.max_s = int(steps), float(minutes) * 60
         self._hedged_seen: list[str] | None = None
@@ -1032,7 +1038,11 @@ class FalseClaimWatch:
                     "seen": self.seen,
                     "fired": self.fired,
                     "history": self.history,
-                    "limits": {"steps": self.max_steps, "minutes": self.max_s / 60},
+                    "limits": {
+                        "steps": self.max_steps,
+                        "minutes": self.max_s / 60,
+                        **({"tokens": self.max_tokens} if self.max_tokens is not None else {}),
+                    },
                 },
                 ensure_ascii=False,
                 indent=1,
@@ -1086,7 +1096,13 @@ class FalseClaimWatch:
             return False
         if self.steps - int(self.seen["step"]) >= self.max_steps:
             return True
+        if self.max_tokens is not None:  # v28: the claim's budget in completion tokens
+            return self.tokens() >= self.max_tokens
         return self.model_s() >= self.max_s
+
+    def tokens(self) -> int:
+        assert self.seen is not None and self.count is not None
+        return self.count(int(self.seen["offset"]))
 
     def poll(self) -> bool:
         if self.fired:
@@ -1121,6 +1137,7 @@ class FalseClaimWatch:
                 "step": self.steps,
                 "steps_after_claim": self.steps - int(self.seen["step"]),
                 "model_min_after_claim": round(used / 60, 1),
+                **({"tokens_after_claim": self.tokens()} if self.max_tokens is not None else {}),
                 "at": at,
             }
             self.history.append({"event": "ended", "step": self.steps, "at": at})
@@ -1143,7 +1160,12 @@ def false_exit_record(raw: Path) -> Json | None:
         "counterexample": seen["counterexample"],
         "claimed_at_step": seen["step"],
         **{k: fired[k] for k in ("step", "steps_after_claim", "model_min_after_claim")},
-        "limits": {"steps": max_steps, "minutes": round(max_s / 60, 1)},
+        **({"tokens_after_claim": fired["tokens_after_claim"]} if "tokens_after_claim" in fired else {}),
+        "limits": {
+            "steps": max_steps,
+            "minutes": round(max_s / 60, 1),
+            **({"tokens": lim["tokens"]} if "tokens" in lim else {}),
+        },
         "verified": False,
     }
 

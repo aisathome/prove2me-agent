@@ -1,0 +1,13 @@
+# prompt (p2m/prompt/v28), v28, as a diff from v27
+
+--- v27
++++ outline
+@@ -1,2 +1,2 @@
+-# prompt (p2m/prompt/v27)
++# prompt (p2m/prompt/v28)
+ 
+@@ -136,3 +136,3 @@
+ 
+-At most 110 steps and 110 minutes of your own time. This task ends when the outline compiles with its `sorry`s. End with a short report in
++At most 110 steps and 330,000 tokens of your own output (thinking included). This task ends when the outline compiles with its `sorry`s. End with a short report in
+ `~/NOTES.md`: proved, disproved or neither, the approach, and what is missing.

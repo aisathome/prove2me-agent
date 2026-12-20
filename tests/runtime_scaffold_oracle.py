@@ -379,6 +379,59 @@ def v27_unexplained(doc: Json, v26: dict[str, Json], v27: dict[str, Json]) -> li
     )
 
 
+# what v28 (`budget_unit`) adds to a record v27 writes too: a run's or an attempt's tokens; a rule line's
+# budget-minutes beside its model minutes; a proving in-place task's attempt its rounds' spend (v27 records none)
+V28_TOKENS = frozenset({"metered_tokens", "estimated_tokens"})
+V28_REST_SPEND = frozenset({"trial", "leaf", "model_min", "completion_tokens", "steps_without_usage", *V28_TOKENS})
+
+
+def _v28_rec(key: str, rec: Json) -> Json:
+    out = {k: v for k, v in rec.items() if k not in V28_TOKENS}
+    if isinstance(out.get("inputs"), dict):
+        out["inputs"] = {k: v for k, v in cast(Json, out["inputs"]).items() if k != "budget_min"}
+    if rule_name(key) == "active_ceiling" and isinstance(out.get("outcome"), dict):  # the awake backstop, 8 -> 4
+        out["outcome"] = {k: v for k, v in cast(Json, out["outcome"]).items() if k != "backstop"}
+    if (
+        "/attempts/" in key
+        and str(out.get("task") or "").endswith("-rest")
+        and out.get("outcome") in ("proved", "disproved")
+    ):
+        out = {k: v for k, v in out.items() if k not in V28_REST_SPEND}
+    return out
+
+
+def without_v28(result: Json) -> Json:
+    """`result` without what v28 adds to its records (`V28_TOKENS`, a rule line's `budget_min`, the active ceiling's
+    backstop, a proving in-place task's spend)."""
+    if "error" in result:
+        return result
+    writes = [
+        {**w, "rec": _v28_rec(str(w["key"]), cast(Json, w["rec"])) if isinstance(w["rec"], dict) else w["rec"]}
+        for w in cast(list[Json], result["writes"])
+    ]
+    return {**result, "writes": writes}
+
+
+def precheck_tokens(v28: Json) -> list[Json]:
+    """The pre-check runs a case's end writes under v28 whose answer reported its completion tokens: v28 counts those
+    (`holes.budget.record_precheck`), where v27 counts the answer's model minutes."""
+    if "error" in v28:
+        return []
+    return [
+        cast(Json, w["rec"])
+        for w in cast(list[Json], v28["writes"])
+        if str(w["key"]).endswith("-precheck.json") and isinstance(cast(Json, w["rec"]).get("metered_tokens"), int)
+    ]
+
+
+def v28_unexplained(v27: dict[str, Json], v28: dict[str, Json]) -> list[str]:
+    """The cases v28 decides otherwise than v27 (records, tasks, orders or cancels), what v28 adds to its records left
+    out (`without_v28`), whose end writes no pre-check run counted in tokens (`precheck_tokens`): a recorded round has
+    no token count, so v28 reads its minutes at the anchor and decides as v27; only a recorded pre-check answer
+    carries its tokens."""
+    return sorted(k for k in v27 if without_v28(v28[k]) != without_v28(v27[k]) and not precheck_tokens(v28[k]))
+
+
 def expected_v23() -> Json:
     return cast(Json, json.loads((recordings.EXPECTED / V23).read_text(encoding="utf-8")))
 

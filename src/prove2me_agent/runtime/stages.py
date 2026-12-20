@@ -348,7 +348,9 @@ class RunnerStages:
         sc = self.scaffold(spec)
 
         def prompt(steps: int, minutes: int) -> str:
-            return prompts.first_prompt(sc, LF.prompt_leaf(lf, raw), steps, minutes).text
+            # the harness passes round 1's model-time cap: v28's is the time backstop, its text states the budget
+            budget = minutes if sc.budget_unit is None else minutes // sc.budget_unit.time_backstop
+            return prompts.first_prompt(sc, LF.prompt_leaf(lf, raw), steps, budget).text
 
         def fp_writer(ws: Path, fp: Json) -> list[str]:
             return SI.write_ws(ws, fp, self.work, self.export_get)

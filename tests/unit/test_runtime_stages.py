@@ -282,8 +282,10 @@ class World:
         self.child = TK.Child(self.env, self.work, None, self.stages, log=self.logs.append, queue=self.queue)
         model = self.model
 
-        def loop_session(t: runner.TaskRun, plan: Any, sb: object, minutes: int) -> runner.TaskLoopSession:
-            s = LOOP_SESSION(t, plan, sb, minutes)
+        def loop_session(
+            t: runner.TaskRun, plan: Any, sb: object, minutes: int, retry: bool = False
+        ) -> runner.TaskLoopSession:
+            s = LOOP_SESSION(t, plan, sb, minutes, retry)
             self.ceilings.append((str(t.spec["task"]), minutes, s.timing.awake_ceiling))
             s.context = lambda base_url, key_file, m: (131072, "test")  # the endpoint is not asked
             return s

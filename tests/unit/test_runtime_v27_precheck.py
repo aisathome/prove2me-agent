@@ -74,7 +74,7 @@ def test_the_class_rule_is_v27s_alone() -> None:
 
 def test_the_definitions_key_and_its_text_go_together() -> None:
     assert scaffold.load("v27").precheck_defs == scaffold.PrecheckDefs(chars=8000)
-    for name in scaffold.SCAFFOLDS[:-1]:
+    for name in scaffold.SCAFFOLDS[: scaffold.SCAFFOLDS.index("v27")]:
         assert scaffold.load(name).precheck_defs is None
     no_text = copy.deepcopy(scaffold.declaration("v26"))
     no_text["precheck_defs"] = {"chars": 8000}

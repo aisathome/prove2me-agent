@@ -10,8 +10,8 @@ everything about the session that is the task's:
   timeout, the hosts the sandbox cannot reach, the forwarder holding requests after a preemption).
 - `TaskSession`: one call of the harness's session (a round's start, a resume, a fix round). `first_edit_watcher` is
   the round-1 watch for the task's role (`watches.OutlineWatch` or `watches.DropWatch`), `segment(run)` wraps the
-  harness's segment runner with the claimed-false exit, the re-read nudge and the outline's finish, and `prompts` holds
-  the texts the harness sends (a watch swaps them).
+  harness's segment runner with the claimed-false exit, the re-read nudge, v28's token cap (`meter.TokenWatch`) and the
+  outline's finish, and `prompts` holds the texts the harness sends (a watch swaps them).
 
 The harness itself is not imported here: the caller (the task's runner) builds the harness's `Session` from a
 `SessionPlan` and delegates the two hooks and the prompts to a `TaskSession` per call; the model's files and the
@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, assert_never
 
-from prove2me_agent.runtime import prompts, steps, watches
+from prove2me_agent.runtime import meter, prompts, steps, watches
 from prove2me_agent.runtime.prompts import Message, Role
 from prove2me_agent.runtime.scaffold import ClaimNotes, Scaffold
 from prove2me_agent.runtime.watches import Host, OutlineRules
@@ -111,6 +111,7 @@ class FalseExit:
     steps: int
     minutes: float
     notes: ClaimNotes  # where NOTES.md's claim may stand (`false_claim_notes`)
+    tokens: int | None  # v28: the minutes as completion tokens after the claim (None: model minutes)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -203,7 +204,12 @@ def plan(
     outline: OutlinePlan | None = None
     hole: HolePlan | None = None
     false_exit: FalseExit | None = None
-    claim = FalseExit(steps=sc.false_exit.steps, minutes=float(sc.false_exit.minutes), notes=sc.false_claim_notes)
+    claim = FalseExit(
+        steps=sc.false_exit.steps,
+        minutes=float(sc.false_exit.minutes),
+        notes=sc.false_claim_notes,
+        tokens=meter.token_cap(sc, sc.false_exit.minutes),
+    )
     match role:
         case "outline":
             wn = sc.write_nudge
@@ -296,12 +302,15 @@ class TaskSession:
     host: Host
     rules: OutlineRules | None = None  # the outline check's rules (the outline task's finish needs them)
     log: Callable[[str], None] = print
+    token_cap: int | None = None  # v28: this call's round's cap in completion tokens (None: no token cap)
+    retry: bool = False  # this call runs a round again that the endpoint consumed (its tokens count from the retry)
     prompts: watches.Prompts = field(init=False)
     loop_kind: LoopKind = field(init=False, default="loop")
     false_watch: watches.FalseClaimWatch | None = field(init=False, default=None)
     reread_watch: watches.RereadWatch | None = field(init=False, default=None)
     stray_watch: steps.StrayWatch | None = field(init=False, default=None)
     box_watch: steps.BoxWatch | None = field(init=False, default=None)
+    token_watch: meter.TokenWatch | None = field(init=False, default=None)
     _box_checked: bool = field(init=False, default=False)
     _stray_text: Message | None = field(init=False, default=None)
     _loop_saved: tuple[str, LoopKind] | None = field(init=False, default=None)
@@ -319,15 +328,28 @@ class TaskSession:
                 p.false_exit.minutes,
                 self.host,
                 watches.claim_reader(p.false_exit.notes),
+                tokens=p.false_exit.tokens,
+                count=self._tokens_from if p.false_exit.tokens is not None else None,
             )
         size = events.stat().st_size if events.exists() else 0
         self.reread_watch = watches.RereadWatch(events, p.reread_repeats, size, self.host)
+        if self.token_cap is not None:  # v28
+            if p.sc.budget_unit is None:
+                raise SessionError(f"scaffold {p.sc.scaffold} counts no tokens: its rounds have no token cap")
+            rate = meter.per_s(p.sc.budget_unit)
+            self.token_watch = meter.TokenWatch(self.raw, events, self.token_cap, rate, retry=self.retry)
         if p.step.stray_watch:  # v24
             self.stray_watch = steps.StrayWatch(self.raw, events, size, p.step.budget, send=True, now=self.host.now())
 
     @property
     def events(self) -> Path:
         return self.raw / "events.jsonl"
+
+    def _tokens_from(self, offset: int) -> int:
+        """v28: the completion tokens of this session's events from byte `offset` (`meter.tokens_from`)."""
+        u = self.plan.sc.budget_unit
+        assert u is not None
+        return meter.tokens_from(self.events, offset, meter.per_s(u))
 
     @property
     def texts(self) -> watches.Texts:
@@ -398,8 +420,8 @@ class TaskSession:
 
     def _watched(self, run: Segment) -> Segment:
         """The claimed-false exit ends the session (the segment comes back as a cap reached, `false_exit`, so the
-        harness neither resumes nor nudges); the re-read nudge becomes the round's loop message (the harness's loop
-        watch is handed the signature, its text swapped for one message)."""
+        harness neither resumes nor nudges), and so does v28's token cap (`tokens`); the re-read nudge becomes the
+        round's loop message (the harness's loop watch is handed the signature, its text swapped for one message)."""
 
         def segment(cmd: list[str], raw: Path, left: float, /, **kw: Any) -> dict[str, Any]:
             if self._loop_saved is not None:  # the re-read text was for one message only
@@ -411,7 +433,8 @@ class TaskSession:
             sw = self.stray_watch
             if sw is not None:
                 sw.send = loop_free and sw.hit is None  # the loop message's slot; else the watch only records
-            ws: list[watches.Watch] = [w for w in (self.false_watch, self.step_box(), sw, rr) if w is not None]
+            tw = self.token_watch
+            ws: list[watches.Watch] = [w for w in (self.false_watch, self.step_box(), tw, sw, rr) if w is not None]
             if not ws:
                 return run(cmd, raw, left, **kw)
             gate = watches.Gate(kw.get("nudge"), ws)
@@ -421,6 +444,10 @@ class TaskSession:
                 seg.pop("first_edit_nudge", None)
                 seg.update(timed_out=True, cap="false_exit", false_exit=True)
                 self.log("the step was claimed false and its disproof did not check in time; ending the session")
+            elif gate.fired is not None and gate.fired is tw and tw is not None:
+                seg.pop("first_edit_nudge", None)
+                seg.update(timed_out=True, cap=meter.TOKEN_CAP, token_cap=tw.fired)
+                self.log(f"the round reached its token cap ({tw.tokens:,} of {tw.cap:,} completion tokens); ending it")
             elif gate.fired is not None and gate.fired is self.box_watch and self.box_watch is not None:
                 seg.pop("first_edit_nudge", None)
                 seg.update(timed_out=True, cap="box", box=self.box_watch.fired)

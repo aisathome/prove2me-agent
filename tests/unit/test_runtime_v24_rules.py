@@ -266,7 +266,8 @@ def test_the_extension_needs_real_progress(led: Ledger) -> None:
     prove(led, 0)
     ext = B.extension(spec_(case_cap={"gpu_h": 2.0}), led, LEAF)
     assert ext is not None and ext["why"] == "last_step" and ext["min"] == 60.0  # 3.0 - 2.0 GPU-h
-    assert B.proof_min(led, row(1)["key"]) == 6.0 and B.proof_min(led, row(2)["key"]) == 0
+    sp = spec_(case_cap={"gpu_h": 2.0})
+    assert B.proof_min(sp, led, row(1)["key"]) == 6.0 and B.proof_min(sp, led, row(2)["key"]) == 0
     assert m["n"] == 3
 
 

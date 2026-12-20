@@ -57,6 +57,7 @@
     "try_scope",
     "earlier_outlines",
     "precheck_defs",
+    "budget_unit",
     "post"
   ],
   "properties": {
@@ -67,7 +68,8 @@
         "v24",
         "v25",
         "v26",
-        "v27"
+        "v27",
+        "v28"
       ],
       "description": "the scaffold's name; a task spec names it"
     },
@@ -1102,6 +1104,37 @@
             "chars": {
               "type": "integer",
               "minimum": 1
+            }
+          }
+        }
+      ]
+    },
+    "budget_unit": {
+      "description": "v28: what a task's caps count. null: model minutes (every cap key's minutes are the model's own time). An object: `count` completion tokens (output plus reasoning), `tokens_per_min` of them per budget-minute; every cap key keeps its number and is read in budget-minutes (a case cap of `gpu_h` is `gpu_h` x 60 budget-minutes), a step whose event reports no usage counts its seconds x `tokens_per_min` / 60, and the model's own time still ends a round at `time_backstop` x its budget-minutes and a leaf at `time_backstop` x its case cap (with the extension) in GPU-hours",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "tokens_per_min",
+            "time_backstop"
+          ],
+          "properties": {
+            "count": {
+              "const": "completion_tokens"
+            },
+            "tokens_per_min": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "time_backstop": {
+              "type": "number",
+              "minimum": 1,
+              "multipleOf": 1
             }
           }
         }

@@ -219,6 +219,7 @@
   "try_scope": "trial",
   "earlier_outlines": {"tasks": 4, "reasons": 2, "reason_chars": 400, "notes_chars": 500, "chars": 2500},
   "precheck_defs": {"chars": 8000},
+  "budget_unit": null,
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,

@@ -25,6 +25,7 @@ import hashlib
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal, assert_never, cast
 
+from prove2me_agent.runtime import meter as M
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import assemble as A
 from prove2me_agent.runtime.holes import budget as B
@@ -668,7 +669,8 @@ def first_step_eval(
     spec: Spec, m: Mapping[str, Any], st: list[Json], led: Ledger, f: Mapping[str, Any], rounds: list[Json] | None
 ) -> tuple[FirstStepWould, str, Json]:
     """What rule E does after the failed first try `f` (`first_failure`): (what, why, the line's inputs). In order: a
-    try the awake ceiling cut under `ceiling_min` model minutes, or whose round 1 had under `fair_min` minutes, gets
+    try the awake ceiling cut under `ceiling_min` minutes (v28: budget-minutes), or whose round 1 had under `fair_min`
+    minutes, gets
     v23's second try (`retry`); a step shown false or said false (its notes, its words, a session that ended on the
     claim) with `falsity_min` minutes free gets one plan repair (`falsity_repair`); with another task of the leaf
     live (or the reserve unknown) nothing new starts until it ends (`wait`); else the leaf ends (`stop`)."""
@@ -698,7 +700,8 @@ def first_step_eval(
         for ln in RL.lines(led, str(spec["trial"]), ST.ledger_leaf(spec))
     )
     r1 = _r1_min(spec, a)
-    model_min = float(a.get("model_min") or 0)
+    model_min = M.true_min(a)
+    spent = M.spent_min(ST.scaffold_of(spec), a)  # v28: in budget-minutes
     free = B.free_min(spec, led, ST.ledger_leaf(spec))
     live = _live_steps(spec, led, a)
     last = ST.obj(rounds[-1]) if rounds else {}
@@ -721,7 +724,9 @@ def first_step_eval(
         "free_min": None if free is None else round(free, 1),
         "live": live,
     }
-    if ceiling and model_min < cfg.ceiling_min:
+    if ST.scaffold_of(spec).budget_unit is not None:
+        inputs["budget_min"] = round(spent, 1)
+    if ceiling and spent < cfg.ceiling_min:
         return "retry", "ceiling", inputs
     if r1 is not None and r1 < cfg.fair_min:
         return "retry", "fair_try", inputs
