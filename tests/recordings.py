@@ -64,6 +64,10 @@ FIRST = 10  # a digest mismatch lists this many of each kind of difference
 # settings held no `own_accounts`, and their decisions were reproduced with none, so the list is empty. The replays
 # add these keys to the recorded settings (`converted`); the package itself has no default for any of them.
 ADDED_SINCE_RECORDED: dict[str, object] = {"own_accounts": []}
+# Trials 31 and 32 were recorded with two separately sized lanes (`selection.lane`, `lanes.moderate_hard.leaves`); a
+# trial has one size now. Each recording gets the number of leaves its run took: both ran out of rows with the
+# easy/moderate lane short, so the replay looks up what the run did and its moderate-hard leaves fill the same places.
+RECORDED_SIZE = {31: 12, 32: 10}
 
 
 class Unavailable(Exception):
@@ -196,11 +200,15 @@ def expected(name: str) -> dict[str, Any]:
 
 def converted(recorded: dict[str, Any]) -> dict[str, Any]:
     """A recording's settings in the current schema: the keys made required since it was recorded are added with
-    the values the recorded run used (`ADDED_SINCE_RECORDED`). A key the recording does hold is kept as it is."""
+    the values the recorded run used (`ADDED_SINCE_RECORDED`), and the two lane sizes become the trial's one size. A
+    key the recording does hold is otherwise kept as it is."""
     d = json.loads(json.dumps(recorded))
     for key, value in ADDED_SINCE_RECORDED.items():
         if key not in d["selection"]:
             d["selection"][key] = json.loads(json.dumps(value))
+    if "lane" in d["selection"]:
+        del d["selection"]["lane"], d["lanes"]["moderate_hard"]["leaves"]
+        d["selection"]["leaves"] = RECORDED_SIZE[d["trial"]]
     return d
 
 

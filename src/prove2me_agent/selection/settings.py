@@ -3,6 +3,11 @@
 
 Every key the code reads is required by the schema and read as `settings[key]`: a key left out is an error that
 names it, never a default.
+
+A trial has one size, `selection.leaves`, filled easy first, then moderate, then moderate-hard (`choose`). Settings
+written for two separately sized lanes (`selection.lane` and `lanes.moderate_hard.leaves`) are still a valid file,
+so the runtime can post a trial that was approved under them, but a selection does not run from them: `Settings`
+refuses them and says what to write instead.
 """
 
 from __future__ import annotations
@@ -31,7 +36,7 @@ class EnvironmentSettings(TypedDict):
 
 
 class SelectionSettings(TypedDict):
-    lane: int
+    leaves: int
     reserves: int
     lookup_budget: int
     req_per_usable: float
@@ -60,7 +65,6 @@ class CalibrationLaneSettings(TypedDict):
 
 
 class ModerateHardLaneSettings(LaneSettings):
-    leaves: int
     campaign_part: str
 
 
@@ -112,6 +116,20 @@ class SettingsError(ValueError):
     pass
 
 
+def two_lane_keys(d: object) -> list[str]:
+    """The keys of the earlier two-lane settings that `d` holds: `selection/lane`, `lanes/moderate_hard/leaves`."""
+
+    def at(o: object, key: str) -> object:
+        return cast(dict[str, object], o).get(key) if isinstance(o, dict) else None
+
+    found: list[str] = []
+    if at(at(d, "selection"), "lane") is not None:
+        found.append("selection/lane")
+    if at(at(at(d, "lanes"), "moderate_hard"), "leaves") is not None:
+        found.append("lanes/moderate_hard/leaves")
+    return found
+
+
 @dataclass(frozen=True)
 class Settings:
     raw: SettingsDoc
@@ -122,6 +140,13 @@ class Settings:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Settings:
+        old = two_lane_keys(d)
+        if old:
+            raise SettingsError(
+                f"{' and '.join(old)}: settings for two separately sized lanes. A trial has one size now: remove "
+                f"{'them' if len(old) > 1 else 'it'} and give selection/leaves, the leaves the trial takes, filled "
+                "easy first, then moderate, then moderate-hard"
+            )
         found: list[Any] = list(
             jsonschema.Draft202012Validator(schema()).iter_errors(d)  # pyright: ignore[reportUnknownMemberType] - jsonschema's own overloads
         )
@@ -150,8 +175,9 @@ class Settings:
         return self.raw["selection"]
 
     @property
-    def lane(self) -> int:
-        return self.sel["lane"]
+    def size(self) -> int:
+        """The leaves the trial takes, whatever their class."""
+        return self.sel["leaves"]
 
     @property
     def reserves(self) -> int:
@@ -159,7 +185,7 @@ class Settings:
 
     @property
     def target(self) -> int:
-        return self.lane + self.reserves
+        return self.size + self.reserves
 
     @property
     def rule(self) -> SubmissionsRule:
@@ -188,10 +214,6 @@ class Settings:
     @property
     def platform_broken(self) -> frozenset[str]:
         return frozenset(self.sel["platform_broken"])
-
-    @property
-    def mh_leaves(self) -> int:
-        return self.raw["lanes"]["moderate_hard"]["leaves"]
 
     def budget(self, in_hand_sources: int = 0) -> int:
         """Requests for the lookups: what the leaves still wanted cost lately, with a margin, at most the cap."""

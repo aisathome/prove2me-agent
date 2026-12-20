@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """The proposal: selection.json (the record of the choice), proposal.md (for the person who approves it) and the
-plan files the runtime reads (one for the default lane with the calibration leaf, one for the moderate-hard leaves).
+plan files the runtime reads.
+
+A trial is one list of leaves, filled easy first, then moderate, then moderate-hard (`choose`). The record keeps them
+by class, because scaffold, pins and case cap are a lane's and follow a leaf's class, not its place in the list:
+`leaves` are the easy and moderate ones (the plan of the default lane, with the calibration leaf) and `moderate_hard`
+the moderate-hard ones (the plan of the moderate-hard lane). `filled` counts each class and `shortfall` is what the
+whole trial lacks.
 
 A plan is written only for leaves whose status, submissions and decompositions were fetched live in one shortlist
 refresh within the last SHORTLIST_MAX_AGE_MIN minutes and show them still open, unsubmitted and unreduced. A dry run
@@ -13,7 +19,7 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any, TypedDict
 
-from . import rubric
+from . import choose, rubric
 from .cache import hours_between
 from .facts import SubmissionsRule, detail_out, out_value
 from .pipeline import Result
@@ -108,9 +114,16 @@ def leaf_record(x: Candidate, lane: str, existing: dict[str, str]) -> LeafRecord
     }
 
 
+def reserve_lane(x: Candidate) -> str:
+    """A reserve's lane: the one its class would run in."""
+    return "hard-reserve" if choose.is_mh(x) else "default-reserve"
+
+
 def selection_record(s: Settings, result: Result, existing: dict[str, str], asof: str, dry_run: bool) -> dict[str, Any]:
     its = result["items"]
     a = result["assign"]
+    chosen = a["default"] + result["moderate_hard"]
+    by_class = Counter(rd["class"] for x in chosen if (rd := x["reading"]))
     return {
         "schema": "p2m-proposal/1",
         "trial": s.trial,
@@ -121,11 +134,11 @@ def selection_record(s: Settings, result: Result, existing: dict[str, str], asof
         "rubric": rubric.rubric_id(),
         "rules": {
             "submissions_out": s.rule,
-            "lane": s.lane,
+            "leaves": s.size,
+            "fill_order": list(choose.FILL_ORDER),
             "reserves": s.reserves,
             "per_ns": s.per_ns,
             "per_ns_proven": s.per_ns_proven,
-            "moderate_hard": s.mh_leaves,
         },
         "search": {
             "eligible": result["ranking"].get("eligible"),
@@ -140,8 +153,9 @@ def selection_record(s: Settings, result: Result, existing: dict[str, str], asof
             "stopped": result["stopped"],
         },
         "leaves": [leaf_record(x, "default", existing) for x in a["default"]],
-        "reserves": [leaf_record(x, "default-reserve", existing) for x in a["reserves"]],
-        "shortfall": a["shortfall"],
+        "reserves": [leaf_record(x, reserve_lane(x), existing) for x in a["reserves"]],
+        "filled": {c: by_class[c] for c in choose.FILL_ORDER},
+        "shortfall": max(0, s.size - len(chosen)),
         "moderate_hard": [leaf_record(x, "hard", existing) for x in result["moderate_hard"]],
     }
 
@@ -163,9 +177,9 @@ def _orphan_main(x: Any) -> Any:
 
 
 def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """{file name: plan}: the default lane after the calibration leaf (harder class first, non-orphans before
-    orphans), and the moderate-hard leaves, in the poster's plan format (runtime/data/plan.schema.json): the lane's
-    case cap on the plan, the calibration leaf's on its block."""
+    """{file name: plan}: the easy and moderate leaves after the calibration leaf (harder class first, non-orphans
+    before orphans), and the moderate-hard leaves, in the poster's plan format (runtime/data/plan.schema.json): each
+    under its own lane's scaffold, pins and case cap, the calibration leaf's cap on its block."""
     folder = f"{s.date}-t{s.trial}"
     xs: list[Any] = sorted(sel["leaves"], key=lambda x: (-CLASS_RANK[x["reading"]["class"]], x["orphan"]))
     lanes = s.raw["lanes"]
@@ -239,6 +253,7 @@ def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def markdown(sel: dict[str, Any]) -> str:
     """proposal.md: what was searched, what was chosen and why, for the person who approves it."""
     s = sel["search"]
+    chosen: list[dict[str, Any]] = sel["leaves"] + sel["moderate_hard"]
     lines = [
         f"# Trial {sel['trial']} selection ({sel['mode']})",
         "",
@@ -253,24 +268,23 @@ def markdown(sel: dict[str, Any]) -> str:
         ),
         "- pre-screen: " + ", ".join(f"{k} {v}" for k, v in sorted(s["prescreened"].items(), key=lambda kv: -kv[1])),
         "",
-        f"## Default lane ({len(sel['leaves'])} of {sel['rules']['lane']}, shortfall {sel['shortfall']})",
+        f"## Leaves ({len(chosen)} of {sel['rules']['leaves']}, shortfall {sel['shortfall']})",
+        "",
+        "Filled easy first, then moderate, then moderate-hard, one leaf per source: "
+        + ", ".join(f"{n} {c}" for c, n in sel["filled"].items())
+        + ".",
         "",
         "| leaf | theorem | class | creator | source | notes |",
         "|---|---|---|---|---|---|",
     ]
-    for x in sel["leaves"] + sel["reserves"]:
+    for x in chosen + sel["reserves"]:
         note = "; ".join(
-            x["notes"] + (["orphan"] if x["orphan"] else []) + (["reserve"] if x["lane"] != "default" else [])
+            x["notes"] + (["orphan"] if x["orphan"] else []) + (["reserve"] if x["lane"].endswith("-reserve") else [])
         )
         lines.append(
             f"| {x['leaf_id']} | {x['theorem_name']} | {x['reading']['class']} | {x['created_by']} | "
             f"{x['source']} | {note} |"
         )
-    lines += ["", f"## Moderate-hard leaves ({len(sel['moderate_hard'])} of {sel['rules']['moderate_hard']})", ""]
-    lines += [
-        f"- {x['leaf_id']} {x['theorem_name']} ({x['source']}{', orphan' if x['orphan'] else ''})"
-        for x in sel["moderate_hard"]
-    ]
     if sel.get("run"):
         lines += ["", *run_lines(sel["run"])]
     return "\n".join(lines) + "\n"
