@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/aisathome/prove2me-agent/runtime/lane-table.schema.json",
+  "title": "prove2me runner lane table",
+  "description": "The file a runner's set-up writes and a model worker reads (P2M_LANE_TABLE, format 1; a release that reads one lists the feature `lane_table` in its RELEASE.json): the runner's lanes, in order. The worker claims the kinds its lanes claim and runs each task's children with its lane's image and statement index. `p2m-runtime lane-table check FILE` checks a file against this schema. The worker ignores keys this schema does not name, at the top and in a lane, so the writer may keep its own notes there.",
+  "type": "object",
+  "required": ["format", "lanes"],
+  "properties": {
+    "format": {"const": 1},
+    "lanes": {
+      "description": "the lanes, in order: a kind two lanes claim is the first one's. A table whose lanes claim no kind of their releases is refused by the worker.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "image", "claim_kinds"],
+        "properties": {
+          "name": {"description": "the lane's name (the children's P2M_LANE)", "$ref": "#/$defs/one_line", "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"},
+          "image": {"description": "the sandbox image of the lane's tasks, with its tag", "$ref": "#/$defs/one_line", "pattern": "^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"},
+          "statement_index": {
+            "description": "the absolute path of the lane's statement index on the runner; null or absent: the lane has none",
+            "anyOf": [{"type": "null"}, {"$ref": "#/$defs/path"}]
+          },
+          "claim_kinds": {
+            "description": "the lane's P2M_CLAIM_KINDS: the kinds of its release's `eligibility.model_kinds` it claims, comma-separated. A lane that names none of them is left out by the worker.",
+            "$ref": "#/$defs/one_line",
+            "pattern": "^[a-z0-9-]+(,[a-z0-9-]+)*$",
+            "maxLength": 200
+          },
+          "code": {
+            "description": "the absolute path of the runner package the lane runs, when that is not the worker's own (RELEASE.json feature `lane_code`); null or absent: the worker's own release. A lane whose release does not load, or needs a newer harness than the runner's, is left out by the worker.",
+            "anyOf": [{"type": "null"}, {"$ref": "#/$defs/path", "not": {"pattern": "\\u0000"}}]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "one_line": {"description": "a string without a line break (a pattern's `$` alone lets some validators pass a trailing one)", "type": "string", "not": {"pattern": "\\n"}},
+    "path": {"$ref": "#/$defs/one_line", "pattern": "^/", "maxLength": 399}
+  }
+}

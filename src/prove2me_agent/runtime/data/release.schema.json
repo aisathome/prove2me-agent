@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/aisathome/prove2me-agent/runtime/release.schema.json",
+  "title": "prove2me runner package RELEASE.json",
+  "description": "What `p2m-runtime release package` writes beside a runner package's files (manifest 1, format 1): the commit, what a runner of the release claims and runs, the Lean environment it needs and its file list. Whoever publishes or runs the package reads it; `p2m-runtime release check FILE` checks a file against this schema and the rules between its keys. Keys this schema does not name are allowed, so that a later release may add one; a key that changes meaning gets a new `manifest` number.",
+  "type": "object",
+  "required": [
+    "manifest", "layout", "format", "project", "commit", "ref", "date", "harness_min", "kinds", "opt_in_kinds",
+    "spec_versions", "features", "scaffolds", "eligibility", "env_key", "files", "made_at"
+  ],
+  "properties": {
+    "manifest": {"description": "the runner package's format", "const": 1},
+    "layout": {"description": "the tree beside this file: the package's src/ and its licence and rule files", "const": "package"},
+    "format": {"description": "the format of the keys a release has had since before it was a package", "const": 1},
+    "project": {"description": "the queue project whose tasks the release runs", "const": "prove2me"},
+    "commit": {"description": "the commit the package was made from; the package's DEPLOYED file names the same one", "type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "ref": {"description": "the tag or branch the packager was given, if any", "type": ["string", "null"]},
+    "date": {"description": "the commit's date as the packager was given it, if any", "type": ["string", "null"]},
+    "harness_min": {"description": "the oldest harness release a runner of this release needs: the highest of the worker's own and its scaffolds'", "$ref": "#/$defs/version"},
+    "kinds": {
+      "description": "every queue kind the release claims: its model kinds, then its submit kinds",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/kind"}
+    },
+    "opt_in_kinds": {
+      "description": "the model kinds only a lane that names them claims (`eligibility.opt_in_kinds`, kept at the top for older readers)",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/kind"}
+    },
+    "spec_versions": {
+      "description": "the task spec versions the release reads",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "integer", "minimum": 1}
+    },
+    "features": {
+      "description": "what the runner's set-up may rely on: `lane_table` (a model worker reads the runner's lane table, lane-table.schema.json), `submit_switch`, `lane_code` (a lane may name another release's tree). A reader ignores a feature it does not know.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[a-z0-9_]+$"}
+    },
+    "scaffolds": {
+      "description": "each scaffold a task may name, and how the release runs it",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"pattern": "^v[0-9]+$"},
+      "additionalProperties": {
+        "type": "object",
+        "required": ["kind", "frozen", "spec", "harness_min"],
+        "properties": {
+          "kind": {"description": "the model kind its tasks are queued and claimed as by default; one of `eligibility.model_kinds`", "$ref": "#/$defs/kind"},
+          "kinds": {
+            "description": "every kind its tasks may be queued and claimed as, `kind` first. A release from before this key has none: then they are `kind` and the model kinds no scaffold has as its `kind`.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {"$ref": "#/$defs/kind"}
+          },
+          "frozen": {"description": "its declaration and prompt texts do not change within the release", "type": "boolean"},
+          "spec": {"description": "the task spec version its tasks are posted with", "type": "integer", "minimum": 1},
+          "harness_min": {"description": "the oldest harness release the scaffold runs on", "$ref": "#/$defs/version"}
+        }
+      }
+    },
+    "eligibility": {
+      "description": "the worker's claim rules as data, for whoever decides which queued tasks a runner of this release would take without importing its code (`p2m-runtime release eligible` applies them)",
+      "type": "object",
+      "required": ["model_kinds", "opt_in_kinds", "submit_kinds", "scaffolds", "spec_versions", "no_model_roles"],
+      "properties": {
+        "model_kinds": {
+          "description": "the kinds a model worker may claim, in the release's order",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/kind"}
+        },
+        "opt_in_kinds": {
+          "description": "those of `model_kinds` only a lane that names them (its claim kinds) claims; a lane that names none claims the others",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/kind"}
+        },
+        "submit_kinds": {
+          "description": "the kinds the submit worker claims, by kind alone",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/kind"}
+        },
+        "scaffolds": {
+          "description": "the scaffolds whose tasks (label `scaffold`) the release runs: the names in the top-level `scaffolds`",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^v[0-9]+$"}
+        },
+        "spec_versions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "integer", "minimum": 1}
+        },
+        "no_model_roles": {
+          "description": "the task roles that run no model (they take no model slot)",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "selections": {
+          "description": "the selections that ship with the release (label `selection`); a release without this key is not checked for a task's selection",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "bundles": {
+          "description": "the trial bundle format the release fetches: a task with a `bundle` label runs whatever its selection. Without this key, or 0: no bundles.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "env_key": {"description": "the key of the Lean environment the release's code uses; the runner fetches the environment archive of this key", "type": "string", "pattern": "^[0-9a-f]{12}-[0-9a-f]{8}$"},
+    "files": {
+      "description": "the package's file list: the file RELEASE-FILES (a `sha256  path` line per shipped file and DEPLOYED), its line count and its own sha256",
+      "type": "object",
+      "required": ["list", "count", "sha256"],
+      "properties": {
+        "list": {"const": "RELEASE-FILES"},
+        "count": {"type": "integer", "minimum": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "made_at": {"description": "when the package was made, UTC", "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"}
+  },
+  "$defs": {
+    "kind": {"description": "a queue kind, as a lane's claim kinds may name it", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"}
+  }
+}

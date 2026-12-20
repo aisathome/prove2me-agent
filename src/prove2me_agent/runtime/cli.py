@@ -7,6 +7,8 @@ p2m-runtime reconcile [--since DATE]      the submit tasks' results against the 
 p2m-runtime release write DIR --commit C  DIR/RELEASE.json (also: release claims, release show, release package)
 p2m-runtime scaffold show                 the scaffold declaration, as loaded and checked
 p2m-runtime spec check FILE...            check task specs against the contract (exit 1 on any error)
+p2m-runtime release check FILE            check a RELEASE.json against its schema (also: release schema, eligible)
+p2m-runtime lane-table check FILE         check a runner's lane table against its schema (also: lane-table schema)
 p2m-runtime post PLAN [--dry-run]         a trial's plan as tasks on the queue (post/: approval, specs, bundles)
 p2m-runtime trial write FILE --root ROOT  a trial's posting files: its selection, settings, plans, registry lines
 p2m-runtime budget-table --settings FILE  the minutes and rounds each task gets per scaffold (or --plan PLAN)
@@ -35,6 +37,7 @@ from prove2me_agent.runtime import config, ops, prompts, release, scaffold, spec
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from prove2me_agent.runtime import contracts as CT
     from prove2me_agent.runtime import task
 
 Nudge = Literal[
@@ -108,6 +111,73 @@ def cmd_spec(a: argparse.Namespace) -> int:
             continue
         print(f"{f}: ok ({s.role}, {s.trial}, {s.leaf_id})")
     return 1 if bad else 0
+
+
+def contract_schema(name: CT.Contract) -> int:
+    from prove2me_agent.runtime import contracts
+
+    print(json.dumps(contracts.schema(name), indent=2, ensure_ascii=False))
+    return 0
+
+
+def contract_check(name: CT.Contract, file: Path | None) -> int:
+    """`release check`, `lane-table check`: 0 and one line when FILE keeps the contract, else 1 and why on stderr."""
+    from prove2me_agent.runtime import contracts
+
+    if file is None:
+        print(f"{name} check FILE", file=sys.stderr)
+        return 2
+    try:
+        bad = contracts.errors(name, contracts.read(file))
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 1
+    for line in bad:
+        print(f"{file}: {line}", file=sys.stderr)
+    if not bad:
+        print(f"{file}: ok ({contracts.schema_file(name)})")
+    return 1 if bad else 0
+
+
+def release_eligible(a: argparse.Namespace) -> int:
+    """`release eligible`: for each task of a gateway task list, why a runner of a release would not take it (null: it
+    would), by the release's own rule (`release.eligible`) over a RELEASE.json's eligibility (default: this code's)."""
+    from prove2me_agent.runtime import contracts
+
+    try:
+        e: object = release.eligibility()
+        if a.dir is not None:
+            rel = contracts.read(Path(a.dir))
+            e = cast(dict[str, Any], rel).get("eligibility") if isinstance(rel, dict) else None
+            if bad := contracts.eligibility_errors(e):
+                raise ValueError(f"{a.dir}: eligibility: {'; '.join(bad)}")
+        doc = json.loads(sys.stdin.read()) if str(a.tasks) == "-" else contracts.read(a.tasks)
+        if isinstance(doc, dict):
+            doc = cast(dict[str, Any], doc).get("tasks")
+        ts: list[object] = cast(list[object], doc) if isinstance(doc, list) else [None]
+        if not all(isinstance(t, dict) and isinstance(cast(dict[str, Any], t).get("labels") or {}, dict) for t in ts):
+            raise ValueError(f"{a.tasks}: not a list of tasks (or an object with one under `tasks`)")
+    except ValueError as err:
+        print(f"release eligible: {err}", file=sys.stderr)
+        return 1
+    rows: list[dict[str, Any]] = []
+    for t in cast(list[dict[str, Any]], doc):
+        why = release.eligible(
+            cast(dict[str, Any], e), t, a.claim_kinds, not a.no_model_workers, not a.no_submit_worker
+        )
+        rows.append({"id": t.get("id"), "kind": t.get("kind"), "why": why})
+    print(json.dumps({"eligible": sum(r["why"] is None for r in rows), "tasks": rows}))
+    return 0
+
+
+def cmd_lane_table(a: argparse.Namespace) -> int:
+    match a.action:
+        case "schema":
+            return contract_schema("lane-table")
+        case "check":
+            return contract_check("lane-table", a.file)
+        case other:
+            raise SystemExit(f"lane-table: schema or check; not {other!r}")
 
 
 def cmd_post(a: argparse.Namespace) -> int:
@@ -338,6 +408,15 @@ def cmd_release(a: argparse.Namespace) -> int:
                 print(str(e), file=sys.stderr)
                 return 3
             return 0
+        case "schema":
+            return contract_schema("release")
+        case "check":
+            return contract_check("release", Path(a.dir) if a.dir else None)
+        case "eligible":
+            if a.tasks is None:
+                print("release eligible [RELEASE.json] --tasks FILE [--claim-kinds K]", file=sys.stderr)
+                return 2
+            return release_eligible(a)
         case "write":
             if not release.COMMIT_RE.fullmatch(a.commit or ""):
                 print("--commit: 40 hex", file=sys.stderr)
@@ -383,6 +462,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=("check",))
     p.add_argument("files", nargs="+", type=Path)
     p.set_defaults(fn=cmd_spec)
+    p = sub.add_parser("lane-table", help="a runner's lane table: its schema, a file checked against it")
+    p.add_argument("action", choices=("schema", "check"))
+    p.add_argument("file", nargs="?", type=Path, help="check: the lane table (data/lane-table.schema.json)")
+    p.set_defaults(fn=cmd_lane_table)
     p = sub.add_parser("post", help="post a trial's plan as tasks (each leaf's first outline task)")
     p.add_argument("plan", type=Path, help="the plan (data/plan.schema.json)")
     p.add_argument("--trial-file", type=Path, help="the trial's settings file (default: ROOT/trials/t<N>.json)")
@@ -450,12 +533,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-verdicts", action="store_true", help="do not ask prove2me for pending verdicts")
     p.set_defaults(fn=cmd_reconcile)
     p = sub.add_parser("release", help="RELEASE.json, the claim rule, the runner package")
-    p.add_argument("action", choices=("write", "claims", "show", "package"))
-    p.add_argument("dir", nargs="?", help="write, show: the folder of RELEASE.json")
+    p.add_argument("action", choices=("write", "claims", "show", "package", "schema", "check", "eligible"))
+    p.add_argument("dir", nargs="?", help="write, show: the folder of RELEASE.json; check, eligible: the file")
     p.add_argument("--commit")
     p.add_argument("--ref")
     p.add_argument("--date")
-    p.add_argument("--claim-kinds", default="", help="claims: a lane's P2M_CLAIM_KINDS")
+    p.add_argument("--claim-kinds", default="", help="claims, eligible: a lane's P2M_CLAIM_KINDS")
+    p.add_argument("--tasks", type=Path, help="eligible: a gateway task list (a file, or - for standard input)")
+    p.add_argument("--no-model-workers", action="store_true", help="eligible: the runner runs no model worker")
+    p.add_argument("--no-submit-worker", action="store_true", help="eligible: the runner runs no submit worker")
     p.add_argument("--tree", help="package: the commit's tree (git archive)")
     p.add_argument("--out", help="package: the empty output folder")
     p.add_argument(

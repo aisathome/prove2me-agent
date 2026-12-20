@@ -14,7 +14,8 @@ and its licence and rule files, DEPLOYED (the commit), RELEASE-FILES (`sha256  p
 `layout: package`, the Lean environment's key (`env_key`, the harness's pkgsets.key of the tree's own
 `data/lean-env/lake-manifest.json`, the environment its code uses) and the file list's hash. A lake manifest given
 from outside must give the same key: the runner fetches the environment RELEASE.json names and its code looks for its
-own.
+own. The package's RELEASE.json is the contract `data/release.schema.json` describes (contracts.py): `package` checks
+what it is about to write against it and writes no RELEASE.json that breaks it.
 
 Features (RELEASE.json `features`): `lane_table` (a model worker reads the runner's lane table), `submit_switch` (the
 submit lock reads the operator's switch, submit.py `ssm_switch`, at each submission; no project file) and `lane_code`
@@ -45,6 +46,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
+from prove2me_agent.runtime import contracts
 from prove2me_agent.runtime import scaffold as SC
 
 FORMAT = 1
@@ -406,6 +408,8 @@ def package(
         env_key=key,
         files={"list": FILE_LIST, "count": len(lines), "sha256": hashlib.sha256(listing.encode()).hexdigest()},
     )
+    if bad := contracts.release_errors(r):  # the writer's own check: a release that breaks its contract is not written
+        raise ValueError(f"package: RELEASE.json would break its schema (data/release.schema.json): {'; '.join(bad)}")
     (out / "RELEASE.json").write_text(json.dumps(r, indent=1) + "\n")
     return r
 
