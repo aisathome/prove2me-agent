@@ -304,7 +304,14 @@ p2m-runtime campaign finish t39 [--at TIME]      # the campaign finished (the ga
 p2m-runtime campaign priority t39 [N|trial|bench|probe|default|clear]   # show or set its claim priority
 p2m-runtime key check --key-file F               # or --ssm [NAME]: ok, expired or revoked, or error; never the key
 p2m-runtime evidence fetch --trial t39 --to ROOT/raw   # or task ids; --ledger holes/... --ledger-to DIR
+p2m-runtime status [--every 60] [--print]        # the runner status for the gateway's operations page (one poster)
 ```
+
+`status` builds the project's one runner status (`POST /v1/projects/<id>/status`) from the gateway's keyed task list:
+every running and interrupted task with the gateway's live counts (steps, model minutes, completion tokens) and its
+budget from the spec (a v28+ task's cap in completion tokens and the time backstop beside it; an older scaffold's model
+minutes), then the next queued tasks. The runners need nothing for it; run exactly one poster for the project, once a
+minute (`--every 60`). `--print` shows the body and posts nothing.
 
 After a prove2me key expiry: put the new key in place, `key check` both copies (the file and `--ssm`), then
 `tasks resubmit --failed-since <the day it expired>` shows the submit tasks it would resubmit and why any is refused;

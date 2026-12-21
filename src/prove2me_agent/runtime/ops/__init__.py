@@ -12,6 +12,7 @@ p2m-runtime campaign finish tN [--at TIME]             the trial's campaign fini
 p2m-runtime campaign priority tN [VALUE]               its claim priority: show, or N|trial|bench|probe|default|clear
 p2m-runtime key check [--key-file F | --ssm [NAME]]    does prove2me take the key (ok, refused or error; never the key)
 p2m-runtime evidence fetch [ID...] [--trial T] [--to DIR]   tasks' evidence from the store to DIR/<date>/<task>/
+p2m-runtime status [--every S] [--print]               the project's runner status for the gateway's operations page
 
 Filters (list, summary): --trial T (task ids T-...), --campaign C, --state, --kind, --role, --lane, --scaffold, --leaf
 (each repeatable or comma-separated). Configuration: P2M_GATEWAY, P2M_QUEUE_PROJECT and the key file P2M_QUEUE_KEY
@@ -271,6 +272,26 @@ def cmd_evidence(a: argparse.Namespace) -> int:
     return EV.fetch(st, ids, a.to, _out, _err) if ids else 0
 
 
+def cmd_status(a: argparse.Namespace) -> int:
+    import datetime as dt
+
+    from prove2me_agent.runtime.ops import status as SS
+    from prove2me_agent.runtime.ops import tasks as TK
+
+    try:
+        svc = services(os.environ)
+        q = svc.queue()
+        if a.print:
+            return SS.show(q, dt.datetime.now(dt.UTC), _out)
+        return SS.run(q, svc.campaigns(), a.every, _out, _err)
+    except config.ConfigError as e:
+        _err(f"status: {e}")
+        return 2
+    except TK.OpsError as e:
+        _err(f"status: {e}")
+        return 1
+
+
 def _by() -> str:
     return os.environ.get("USER") or "p2m"
 
@@ -340,3 +361,8 @@ def register(sub: Any) -> None:
     q.add_argument("--ledger", action="append", default=[], help="a hole-ledger prefix (holes/...) to copy")
     q.add_argument("--ledger-to", type=Path, help="with --ledger: the folder the objects go to (<dir>/<key>)")
     p.set_defaults(fn=cmd_evidence)
+
+    p = sub.add_parser("status", help="post the project's runner status (every task's attempt) to the gateway")
+    p.add_argument("--every", type=int, metavar="S", help="post every S seconds until stopped (default: once)")
+    p.add_argument("--print", action="store_true", help="print the status it would post; post nothing")
+    p.set_defaults(fn=cmd_status)
