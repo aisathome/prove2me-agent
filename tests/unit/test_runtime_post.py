@@ -605,17 +605,21 @@ def test_preserve_thinking_is_a_bench_arm_a_plan_may_set() -> None:
 PAIRED = ("bench-t35-v22", "bench-t35-v23")
 
 
-def paired_root(tmp_path: Path) -> Path:
-    """The fixture with trial 35 paired: its settings name two benches (v22, the lane's scaffold, and v23), and each
-    arm's plan runs the same two leaves under the trial's settings, submit off, its own ledger."""
+def paired_root(tmp_path: Path, arms: tuple[str, ...] = ("v22", "v23"), listed: bool = False) -> Path:
+    """The fixture with trial 35 paired: its settings name a bench per arm (v22, the lane's scaffold, then the
+    candidates: `candidate` for one, or the `candidates` list when `listed` or there are more), and each arm's plan
+    runs the same two leaves under the trial's settings, submit off, its own ledger."""
     root = copy_root(tmp_path)
-    pairing = {"control": "v22", "candidate": "v23", "benches": list(PAIRED), "why": "synthetic"}
+    benches = [f"bench-t35-{sc}" for sc in arms]
+    ctl, *cs = arms
+    cands: Json = {"candidates": cs} if listed or len(cs) > 1 else {"candidate": cs[0]}
+    pairing = {"control": ctl, **cands, "benches": benches, "why": "synthetic"}
     edit(root / "trials" / "t35.json", lambda d: d["lanes"]["default"].update(paired=pairing))
     lane = json.loads((root / "plans" / "t35.json").read_text())
     mh = json.loads((root / "plans" / "t35-mh.json").read_text())
     blocks = [{**b, "group": "open", "lane": "default", "order": i + 1} for i, b in enumerate(mh["blocks"][:2])]
     settings = {k: lane[k] for k in json.loads((root / "trials" / "t35.json").read_text())["plan"]}
-    for bench, sc in zip(PAIRED, ("v22", "v23"), strict=True):
+    for bench, sc in zip(benches, arms, strict=True):
         plan = {
             "trial": bench,
             "scaffold": sc,
@@ -688,7 +692,7 @@ def _other_bench(d: Json) -> None:
     d["lanes"]["default"]["paired"]["candidate"] = "v24"
 
 
-def _research_pairing(d: Json) -> None:  # one bench beside the trial's own arm: not a two-bench pairing
+def _research_pairing(d: Json) -> None:  # one bench beside the trial's own arm: not a pairing of benches
     d["lanes"]["default"]["paired"] = {"candidate": "v23", "bench": "bench-t35-v23", "why": "synthetic"}
 
 
@@ -696,8 +700,8 @@ def _research_pairing(d: Json) -> None:  # one bench beside the trial's own arm:
     ("plan_change", "settings", "says"),
     [
         (None, _unapproved, r"t35\.json has no approval line"),
-        (None, _without_pairing, "no two-bench pairing"),
-        (None, _research_pairing, "no two-bench pairing"),
+        (None, _without_pairing, "no pairing of benches"),
+        (None, _research_pairing, "no pairing of benches"),
         (None, _other_bench, "does not name bench-t35-v23"),
         ({"ledger_isolate": False}, None, "ledger_isolate: plan False, want True"),
         ({"submit": "auto"}, None, "submit: plan 'auto', want 'off'"),
@@ -733,7 +737,7 @@ def test_both_arms_must_run_the_same_blocks(tmp_path: Path) -> None:
         with pytest.raises(SystemExit, match="blocks: not those of bench-t35-v2"):
             PC.run(opts(root / "plans" / f"{bench}.json", dry_run=False), no_services(), lambda _: None)
     (root / "plans" / f"{PAIRED[0]}.json").unlink()
-    with pytest.raises(SystemExit, match="the other arm's plan is not beside it"):
+    with pytest.raises(SystemExit, match=r"plans/bench-t35-v22\.json, the plan of another arm, is not beside it"):
         PC.run(opts(root / "plans" / f"{PAIRED[1]}.json", dry_run=False), no_services(), lambda _: None)
 
 
@@ -774,3 +778,91 @@ def test_a_paired_benchs_blocks_set_nothing_the_approval_does_not_name(tmp_path:
         edit(root / "plans" / f"{bench}.json", lambda d: d["blocks"][0].update(probe=True))
     with pytest.raises(SystemExit, match=r"block 0: keys a paired bench may not set: \['probe'\]"):
         PC.run(opts(root / "plans" / f"{PAIRED[1]}.json", dry_run=False), no_services(), lambda _: None)
+
+
+# ----------------------------------------------------------------------------- a paired run with more candidates
+
+ARMS3 = ("v22", "v23", "v28")  # the control and two candidates, one of them with a token budget
+
+
+def test_a_paired_run_with_two_candidates_posts_all_three_benches(tmp_path: Path) -> None:
+    root = paired_root(tmp_path, ARMS3)
+    q, st, gw = FakeQueue(), DirStore(tmp_path / "store"), FakeCampaigns()
+    benches = [f"bench-t35-{sc}" for sc in ARMS3]
+    for bench in benches:
+        f = root / "plans" / f"{bench}.json"
+        assert A.unapproved(P.load(f), root / "trials" / "t35.json", root / "plans") is None
+        assert PC.run(opts(f, dry_run=False), services(q, st, gw), lambda _: None) == 0
+    arms = {b: [t for t in q.tasks.values() if t["spec"]["trial"] == b] for b in benches}
+    assert [len(ts) for ts in arms.values()] == [2, 2, 2]
+    for bench, sc in zip(benches, ARMS3, strict=True):
+        for t in arms[bench]:
+            sp = t["spec"]
+            assert sp["scaffold"] == sc and sp["ledger_isolate"] is True and "submit" not in sp
+            assert sp["band"] == 35000 and (sc == "v22" or (A.candidate_pins(sc) or {}).items() <= sp["pins"].items())
+            assert sp["case_cap"]["gpu_h"] == 2.0  # as written; a token-capped scaffold reads it in budget-minutes
+    orders = [sorted((t["spec"]["leaf_id"], t["order"]) for t in arms[b]) for b in benches]
+    assert orders[0] == orders[1] == orders[2]
+
+
+def test_one_candidate_as_a_list_is_the_two_arm_form(tmp_path: Path) -> None:
+    root = paired_root(tmp_path, listed=True)
+    for sc in ("v22", "v23"):
+        plan = P.load(root / "plans" / f"bench-t35-{sc}.json")
+        assert A.unapproved(plan, root / "trials" / "t35.json", root / "plans") is None
+
+
+def test_every_arms_plan_must_be_beside_it(tmp_path: Path) -> None:
+    root = paired_root(tmp_path, ARMS3)
+    (root / "plans" / "bench-t35-v23.json").unlink()
+    for sc in ("v22", "v28"):
+        with pytest.raises(SystemExit, match=r"plans/bench-t35-v23\.json, the plan of another arm, is not beside it"):
+            PC.run(opts(root / "plans" / f"bench-t35-{sc}.json", dry_run=False), no_services(), lambda _: None)
+
+
+@pytest.mark.parametrize("changed", ARMS3)
+def test_blocks_differing_in_any_arm_refuse_every_arm(tmp_path: Path, changed: str) -> None:
+    root = paired_root(tmp_path, ARMS3)
+    edit(root / "plans" / f"bench-t35-{changed}.json", lambda d: d["blocks"].pop())
+    for sc in ARMS3:
+        with pytest.raises(SystemExit, match="blocks: not those of bench-t35-v2"):
+            PC.run(opts(root / "plans" / f"bench-t35-{sc}.json", dry_run=False), no_services(), lambda _: None)
+
+
+def test_a_third_arms_plan_must_pass_too(tmp_path: Path) -> None:
+    root = paired_root(tmp_path, ARMS3)
+    edit(root / "plans" / "bench-t35-v28.json", lambda d: d.update(submit="auto"))
+    with pytest.raises(SystemExit, match=r"the other arm's plan \(bench-t35-v28\) differs .*submit: plan 'auto'"):
+        PC.run(opts(root / "plans" / "bench-t35-v22.json", dry_run=False), no_services(), lambda _: None)
+
+
+def _paired(change: Callable[[Json], None]) -> Callable[[Json], None]:
+    return lambda d: change(d["lanes"]["default"]["paired"])
+
+
+@pytest.mark.parametrize(
+    ("settings", "says"),
+    [
+        (_paired(lambda p: p.update(candidates=["v23", "v23"])), r"\['v23'\] named more than once"),
+        (_paired(lambda p: p.update(candidates=["v22", "v23"])), r"candidates: 'v22', not another scaffold"),
+        (_paired(lambda p: p.update(candidates=["v23", "v99"])), r"candidates: 'v99', not another scaffold"),
+        (_paired(lambda p: p.update(candidate="v23")), "exactly one of `candidate` .* and `candidates`"),
+        (_paired(lambda p: p.pop("candidates")), "exactly one of `candidate` .* and `candidates`"),
+        (_paired(lambda p: p.update(benches=p["benches"][:2])), r"benches: .*, not the arms"),
+        (_paired(lambda p: p.update(benches=[*p["benches"], "bench-t35-v24"])), r"benches: .*, not the arms"),
+        (_paired(lambda p: p.update(candidates=[])), r"paired/candidates: \[\] should be non-empty"),
+    ],
+)
+def test_a_pairings_candidates_are_checked(tmp_path: Path, settings: Callable[[Json], object], says: str) -> None:
+    root = paired_root(tmp_path, ARMS3)
+    edit(root / "trials" / "t35.json", settings)
+    with pytest.raises(SystemExit) as e:
+        PC.run(opts(root / "plans" / "bench-t35-v23.json", dry_run=False), no_services(), lambda _: None)
+    assert re.search(says, str(e.value)), str(e.value)
+
+
+def test_a_pairing_without_benches_is_not_checked_for_a_trials_own_plan(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)  # an older note of a pairing (no `benches`): the trial's own plan still posts
+    note = {"candidate": None, "bench": "bench-t35-v23", "why": "synthetic"}
+    edit(root / "trials" / "t35.json", lambda d: d["lanes"]["default"].update(paired=note))
+    assert A.unapproved(P.load(root / "plans" / "t35.json"), root / "trials" / "t35.json") is None
