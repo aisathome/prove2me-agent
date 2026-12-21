@@ -47,7 +47,19 @@
               "required": ["candidate"],
               "properties": {"candidate": {"type": "string", "pattern": "^v[0-9]+$"}}
             },
-            "paired": {"type": "object", "description": "a paired run: each leaf on two scaffolds, in two benches (`control` the lane's scaffold, `candidate`, `benches`: their two ids; post/approval.py)"},
+            "paired": {
+              "type": "object",
+              "description": "a paired run: each leaf on the control and on every candidate, one bench per arm (`control` the lane's scaffold; `candidate`, one scaffold, or `candidates`, a list of them, not both; `benches`: the arms' ids; post/approval.py)",
+              "if": {"required": ["benches"]},
+              "then": {
+                "properties": {
+                  "control": {"type": "string", "pattern": "^v[0-9]+$"},
+                  "candidate": {"type": "string", "pattern": "^v[0-9]+$"},
+                  "candidates": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^v[0-9]+$"}},
+                  "benches": {"type": "array", "items": {"type": "string"}}
+                }
+              }
+            },
             "ab": {"type": "object", "required": ["scaffold"], "properties": {"scaffold": {"type": "string", "pattern": "^v[0-9]+$"}}, "description": "an A/B within the lane's plan: the other scaffold its leaves are split with"}
           }
         },

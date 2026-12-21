@@ -9,13 +9,15 @@ scaffold, case cap and pins those of the default lane (or of a split's arm) or o
 a lane entry may not change an approved setting, and a block's own case cap may only be tighter.
 
 A paired run's bench `bench-t<N>-<scaffold>` (`paired_with` t<N>) is posted under trial N's settings file when its
-default lane names a two-bench pairing (`lanes.default.paired`: `control`, the lane's scaffold, `candidate`, and
-`benches`, exactly bench-t<N>-<control> and bench-t<N>-<candidate>): the trial's approval covers both arms. Each arm's
-plan is the trial's `plan` settings but `submit` "off", its own ledger (`ledger_isolate`), its arm's scaffold and pins
-(the lane's for the control, the candidate scaffold's own for the candidate), the lane's case cap, no setting of its
-own (a block's neither), no calibration block, and the same blocks as the other arm's plan beside it
-(`plans/<other bench>.json`, which must pass too), so both arms run the same leaves in the same orders. The poster
-refuses every other plan: a trial before 21, any other bench.
+default lane names a pairing of benches (`lanes.default.paired`: `control`, the lane's scaffold, its candidate arms,
+`candidate` (one scaffold) or `candidates` (a list of one or more, no two the same), exactly one of the two, each
+another scaffold this runtime runs, and `benches`, exactly bench-t<N>-<control> and bench-t<N>-<each candidate>): the
+trial's approval covers every arm. Each arm's plan is the trial's `plan` settings but `submit` "off", its own ledger
+(`ledger_isolate`), its arm's scaffold and pins (the lane's for the control, the candidate scaffold's own for a
+candidate), the lane's case cap as written (a token-capped scaffold reads it in its budget-minutes), no setting of its
+own (a block's neither), no calibration block, and the same blocks as every other arm's plan beside it
+(`plans/<other bench>.json`, each of which must be there and pass too), so all arms run the same leaves in the same
+orders. The poster refuses every other plan: a trial before 21, any other bench.
 """
 
 from __future__ import annotations
@@ -200,46 +202,76 @@ def _overrides(plan: Json, settings: Json, cap: object) -> list[str]:
 
 
 def pairing(d: Json) -> Json | None:
-    """The settings' two-bench pairing (`lanes.default.paired` with `benches`), else None."""
+    """The settings' pairing of benches (`lanes.default.paired` with `benches`), else None."""
     pr = cast(Json, d["lanes"]["default"]).get("paired")
     return cast(Json, pr) if isinstance(pr, dict) and "benches" in pr else None
 
 
+def paired_candidates(pr: Json) -> list[str]:
+    """A pairing's candidate arms, in their order: `candidates`, or the one `candidate`."""
+    if "candidates" in pr:
+        cs = pr["candidates"]
+        return [str(c) for c in cast(list[Any], cs)] if isinstance(cs, list) else []
+    return [str(pr["candidate"])] if "candidate" in pr else []
+
+
 def pairing_errors(d: Json) -> list[str]:
-    """What is wrong with the settings' two-bench pairing: the control must be the lane's scaffold, the candidate
-    another scaffold this runtime runs, and `benches` exactly the two arms' ids."""
+    """What is wrong with the settings' pairing of benches: the control must be the lane's scaffold, the candidates
+    (`candidate` or `candidates`, not both) other scaffolds this runtime runs, none twice, and `benches` exactly the
+    arms' ids."""
     pr = pairing(d)
     if pr is None:
-        return ["no two-bench pairing (lanes.default.paired with `control`, `candidate` and `benches`)"]
+        return ["no pairing of benches (lanes.default.paired with `control`, `candidate` or `candidates`, `benches`)"]
     lane = cast(Json, d["lanes"]["default"])
-    ctl, cand, benches = pr.get("control"), pr.get("candidate"), pr.get("benches")
+    ctl, benches = pr.get("control"), pr.get("benches")
     out: list[str] = []
     if ctl != lane["scaffold"]:
         out.append(f"lanes.default.paired.control: {ctl!r}, the lane's scaffold is {lane['scaffold']!r}")
-    if cand == ctl or candidate_pins(str(cand)) is None:
-        out.append(f"lanes.default.paired.candidate: {cand!r}, not another scaffold this runtime runs")
-    want = sorted(f"bench-t{d['trial']}-{x}" for x in (ctl, cand))
-    if not (isinstance(benches, list) and sorted(map(str, cast(list[Any], benches))) == want and len(set(want)) == 2):
-        out.append(f"lanes.default.paired.benches: {benches!r}, not the two arms {want}")
+    if ("candidate" in pr) == ("candidates" in pr):
+        out.append("lanes.default.paired: exactly one of `candidate` (one scaffold) and `candidates` (a list)")
+    cands = paired_candidates(pr)
+    if "candidates" in pr and not cands:
+        out.append(f"lanes.default.paired.candidates: {pr['candidates']!r}, not a list of one or more scaffolds")
+    key = "candidates" if "candidates" in pr else "candidate"
+    for c in cands:
+        if c == ctl or candidate_pins(c) is None:
+            out.append(f"lanes.default.paired.{key}: {c!r}, not another scaffold this runtime runs")
+    dup = sorted({c for c in cands if cands.count(c) > 1})
+    if dup:
+        out.append(f"lanes.default.paired.candidates: {dup} named more than once")
+    arms = [str(ctl), *cands]
+    want = sorted(f"bench-t{d['trial']}-{x}" for x in arms)
+    if not (
+        isinstance(benches, list)
+        and sorted(map(str, cast(list[Any], benches))) == want
+        and len(set(want)) == len(arms) >= 2
+    ):
+        out.append(f"lanes.default.paired.benches: {benches!r}, not the arms {want}")
     return out
 
 
-def paired_mismatch(plan: Json, d: Json, other: Json | None) -> list[str]:
-    """Where a paired bench's plan differs from what trial `d` approved for that arm, and from the other arm's plan
-    (`other`, None when it is not beside it), which must be a plan of the other arm that would pass too."""
+def paired_mismatch(plan: Json, d: Json, others: dict[str, Json | None]) -> list[str]:
+    """Where a paired bench's plan differs from what trial `d` approved for that arm, and from every other arm's plan
+    (`others`, by bench id; None when it is not beside it), each of which must be a plan of its arm that would pass
+    too."""
     out = _arm_mismatch(plan, d)
     benches = cast(list[str], cast(Json, pairing(d))["benches"])
-    other_id = next((b for b in benches if b != plan.get("trial")), None)
-    if other is None:
-        return [*out, "the other arm's plan is not beside it (plans/<other bench>.json): both arms are posted together"]
-    errs: list[Any] = list(_validator("prove2me_agent.runtime", "plan.schema.json").iter_errors(cast(Any, other)))  # pyright: ignore[reportUnknownMemberType]
-    if errs or other.get("trial") != other_id:
-        return [*out, f"plans/{other_id}.json: not a plan of {other_id}"]
-    theirs = _arm_mismatch(other, d)
-    if theirs:
-        out.append(f"the other arm's plan ({other_id}) differs from the settings: " + "; ".join(theirs))
-    if other.get("blocks") != plan.get("blocks"):
-        out.append(f"blocks: not those of {other_id} (both arms run the same leaves in the same orders)")
+    for other_id in (b for b in benches if b != plan.get("trial")):
+        other = others.get(other_id)
+        if other is None:
+            out.append(
+                f"plans/{other_id}.json, the plan of another arm, is not beside it: all arms are posted together"
+            )
+            continue
+        errs: list[Any] = list(_validator("prove2me_agent.runtime", "plan.schema.json").iter_errors(cast(Any, other)))  # pyright: ignore[reportUnknownMemberType]
+        if errs or other.get("trial") != other_id:
+            out.append(f"plans/{other_id}.json: not a plan of {other_id}")
+            continue
+        theirs = _arm_mismatch(other, d)
+        if theirs:
+            out.append(f"the other arm's plan ({other_id}) differs from the settings: " + "; ".join(theirs))
+        if other.get("blocks") != plan.get("blocks"):
+            out.append(f"blocks: not those of {other_id} (all arms run the same leaves in the same orders)")
     return out
 
 
@@ -302,15 +334,16 @@ def _paired_unapproved(plan: Json, settings_file: Path, plans_dir: Path | None) 
         bad = [f"lanes.default.paired.benches does not name {trial_id}"]
     if bad:
         return f"{trial_id}: a paired run's bench, but {settings_file.name}: " + "; ".join(bad)
-    benches = cast(list[str], cast(Json, pairing(d))["benches"])
-    other_id = next(b for b in benches if b != trial_id)
-    other: Json | None = None
-    if plans_dir is not None and (plans_dir / f"{other_id}.json").is_file():
+    others: dict[str, Json | None] = {}
+    for other_id in cast(list[str], cast(Json, pairing(d))["benches"]):
+        f = plans_dir / f"{other_id}.json" if plans_dir is not None else None
+        if other_id == trial_id or f is None or not f.is_file():
+            continue
         try:
-            other = cast(Json, json.loads((plans_dir / f"{other_id}.json").read_text(encoding="utf-8")))
+            others[other_id] = cast(Json, json.loads(f.read_text(encoding="utf-8")))
         except ValueError:
-            other = None
-    bad = paired_mismatch(plan, d, other)
+            others[other_id] = None
+    bad = paired_mismatch(plan, d, others)
     return (
         f"the paired bench differs from {settings_file.name} or its other arm (make both again from the approved "
         "settings): " + "; ".join(bad)
