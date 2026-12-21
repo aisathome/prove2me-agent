@@ -123,8 +123,13 @@ def test_a_dry_run_makes_the_research_posters_tasks_and_lines(tmp_path: Path, na
     cut = next(i for i, x in enumerate(lines) if x.startswith("budget table: "))
     assert "".join(x + "\n" for x in lines[:cut]) == (FIXTURE / "expected" / f"{name}.stdout.txt").read_text()
     plan = json.loads((FIXTURE / "root" / "plans" / f"{name}.json").read_text())
-    assert [x.splitlines()[0] for x in lines[cut:]] == [f"budget table: scaffold {plan['scaffold']}"]
-    assert "invariants: ok" in lines[-1]
+    # then the plan's compute, in GPU-h for these minute scaffolds
+    assert [x.splitlines()[0] for x in lines[cut:]] == [
+        f"budget table: scaffold {plan['scaffold']}",
+        "compute: plan t35",
+    ]
+    assert "invariants: ok" in lines[-2]
+    assert "completion tokens expected" not in lines[-1] and " GPU-h expected (every leaf at its case cap)" in lines[-1]
 
 
 def test_the_calibration_leaf_is_cut_to_its_block_cap() -> None:
@@ -462,6 +467,50 @@ def test_a_blocks_own_case_cap_may_only_be_tighter(tmp_path: Path) -> None:
         plan["blocks"][0]["case_cap"] = looser
         why = A.unapproved(plan, settings)
         assert why is not None and "looser than the approved 2.0 GPU-h" in why
+
+
+def v28_mh(root: Path) -> Json:
+    """The fixture's moderate-hard plan and settings on scaffold v28, which counts its caps in completion tokens."""
+    pins = A.candidate_pins("v28")
+    edit(root / "trials" / "t35.json", lambda d: d["lanes"]["moderate_hard"].update(scaffold="v28", pins=pins))
+    edit(root / "plans" / "t35-mh.json", lambda d: d.update(scaffold="v28", pins=pins))
+    return P.load(root / "plans" / "t35-mh.json")
+
+
+def test_a_token_scaffolds_cap_is_stated_in_tokens_where_the_approval_refuses(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    settings = root / "trials" / "t35.json"
+    plan = v28_mh(root)
+    assert A.unapproved(plan, settings) is None
+    plan["blocks"][0]["case_cap"] = {"gpu_h": 4.0}
+    why = A.unapproved(plan, settings)
+    assert why is not None and "looser than the approved 2.5 GPU-h (450,000 completion tokens under v28)" in why
+    plan["blocks"][0].pop("case_cap")
+    plan["case_cap"] = {"gpu_h": 3.0}
+    why = A.unapproved(plan, settings)
+    assert why is not None
+    assert "scaffold v28 cap 3.0 (540,000 completion tokens under v28): neither the lane's (v22, 2.0, its pins)" in why
+    assert "the moderate-hard leaves' (v28, 2.5 (450,000 completion tokens under v28))" in why
+
+
+def test_a_dry_run_states_a_token_scaffolds_compute_in_tokens(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    v28_mh(root)
+    lines: list[str] = []
+    assert PC.run(opts(root / "plans" / "t35-mh.json"), no_services(), lines.append) == 0
+    assert not any(x.startswith("note: ") and "a real post refuses" in x for x in lines)
+    compute = lines[-1].splitlines()
+    assert compute[0] == "compute: plan t35"
+    assert compute[1] == (
+        "- open-hard: 20 leaves on v28, case cap 2.5 GPU-h read as 450,000 completion tokens (630,000 with the "
+        "extension to 3.5 GPU-h); time backstop 5.0 GPU-h of model time (7.0 with the extension)"
+    )
+    assert compute[2] == (
+        "- total, 20 leaves: about 9,000,000 completion tokens expected (every leaf at its case cap), at most "
+        "12,600,000 completion tokens (every leaf at its extension; a round may end a step past its token cap); model "
+        "time at most 140.0 GPU-h (the time backstop)"
+    )
+    assert compute[3].startswith("- the bench budget, 2,700,000 completion tokens (15 GPU-h at 3,000 a model-minute)")
 
 
 def test_the_selections_own_settings_file_approves_the_plans_it_writes(tmp_path: Path) -> None:

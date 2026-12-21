@@ -629,6 +629,45 @@ def test_the_proposal_is_one_trial_and_a_leafs_lane_follows_its_class() -> None:
         Settings.from_dict(d | {"selection": d["selection"] | {"leaves": 9}}), res, {}, NOW, True
     )
     assert short["shortfall"] == 6 and "(3 of 9, shortfall 6)" in proposal.markdown(short)
+    # the compute: each part at its lane's cap, in GPU-h under a minute scaffold, the plans' texts as they were
+    assert [(p["part"], p["leaves"], p["scaffolds"]) for p in sel["compute"]] == [
+        ("calibration leaf", 1, ["v21"]),
+        ("default lane", 2, ["v21"]),
+        ("moderate-hard leaves", 1, ["v21"]),
+    ]
+    assert "## Compute" in md and "- default lane: 2 leaves on v21, case cap 2.0 GPU-h of model time" in md
+    assert "completion tokens expected" not in md and "- total, 4 leaves: about 8.0 GPU-h expected" in md
+    assert lane["text"].endswith("(the default lane) and the calibration leaf.")
+    assert mh["text"] == f"Trial {s.trial}'s moderate-hard leaves (1) on scaffold v21."
+    # a scaffold that counts completion tokens: its caps in tokens in the proposal and in its plans' texts
+    td = json.loads(json.dumps(d))
+    for ln in ("default", "moderate_hard"):
+        td["lanes"][ln]["scaffold"] = "v28"
+    t = Settings.from_dict(td)
+    tsel = proposal.selection_record(t, res, {}, NOW, dry_run=True)
+    tmd = proposal.markdown(tsel)
+    assert (
+        "- default lane: 2 leaves on v28, case cap 2.0 GPU-h read as 360,000 completion tokens (630,000 with the "
+        "extension to 3.5 GPU-h); time backstop 4.0 GPU-h of model time (7.0 with the extension)"
+    ) in tmd
+    assert "- total, 4 leaves: about 1,440,000 completion tokens expected" in tmd
+    assert "- the bench budget, 2,700,000 completion tokens" in tmd
+    tplans = proposal.plans(t, tsel)
+    assert tplans[f"t{t.trial}.json"]["text"].endswith(
+        "Scaffold v28 counts its caps in completion tokens: the default lane's case cap is 2.0 GPU-h (360,000 "
+        "completion tokens under v28)."
+    )
+    assert tplans[f"t{t.trial}-mh.json"]["text"].endswith(
+        "a leaf's case cap is 2.5 GPU-h (450,000 completion tokens under v28)."
+    )
+    only_mh = proposal.plans(t, {**tsel, "leaves": []})[f"t{t.trial}.json"]
+    assert only_mh["text"] == (
+        f"Trial {t.trial} also runs the calibration leaf on scaffold v28 at 1.5 GPU-h (270,000 completion tokens under "
+        "v28), the control across trials."
+    )
+    assert proposal.plans(s, {**sel, "leaves": []})[f"t{s.trial}.json"]["text"] == (
+        f"Trial {s.trial} also runs the calibration leaf on scaffold v21 at 1.5 GPU-h, the control across trials."
+    )
 
 
 def test_leaf_id_and_shortlist() -> None:

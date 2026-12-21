@@ -53,7 +53,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["case_cap_gpu_h"],
-          "properties": {"case_cap_gpu_h": {"type": "number", "exclusiveMinimum": 0}}
+          "properties": {"case_cap_gpu_h": {"type": "number", "exclusiveMinimum": 0, "description": "the case cap in GPU-h; a scaffold that counts completion tokens (`budget_unit`) reads it as gpu_h x 60 budget-minutes of its tokens_per_min tokens (runtime/compute.py states both)"}}
         },
         "moderate_hard": {
           "$ref": "#/$defs/lane",
@@ -106,7 +106,7 @@
       "required": ["scaffold", "case_cap_gpu_h"],
       "properties": {
         "scaffold": {"type": "string"},
-        "case_cap_gpu_h": {"type": "number", "exclusiveMinimum": 0},
+        "case_cap_gpu_h": {"type": "number", "exclusiveMinimum": 0, "description": "the case cap in GPU-h; a scaffold that counts completion tokens (`budget_unit`) reads it as gpu_h x 60 budget-minutes of its tokens_per_min tokens (runtime/compute.py states both)"},
         "pins": {"type": "object", "additionalProperties": {"type": "string"}},
         "ab": {"type": "object", "additionalProperties": false, "required": ["scaffold"], "properties": {"scaffold": {"type": "string", "pattern": "^v[0-9]+$"}}, "description": "an A/B within the lane's plan: the other scaffold its leaves are split with"}
       },

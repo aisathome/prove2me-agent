@@ -11,7 +11,7 @@
   },
   "$defs": {
     "case_cap": {
-      "description": "the leaf's hard budget: no model task once the leaf used `gpu_h` GPU-h (or ran `outlines` outlines); null: none",
+      "description": "the leaf's hard budget: no model task once the leaf used `gpu_h` GPU-h (or ran `outlines` outlines); null: none. Under a scaffold that counts completion tokens (`budget_unit`) `gpu_h` is read as gpu_h x 60 budget-minutes of its tokens_per_min tokens",
       "oneOf": [
         {"type": "null"},
         {
