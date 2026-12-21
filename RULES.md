@@ -134,6 +134,16 @@ then its leaves, harder class first: the run order is not the fill order. Writin
 earlier write left that the proposal no longer has. A saved choice that takes more from a source than the settings
 allow now is refused: the plan would state a limit its leaves do not keep.
 
+The proposal states the trial's compute for the approval (`runtime/compute.py`): each part (the calibration leaf, the
+default lane, the moderate-hard leaves) with its scaffold and case cap, and the totals, about every leaf at its case
+cap expected and every leaf at its extension at most, against the bench budget (2,700,000 completion tokens, the
+same as 15 GPU-h at 3,000 a model-minute). A scaffold that counts completion tokens (`budget_unit`) gets its caps in
+tokens: the case cap, still written in GPU-h, is read as GPU-h x 60 budget-minutes of its tokens a minute, with the
+extension and the time backstop on the model's own time (2.0 GPU-h under v28: 360,000 tokens, 630,000 with the
+extension, at most 4.0 GPU-h of model time, 7.0 with the extension), and a trial with such a lane is compared with
+the bench budget in tokens. The approval would otherwise be read in GPU-h while the leaves spend tokens. A minute
+scaffold keeps its GPU-h wording; `p2m-runtime post --dry-run` prints the same compute for a plan.
+
 ## Closing a trial (`state.py`, `cli.py`)
 
 | rule | reason |

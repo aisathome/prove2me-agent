@@ -4,7 +4,8 @@
 Nothing reaches the gateway or the store before every check has passed: the approval, the plan, every task's spec. A
 dry run makes the same tasks and bundles and posts nothing (it needs no configuration); `--json FILE` writes the tasks
 as they would be sent. The lines it prints are the research poster's (`would add ...`, `added ...`, `exists ...`); a dry
-run then prints the budget table of each scaffold the plan runs, at the plan's caps (`budget_table`).
+run then prints the budget table of each scaffold the plan runs, at the plan's caps (`budget_table`), and the plan's
+compute (`compute`: each leaf's case cap, in completion tokens under a token scaffold, the totals and the bench budget).
 
 Routing (runners with a lane per release): `--kind K` queues and pins every task as K, one of the kinds its scaffold
 may be claimed as (its claim kind or the canary kind), so the lane that claims K, and the release that lane runs, takes
@@ -187,9 +188,18 @@ def _run(o: Options, services: Services, out: Out) -> int:
 
         for sc, rg in BT.plan_regimes(plan):
             out(BT.render(sc, rg).rstrip("\n"))
+        out(compute_text(plan, tasks))
     if tasks and not o.dry_run:
         C.after_post(plan, tasks, _open(services.campaigns, "the campaigns"), Registry(root / "leaves.jsonl"), root)
     return 0
+
+
+def compute_text(plan: Json, tasks: list[Json]) -> str:
+    """The plan's compute (`compute.lines`): its leaves' caps, in completion tokens under a token scaffold, the totals
+    and the bench budget, for the approval text."""
+    from prove2me_agent.runtime import compute
+
+    return "\n".join([f"compute: plan {plan['trial']}", *compute.lines(compute.plan_parts(tasks))])
 
 
 def only_leaves(tasks: list[Json], leaves: tuple[str, ...]) -> list[Json]:

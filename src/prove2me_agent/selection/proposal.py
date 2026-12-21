@@ -11,6 +11,12 @@ whole trial lacks.
 A plan is written only for leaves whose status, submissions and decompositions were fetched live in one shortlist
 refresh within the last SHORTLIST_MAX_AGE_MIN minutes and show them still open, unsubmitted and unreduced. A dry run
 writes everything marked as a dry run and needs no refresh.
+
+The record's `compute` is the trial's leaves by part (the calibration leaf, the default lane, the moderate-hard
+leaves), each with its scaffolds and case cap; proposal.md states it in the unit each scaffold counts
+(`runtime/compute.py`): GPU-h for a minute scaffold, completion tokens (and the time backstop) for a token scaffold,
+with the totals against the bench budget. A plan's text states a token scaffold's case cap in tokens too; a minute
+scaffold's text is unchanged.
 """
 
 from __future__ import annotations
@@ -18,6 +24,8 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 from typing import Any, TypedDict
+
+from prove2me_agent.runtime import compute
 
 from . import choose, rubric
 from .cache import hours_between
@@ -158,7 +166,56 @@ def selection_record(s: Settings, result: Result, existing: dict[str, str], asof
         "filled": {c: by_class[c] for c in choose.FILL_ORDER},
         "shortfall": max(0, s.size - len(chosen)),
         "moderate_hard": [leaf_record(x, "hard", existing) for x in result["moderate_hard"]],
+        "compute": compute_parts(s, len(a["default"]), len(result["moderate_hard"])),
     }
+
+
+def compute_parts(s: Settings, lane_leaves: int, mh_leaves: int) -> list[dict[str, Any]]:
+    """The trial's leaves by part, as the plans run them: the calibration leaf on the default lane's scaffold at its
+    own cap, the default lane's leaves and the moderate-hard leaves on their lanes' scaffolds and caps (the plans this
+    module writes name no A/B, so neither does the compute)."""
+    lanes = s.raw["lanes"]
+    d, mh = lanes["default"], lanes["moderate_hard"]
+    return [
+        {
+            "part": "calibration leaf",
+            "leaves": 1,
+            "scaffolds": [d["scaffold"]],
+            "case_cap_gpu_h": lanes["calibration"]["case_cap_gpu_h"],
+        },
+        {
+            "part": "default lane",
+            "leaves": lane_leaves,
+            "scaffolds": [d["scaffold"]],
+            "case_cap_gpu_h": d["case_cap_gpu_h"],
+        },
+        {
+            "part": "moderate-hard leaves",
+            "leaves": mh_leaves,
+            "scaffolds": [mh["scaffold"]],
+            "case_cap_gpu_h": mh["case_cap_gpu_h"],
+        },
+    ]
+
+
+def compute_lines(parts: list[dict[str, Any]]) -> list[str]:
+    """The record's `compute` in the words of `runtime/compute.py`."""
+    return compute.lines(
+        compute.Part(
+            label=str(p["part"]),
+            leaves=int(p["leaves"]),
+            caps=tuple(compute.leaf_cap(str(sc), float(p["case_cap_gpu_h"])) for sc in p["scaffolds"]),
+        )
+        for p in parts
+    )
+
+
+def _token_caps(lane: LaneSettings, whose: str) -> str:
+    """A sentence for a plan's text when the lane's scaffold counts tokens: `whose` case cap in tokens; "" otherwise."""
+    sc, cap = lane["scaffold"], lane["case_cap_gpu_h"]
+    if not compute.token_note(sc, cap):
+        return ""
+    return f" Scaffold {sc} counts its caps in completion tokens: {whose} case cap is {compute.cap_text(sc, cap)}."
 
 
 def _plan_head(s: Settings, lane: LaneSettings) -> dict[str, Any]:
@@ -191,7 +248,7 @@ def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "case_cap": {"gpu_h": lanes["default"]["case_cap_gpu_h"]},
             "per_source": s.per_source,
             "text": f"Trial {s.trial} runs scaffold {lanes['default']['scaffold']} on {len(xs)} easy or moderate open "
-            "leaves (the default lane) and the calibration leaf.",
+            "leaves (the default lane) and the calibration leaf." + _token_caps(lanes["default"], "the default lane's"),
             "blocks": [
                 {
                     "group": "calibration",
@@ -223,7 +280,8 @@ def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
         cal_plan["campaign_part"] = "calibration leaf"
         cal_plan["text"] = (
             f"Trial {s.trial} also runs the calibration leaf on scaffold {lanes['default']['scaffold']} at "
-            f"{lanes['calibration']['case_cap_gpu_h']} GPU-h, the control across trials."
+            f"{compute.cap_text(lanes['default']['scaffold'], lanes['calibration']['case_cap_gpu_h'])}, the control "
+            "across trials."
         )
     if mh:
         mh_scaffold = lanes["moderate_hard"]["scaffold"]
@@ -235,7 +293,8 @@ def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 f"Trial {s.trial} runs scaffold {mh_scaffold} on {len(mh)} moderate-hard leaves (the main lane)."
                 if mh_main
                 else f"Trial {s.trial}'s moderate-hard leaves ({len(mh)}) on scaffold {mh_scaffold}."
-            ),
+            )
+            + _token_caps(lanes["moderate_hard"], "a leaf's"),
             "blocks": [
                 {
                     "group": "open-hard",
@@ -291,6 +350,15 @@ def markdown(sel: dict[str, Any]) -> str:
             f"| {x['leaf_id']} | {x['theorem_name']} | {x['reading']['class']} | {x['created_by']} | "
             f"{x['source']} | {note} |"
         )
+    if sel.get("compute"):  # a record written before it has none
+        lines += [
+            "",
+            "## Compute",
+            "",
+            "Each leaf at its lane's case cap; a token scaffold's caps in completion tokens.",
+            "",
+            *compute_lines(sel["compute"]),
+        ]
     if sel.get("run"):
         lines += ["", *run_lines(sel["run"])]
     return "\n".join(lines) + "\n"

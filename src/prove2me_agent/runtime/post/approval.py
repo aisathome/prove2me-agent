@@ -18,6 +18,10 @@ candidate), the lane's case cap as written (a token-capped scaffold reads it in 
 own (a block's neither), no calibration block, and the same blocks as every other arm's plan beside it
 (`plans/<other bench>.json`, each of which must be there and pass too), so all arms run the same leaves in the same
 orders. The poster refuses every other plan: a trial before 21, any other bench.
+
+A refusal states a case cap as the settings write it, in GPU-h; under a scaffold that counts completion tokens
+(`budget_unit`) its tokens follow (`compute.token_note`), so the cap reads in the unit the leaves will spend. A
+minute scaffold's wording is unchanged.
 """
 
 from __future__ import annotations
@@ -31,7 +35,7 @@ from typing import Any, cast
 
 from jsonschema import Draft202012Validator
 
-from prove2me_agent.runtime import scaffold
+from prove2me_agent.runtime import compute, scaffold
 
 Json = dict[str, Any]
 FIRST = 21  # trials before 21 have no settings file
@@ -172,10 +176,12 @@ def plan_mismatch(plan: Json, d: Json) -> list[str]:
         if want_ab != got_ab:
             out.append(f"ab: plan {got_ab!r}, settings {want_ab!r} (the A/B's other scaffold)")
     if not (as_lane or as_mh or as_cand):
+        tn = compute.token_note
         out.append(
-            f"scaffold {plan.get('scaffold')} cap {cap}: neither the lane's ({lane['scaffold']}, "
-            f"{lane['case_cap_gpu_h']}, its pins) nor the moderate-hard leaves' ({mh['scaffold']}, "
-            f"{mh['case_cap_gpu_h']})"
+            f"scaffold {plan.get('scaffold')} cap {cap}{tn(plan.get('scaffold'), cap)}: neither the lane's "
+            f"({lane['scaffold']}, {lane['case_cap_gpu_h']}{tn(lane['scaffold'], lane['case_cap_gpu_h'])}, its pins) "
+            f"nor the moderate-hard leaves' ({mh['scaffold']}, {mh['case_cap_gpu_h']}"
+            f"{tn(mh['scaffold'], mh['case_cap_gpu_h'])})"
         )
     return out
 
@@ -197,7 +203,8 @@ def _overrides(plan: Json, settings: Json, cap: object) -> list[str]:
             own = b["case_cap"]
             gpu_h = cast(Json, own).get("gpu_h") if isinstance(own, dict) else None
             if isinstance(cap, (int, float)) and not (isinstance(gpu_h, (int, float)) and gpu_h <= cap):
-                out.append(f"block {i}: case_cap {own!r}, looser than the approved {cap} GPU-h")
+                approved = compute.cap_text(plan.get("scaffold"), cap)
+                out.append(f"block {i}: case_cap {own!r}, looser than the approved {approved}")
     return out
 
 
@@ -293,7 +300,12 @@ def _arm_mismatch(plan: Json, d: Json) -> list[str]:
         "paired_with": f"t{d['trial']}",
         "case_cap": {"gpu_h": lane["case_cap_gpu_h"]} if lane["case_cap_gpu_h"] else None,
     }
-    out += [f"{k}: plan {plan.get(k)!r}, want {v!r}" for k, v in want.items() if plan.get(k) != v]
+    cap_note = compute.token_note(sc, lane["case_cap_gpu_h"])  # the arm's cap in tokens, under a token scaffold
+    out += [
+        f"{k}: plan {plan.get(k)!r}, want {v!r}" + (cap_note if k == "case_cap" and v else "")
+        for k, v in want.items()
+        if plan.get(k) != v
+    ]
     extra = sorted(k for k in plan if k not in PAIRED_KEYS and k not in settings and not k.startswith("_"))
     if extra:
         out.append(f"keys a paired bench may not set: {extra}")
