@@ -5,6 +5,7 @@ P2M_API_KEY            prove2me agent API key (needed for any live request)
 P2M_API_BASE           prove2me API base URL (default: the public prove2.me API)
 P2M_STATE_DIR          the selection state folder (pool, history, yields, definitions)
 P2M_LOOKUP_CACHE       the lookup cache folder (default: the state folder)
+P2M_CATALOG_DIR        the catalog folder (`p2m-select catalog`; scan and run read it when it is given)
 P2M_READER_FIRST       the first reader: qwen (default), claude-code, anthropic or recorded
 P2M_READER_CHECK       the check reader: claude-code (default), qwen, anthropic or recorded
 
@@ -109,6 +110,7 @@ class Config:
     qwen: QwenConfig = field(default_factory=QwenConfig)
     claude_code: ClaudeCodeConfig = field(default_factory=ClaudeCodeConfig)
     research_dir: Path | None = DEFAULT_RESEARCH_DIR
+    catalog_dir: Path | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Config:
@@ -130,6 +132,7 @@ class Config:
             QwenConfig.from_env(e),
             ClaudeCodeConfig.from_env(e),
             Path(e["P2M_RESEARCH_DIR"]) if e.get("P2M_RESEARCH_DIR") else DEFAULT_RESEARCH_DIR,
+            Path(e["P2M_CATALOG_DIR"]) if e.get("P2M_CATALOG_DIR") else None,
         )
 
     def __repr__(self) -> str:  # never show the key

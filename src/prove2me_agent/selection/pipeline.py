@@ -91,6 +91,9 @@ class Run:
     recheck_snap: Snapshot = field(default_factory=empty_snapshot)
     unreadable: dict[str, dict[str, str]] = field(default_factory=_unreadable)  # kind -> {name: why}
     checkpoint: Callable[[], None] | None = None
+    closed: frozenset[str] = frozenset()  # what the catalog knows is no longer open: never ranked
+    backlog: list[str] = field(default_factory=lambda: list[str]())  # read theorems from the catalog, held as in hand
+    extra_rows: Mapping[str, Row] = field(default_factory=lambda: dict[str, Row]())  # their rows, when not in the pool
 
     def __post_init__(self) -> None:
         self._at: str = self.now or utcnow()  # the run's clock and its cap, as the fields give them or their defaults
@@ -100,7 +103,7 @@ class Run:
         self.lk = Lookups(self.client, self.cache, self.defs, self.settings.rev, now=self._at)
         self._cap: int = self.settings.budget() if self.budget is None else self.budget
         self.budget = self._cap
-        self.rows = {r["theorem_id"]: r for r in self.state.pool}
+        self.rows = {**self.extra_rows, **{r["theorem_id"]: r for r in self.state.pool}}
         self.ranked: list[Row] = []
         # empty until `rank` (or a resumed run's saved ranking) fills it
         self.rank_info: ranking.RankInfo = cast(ranking.RankInfo, {})
@@ -192,12 +195,18 @@ class Run:
     def recheck_items(self, ids: Iterable[str]) -> list[Candidate]:
         return [self._item(self.rows[t], self.recheck_snap, None) for t in ids if t in self.rows]
 
-    def _mh_in_hand(self) -> list[str]:
-        return [t for t in self.settings.mh_in_hand if t not in self.settings.in_hand]
+    def held(self) -> list[str]:
+        """The leaves in hand, each once: the settings' (default lane, then moderate-hard), then the catalog's
+        backlog."""
+        out: list[str] = []
+        for t in [*self.settings.in_hand, *self.settings.mh_in_hand, *self.backlog]:
+            if t not in out:
+                out.append(t)
+        return out
 
     def candidates(self) -> list[Candidate]:
         """Every candidate of the run in candidate order: the leaves in hand as rechecked, then the lookups."""
-        return self.recheck_items([*self.settings.in_hand, *self._mh_in_hand()]) + self.items()
+        return self.recheck_items(self.held()) + self.items()
 
     def _budget_left(self, need: int = MIN_LEFT) -> bool:
         # the cap as it is now: a caller may lower `budget` after the run was made
@@ -206,8 +215,9 @@ class Run:
     # ------------------------------------------------------------------ steps
 
     def recheck(self) -> None:
-        """The leaves in hand (default lane and moderate-hard), fetched live again with their parent check."""
-        ids = [*self.settings.in_hand, *self._mh_in_hand()]
+        """The leaves in hand (default lane, moderate-hard, the backlog), fetched live again with their parent
+        check."""
+        ids = self.held()
         rows = [self.rows[t] for t in ids if t in self.rows]
         with self.timed("recheck"):
             self.lk.refresh(rows, self.recheck_snap)
@@ -216,7 +226,9 @@ class Run:
         self._save()
 
     def rank(self) -> list[Row]:
-        rows = self.state.eligible(self.settings.per_ns, self.settings.per_ns_proven, self.settings.in_hand)
+        rows = self.state.eligible(
+            self.settings.per_ns, self.settings.per_ns_proven, [*self.settings.in_hand, *self.backlog], self.closed
+        )
         young = {r["theorem_id"] for r in rows if r.get("window") == self.settings.trial}
         with self.timed("rank"):
             self.ranked, self.rank_info = ranking.rank(
@@ -314,7 +326,7 @@ class Run:
 
     def result(self, stopped: str = "rows") -> Result:
         its = self.items()
-        rc = self.recheck_items([*self.settings.in_hand, *self._mh_in_hand()])
+        rc = self.recheck_items(self.held())
         f = choose.fill(rc + its, self.settings.size, self.settings.reserves, self.settings.per_source)
         return {
             "stopped": stopped,

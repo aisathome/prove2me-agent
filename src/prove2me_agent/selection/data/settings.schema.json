@@ -36,6 +36,7 @@
         "submissions_out": {"enum": ["any", "accepted_or_pending"]},
         "in_hand": {"$ref": "#/$defs/theorems"},
         "mh_in_hand": {"$ref": "#/$defs/theorems"},
+        "backlog": {"type": "integer", "minimum": 0, "description": "The most read theorems from the catalog that the run rechecks as leaves in hand: open at the catalog's last refresh, never taken, with a reading a trial could take, best first. 0 (the default) takes none."},
         "own_accounts": {"type": "array", "items": {"type": "string"}, "description": "Our prove2me usernames: their theorems are not candidates. Required, so that a missing list cannot let them through; [] when there are none."},
         "platform_broken": {"$ref": "#/$defs/theorems", "description": "Theorems whose proofs prove2me's own check rejects; {} when there are none."}
       },

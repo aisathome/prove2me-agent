@@ -122,10 +122,17 @@ class State:
         """Namespaces with a confirmed easy/moderate reading: they may give more than `per_ns` candidates."""
         return frozenset(ns_key(n) for n, x in self.readings.items() if "signals" in x and rubric.confirmed(x))
 
-    def eligible(self, per_ns: int, per_ns_proven: int, in_hand: Collection[str] | None = None) -> list[Row]:
-        """The pool in pre-rank order, without what any selection looked up or took and without the leaves in hand,
-        and at most `per_ns` candidates a namespace (`per_ns_proven` in a proven one) counting earlier lookups."""
-        excluded = set(self.looked) | set(in_hand or ())
+    def eligible(
+        self,
+        per_ns: int,
+        per_ns_proven: int,
+        in_hand: Collection[str] | None = None,
+        closed: Collection[str] = (),
+    ) -> list[Row]:
+        """The pool in pre-rank order, without what any selection looked up or took, without the leaves in hand and
+        without what the catalog knows is closed (`closed`), and at most `per_ns` candidates a namespace
+        (`per_ns_proven` in a proven one) counting earlier lookups."""
+        excluded = set(self.looked) | set(in_hand or ()) | set(closed)
         proven = self.proven_namespaces()
         counts = Counter(ns_key(n) for n in self.looked.values() if n)
         out: list[Row] = []

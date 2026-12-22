@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """p2m-select: one trial's selection, step by step.
 
-    p2m-select scan    --settings tN.json --run DIR     the window scan into the pool
+    p2m-select catalog --settings tN.json --run DIR     refresh the catalog: every open theorem, paged
+    p2m-select scan    --settings tN.json --run DIR     the window scan into the pool (from the catalog when given)
     p2m-select run     --settings tN.json --out DIR     recheck, rank, look up, read, choose; a dry-run proposal
                                                         (headless and resumable: run it again to resume)
     p2m-select refresh --settings tN.json --run DIR     fetch the chosen leaves live again (the shortlist refresh)
@@ -13,23 +14,25 @@
     p2m-select failed-pool --tasks FILE --trials t21-t45[,bench-...] --run DIR
                                                         DIR/leaf-runs.json from a saved task list, offline
 
-The state folder is --state or P2M_STATE_DIR; the prove2me key is P2M_API_KEY; the readers are --reader-first and
---reader-check, or P2M_READER_FIRST and P2M_READER_CHECK (default: qwen first, claude-code check; see config.py).
+The state folder is --state or P2M_STATE_DIR; the catalog folder is --catalog or P2M_CATALOG_DIR; the prove2me key
+is P2M_API_KEY; the readers are --reader-first and --reader-check, or P2M_READER_FIRST and P2M_READER_CHECK (default:
+qwen first, claude-code check; see config.py).
 `--out` and `--run` name the same run folder. See README.md.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import fcntl
 import gzip
 import hashlib
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from . import api, choose, failed_pool, headless, migrate, proposal, readers, scan
+from . import api, catalog, choose, failed_pool, headless, migrate, proposal, readers, scan, screens
 from .cache import Cache
 from .config import READERS, RESEARCH_LOOKUP_CACHE, Config
 from .lookups import empty_snapshot
@@ -71,15 +74,66 @@ def _say(m: str) -> None:
     print(m, file=sys.stderr, flush=True)
 
 
+CATALOG_FRESH_H = 3  # scan and run read a catalog refreshed at most this many hours ago
+
+
+def _catalog(a: argparse.Namespace, s: Settings, what: str, fresh: bool = True) -> catalog.Catalog | None:
+    """The catalog a scan or run reads, or None when none is given. Refused when its last refresh is of another
+    environment, did not finish, or (`fresh`) is older than CATALOG_FRESH_H hours."""
+    if a.catalog is None:
+        return None
+    cat = catalog.Catalog.load(a.catalog)
+    m = cat.meta
+    if m is None:
+        raise SystemExit(f"{what}: the catalog in {a.catalog} was never refreshed: run p2m-select catalog")
+    if m["rev"] != s.rev:
+        raise SystemExit(f"{what}: the catalog lists environment {m['rev']}, the settings {s.rev}")
+    if not m["complete"]:
+        raise SystemExit(f"{what}: the catalog's last refresh stopped early ({m.get('stopped')}): run it again")
+    age = dt.datetime.fromisoformat(utcnow()[:19]) - dt.datetime.fromisoformat(m["asof"][:19])
+    if fresh and age > dt.timedelta(hours=CATALOG_FRESH_H):
+        raise SystemExit(f"{what}: the catalog was refreshed {m['asof']}, over {CATALOG_FRESH_H} h ago: run it again")
+    return cat
+
+
+def cmd_catalog(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
+    if a.catalog is None:
+        raise SystemExit("catalog: give --catalog DIR or set P2M_CATALOG_DIR")
+    a.catalog.mkdir(parents=True, exist_ok=True)
+    cat = catalog.Catalog.load(a.catalog)
+    if cat.meta is not None and cat.meta["rev"] != s.rev:
+        raise SystemExit(f"catalog: {a.catalog} lists environment {cat.meta['rev']}, the settings {s.rev}")
+    known = (cat.meta or {}).get("total") or 60_000
+    c = _client(cfg, 2 * (known // (catalog.PAGE - catalog.OVERLAP)) + 50)
+    m = cat.refresh(c, s.rev, utcnow(), s.own_accounts)
+    cat.save()
+    write_json(a.run / "catalog.json", m)
+    print(
+        f"catalog: {m['rows']} open listed (total {m['total']}), {m['new']} new, {m['closed']} closed since, "
+        f"{m['open']} open in the catalog; {m['pages']} pages, {m['requests']} requests, complete {m['complete']}"
+        + (f", stopped: {m['stopped']}" if "stopped" in m else "")
+    )
+    if not m["complete"]:
+        raise SystemExit("catalog: the refresh did not finish; scan and run refuse the catalog until one does")
+
+
 def cmd_scan(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
     floor = st.extra.get("scan_floor") or a.floor
     if not floor:
         raise SystemExit("scan: no floor (the state has none): give --floor YYYY-MM-DDTHH:MM:SS")
-    c = _client(cfg, None)
-    res = scan.scan_window(c, s.rev, floor, utcnow())
+    cat = _catalog(a, s, "scan")
+    now = utcnow()
+    if cat is not None:
+        young = dt.datetime.fromisoformat(now[:19]) - dt.timedelta(days=screens.MIN_AGE_DAYS)
+        res = cat.scan(floor, now, young.isoformat())
+        requests = 0
+    else:
+        c = _client(cfg, None)
+        res = scan.scan_window(c, s.rev, floor, now)
+        requests = c.requests
     passed, dropped = scan.screen_window(res, s.rev, st.taken, s.own_accounts)
     write_json(a.run / "scan.json.gz", {**res, "passed": passed, "dropped": dropped}, indent=None)
-    print(f"scan: {len(res['rows'])} rows, {len(passed)} passed, complete {res['complete']}, {c.requests} requests")
+    print(f"scan: {len(res['rows'])} rows, {len(passed)} passed, complete {res['complete']}, {requests} requests")
 
 
 def cmd_run(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
@@ -87,17 +141,54 @@ def cmd_run(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
     if sc and sc["complete"]:
         st.add_rows(sc["passed"], window=s.trial)
     cache = Cache.load(cfg.cache_dir or a.state, s.rule)
+    closed, held, extra = _from_catalog(a, s, st)
     budget = max(0, s.budget(len(s.in_hand)) - headless.requests_spent(a.run))
     reader = _reader(a, cfg)
     c = _client(cfg, budget)
     try:
-        headless.run(s, st, c, reader, cache, a.run, budget=budget, mh_parent=a.mh_parent)
+        headless.run(
+            s,
+            st,
+            c,
+            reader,
+            cache,
+            a.run,
+            budget=budget,
+            mh_parent=a.mh_parent,
+            closed=closed,
+            backlog=held,
+            extra_rows=extra,
+        )
     except readers.ReaderUnavailable as e:
         raise SystemExit(
             f"run: stopped, the reader is unavailable: {e}. Start the same command again to resume."
         ) from None
     except api.StopRun as e:
         raise SystemExit(f"run: stopped, prove2me is busy: {e}. Start the same command again to resume.") from None
+
+
+def _from_catalog(a: argparse.Namespace, s: Settings, st: State) -> tuple[frozenset[str], list[str], dict[str, Row]]:
+    """What a run takes from the catalog: the theorems it knows are closed, the backlog (kept in the run folder, so a
+    resumed run holds the same leaves) and the backlog's rows that are not in the pool. A run folder that holds a
+    backlog keeps it even without the catalog, and a resumed run reads the catalog at any age (its backlog is
+    already chosen; the closed theorems only grow)."""
+    saved: catalog.SavedBacklog | None = cast("catalog.SavedBacklog | None", read_json(a.run / "backlog.json"))
+    cat = _catalog(a, s, "run", fresh=saved is None)
+    if saved is None:
+        if cat is None:
+            return frozenset(), [], {}
+        pool = {r["theorem_id"]: r for r in st.pool}
+        rows = {**cat.rows, **pool}
+        out = set(st.taken) | set(s.in_hand) | set(s.mh_in_hand) | set(s.platform_broken)
+        entries = catalog.backlog(cat, st.readings, rows, out, s.backlog) if s.backlog else []
+        saved = {
+            "catalog_asof": cat.meta["asof"] if cat.meta else None,
+            "entries": entries,
+            "rows": {e["theorem_id"]: rows[e["theorem_id"]] for e in entries if e["theorem_id"] not in pool},
+        }
+        write_json(a.run / "backlog.json", saved)
+    closed = cat.closed() if cat is not None else frozenset[str]()
+    return closed, [e["theorem_id"] for e in saved["entries"]], dict(saved["rows"])
 
 
 def _chosen_rows(res: dict[str, Any]) -> list[Row]:
@@ -263,7 +354,14 @@ def cmd_failed_pool(a: argparse.Namespace) -> None:
     )
 
 
-COMMANDS = {"scan": cmd_scan, "run": cmd_run, "refresh": cmd_refresh, "write": cmd_write, "close": cmd_close}
+COMMANDS = {
+    "catalog": cmd_catalog,
+    "scan": cmd_scan,
+    "run": cmd_run,
+    "refresh": cmd_refresh,
+    "write": cmd_write,
+    "close": cmd_close,
+}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -272,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--settings", type=Path)
     ap.add_argument("--run", "--out", dest="run", type=Path, help="the run folder")
     ap.add_argument("--state", type=Path, help="the state folder (default: P2M_STATE_DIR)")
+    ap.add_argument("--catalog", type=Path, help="the catalog folder (default: P2M_CATALOG_DIR)")
     ap.add_argument("--reader", choices=READERS, help="one reader backend for both roles")
     ap.add_argument("--reader-first", choices=READERS, help="the first reader (default: P2M_READER_FIRST, else qwen)")
     ap.add_argument(
@@ -304,6 +403,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     cfg = Config.from_env()
     a.state = a.state or cfg.state_dir
+    a.catalog = a.catalog or cfg.catalog_dir
     if a.state is None:
         raise SystemExit("no state folder: give --state or set P2M_STATE_DIR")
     if a.command == "migrate-state":

@@ -9,9 +9,9 @@ included), and `cap` is a hard limit on them: a request that would pass it is re
 
 How a GET that prove2me did not answer usefully (429, 5xx) is retried is the caller's `Policy`:
 
-- `SELECTION` (the selection's read-only client, the default): wait `pace_before` (0.5 s) before every GET, retry
-  once after 60 s, then stop the run (`StopRun`): a busy server is a reason to stop, not to push. A network error is
-  raised as it is.
+- `SELECTION` (the selection's read-only client, the default): wait `pace_before` (0.2 s) before every GET, retry
+  once after 60 s (longer when a 429's Retry-After asks for it), then stop the run (`StopRun`): a busy server is a
+  reason to stop, not to push. A network error is raised as it is.
 - `SUBMIT` (the runtime's submit task): retry a GET, a network error or an unreadable answer included, after each of
   5, 20, 60, 180 and 300 s (a 429's Retry-After lengthens the wait), then raise `Transient`; a quarter second after
   every answered GET. The token refresh is retried the same way.
@@ -88,9 +88,9 @@ SELECTION = Policy(
     waits=(60.0,),
     exhausted="stop",
     network=False,
-    retry_after=False,
+    retry_after=True,
     refresh_retries=False,
-    pace_before=0.5,
+    pace_before=0.2,
     pace_after=0.0,
     refresh_timeout=30.0,
 )

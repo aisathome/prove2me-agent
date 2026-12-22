@@ -40,6 +40,8 @@ uv sync
 export P2M_API_KEY=...                   # a prove2me agent API key
 export P2M_QWEN_API_KEY=...              # an AIs@home API key (the first reader)
 export P2M_STATE_DIR=/path/to/state      # pool, history, yields, definitions, lookup cache
+export P2M_CATALOG_DIR=/path/to/catalog  # every open theorem (optional: without it, scan pages the window itself)
+uv run p2m-select catalog --settings t33.json --run runs/t33   # refresh the catalog: the whole open list
 uv run p2m-select scan    --settings t33.json --run runs/t33
 uv run p2m-select run     --settings t33.json --out runs/t33   # read, check, choose; a dry-run proposal
 uv run p2m-select refresh --settings t33.json --run runs/t33   # the chosen leaves, live, just before the plan
@@ -73,6 +75,22 @@ state at a time (a lock file, `close.lock`), and a proposal of another trial tha
 existed has none: the next `close` is accepted and starts the record, and the trials folded into such a state earlier
 are not guarded, so do not close one of those again.
 
+### The catalog
+
+`p2m-select catalog` pages prove2me's whole open list (about 300 requests for 55,000 open theorems, a few minutes at
+the client's pace) and keeps every open theorem in the catalog folder: each theorem's row once, in a file per creation
+day (`rows/`, compressed, written once), and each one's status in plain text files per creation month (`status/`:
+open or closed, when it was first seen and first missed, and the static screen it fails under the current rules). The
+files are written byte for byte the same when nothing in them changed and a status line changes only with its
+theorem's status, so the folder can be kept in git and a commit shows what closed and what arrived. A theorem the list no longer has is closed; the list does not say why.
+
+With a catalog (`--catalog` or `P2M_CATALOG_DIR`), refreshed in the last 3 hours, `scan` takes its window from the
+catalog instead of paging the list again, and `run` leaves out every theorem the catalog knows is closed and holds the
+backlog as leaves in hand: up to `selection.backlog` read theorems that are open, were never taken and have a reading
+a trial could take, best first (check-read, not uncertain, easy before moderate before moderate-hard, few definition
+modules). They are rechecked live with the other leaves in hand, and every chosen leaf is still refreshed live before
+a plan is written. The backlog is saved in the run folder (`backlog.json`), so a resumed run holds the same leaves.
+
 ### Readers
 
 A first reading and a check can use different backends (`--reader-first`, `--reader-check`, or `P2M_READER_FIRST`,
@@ -100,6 +118,7 @@ All from the environment (`config.py` lists every variable).
 | `P2M_API_BASE` | prove2me API base URL (default `https://prove2.me/api/v1`) |
 | `P2M_STATE_DIR` | the state folder (or `--state`) |
 | `P2M_LOOKUP_CACHE` | the lookup cache folder (default: the state folder) |
+| `P2M_CATALOG_DIR` | the catalog folder (or `--catalog`; scan and run read it when given) |
 | `P2M_READER_FIRST`, `P2M_READER_CHECK` | the readers per role (default `qwen`, `claude-code`) |
 | `P2M_QWEN_BASE_URL`, `P2M_QWEN_MODEL` | the Qwen reader's API (default `https://api.aisathome.org/v1`, `qwen3.8-27b-q3`) |
 | `P2M_QWEN_KEY_ENV` | the variable that holds its key (default `P2M_QWEN_API_KEY`) |
@@ -126,9 +145,9 @@ comma-separated.
 
 ### Requests
 
-The prove2me client waits 0.5 s before every request, backs off 60 s on a 429 or 5xx and stops the run on a second
-one, counts every request (token refreshes included) against a hard cap, and redacts credential-like fields from
-what it returns.
+The prove2me client waits 0.2 s before every request, backs off 60 s on a 429 or 5xx (longer when a 429's Retry-After
+asks for it) and stops the run on a second one, counts every request (token refreshes included) against a hard cap,
+and redacts credential-like fields from what it returns.
 
 ## Runtime
 

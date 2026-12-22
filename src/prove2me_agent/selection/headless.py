@@ -14,6 +14,7 @@ The folder:
     snapshot.json.gz      what the lookups saw (and recheck.json.gz: the leaves in hand)
     definitions.json.gz   the definitions resolved so far
     readings.json         this run's readings (first readings and checks)
+    backlog.json          the read theorems taken from the catalog as leaves in hand (kept on a resume)
     unreadable.json       candidates whose reader output could not be read, and why (not asked again on a resume;
                           remove the file to have them asked again)
     result.json.gz        the candidates and the choice
@@ -31,7 +32,7 @@ from . import api, proposal, readers
 from .cache import Cache
 from .pipeline import Result, Run
 from .settings import Settings
-from .shapes import Candidate, Snapshot
+from .shapes import Candidate, Row, Snapshot
 from .state import State
 from .store import read_json, utcnow, write_json, write_text
 
@@ -97,6 +98,9 @@ def run(
     mh_parent: int = 0,
     now: str | None = None,
     log: Callable[[str], None] = print,
+    closed: frozenset[str] = frozenset(),
+    backlog: list[str] | None = None,
+    extra_rows: Mapping[str, Row] | None = None,
 ) -> dict[str, Any]:
     """One attempt at the run in `out` (a new one, or the resumption of an earlier one). Returns the dry-run
     selection record. `budget` is what this attempt may spend (the earlier attempts' requests already taken off)."""
@@ -119,6 +123,9 @@ def run(
         snap=read_json(out / "snapshot.json.gz") or _empty(),
         recheck_snap=read_json(out / "recheck.json.gz") or _empty(),
         unreadable={k: dict(unread.get(k, {})) for k in ("first", "check")},
+        closed=closed,
+        backlog=list(backlog or []),
+        extra_rows=dict(extra_rows or {}),
     )
     r.defs.update(read_json(out / "definitions.json.gz", {}) or {})
     resumed = {"readings": len(r.readings), "snapshot": len(r.snap.get("subs", {}))}
@@ -162,7 +169,7 @@ def run(
         r.recheck()
         saved = read_json(out / "ranking.json.gz")
         if saved:  # a resumed run keeps its lookup order (what it learned since would reorder it)
-            r.ranked = [r.rows[t] for t in saved["ranked"] if t in r.rows]
+            r.ranked = [r.rows[t] for t in saved["ranked"] if t in r.rows and t not in r.closed]
             r.rank_info = saved["info"]
         else:
             r.rank()

@@ -2,10 +2,11 @@
 """The prove2me API for selections: the client (paced, counted, capped) and the endpoints a selection reads.
 
 The client is shared with the runtime (`prove2me_agent.common.prove2me`); a selection uses its default policy,
-`SELECTION`. Every GET waits 0.5 s first, so a selection never sends prove2me more than about two requests a second. A
-429 or 5xx answer is retried once after 60 s; a second one stops the run (`StopRun`), because a busy server is
-a reason to stop, not to push. `cap` is a hard limit on the requests this client sends (the token refresh included):
-a request that would pass it is refused before it is sent (`BudgetSpent`), which is how a run's lookup budget holds.
+`SELECTION`. Every GET waits 0.2 s first, so a selection never sends prove2me more than about five requests a second.
+A 429 or 5xx answer is retried once after 60 s (longer when a 429's Retry-After asks for it); a second one stops the
+run (`StopRun`), because a busy server is a reason to stop, not to push. `cap` is a hard limit on the requests this
+client sends (the token refresh included): a request that would pass it is refused before it is sent (`BudgetSpent`),
+which is how a run's lookup budget holds.
 
 The only non-GET request is the token refresh (POST /agent/refresh with the API key). Response fields that look
 like credentials or e-mail addresses are redacted before anyone sees them.
