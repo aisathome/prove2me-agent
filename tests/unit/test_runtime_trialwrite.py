@@ -148,6 +148,35 @@ def test_a_leaf_whose_closure_does_not_resolve_is_refused(root: Path) -> None:
     _refused(root, s, "closure problems")
 
 
+def _widen(s: Json) -> None:
+    """Leaf 0's closure made five modules: DemoW1_Base imports a chain of three more."""
+    d = s["definitions"]
+    d["DemoW1_Base"] = {"definition": "import Definitions.Def_DemoW1_L1\n\n" + d["DemoW1_Base"]["definition"]}
+    d["DemoW1_L1"] = {"definition": "import Definitions.Def_DemoW1_L2\n\ndef l1 : Nat := 1\n"}
+    d["DemoW1_L2"] = {"definition": "import Definitions.Def_DemoW1_L3\n\ndef l2 : Nat := 2\n"}
+    d["DemoW1_L3"] = {"definition": "def l3 : Nat := 3\n"}
+    del _leaf(s, 0)["closure"]
+
+
+def test_a_closure_over_the_selections_limit_is_refused(root: Path) -> None:
+    s = spec()
+    _widen(s)
+    _refused(root, s, r"closure of 5 definition modules \(max 4\)")  # no limit in the rules: 4
+    s["selection"]["rules"]["max_closure"] = 4
+    _refused(root, s, r"closure of 5 definition modules \(max 4\)")
+
+
+def test_a_closure_within_the_selections_limit_is_written(root: Path) -> None:
+    s = spec()
+    _widen(s)
+    s["selection"]["rules"]["max_closure"] = 5
+    prep, _ = TW.write(root, s, TODAY, dry_run=True)
+    assert prep.leaves[0]["closure"] == ["DemoW1_L3", "DemoW1_L2", "DemoW1_L1", "DemoW1_Base", "DemoW1_Top"]
+    assert "Definitions/Def_DemoW1_L3.lean" in prep.mirror
+    s["selection"]["rules"]["max_closure"] = 0
+    assert any("max_closure" in e for e in TW.errors(s))
+
+
 def test_a_definition_with_sorry_is_refused(root: Path) -> None:
     s = spec()
     s["definitions"]["DemoW3_Mod"] = {"definition": "def h (n : Nat) : Nat := sorry\n"}

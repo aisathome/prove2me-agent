@@ -219,10 +219,12 @@ def candidate(
     origin: Origin = "pool",
     broken: frozenset[str] = frozenset(),
     short: Snapshot | None = None,
+    max_closure: int,
 ) -> Candidate:
-    """The candidate record of a looked-up theorem row: flags, notes, closure, reading, parent check, orphan."""
+    """The candidate record of a looked-up theorem row: flags, notes, closure, reading, parent check, orphan.
+    `max_closure` is the settings' closure limit."""
     tid = r["theorem_id"]
-    order, problems = lean.closure(r, defs)
+    order, problems = lean.closure(r, defs, max_closure=max_closure)
     if any(pii.has_pii((defs[s] or {}).get("definition") or "") for s in order if s in defs):
         problems = [*problems, "personal-data filter (definitions)"]
     sib = siblings(r, snap["ns"].get(lean.namespace(r["theorem_name"])))

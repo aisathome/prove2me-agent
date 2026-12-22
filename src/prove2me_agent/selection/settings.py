@@ -22,6 +22,7 @@ from typing import Any, Literal, NotRequired, TypedDict, cast
 import jsonschema
 
 from .facts import SubmissionsRule
+from .lean import MAX_CLOSURE
 
 BUDGET_MARGIN = 1.5  # the lookup budget covers the leaves wanted at 1.5 times the recent cost of one
 
@@ -47,6 +48,7 @@ class SelectionSettings(TypedDict):
     in_hand: dict[str, str]
     mh_in_hand: dict[str, str]
     backlog: NotRequired[int]
+    max_closure: NotRequired[int]
     own_accounts: list[str]
     platform_broken: dict[str, str]
 
@@ -218,6 +220,11 @@ class Settings:
     def backlog(self) -> int:
         """The most read theorems the run takes from the catalog as leaves in hand (0: none)."""
         return self.sel.get("backlog", 0)
+
+    @property
+    def max_closure(self) -> int:
+        """The most definition modules a candidate's whole import closure may have (default 4)."""
+        return int(self.sel.get("max_closure", MAX_CLOSURE))  # the schema's integer allows 25.0
 
     @property
     def own_accounts(self) -> frozenset[str]:

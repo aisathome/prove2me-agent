@@ -13,11 +13,12 @@ file `trials/tN.json` and its plans `plans/tN*.json`, written as given). It writ
 3. the selection's new leaves at the end of `leaves.jsonl` (registry.sync for this folder), under the registry's lock.
 
 Everything is built and checked before anything is written: each leaf's closure (resolved, no `sorry`, no axiom, at
-most four modules), the personal-data filter on every text a task will carry, the leaf ids (registry.leaf_id) and the
-aliases (`N<k>`, after the registry's largest), the preregistration (`problems`: every leaf in a lane its reading
-allows, no lane over its cap, every leaf on the runners' Mathlib revision), the plans against the plan format and the
-settings file against its schema, and that each plan block names leaves the registry will know. A rerun for the same
-leaves (a dry run before the approval, the approved write after it) keeps their aliases and adds no registry line.
+most the selection's `rules.max_closure` modules, 4 when the rules do not say), the personal-data filter on every text
+a task will carry, the leaf ids (registry.leaf_id) and the aliases (`N<k>`, after the registry's largest), the
+preregistration (`problems`: every leaf in a lane its reading allows, no lane over its cap, every leaf on the runners'
+Mathlib revision), the plans against the plan format and the settings file against its schema, and that each plan
+block names leaves the registry will know. A rerun for the same leaves (a dry run before the approval, the approved
+write after it) keeps their aliases and adds no registry line.
 
 `p2m-runtime trial sync-ids --root ROOT` is the registry step alone, for every selection under raw/ (the research
 layout's `p2m_ids.py sync`).
@@ -153,15 +154,24 @@ def _slug_ok(s: str) -> bool:
 
 
 def leaf_record(
-    row: Json, defs: Mapping[str, Any], alias: str, lane: str, reading: Json, reuse: bool, taken: dict[str, str]
+    row: Json,
+    defs: Mapping[str, Any],
+    alias: str,
+    lane: str,
+    reading: Json,
+    reuse: bool,
+    taken: dict[str, str],
+    *,
+    max_closure: int,
 ) -> tuple[Json, dict[str, str]]:
-    """A selection.json leaf (the research layout's fields, in its order) and its mirror files (path -> text)."""
+    """A selection.json leaf (the research layout's fields, in its order) and its mirror files (path -> text). Its
+    closure may have at most `max_closure` definition modules, the selection's limit."""
     name = str(row["theorem_name"])
     if row.get("visibility", "public") != "public":
         raise TrialWriteError(
             f"{name}: not public (visibility {row.get('visibility')!r}); a selection goes to every runner"
         )
-    order, probs = lean.closure(row, defs)
+    order, probs = lean.closure(row, defs, max_closure=max_closure)
     if probs:
         raise TrialWriteError(f"{name}: closure problems {probs}")
     texts = [row["preamble"], row["formal_statement"], row.get("natural_language_statement") or ""]
@@ -238,6 +248,7 @@ def prepare(root: Path, wf: Json, reg: Registry) -> Prepared:
     lane = str(s["lane"])
     env = cast(Json, s.get("environment") or environment())
     defs = cast(Json, wf["definitions"])
+    max_closure = int(cast(Json, s["rules"]).get("max_closure", lean.MAX_CLOSURE))  # the selection's own limit
     firsts = reg.first_lines()
     others = [y for y in firsts.values() if y.get("selection") != folder]
     mine = {str(y["id"]): str(y["alias"]) for y in firsts.values() if y.get("selection") == folder}
@@ -255,7 +266,16 @@ def prepare(root: Path, wf: Json, reg: Registry) -> Prepared:
         lid = leaf_id(row["theorem_id"], taken)
         alias = mine.get(lid) or f"{ALIAS_PREFIX}{nxt}"
         nxt += 1
-        rec, files = leaf_record(row, defs, alias, lane, cast(Json, x["reading"]), bool(x.get("reuse_likely")), taken)
+        rec, files = leaf_record(
+            row,
+            defs,
+            alias,
+            lane,
+            cast(Json, x["reading"]),
+            bool(x.get("reuse_likely")),
+            taken,
+            max_closure=max_closure,
+        )
         for k, want in (("leaf_id", x.get("leaf_id")), ("closure", x.get("closure"))):
             if want is not None and rec[k] != want:
                 raise TrialWriteError(f"{row['theorem_name']}: {k} {rec[k]!r}, the write file expects {want!r}")

@@ -36,8 +36,8 @@ YIELD_MIN_N = 50  # creators with fewer lookups pool into the prior's mean
 UNKNOWN_DEF_COST = 1.3  # requests per definition not known yet (an absent name costs two tries)
 
 
-def prescreen(r: Row, defs: Defs, cache: Cache, now: str) -> str | None:
-    """Why a row is out before any request, or None: look it up."""
+def prescreen(r: Row, defs: Defs, cache: Cache, now: str, *, max_closure: int) -> str | None:
+    """Why a row is out before any request, or None: look it up. `max_closure` is the settings' closure limit."""
     why = cache.out_reason(r["theorem_id"], now)
     if why:
         return f"cache: {why}"
@@ -47,7 +47,7 @@ def prescreen(r: Row, defs: Defs, cache: Cache, now: str) -> str | None:
         proved = or_empty(siblings(r, rec["v"]).get("by_status")).get("Proved") or 0
         if proved >= rubric.REUSE_SIBLINGS:  # Proved siblings only grow: a cached count this high stays true
             return f"cache: reuse-likely ({proved} Proved siblings)"
-    why = lean.closure_out(r, defs)
+    why = lean.closure_out(r, defs, max_closure=max_closure)
     return f"closure: {why}" if why else None
 
 
@@ -132,14 +132,17 @@ def rank(
     cache: Cache,
     now: str,
     young: Collection[str] = frozenset(),
+    *,
+    max_closure: int,
 ) -> tuple[list[Row], RankInfo]:
-    """(rows in lookup order, {"prescreened": {reason: n}, "scores": {theorem_id: (p, cost)}})."""
+    """(rows in lookup order, {"prescreened": {reason: n}, "scores": {theorem_id: (p, cost)}}); `max_closure` is the
+    settings' closure limit."""
     est, mean = yield_estimate(counts)
     history = ns_history(readings)
     kept: list[Row] = []
     why: Counter[str] = Counter()
     for r in rows:
-        w = prescreen(r, defs, cache, now)
+        w = prescreen(r, defs, cache, now, max_closure=max_closure)
         if w:
             why[reason_key(w)] += 1
         else:

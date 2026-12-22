@@ -14,7 +14,8 @@ from typing import Any
 
 from .shapes import Definition, Row
 
-MAX_CLOSURE = 4  # definition modules in a leaf's whole import closure; see rules.py, "closure"
+MAX_CLOSURE = 4  # the default of `selection.max_closure`: definition modules in a leaf's whole import closure
+FETCH_MARGIN = 2  # definition modules a lookup resolves past the limit (4 -> 6), so a closure just over it shows
 
 # Plain `import X` and the module system's forms (`public import X`, `private import X`, `meta import X`,
 # `import all X`): a statement written as a Lean `module` file imports its definitions with `public import`.
@@ -80,9 +81,15 @@ def is_module_file(preamble: str) -> bool:
     return bool(MODULE_RE.search(strip_comments(preamble or "")))
 
 
-def closure(row: Row, defs: Mapping[str, Definition | None]) -> tuple[list[str], list[str]]:
+def fetch_cap(max_closure: int) -> int:
+    """The most definition modules a lookup resolves for a closure limit of `max_closure`."""
+    return max_closure + FETCH_MARGIN
+
+
+def closure(row: Row, defs: Mapping[str, Definition | None], *, max_closure: int) -> tuple[list[str], list[str]]:
     """(definition slugs in dependency order, problems) for a theorem row's preamble. `defs` maps slug -> definition
-    record ({"definition": text, ...}); a slug missing from it, or mapped to None, is "not resolved"."""
+    record ({"definition": text, ...}); a slug missing from it, or mapped to None, is "not resolved". More than
+    `max_closure` modules (the selection's `selection.max_closure`) is a problem."""
     order: list[str] = []
     problems: list[str] = []
     seen: set[str] = set()
@@ -119,19 +126,19 @@ def closure(row: Row, defs: Mapping[str, Definition | None]) -> tuple[list[str],
         m = OPAQUE_RE.search(body)
         if m:
             problems.append(f"definition {s} declares {m.group(1)} {m.group(2)}")
-    if len(order) > MAX_CLOSURE:
-        problems.append(f"closure of {len(order)} definition modules (max {MAX_CLOSURE})")
+    if len(order) > max_closure:
+        problems.append(f"closure of {len(order)} definition modules (max {max_closure})")
     return order, problems
 
 
-def closure_out(row: Row, defs: Mapping[str, Definition | None]) -> str | None:
-    """Why the definitions known so far already put a row out, whatever further lookups find: more than MAX_CLOSURE
+def closure_out(row: Row, defs: Mapping[str, Definition | None], *, max_closure: int) -> str | None:
+    """Why the definitions known so far already put a row out, whatever further lookups find: more than `max_closure`
     modules, a definition that was asked for and does not exist (`defs[slug] is None`), a platform-theorem import.
     None while the row may still pass (a definition not asked yet is simply unknown)."""
     known = {k: v for k, v in defs.items() if v}
-    order, problems = closure(row, known)
-    if len(order) > MAX_CLOSURE:
-        return f"closure of more than {MAX_CLOSURE} definition modules"
+    order, problems = closure(row, known, max_closure=max_closure)
+    if len(order) > max_closure:
+        return f"closure of more than {max_closure} definition modules"
     for p in problems:
         if "platform theorem" in p:
             return p
