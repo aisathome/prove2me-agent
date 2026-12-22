@@ -193,6 +193,9 @@ The tests have four layers:
   tested; Compatibility and Follow-ups when they apply).
 - CI must be green; the required check is `test`.
 - A change to model input shows up as a snapshot diff; say in the description why the words changed.
+- A Dependabot pull request waits as a draft until a maintainer has read it: `.github/workflows/dependabot-draft.yml`
+  turns each open one without a triage label into a draft every 15 minutes. A maintainer labels it `merge-when-green`
+  or `checked` when marking it ready, and the workflow then leaves it alone; `needs-a-fix` ones stay drafts.
 
 ## Dependencies and the supply chain
 

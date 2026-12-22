@@ -1,0 +1,45 @@
+# A Dependabot pull request waits as a draft until a maintainer has read it, as every other change here
+# does (CONTRIBUTING.md "Pull requests"): Dependabot cannot open drafts itself. Every 15 minutes this
+# turns each open, non-draft Dependabot pull request that carries no triage label into a draft. A
+# maintainer adds `merge-when-green` or `checked` when marking one ready, so a triaged pull request is
+# left alone; `needs-a-fix` ones stay drafts.
+#
+# A schedule, not Dependabot's own pull request event: GitHub does not start a workflow that Dependabot
+# triggers with the write permission this needs. This never checks out or runs any pull request's code;
+# it reads only pull request metadata through the API. CI (`test`) runs on drafts as on any pull request.
+# SPDX-License-Identifier: Apache-2.0
+name: dependabot-draft
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: dependabot-draft
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Convert untriaged Dependabot pull requests to drafts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ids=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq '
+            .[] | select(.user.login == "dependabot[bot]" and (.draft | not))
+                | select([.labels[].name] | any(. == "merge-when-green" or . == "checked") | not)
+                | .node_id')
+          for id in $ids; do
+            gh api graphql -f id="$id" -f query='
+              mutation($id: ID!) {
+                convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { number isDraft } }
+              }'
+          done
