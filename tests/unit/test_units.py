@@ -16,6 +16,7 @@ from prove2me_agent.common import pii
 from prove2me_agent.common.prove2me import Answer
 from prove2me_agent.selection import (
     api,
+    checks,
     choose,
     cli,
     facts,
@@ -175,12 +176,36 @@ def test_cache_freshness_and_merge(tmp_path: Path) -> None:
 def test_closure_rules() -> None:
     r = row(preamble="import Definitions.Def_A\n")
     defs = {"A": define("A", "import Definitions.Def_B"), "B": define("B")}
-    assert lean.closure(r, defs) == (["B", "A"], []) or lean.closure(r, defs)[0] == ["A", "B"]
-    assert lean.closure_out(r, defs) is None
-    assert lean.closure_out(r, {"A": define("A", "import Definitions.Def_B"), "B": None}) is not None
+    m = lean.MAX_CLOSURE
+    assert lean.closure(r, defs, max_closure=m) == (["B", "A"], [])
+    assert lean.closure_out(r, defs, max_closure=m) is None
+    assert lean.closure_out(r, {"A": define("A", "import Definitions.Def_B"), "B": None}, max_closure=m) is not None
     chain = {c: define(c, f"import Definitions.Def_{n}") for c, n in zip("ABCDE", "BCDEF", strict=True)}
-    assert "more than 4" in (lean.closure_out(r, {**chain, "F": define("F")}) or "")
-    assert "platform theorem" in (lean.closure_out(r, {"A": define("A", "import Theorems.Thm_X")}) or "")
+    assert "more than 4" in (lean.closure_out(r, {**chain, "F": define("F")}, max_closure=m) or "")
+    platform = {"A": define("A", "import Theorems.Thm_X")}
+    assert "platform theorem" in (lean.closure_out(r, platform, max_closure=m) or "")
+
+
+def chain_of(n: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A row importing D0, and the definitions D0 -> D1 -> ... -> D(n-1): a closure of n modules."""
+    defs = {f"D{k}": define(f"D{k}", f"import Definitions.Def_D{k + 1}") for k in range(n - 1)}
+    defs[f"D{n - 1}"] = define(f"D{n - 1}")
+    return row(preamble="import Mathlib\nimport Definitions.Def_D0\n"), defs
+
+
+def test_the_closure_limit_is_the_callers() -> None:
+    r4, d4 = chain_of(4)
+    r5, d5 = chain_of(5)
+    assert lean.MAX_CLOSURE == 4 and lean.fetch_cap(lean.MAX_CLOSURE) == 6  # the default keeps the old limits
+    assert lean.closure(r4, d4, max_closure=4)[1] == []
+    assert lean.closure(r5, d5, max_closure=4)[1] == ["closure of 5 definition modules (max 4)"]
+    r10, d10 = chain_of(10)
+    r30, d30 = chain_of(30)
+    assert lean.closure(r10, d10, max_closure=25)[1] == [] and lean.closure_out(r10, d10, max_closure=25) is None
+    assert len(lean.closure(r10, d10, max_closure=25)[0]) == 10
+    assert lean.closure(r30, d30, max_closure=25)[1] == ["closure of 30 definition modules (max 25)"]
+    assert lean.closure_out(r30, d30, max_closure=25) == "closure of more than 25 definition modules"
+    assert lean.fetch_cap(25) == 27
 
 
 def test_lean_names() -> None:
@@ -310,7 +335,7 @@ def test_lookup_batches_definitions_and_stops_at_the_closure() -> None:
     ]
     defs = [define(f"D{k}") for k in range(3)]
     client = FakeClient({"lookups": {}}, defs)
-    lk = Lookups(client, Cache("any"), {}, REV, now=NOW)
+    lk = Lookups(client, Cache("any"), {}, REV, now=NOW, max_closure=lean.MAX_CLOSURE)
     lk.lookahead(rows)
     snap = empty_snapshot()
     lk.lookup(rows[0], snap)
@@ -327,9 +352,54 @@ def test_failed_definition_is_not_cached() -> None:
             self.requests += 1
             return 503, {}
 
-    lk = Lookups(Failing({"lookups": {}}, []), Cache("any"), {}, REV, now=NOW, def_batch=1)
+    lk = Lookups(Failing({"lookups": {}}, []), Cache("any"), {}, REV, now=NOW, def_batch=1, max_closure=4)
     assert lk.walk_defs(row()) == {"Paper_Graph"}
     assert "Paper_Graph" not in lk.defs and lk.cache.get_key("defs", "Paper_Graph") is None
+
+
+def test_a_candidates_closure_flag_follows_the_limit() -> None:
+    r10, d10 = chain_of(10)
+
+    def closure_flags(limit: int) -> list[str]:
+        x = checks.candidate(r10, empty_snapshot(), d10, {}, "any", max_closure=limit)
+        return [f for f in x["flags"] if f.startswith("closure")]
+
+    assert closure_flags(4) == ["closure: closure of 10 definition modules (max 4)"]
+    assert closure_flags(25) == []
+    r30, d30 = chain_of(30)
+    flags = checks.candidate(r30, empty_snapshot(), d30, {}, "any", max_closure=25)["flags"]
+    assert "closure: closure of 30 definition modules (max 25)" in flags
+
+
+@pytest.mark.parametrize("def_batch", [1, 10])
+def test_the_definitions_walk_follows_the_closure_limit(def_batch: int) -> None:
+    """A lookup resolves a closure up to the settings' limit plus 2, by single requests or batched ones."""
+    r10, d10 = chain_of(10)
+    known = list(d10.values())
+    narrow = Lookups(FakeClient({"x": {}}, known), Cache("any"), {}, REV, now=NOW, def_batch=def_batch, max_closure=4)
+    assert narrow.fetch_cap == 6
+    assert narrow.walk_defs(r10) == set()
+    assert len(narrow.defs) <= 6 and lean.closure_out(r10, narrow.defs, max_closure=4)
+    wide = Lookups(FakeClient({"x": {}}, known), Cache("any"), {}, REV, now=NOW, def_batch=def_batch, max_closure=25)
+    assert wide.fetch_cap == 27
+    assert wide.walk_defs(r10) == set()
+    assert set(wide.defs) == set(d10)
+    assert lean.closure(r10, wide.defs, max_closure=25) == ([f"D{k}" for k in range(9, -1, -1)], [])
+    r30, d30 = chain_of(30)
+    known = list(d30.values())
+    capped = Lookups(FakeClient({"x": {}}, known), Cache("any"), {}, REV, now=NOW, def_batch=def_batch, max_closure=25)
+    capped.lookup(r30, empty_snapshot())
+    assert capped.counts["skip:closure"] == 1 and len(capped.defs) <= 27
+
+
+def test_the_definitions_walk_ends_on_an_import_cycle() -> None:
+    """Eight modules in a cycle stay under a limit of 25: the walk expands each module once and ends."""
+    defs = [define(f"C{k}", f"import Definitions.Def_C{(k + 1) % 8}") for k in range(8)]
+    r = row(preamble="import Mathlib\nimport Definitions.Def_C0\n")
+    lk = Lookups(FakeClient({"x": {}}, defs), Cache("any"), {}, REV, now=NOW, def_batch=1, max_closure=25)
+    assert lk.walk_defs(r) == set()
+    assert set(lk.defs) == {f"C{k}" for k in range(8)}
+    assert any("import cycle" in p for p in lean.closure(r, lk.defs, max_closure=25)[1])
 
 
 # ----------------------------------------------------------------------------- choosing and the proposal
@@ -608,6 +678,7 @@ def test_the_proposal_is_one_trial_and_a_leafs_lane_follows_its_class() -> None:
     assert [x["source"] for x in sel["leaves"]] == ["E", "M"] and [x["source"] for x in sel["moderate_hard"]] == ["H1"]
     assert sel["filled"] == {"easy": 1, "moderate": 1, "moderate-hard": 1} and sel["shortfall"] == 0
     assert sel["rules"]["leaves"] == 3 and sel["rules"]["fill_order"] == ["easy", "moderate", "moderate-hard"]
+    assert sel["rules"]["max_closure"] == s.max_closure  # the trial writer checks the leaves against it again
     assert [(x["source"], x["lane"]) for x in sel["reserves"]] == [("H2", "hard-reserve")]
     plans = proposal.plans(s, sel)
     lane, mh = plans[f"t{s.trial}.json"], plans[f"t{s.trial}-mh.json"]
@@ -689,6 +760,7 @@ def test_leaf_id_and_shortlist() -> None:
         {},
         REV,
         now=NOW,
+        max_closure=lean.MAX_CLOSURE,
     )
     snap = empty_snapshot()
     assert lk.refresh([{"theorem_id": "t", "theorem_name": "T"}], snap) == []
@@ -716,6 +788,19 @@ def test_settings_schema() -> None:
     d = settings_dict()
     d["selection"]["in_hand"] = dict(list(d["selection"]["mh_in_hand"].items())[:1])
     with pytest.raises(SettingsError, match="both"):
+        Settings.from_dict(d)
+
+
+def test_the_closure_limit_is_a_setting_with_the_old_default() -> None:
+    d = settings_dict()
+    d["selection"].pop("max_closure", None)
+    assert Settings.from_dict(d).max_closure == lean.MAX_CLOSURE == 4
+    d["selection"]["max_closure"] = 25
+    assert Settings.from_dict(d).max_closure == 25
+    d["selection"]["max_closure"] = 25.0  # an integer to the schema
+    assert type(Settings.from_dict(d).max_closure) is int
+    d["selection"]["max_closure"] = 0
+    with pytest.raises(SettingsError, match=r"^selection/max_closure: "):
         Settings.from_dict(d)
 
 

@@ -100,7 +100,9 @@ class Run:
         self.now = self._at
         self.defs: Defs = dict(self.state.definitions)
         self.stats: Stats = {"seconds": defaultdict(float), "reader_calls": Counter(), "reader_batches": Counter()}
-        self.lk = Lookups(self.client, self.cache, self.defs, self.settings.rev, now=self._at)
+        self.lk = Lookups(
+            self.client, self.cache, self.defs, self.settings.rev, now=self._at, max_closure=self.settings.max_closure
+        )
         self._cap: int = self.settings.budget() if self.budget is None else self.budget
         self.budget = self._cap
         self.rows = {**self.extra_rows, **{r["theorem_id"]: r for r in self.state.pool}}
@@ -174,6 +176,7 @@ class Run:
             rank=rank,
             origin="window" if r.get("window") == self.settings.trial else "pool",
             broken=self.settings.platform_broken,
+            max_closure=self.settings.max_closure,
         )
 
     def items(self) -> list[Candidate]:
@@ -187,7 +190,7 @@ class Run:
             if (
                 tid in self.snap["subs"]
                 or tid in self.snap["detail"]
-                or (r.get("preamble") is not None and _closure_out(r, resolved))
+                or (r.get("preamble") is not None and _closure_out(r, resolved, self.settings.max_closure))
             ):
                 out.append(self._item(r, self.snap, k))
         return out
@@ -232,7 +235,14 @@ class Run:
         young = {r["theorem_id"] for r in rows if r.get("window") == self.settings.trial}
         with self.timed("rank"):
             self.ranked, self.rank_info = ranking.rank(
-                rows, self.state.yields, self.defs, self.state.readings, self.cache, self.now or self._at, young
+                rows,
+                self.state.yields,
+                self.defs,
+                self.state.readings,
+                self.cache,
+                self.now or self._at,
+                young,
+                max_closure=self.settings.max_closure,
             )
         self.rank_info["eligible"] = len(rows)
         return self.ranked
@@ -350,10 +360,10 @@ def _em(x: Candidate) -> Reading | None:
     return rd if rd and rd["class"] in rubric.DEFAULT_CLASSES else None
 
 
-def _closure_out(r: Row, defs: Mapping[str, Definition | None]) -> bool:
+def _closure_out(r: Row, defs: Mapping[str, Definition | None], max_closure: int) -> bool:
     from .lean import closure_out
 
-    return bool(closure_out(r, defs))
+    return bool(closure_out(r, defs, max_closure=max_closure))
 
 
 def skip_counts(counts: Mapping[str, int]) -> dict[str, int]:

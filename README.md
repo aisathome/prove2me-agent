@@ -60,7 +60,9 @@ The settings file is checked against `src/prove2me_agent/selection/data/settings
 (trial 32's, with one trial size) is a complete example. The keys the selection reads are required: one left out stops the run with an
 error naming it. `selection.leaves` is the trial's size and `selection.reserves` the leaves kept in reserve;
 `selection.per_source` is the most easy and moderate leaves one paper gives (a moderate-hard leaf is always its
-paper's only one). One run gives the whole trial, whatever its mix of classes, and the proposal counts each class and
+paper's only one). `selection.max_closure` is the most definition modules a candidate's whole import closure may
+have (4 when left out; the proposal records it, and `p2m-runtime trial write` checks the leaves against it again).
+One run gives the whole trial, whatever its mix of classes, and the proposal counts each class and
 the shortfall. Settings
 written for two separately sized lanes (`selection.lane` with `lanes.moderate_hard.leaves`) are refused with a message
 that says so; the runtime still posts a trial approved under them. Put your own prove2me usernames in `selection.own_accounts` (`[]` only if you have none), or theorems

@@ -2,9 +2,10 @@
 """The cheap lookup of a candidate, through the lookup cache, into the run's snapshot.
 
 Order (RULES.md, "Lookups"): what is known already first (an out fact in the cache or the snapshot stops it), then
-the definitions closure (it stops as soon as the closure is out: too many modules, a platform theorem, a definition
-that does not exist), then the siblings query, submissions and decompositions, stopping at the first out fact. A
-theorem that is out needs nothing more, so most of the budget goes to candidates that can still be used.
+the definitions closure (it stops as soon as the closure is out: more modules than `selection.max_closure`, a platform
+theorem, a definition that does not exist; it resolves at most `lean.fetch_cap` of that limit), then the siblings
+query, submissions and decompositions, stopping at the first out fact. A theorem that is out needs nothing more, so
+most of the budget goes to candidates that can still be used.
 
 Definitions are asked up to ten names a request (`/definitions?q=a&q=b...`), for the candidate and the next rows in
 the lookup order; a name a batch does not resolve exactly is asked again on its own, by exact name, so a batch never
@@ -26,7 +27,6 @@ from .facts import SUB_KEYS, detail_out, out_value
 from .shapes import Defs, Entry, Row, Snapshot, is_obj, or_empty, or_list
 from .store import utcnow
 
-DEF_FETCH_CAP = 6  # stop resolving a closure past this many modules (the limit is lean.MAX_CLOSURE)
 DEF_BATCH = 10  # names per batched definitions request
 DEF_BATCH_LIMIT = 5  # rows per name the batched request asks for (the exact name is not always the top hit)
 DEF_Q_MAX = 160  # longer names are asked one at a time
@@ -110,7 +110,8 @@ def _missing(store: dict[str, Any], key: str) -> bool:
 class Lookups:
     """Lookups for one run. `client` makes the live requests (counted and capped by the client), `cache` stands in
     for them while fresh, `defs` is the run's definitions dict (slug -> record, or None for a name asked and absent),
-    `rev` the Mathlib revision definitions must match. `now` fixes the clock (replays)."""
+    `rev` the Mathlib revision definitions must match, `max_closure` the settings' closure limit (a closure is resolved
+    up to `lean.fetch_cap` of it). `now` fixes the clock (replays)."""
 
     def __init__(
         self,
@@ -120,8 +121,12 @@ class Lookups:
         rev: str,
         now: str | None = None,
         def_batch: int = DEF_BATCH,
+        *,
+        max_closure: int,
     ):
         self.c, self.cache, self.defs, self.rev = client, cache, defs, rev
+        self.max_closure = max_closure
+        self.fetch_cap = lean.fetch_cap(max_closure)
         self._now = now
         self.def_batch = max(1, min(def_batch, DEF_BATCH))
         self.counts: Counter[str] = Counter()
@@ -242,13 +247,15 @@ class Lookups:
         todo = list(lean.imports(r.get("preamble") or ""))
         seen: set[str] = set()
         failed: set[str] = set()
-        while todo and len(seen) <= DEF_FETCH_CAP:
-            if lean.closure_out(r, self.defs):
+        while todo and len(seen) <= self.fetch_cap:
+            if lean.closure_out(r, self.defs, max_closure=self.max_closure):
                 return failed
             m = todo.pop()
             if not m.startswith(lean.DEF_PREFIX):
                 continue
             sl = m[len(lean.DEF_PREFIX) :]
+            if sl in seen:  # a module reached twice (a diamond or a cycle) is expanded once
+                continue
             seen.add(sl)
             if sl in self.failed_defs and sl not in self.defs:
                 failed.add(sl)
@@ -305,7 +312,7 @@ class Lookups:
         rows = [x for x in rows if not self.cache.out_reason(x["theorem_id"], now)]
         self._prefetched |= {x["theorem_id"] for x in rows}
         unasked: set[str] = set()
-        for _level in range(DEF_FETCH_CAP + 1):
+        for _level in range(self.fetch_cap + 1):
             want: dict[str, None] = {}
             mine: set[str] = set()
             by_row: dict[str, list[str]] = {}
@@ -313,7 +320,7 @@ class Lookups:
                 todo = list(lean.imports(x.get("preamble") or ""))
                 seen: set[str] = set()
                 unknown: list[str] = []
-                while todo and len(seen) <= DEF_FETCH_CAP:
+                while todo and len(seen) <= self.fetch_cap:
                     m = todo.pop()
                     if not m.startswith(lean.DEF_PREFIX):
                         continue
@@ -328,7 +335,7 @@ class Lookups:
                         todo += lean.imports(v.get("definition") or "")
                 near = seen | {m[len(lean.DEF_PREFIX) :] for m in todo if m.startswith(lean.DEF_PREFIX)}
                 known = {sl: v for sl in near if (v := self._known(sl, view)) is not _UNKNOWN}
-                if lean.closure_out(x, known):
+                if lean.closure_out(x, known, max_closure=self.max_closure):
                     continue
                 ask = [
                     sl
@@ -414,7 +421,7 @@ class Lookups:
         if self._out(tid, snap):
             return
         failed = self.walk_defs(r)
-        if lean.closure_out(r, self.defs):
+        if lean.closure_out(r, self.defs, max_closure=self.max_closure):
             self.counts["skip:closure"] += 1
             return
         if failed:

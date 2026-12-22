@@ -21,7 +21,11 @@
         "asof": {"type": "string", "minLength": 1},
         "mode": {"description": "how the selection drew its leaves (the registry lines' origin, cut to 200)", "type": "string", "minLength": 1},
         "rubric": {"type": "string", "minLength": 1},
-        "rules": {"type": "object"},
+        "rules": {
+          "description": "the selection's rules (its proposal's `rules`); `max_closure`, the most definition modules a leaf's closure may have, is checked again here (4 when left out)",
+          "type": "object",
+          "properties": {"max_closure": {"type": "integer", "minimum": 1}}
+        },
         "lane": {"description": "every new leaf's lane", "enum": ["default", "hard"]},
         "caps": {
           "description": "the most pre-registered leaves per lane",

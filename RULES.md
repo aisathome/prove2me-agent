@@ -80,7 +80,7 @@ A looked-up theorem is a candidate; any flag below keeps it out of the trial.
 
 | flag | reason |
 |---|---|
-| closure over 4 definition modules, a cycle, a definition that does not resolve, `sorry`/`opaque`/`axiom` in a definition, personal data in a definition | the mirror would be incomplete or the target dishonest |
+| closure over `selection.max_closure` definition modules (default 4; a lookup resolves at most that many plus 2), a cycle, a definition that does not resolve, `sorry`/`opaque`/`axiom` in a definition, personal data in a definition | the mirror would be incomplete or the target dishonest. The limit is a setting because wider closures, read with their full definitions, were mostly moderate-hard with `long_chain` only: leaves a trial can take |
 | status not Open, deprecated, not checked (the detail lookup failed) | nothing to prove, or not known to be open |
 | an accepted proof or sketch, an accepted reduction (not a leaf), the same statement proved under another name, a proved parent | already done, or the result is known |
 | a reviewer flagged the statement | the statement is suspect |
@@ -507,7 +507,7 @@ give the time and rounds the same review.
 | rule | reason |
 |---|---|
 | everything is built and checked before the first file is written; one failure writes nothing | a half-written trial (a selection without its registry lines, a plan naming leaves no selection holds) cannot be posted and is easy to post wrongly |
-| a leaf's definition closure must resolve, with no `sorry`, `opaque` or `axiom` and at most 4 modules, and no text a task will carry may trip the personal-data filter | the same rules as the selection's; such a leaf could not be proved or would be routed to trusted nodes only |
+| a leaf's definition closure must resolve, with no `sorry`, `opaque` or `axiom` and at most the selection's `rules.max_closure` modules (4 when the rules do not say), and no text a task will carry may trip the personal-data filter | the same rules as the selection's; such a leaf could not be proved or would be routed to trusted nodes only |
 | a leaf's id is `p2m-` and the first 6 hex of its theorem's id, 8 when those 6 are already another theorem's; an id in the registry never changes, and the registry is only appended to, under `leaves.jsonl.lock` | plans, task ids and the hole ledger name leaves by id for good; two writers must not interleave |
 | a new leaf's alias is `N` and the number after the registry's largest; a write again for the same leaves keeps their aliases and adds no registry line | the dry run before the approval and the approved write give the same files; an alias names one theorem in its selection |
 | the preregistration must hold: every new leaf in a lane its reading allows (default: easy or moderate; hard: moderate-hard or hard), no lane over the write file's cap, one calibration leaf at most, every leaf on the runners' Mathlib revision (the package's own Lean project) | the selection record is what was registered before any result; a leaf off the runners' environment cannot be checked there |

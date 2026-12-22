@@ -148,6 +148,7 @@ def selection_record(s: Settings, result: Result, existing: dict[str, str], asof
             "reserves": s.reserves,
             "per_ns": s.per_ns,
             "per_ns_proven": s.per_ns_proven,
+            "max_closure": s.max_closure,
         },
         "search": {
             "eligible": result["ranking"].get("eligible"),

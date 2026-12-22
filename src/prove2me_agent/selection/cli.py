@@ -203,7 +203,7 @@ def cmd_refresh(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> N
     c = _client(cfg, 4 * len(rows) + 5)
     from .lookups import Lookups
 
-    bad = Lookups(c, cache, dict(st.definitions), s.rev).refresh(rows, snap)
+    bad = Lookups(c, cache, dict(st.definitions), s.rev, max_closure=s.max_closure).refresh(rows, snap)
     cache.save()
     write_json(a.run / "shortlist.json.gz", snap, indent=None)
     for b in bad:
