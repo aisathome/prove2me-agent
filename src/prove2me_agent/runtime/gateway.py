@@ -4,8 +4,9 @@
 The queue client is the harness's (`aisathome_harness.queue.QueueClient`), at the address, project and key file of
 config part "gateway"; the key goes only into the Authorization header, never across a redirect. On top of it:
 
-- `create` answers a 409 for a task first posted in an older form (before its `bundle` label, its `selection` label,
-  its spec's `selection_label`) by posting that form, so a task id posted again keeps the labels it was created with;
+- `create` answers a 409 for a task first posted in an older form (before its `budget_tokens` label, its `bundle`
+  label, its `selection` label, its spec's `selection_label`) by posting that form, so a task id posted again keeps
+  the labels it was created with; a 429 or 5xx to such a form is the answer (the gateway could not tell), not the 409;
 - `complete` sends a result's `closed_by` beside it (the gateway's typed field): what made the task's work unnecessary;
 - `typed_fields` and `task_record` are a task as the runtime creates it (the next tasks of a leaf, a submit task):
   its kind, role, relations and public labels. A model task's kind is its spec's pinned kind (`p2m-v17`, the
@@ -28,6 +29,7 @@ from typing import Any, Literal, assert_never, cast
 from aisathome_harness import queue as HQ
 from aisathome_harness import slotgate as SG
 
+from prove2me_agent.runtime import budget_label as BL
 from prove2me_agent.runtime import config
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.release import NO_MODEL_ROLES, SUBMIT_KIND, model_kinds, scaffold_kind, scaffold_of
@@ -62,10 +64,15 @@ def role_name(role: SpecRole) -> str:
 
 
 def legacy_forms(task: Json) -> list[Json]:
-    """A task as older code posted it, newest form first: without its trial bundle (label and spec field), then
-    without the `selection` label, then also without its spec's `selection_label`. [] for a task with neither."""
+    """A task as older code posted it, newest form first: without its `budget_tokens` label, then also without its
+    trial bundle (label and spec field), then without the `selection` label, then also without its spec's
+    `selection_label`. [] for a task with none of them."""
     out: list[Json] = []
     lab: Json = dict(task.get("labels") or {})
+    if BL.LABEL in lab:
+        lab = {k: v for k, v in lab.items() if k != BL.LABEL}
+        task = {**task, "labels": lab}
+        out.append(task)
     sp: Any = task.get("spec")
     if "bundle" in lab or (isinstance(sp, dict) and "bundle" in sp):
         lab = {k: v for k, v in lab.items() if k != "bundle"}
@@ -100,8 +107,8 @@ class Queue(HQ.QueueClient):
         if r.status == 409:
             for old in legacy_forms(task):
                 r2 = super().create(old)
-                if r2.status in (200, 201):
-                    return r2
+                if r2.status in (200, 201) or r2.status == 429 or r2.status >= 500:
+                    return r2  # found, or the gateway cannot answer now: the caller's retry posts the task again
         return r
 
     def complete(self, task: str, worker: str, lease: str, result: Json) -> HQ.Reply:
@@ -127,7 +134,8 @@ def bundle_label(bid: object) -> str | None:
 def labels(spec: T.Spec, gen: int | None = None, hole_index: int | None = None) -> dict[str, str]:
     """A task's public labels (strings; the gateway's checkLabels): trial, leaf id, alias, group, scaffold, lane,
     rubric class and id, the selection (a spec made with `selection_label`), the bundle's 12 hex, the outline and hole
-    numbers, `repair: assembly` for an assembly repair."""
+    numbers, `repair: assembly` for an assembly repair, and under a token scaffold the task's funded cap in completion
+    tokens (`budget_tokens`, `budget_label`)."""
     lab: dict[str, object] = {
         "trial": spec["trial"],
         "leaf": spec["leaf_id"],
@@ -139,6 +147,7 @@ def labels(spec: T.Spec, gen: int | None = None, hole_index: int | None = None) 
         "rubric": spec.get("rubric"),
         "selection": spec.get("selection") if spec.get("selection_label") else None,
         "bundle": bundle_label(spec.get("bundle")),
+        BL.LABEL: BL.value(spec),
     }
     if gen is not None:
         lab["outline"] = str(int(gen))

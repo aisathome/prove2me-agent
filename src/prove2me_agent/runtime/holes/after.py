@@ -30,6 +30,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, assert_never, cast
 
+from prove2me_agent.runtime import budget_label as BL
 from prove2me_agent.runtime import meter as M
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.check import scan as S
@@ -372,7 +373,8 @@ def fund(
 ) -> tuple[list[Json], Json | None]:
     """The decision's tasks out of the leaf's budget (`budget.allot`): the siblings it cancelled hold no cap any more
     (their minutes go into the ledger first); with the reserve unknown no model task is created. Returns (the tasks
-    to create, the record: {"allotted"} or {"unknown", "held"}, and `stranded` when nothing is left to start them)."""
+    to create, the record: {"allotted"} or {"unknown", "held"}, and `stranded` when nothing is left to start them).
+    A task the reserve cut carries its cut cap in its `budget_tokens` label (`budget_label`)."""
     if state == "off" or not tasks:
         if state == "ok" and ST.scaffold_of(spec).budget_unit is not None:  # v28: an end still records their spend
             B.record_cancelled(spec, w.led, ST.obj(spec.get("reserve")), list(cancelled))
@@ -388,6 +390,7 @@ def fund(
     B.record_cancelled(spec, w.led, rv, gone)
     aspec = cast(Spec, {**spec, "reserve": B.without(rv, gone)})
     tasks, rec = B.allot(aspec, tasks, w.led, ST.ledger_leaf(spec), w.log)
+    tasks = [BL.with_label(t) for t in tasks]  # the caps are final here: the label follows the cut
     out: Json = {"allotted": rec} if rec else {}
     if B.stranded(aspec, tasks, rec):
         out["stranded"] = True
