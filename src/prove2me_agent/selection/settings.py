@@ -46,6 +46,7 @@ class SelectionSettings(TypedDict):
     submissions_out: SubmissionsRule
     in_hand: dict[str, str]
     mh_in_hand: dict[str, str]
+    backlog: NotRequired[int]
     own_accounts: list[str]
     platform_broken: dict[str, str]
 
@@ -212,6 +213,11 @@ class Settings:
     @property
     def mh_in_hand(self) -> dict[str, str]:
         return dict(self.sel["mh_in_hand"])
+
+    @property
+    def backlog(self) -> int:
+        """The most read theorems the run takes from the catalog as leaves in hand (0: none)."""
+        return self.sel.get("backlog", 0)
 
     @property
     def own_accounts(self) -> frozenset[str]:

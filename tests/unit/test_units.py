@@ -862,6 +862,20 @@ def test_client_paces_backs_off_and_caps() -> None:
         capped.get("/y")
 
 
+def test_selection_client_paces_at_a_fifth_of_a_second_and_keeps_retry_after() -> None:
+    slept: list[float] = []
+    answers: list[Answer] = [(429, b"slow down", "120"), (200, b"{}")]
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None, timeout: float) -> Answer:
+        if method == "POST":
+            return 200, json.dumps({"access_token": "tok", "expires_at": 10_000}).encode()
+        return answers.pop(0)
+
+    c = api.Prove2meClient("https://p.example/api", "key", transport=transport, sleep=slept.append, clock=lambda: 0)
+    assert c.get("/x") == (200, {})
+    assert slept == [0.2, 120.0, 0.2]  # the pace, the 429's Retry-After (over the 60 s wait), the pace
+
+
 def test_the_type_check_baseline_is_empty() -> None:
     """No type error is tolerated: a baseline file with entries would hide the errors it lists."""
     root = Path(__file__).resolve().parents[2]

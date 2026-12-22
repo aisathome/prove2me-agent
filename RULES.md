@@ -30,11 +30,24 @@ A scanned theorem is dropped, for good, by the first rule it breaks. These need 
 What passes joins the pool with its pre-rank: definition modules, analysis markers, finite markers, a textbook flavour,
 statement length and hypotheses (lower first). The pre-rank is a weak signal; it orders the pool for the caps below.
 
+## The catalog (`catalog.py`)
+
+| rule | reason |
+|---|---|
+| a refresh pages the whole open list, each page overlapping the one before by 20 rows, and ends at the page that reaches the total the list gives | prove2me answers an offset past the end with HTTP 500, not an empty page; a theorem that closes between two pages moves every later one up a place, and the overlap keeps them in sight |
+| a refresh has not finished when a page has no theorem list or total, when the next page no longer holds the previous page's last theorem (more than 20 rows moved), or when it listed fewer than 95% of the total | each would read as the end of the list, and every theorem it did not list would be closed |
+| a theorem the refresh did not list is closed; one a refresh that stopped early did not reach keeps its status | the list does not say why a theorem left it, only that it is no longer open; what was not read is not known |
+| a theorem whose texts fail the personal-data screen is kept only as its id, creation time and the reason | the catalog may be kept in a repository; no text with personal data is kept anywhere |
+| a scan or run reads a catalog only when its last refresh finished, is of the settings' environment and is at most 3 hours old | a stale catalog would hold theorems proved since |
+| the catalog never makes a leaf: every chosen leaf is fetched live before a plan is written (below) | the catalog is a list, not a check |
+
 ## Who may be looked up (`state.py`)
 
 | rule | reason |
 |---|---|
-| never a theorem an earlier selection looked up, or a leaf in hand | a lookup is spent once; what it found is in the history |
+| never a theorem an earlier selection looked up, or a leaf in hand | a lookup is spent once; what it found is in the history. A read theorem comes back only as a leaf in hand (the backlog, below) |
+| never a theorem the catalog knows is closed | its lookup would end at its status |
+| the backlog (`selection.backlog`, default 0): read theorems the catalog's last refresh listed open, never taken, not a theorem prove2me cannot check, passing the static screens as they are now, whose reading a trial could take (a check-read easy or moderate one, or moderate-hard with `long_chain` its only hard signal; not trivial, no false-statement risk), best first: check-read, not uncertain, easy before moderate before moderate-hard, few definition modules. They are leaves in hand: rechecked live with their parent check, not read again | readings are kept; only the live facts are fetched again. Before the catalog, a read theorem not taken by the next trial was never offered again, and hundreds of open moderate-hard ones were left behind |
 | at most 3 candidates per namespace, counting earlier lookups; 8 in a namespace with a confirmed easy/moderate reading | one paper must not take the budget; a paper that gave a good leaf is worth more tries |
 
 ## Before any request (`ranking.py`)
