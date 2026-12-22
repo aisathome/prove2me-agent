@@ -434,6 +434,19 @@ ended (`cap: time_backstop`) and of leaves it ended (rule `time_backstop`), and 
 v27-equivalent GPU-h (the leaf's tokens / 180,000: the GPU-h it would have used at the anchor's speed) beside the GPU-h
 it used.
 
+## Scaffold v29 (v28 with compactions counted, and a retried round's minutes counted once)
+
+v29 is v28 with two keys of `budget_unit` turned on, `compactions` and `retry_own_min` (v28 declares both false);
+every other key, text and number is v28's, so its budget table is v28's (`p2m-runtime budget-table --scaffold v29
+--against v28`: no delta). Its tests: `tests/unit/test_runtime_v29.py`, the budget table and the recorded tasks.
+
+| rule | reason |
+|---|---|
+| a round's completion tokens include opencode's compaction requests (`compactions: true`, `compactions.py`): the summary request opencode 2.4 sends when the context nears the window | the endpoint bills that request like any other, but `run --format json` writes no event for it, so v28's meter, which counts the step events, left it out: on recorded v28 tasks the gateway's and the session's own count were the meter's exactly where there was no compaction and 6 to 15 % more with 2 to 5 compactions, so a v28 round ran past its cap by that much |
+| the round's record reads the session export (`session.json`, written by the harness at the end of every session call): `metered_tokens` adds the completion tokens of the compactions created after the event before the round's own start and at most at its last event (`compaction_tokens`, `compactions`); an export that cannot be read leaves both None and `metered_tokens` the steps' own | the export is opencode's own record of every request with its usage, the count the gateway bills. A compaction between two rounds is the later round's (the later round's message grew the context), one after a round's last event is the next round's, so no compaction counts twice |
+| the token watch reads the compactions live from opencode's session database in the sandbox HOME (`compactions.from_db`): at the round's first finished step in each session call, again after a step whose prompt is smaller than the step's before it (what a compaction does to the context), at every step from 90 % of the cap on, and at least every 10 steps (a tool result larger than what the compaction took out hides the fall). The database and its -wal and -shm files are read without following links into a host-only folder and opened there, and the database file is read again after them: a copy a checkpoint crossed is read again (3 tries). A read that fails (a copy torn or crossed, no database) keeps the last count and is tried again at the next finished step; `token_watch.json` keeps `step_tokens`, `compaction_tokens`, `compactions` and the reads | no event says that a compaction happened, and the export is written only after the session call; the database is where opencode keeps the compaction while the session runs. The HOME is the model's: SQLite never opens a path in it (as the harness's own step-notice reader). A count read one step late moves the cap by at most one step, the watch's own granularity |
+| a round the endpoint consumed and the harness ran again records the model minutes of its retry only (`retry_own_min: true`: `model_min` from `retry_from`, by the harness's rule; `model_min_from_start` keeps the harness's count) | the consumed attempt keeps its own record, so under v28 its minutes were counted twice, in the leaf's time backstop and its free budget. v22 to v28 keep their count: each is a measured scaffold, and its tasks run as they were measured |
+
 ## Release safety (`budget_table.py`, `tests/snapshots/test_budget_table.py`, `tests/runtime_scaffold_oracle.py`)
 
 A scaffold decides what a task reads and what time and rounds it gets. The texts have their snapshots; these rules

@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, assert_never
 
-from prove2me_agent.runtime import meter, prompts, steps, watches
+from prove2me_agent.runtime import compactions, meter, prompts, steps, watches
 from prove2me_agent.runtime.prompts import Message, Role
 from prove2me_agent.runtime.scaffold import ClaimNotes, Scaffold
 from prove2me_agent.runtime.watches import Host, OutlineRules
@@ -304,6 +304,8 @@ class TaskSession:
     log: Callable[[str], None] = print
     token_cap: int | None = None  # v28: this call's round's cap in completion tokens (None: no token cap)
     retry: bool = False  # this call runs a round again that the endpoint consumed (its tokens count from the retry)
+    # v29: the session's compactions by its id (`compactions.from_db`), which the token cap counts too
+    compactions: Callable[[str], list[compactions.Compaction] | None] | None = None
     prompts: watches.Prompts = field(init=False)
     loop_kind: LoopKind = field(init=False, default="loop")
     false_watch: watches.FalseClaimWatch | None = field(init=False, default=None)
@@ -336,8 +338,13 @@ class TaskSession:
         if self.token_cap is not None:  # v28
             if p.sc.budget_unit is None:
                 raise SessionError(f"scaffold {p.sc.scaffold} counts no tokens: its rounds have no token cap")
-            rate = meter.per_s(p.sc.budget_unit)
-            self.token_watch = meter.TokenWatch(self.raw, events, self.token_cap, rate, retry=self.retry)
+            u = p.sc.budget_unit
+            if u.compactions and self.compactions is None:
+                raise SessionError(f"scaffold {p.sc.scaffold} counts compactions: its token cap needs their reader")
+            reader = self.compactions if u.compactions else None
+            self.token_watch = meter.TokenWatch(
+                self.raw, events, self.token_cap, meter.per_s(u), retry=self.retry, reader=reader
+            )
         if p.step.stray_watch:  # v24
             self.stray_watch = steps.StrayWatch(self.raw, events, size, p.step.budget, send=True, now=self.host.now())
 
@@ -447,7 +454,7 @@ class TaskSession:
             elif gate.fired is not None and gate.fired is tw and tw is not None:
                 seg.pop("first_edit_nudge", None)
                 seg.update(timed_out=True, cap=meter.TOKEN_CAP, token_cap=tw.fired)
-                self.log(f"the round reached its token cap ({tw.tokens:,} of {tw.cap:,} completion tokens); ending it")
+                self.log(f"the round reached its token cap ({tw.total:,} of {tw.cap:,} completion tokens); ending it")
             elif gate.fired is not None and gate.fired is self.box_watch and self.box_watch is not None:
                 seg.pop("first_edit_nudge", None)
                 seg.update(timed_out=True, cap="box", box=self.box_watch.fired)

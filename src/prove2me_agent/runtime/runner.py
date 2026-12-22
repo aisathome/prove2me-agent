@@ -44,7 +44,18 @@ from aisathome_harness.lean.toolchain import LeanToolchain
 from aisathome_harness.sandbox import container
 
 from prove2me_agent.common import pii
-from prove2me_agent.runtime import lean_text, meter, prepare, prompts, rounds, scaffold, session, steps, watches
+from prove2me_agent.runtime import (
+    compactions,
+    lean_text,
+    meter,
+    prepare,
+    prompts,
+    rounds,
+    scaffold,
+    session,
+    steps,
+    watches,
+)
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.check import lean as L
 from prove2me_agent.runtime.check import outline as O
@@ -250,6 +261,11 @@ class ResearchRoundHost:
     def env_check_error(self, check: Json) -> bool:
         return env_check_error(check)
 
+    def model_s_from(self, raw: Path, rm: Json, start: int) -> float:
+        raw_segs: list[object] = list(rm.get("segments") or [])
+        segs: list[Json] = [rounds.obj(s) for s in raw_segs]
+        return loop.model_used_s(raw / "events.jsonl", start, segs)
+
     def now(self) -> float:
         return self.clock()
 
@@ -431,6 +447,19 @@ def files_host(t: TaskRun) -> FilesHost:
     return FilesHost(tree=t.tree, home=t.home, state=t.state)
 
 
+def session_compactions(t: TaskRun) -> Callable[[str], list[compactions.Compaction] | None]:
+    """v29: the session's compactions, read live from opencode's database in the task's sandbox HOME without following
+    a link (`compactions.from_db`, copied under the task's state folder)."""
+
+    def read(rel: str) -> bytes:
+        return safefs.read_bytes(t.home, rel)
+
+    def of(session_id: str) -> list[compactions.Compaction] | None:
+        return compactions.from_db(read, session_id, t.state / "compactions")
+
+    return of
+
+
 def loop_session(t: TaskRun, plan: SessionPlan, sb: object, minutes: int, retry: bool = False) -> TaskLoopSession:
     """The harness's session for one call of a round of `minutes` (model minutes; v28: budget-minutes, the round's
     model-time cap its time backstop, `meter.wall_min`), with a fresh task session (its state lives in the evidence
@@ -444,6 +473,7 @@ def loop_session(t: TaskRun, plan: SessionPlan, sb: object, minutes: int, retry:
         log=t.log,
         token_cap=meter.token_cap(t.sc, minutes),
         retry=retry,
+        compactions=session_compactions(t),
     )
     wall = meter.wall_min(t.sc, minutes)
     tid = task_id(t.lf)

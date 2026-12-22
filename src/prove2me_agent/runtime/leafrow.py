@@ -104,8 +104,10 @@ def _sum(rows: list[Json], key: str) -> Any:
 def round_tokens(rounds: list[Json]) -> Json | None:
     """The rounds' own token counts summed (`rounds.round_tokens`: every step_finish of the rounds, output plus
     reasoning as `completion`, input plus cache as `prompt`), which a trial's summary sets against the rounds' model
-    minutes. They differ from `tokens_out` (the session export's output tokens, a compaction's summary included). None
-    when a round has no count (a record from before the count, events that could not be read)."""
+    minutes. Like run.json's `tokens_out` (the harness's sum of the same step events) they leave out opencode's
+    compaction requests, which no step event reports; the session export's usage (run.json's
+    `session_usage.completion`) counts those too, and so does v29's `metered_tokens`. None when a round has no count
+    (a record from before the count, events that could not be read)."""
     if not rounds or not all(isinstance(r.get("completion_tokens"), int) for r in rounds):
         return None
     return {

@@ -444,6 +444,9 @@ class ScriptRoundHost:
     def env_check_error(self, check: Json) -> bool:
         return bool(self._call("env_check_error", check.get("outcome")))
 
+    def model_s_from(self, raw: Path, rm: Json, start: int) -> float:
+        raise Mismatch(f"{self.name}: a recorded round of a scaffold before v29 never asks for a retry's own minutes")
+
     def now(self) -> float:
         return 0.0
 

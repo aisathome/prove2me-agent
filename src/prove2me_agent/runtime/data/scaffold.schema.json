@@ -69,7 +69,8 @@
         "v25",
         "v26",
         "v27",
-        "v28"
+        "v28",
+        "v29"
       ],
       "description": "the scaffold's name; a task spec names it"
     },
@@ -1121,7 +1122,9 @@
           "required": [
             "count",
             "tokens_per_min",
-            "time_backstop"
+            "time_backstop",
+            "compactions",
+            "retry_own_min"
           ],
           "properties": {
             "count": {
@@ -1135,6 +1138,14 @@
               "type": "number",
               "minimum": 1,
               "multipleOf": 1
+            },
+            "compactions": {
+              "type": "boolean",
+              "description": "v29: true: the completion tokens of opencode's compaction requests (the summary a compaction asks the model for, which no step event reports) count too, in the live token watch and in a round's metered_tokens; false (v28): only the steps' own"
+            },
+            "retry_own_min": {
+              "type": "boolean",
+              "description": "v29: true: a round the endpoint consumed and the harness ran again records the model minutes of its retry only (from `retry_from`), so the consumed attempt's minutes are not counted twice; false (v28): the harness's minutes from the round's first start"
             }
           }
         }

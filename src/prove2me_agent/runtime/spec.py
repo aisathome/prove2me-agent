@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The task spec: the contract between whoever posts prove2me tasks and the runtime that runs them.
 
-`data/task-spec.schema.json` is the contract (version 2, scaffolds v22 to v28). A spec that does not validate is
+`data/task-spec.schema.json` is the contract (version 2, scaffolds v22 to v29). A spec that does not validate is
 refused before any work, with every error named. The poster can run the same check before it posts (`p2m-runtime
 spec check FILE`).
 `Spec` is the typed part the runtime routes on; the rest of the spec is read by the stage that owns it, through the
@@ -118,6 +118,8 @@ def _scaffold(x: object) -> ScaffoldName:
             return "v27"
         case "v28":
             return "v28"
+        case "v29":
+            return "v29"
         case _:
             raise SpecError(f"scaffold: {x!r} is not a scaffold of this runtime")
 

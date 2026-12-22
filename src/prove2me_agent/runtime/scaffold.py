@@ -4,14 +4,16 @@
 A scaffold is a JSON file under `data/scaffolds/`, checked against `data/scaffold.schema.json` when it is loaded:
 every key is required and no other key is allowed, so a setting can never come from a default in code. Its `texts`
 pin every text its messages are rendered from by file and sha256; loading reads them and fails when one is missing or
-changed (`templates.load`). The package knows seven scaffolds, v22 to v28; v23 and v24 are each the one before plus
+changed (`templates.load`). The package knows eight scaffolds, v22 to v29; v23 and v24 are each the one before plus
 the features its declaration turns on (each one a key that the earlier ones declare off), v25 is v23 with two of
 v24's features on (`resume` and `depth_first`) and every other key v23's, and v26 is v25 with three rules of its own
 for moderate-hard leaves (`first_step_stop` applied, `step_floors`, `first_outline_stop`) and a fourth it declares
 off (`sorry_fix_stop`, kept for an A/B); v27 is v26 with a step's tries scoped to the trial (`try_scope`), the
 earlier trials' outline records in the outline's prompt (`earlier_outlines`), no pre-check patch for a moderate leaf
 (`precheck_patch.verdicts_by_class`) and the leaf's definitions in the pre-check's prompt (`precheck_defs`); v28 is v27
-with its caps counted in completion tokens (`budget_unit`, `runtime/meter.py`) and the texts that state them. RULES.md
+with its caps counted in completion tokens (`budget_unit`, `runtime/meter.py`) and the texts that state them; v29 is
+v28 with a compaction's completion tokens counted too and a retried round's minutes counted once (`budget_unit`'s
+`compactions` and `retry_own_min`). RULES.md
 (part "Runtime") gives the reason for each setting; the code names the setting.
 """
 
@@ -29,7 +31,7 @@ import jsonschema
 from prove2me_agent.runtime import templates
 from prove2me_agent.runtime.templates import MESSAGE_KINDS, OPTIONAL_KINDS, MessageKind, Texts
 
-ScaffoldName = Literal["v22", "v23", "v24", "v25", "v26", "v27", "v28"]
+ScaffoldName = Literal["v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29"]
 SCAFFOLDS: tuple[ScaffoldName, ...] = get_args(ScaffoldName)
 
 
@@ -304,11 +306,15 @@ BudgetCount = Literal["completion_tokens"]
 class BudgetUnit:
     """v28: a task's caps count `count` (completion tokens: output plus reasoning), `tokens_per_min` of them per
     budget-minute; every cap key keeps its number, read in budget-minutes. The model's own time still ends a round at
-    `time_backstop` x its budget-minutes, and a leaf at `time_backstop` x its case cap in GPU-hours (`meter.py`)."""
+    `time_backstop` x its budget-minutes, and a leaf at `time_backstop` x its case cap in GPU-hours (`meter.py`).
+    v29 turns on `compactions` (opencode's compaction requests count, which no step event reports) and `retry_own_min`
+    (a retried round's model minutes are its retry's, not the round's from its first start); v28 declares both off."""
 
     count: BudgetCount
     tokens_per_min: int
     time_backstop: int  # a whole multiple (the schema's `multipleOf`), so a round's time cap is whole minutes
+    compactions: bool  # v29: a compaction request's completion tokens count too (`meter.compaction_tokens`)
+    retry_own_min: bool  # v29: a retried round records its retry's model minutes only (`rounds.verdict`)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -415,6 +421,8 @@ def _file(name: ScaffoldName) -> str:
             return "v27.json"
         case "v28":
             return "v28.json"
+        case "v29":
+            return "v29.json"
         case _:
             assert_never(name)
 
@@ -511,7 +519,11 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         earlier_outlines=EarlierOutlines(**eo) if (eo := doc["earlier_outlines"]) is not None else None,
         precheck_defs=PrecheckDefs(**pd) if (pd := doc["precheck_defs"]) is not None else None,
         budget_unit=BudgetUnit(
-            count=bu["count"], tokens_per_min=int(bu["tokens_per_min"]), time_backstop=int(bu["time_backstop"])
+            count=bu["count"],
+            tokens_per_min=int(bu["tokens_per_min"]),
+            time_backstop=int(bu["time_backstop"]),
+            compactions=bool(bu["compactions"]),
+            retry_own_min=bool(bu["retry_own_min"]),
         )
         if (bu := doc["budget_unit"]) is not None
         else None,
