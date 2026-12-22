@@ -142,7 +142,9 @@ v25 with three rules for moderate-hard leaves ([RULES.md, Scaffold v26](RULES.md
 which is v26 with a step's tries counted per trial and the earlier trials' outline records in the outline's prompt
 ([RULES.md, Scaffold v27](RULES.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records)); and v28,
 which is v27 with its caps counted in completion tokens
-([RULES.md, Scaffold v28](RULES.md#scaffold-v28-v27-with-its-caps-counted-in-completion-tokens)); a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
+([RULES.md, Scaffold v28](RULES.md#scaffold-v28-v27-with-its-caps-counted-in-completion-tokens)); and v29, which is
+v28 with opencode's compaction requests counted in its caps and a retried round's minutes counted once
+([RULES.md, Scaffold v29](RULES.md#scaffold-v29-v28-with-compactions-counted-and-a-retried-rounds-minutes-counted-once)); a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
 
 - the **task spec** contract, `data/task-spec.schema.json` (version 2): a poster checks a spec with it before posting,
   and the runtime refuses one that does not validate;
@@ -261,6 +263,14 @@ budget-minutes and a leaf at 2 x its case cap. The texts state the budget in tok
 unit line (`p2m-runtime budget-table --settings S --scaffold v28 --against v27` prints no delta), and it simulates as
 v27. Its status records carry token fields that a gateway accepts from aisathome/aisathome#295 on. The rules are in
 [RULES.md, Scaffold v28](RULES.md#scaffold-v28-v27-with-its-caps-counted-in-completion-tokens).
+
+### Scaffold v29
+
+v29 is v28 with every completion token counted: the summary request opencode sends at a compaction, which no step
+event reports, counts in the token watch (read live from opencode's session database in the sandbox HOME) and in a
+round's `metered_tokens` (from the session export). A round the endpoint consumed and the harness ran again records
+the minutes of its retry only. Its budget table is v28's. The rules are in
+[RULES.md, Scaffold v29](RULES.md#scaffold-v29-v28-with-compactions-counted-and-a-retried-rounds-minutes-counted-once).
 
 ### Use
 

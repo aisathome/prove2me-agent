@@ -209,7 +209,7 @@ def _limits(opt: Callable[[str], Any], i: int) -> Json:
 
 def _scaffold(name: str) -> scaffold.Scaffold:
     match name:
-        case "v22" | "v23" | "v24" | "v25" | "v26" | "v27" | "v28":
+        case "v22" | "v23" | "v24" | "v25" | "v26" | "v27" | "v28" | "v29":
             sc = scaffold.load(name)
             if scaffold.unbuilt(sc):
                 raise PlanError(f"plan: scaffold {name!r} turns on {', '.join(scaffold.unbuilt(sc))}, not built yet")

@@ -98,6 +98,11 @@ class RoundHost(Protocol):
         """A `check_error` before the model's file was built: the statement or its definitions do not compile here."""
         ...
 
+    def model_s_from(self, raw: Path, rm: Json, start: int) -> float:
+        """The model seconds of the round's events from byte `start` (the harness's rule for `model_s`, with the
+        stopped segments' open steps from there on)."""
+        ...
+
     def now(self) -> float: ...
 
 
@@ -354,6 +359,20 @@ def not_the_models(raw: Path, rm: Json, rec: Json, n: int, sc: Scaffold) -> str 
 # ----------------------------------------------------------------------------- the round's record
 
 
+def retry_minutes(sc: Scaffold, raw: Path, rm: Json, host: RoundHost) -> Json:
+    """v29 (`budget_unit.retry_own_min`): a round the harness ran again after the endpoint consumed it records the
+    model minutes of its retry (`model_min`, from `retry_from`) and the harness's own count from the round's first
+    start (`model_min_from_start`): the consumed attempt keeps its own record, so the two records sum to the
+    session's minutes once. Nothing for any other round or scaffold (v28's retried round counts the consumed
+    attempt's minutes again)."""
+    u = sc.budget_unit
+    off = obj(rm.get("retry_from")).get("events_offset")
+    if u is None or not u.retry_own_min or not isinstance(off, int) or isinstance(off, bool):
+        return {}
+    whole = round(rm["model_s"] / 60, 1) if rm.get("model_s") is not None else None
+    return {"model_min": round(host.model_s_from(raw, rm, off) / 60, 1), "model_min_from_start": whole}
+
+
 def record_round(raw: Path, rm: Json, res: Json, n: int, host: RoundHost) -> Json:
     """Round n's record from our check's result `res` and the session's run record `rm`; our check's files are kept
     as round-numbered copies."""
@@ -442,6 +461,7 @@ def verdict(raw: Path, rm: Json, res: Json, n: int, sc: Scaffold, host: RoundHos
     rec = record_round(raw, rm, res, n, host)
     if sc.budget_unit is not None:  # v28: the round's tokens and token cap; the harness's time cap is the backstop
         rec.update(meter.round_fields(sc, raw, rm), cap=meter.cap_label(sc, rec.get("cap")))
+        rec.update(retry_minutes(sc, raw, rm, host))
     rec.update(round_preemptions(raw, rm))
     if (
         rec.get("unscored") == "infra"

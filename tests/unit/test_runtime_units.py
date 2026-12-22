@@ -90,7 +90,7 @@ def test_v22_loads_with_every_text_it_pins() -> None:
     assert sc.texts.text("first-edit").startswith("Work in `{sol}` now")
     assert sc.session.first_edit_step == 8
     assert sc.outline.max_holes == 12
-    assert scaffold.SCAFFOLDS == ("v22", "v23", "v24", "v25", "v26", "v27", "v28")
+    assert scaffold.SCAFFOLDS == ("v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29")
 
 
 def test_every_prompt_file_is_pinned_by_a_shipped_scaffold() -> None:

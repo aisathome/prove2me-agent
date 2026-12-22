@@ -219,7 +219,7 @@
   "try_scope": "trial",
   "earlier_outlines": {"tasks": 4, "reasons": 2, "reason_chars": 400, "notes_chars": 500, "chars": 2500},
   "precheck_defs": {"chars": 8000},
-  "budget_unit": {"count": "completion_tokens", "tokens_per_min": 3000, "time_backstop": 2},
+  "budget_unit": {"count": "completion_tokens", "tokens_per_min": 3000, "time_backstop": 2, "compactions": false, "retry_own_min": false},
   "post": {
     "statement_index": "627eb1723e31",
     "index": true,

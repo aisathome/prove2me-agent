@@ -127,6 +127,9 @@ class Host:
     def env_check_error(self, check: Json) -> bool:
         return False
 
+    def model_s_from(self, raw: Path, rm: Json, start: int) -> float:
+        return 0.0
+
     def now(self) -> float:
         return 0.0
 

@@ -59,7 +59,9 @@ def size(ev: Events) -> int:
 def test_v28_is_v27_with_its_budget_unit() -> None:
     d27, d28 = scaffold.declaration("v27"), scaffold.declaration("v28")
     assert {k for k in d28 if d28[k] != d27[k]} == {"scaffold", "messages", "texts", "active_ceiling", "budget_unit"}
-    assert sc28().budget_unit == scaffold.BudgetUnit(count="completion_tokens", tokens_per_min=3000, time_backstop=2)
+    assert sc28().budget_unit == scaffold.BudgetUnit(
+        count="completion_tokens", tokens_per_min=3000, time_backstop=2, compactions=False, retry_own_min=False
+    )
     assert d28["active_ceiling"] == {**d27["active_ceiling"], "backstop": 4}  # 4 x the backstop: 8 x the budget
     for name in OLDER:
         assert scaffold.load(name).budget_unit is None
