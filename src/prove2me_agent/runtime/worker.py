@@ -50,6 +50,7 @@ from aisathome_harness import worker as HW
 
 from prove2me_agent.runtime import config, release
 from prove2me_agent.runtime import gateway as G
+from prove2me_agent.runtime import scaffold as SC
 from prove2me_agent.runtime import store as S
 
 SKIP_S = 3600.0  # a task whose pins this release cannot meet is left alone this long
@@ -256,7 +257,8 @@ def pin_misses(spec: Mapping[str, Any], harness_version: str, runs: release.Runs
     name = spec.get("scaffold")
     kinds = r.scaffolds.get(name) if isinstance(name, str) else None
     if kinds is None:
-        return [f"scaffold {name!r} is not registered (this release runs {', '.join(r.scaffolds)})"]
+        why = "is retired" if isinstance(name, str) and name in SC.RETIRED else "is not registered"
+        return [f"scaffold {name!r} {why} (this release runs {', '.join(r.scaffolds)})"]
     out: list[str] = []
     if pins.get("scaffold") != name or pins.get("kind") not in kinds:
         out.append(

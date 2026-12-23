@@ -128,24 +128,13 @@ def child_order(spec: Spec, order: int) -> int:
     return asm_order(spec, order)
 
 
-def step_rows(spec: Spec, m: Mapping[str, Any], rows: list[Json]) -> list[Json]:
+def step_rows(m: Mapping[str, Any], rows: list[Json]) -> list[Json]:
     """The steps in the order a decision creates (and funds) their tasks: the pre-check's flagged steps first (v23),
-    then by the scaffold's `step_order`: the outline's, or (v24) the riskiest step, then the shortest statement."""
+    then the outline's order."""
     rank = {i: k for k, i in enumerate(ST.flagged(m))} if m.get("precheck") else {}
-    match ST.scaffold_of(spec).step_order:
-        case "outline":
-            if rank:
-                rows = sorted(rows, key=lambda r: (rank.get(int(r["index"]), len(rank)), int(r["index"])))
-            return rows
-        case "shortest":
-            rk = ST.riskiest(m)
-            first = rk[1] if rk and rk[0] == "hole" else None
-
-            def key(r: Json) -> tuple[int, bool, int, int]:
-                i = int(r["index"])
-                return rank.get(i, len(rank)), i != first, len(str(r.get("sig") or "")), i
-
-            return sorted(rows, key=key)
+    if rank:
+        rows = sorted(rows, key=lambda r: (rank.get(int(r["index"]), len(rank)), int(r["index"])))
+    return rows
 
 
 def asm_order(spec: Spec, order: int) -> int:
@@ -174,7 +163,7 @@ def next_tasks(
     att_max = ST.limits(spec)[0]
     out: list[Json] = []
     order = child_order(spec, order)
-    rows = step_rows(spec, m, ST.rows_of(m))  # equal orders: the oldest is claimed first
+    rows = step_rows(m, ST.rows_of(m))  # equal orders: the oldest is claimed first
     n = ST.next_of(d)
     holes = set(ST.ints(d.get("holes")))
     if n in ("retry", "start"):
@@ -340,26 +329,8 @@ def reskeleton_task(
     cs = child_spec(sp, "skeleton", tid, gen=g, parent=m["task"], failed=failed, **extra)
     if repair.get("split"):  # v23: the second try's arm A, capped as arm B is
         ab_caps(spec, cs)
-    elif repair:
-        repair_caps(spec, cs)
     title = f"prove2me {spec['trial']} {m['leaf']} {'repair' if extra else 'skeleton'} {g}"
     return rec(cs, tid, title, child_order(spec, order), "skeleton", gen=g, replaces=str(m["task"]))
-
-
-def repair_caps(spec: Spec, cs: Json) -> None:
-    """v24 (`outline_cap`): a repair outline's round 1 at most `repair_min`, its fix rounds at most the first
-    outline's; its children start from the leaf's caps again (`leaf_caps`). Unchanged without `outline_cap`."""
-    oc = ST.scaffold_of(spec).outline_cap
-    if oc is not None:
-        cs.update(leaf_caps=cs.get("leaf_caps") or cs["caps"], caps=oc.cut(ST.obj(cs["caps"]), oc.repair_min))
-
-
-def first_outline_caps(spec: Spec, cs: Json) -> None:
-    """v24 (`outline_cap`): a new first outline (one written again after an outline that was not accepted) gets the
-    first outline's caps, as the poster gives the leaf's first; its children start from the leaf's caps."""
-    oc = ST.scaffold_of(spec).outline_cap
-    if oc is not None:
-        cs.update(leaf_caps=cs.get("leaf_caps") or cs["caps"], caps=oc.cut(ST.obj(cs["caps"]), oc.first_min))
 
 
 def skeleton_retry(
@@ -401,7 +372,6 @@ def skeleton_retry(
         rejected=text[:REJECTED_MAX],
         rejected_history=hist,
     )
-    first_outline_caps(sp, cs)
     return [
         rec(
             cs,

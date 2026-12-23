@@ -48,7 +48,7 @@
    "case_cap_gpu_h": 1.5
   },
   "moderate_hard": {
-   "scaffold": "v23",
+   "scaffold": "v27",
    "case_cap_gpu_h": 2.5,
    "campaign_part": "moderate-hard leaf",
    "leaves": 20,

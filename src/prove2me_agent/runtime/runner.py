@@ -24,7 +24,6 @@ reasons for the rules this module applies.
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import json
 import re
@@ -53,17 +52,14 @@ from prove2me_agent.runtime import (
     rounds,
     scaffold,
     session,
-    steps,
     watches,
 )
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.check import lean as L
 from prove2me_agent.runtime.check import outline as O
 from prove2me_agent.runtime.check import scan as S
-from prove2me_agent.runtime.holes import budget
 from prove2me_agent.runtime.holes import extract as X
 from prove2me_agent.runtime.holes import record as HRec
-from prove2me_agent.runtime.holes import state as HST
 from prove2me_agent.runtime.prepare import env_check_error
 from prove2me_agent.runtime.prompts import Role
 from prove2me_agent.runtime.scaffold import Scaffold
@@ -409,20 +405,6 @@ def preserve_thinking(spec: T.ModelRun) -> bool:
     return spec.get("preserve_thinking") is True
 
 
-def continuation_caps(t: TaskRun, rec: Json) -> steps.ContinuationCaps | None:
-    """v24: the continuation round's caps after round 1 (`rec`): what the task's budget leaves (the leaf's budget rules,
-    `holes.budget.full_cap_min`: round 1 and its rounds, or the funded reserve when lower) after round 1's model
-    minutes, at most `steps.CONTINUE_MAX_MIN`; None under the reserve's smallest task."""
-    caps = caps_of(t.spec)
-    return steps.continuation_caps(
-        budget.full_cap_min(t.spec),
-        float(rec.get("model_min") or 0),
-        caps.steps,
-        caps.minutes,
-        float(t.sc.reserve_min_task_min),
-    )
-
-
 def recipe(t: TaskRun, plan: SessionPlan) -> container.Recipe:
     """The sandbox's recipe: the image, the knowledge mount, the hosts it cannot reach, the toolchain's mounts and
     build slots, the session's PATH entries and environment, opencode 2.4's environment, and the forwarder's hold after
@@ -554,7 +536,6 @@ def task_facts(t: TaskRun) -> rounds.TaskFacts:
         preamble=str(lf.get("preamble") or ""),
         offered_imports=bool(rounds.obj(lf.get("fp")).get("imports")),
         repair=bool(lf.get("v13_repair")),
-        sorry_fix_stop=t.sc.sorry_fix_stop and t.role in ("hole", "rest") and HST.moderate_hard(t.spec),
     )
 
 
@@ -590,7 +571,6 @@ class Calls:
     rp: rounds.RoundPlan
     host: ResearchRoundHost
     facts: rounds.TaskFacts = field(init=False)
-    cont: steps.ContinuationCaps | None = field(init=False, default=None)  # v24: set when round 1's message is made
 
     def __post_init__(self) -> None:
         self.facts = task_facts(self.t)
@@ -621,9 +601,6 @@ class Calls:
         self._run(caps.minutes, caps.steps, resume=True, retry=True)
 
     def followup(self, msg: str) -> None:
-        if self.cont is not None:  # v24: the continuation, at the caps its message names
-            self._run(self.cont.minutes, self.cont.steps, followup=msg)
-            return
         self._run(self.rp.fix_minutes, self.rp.fix_steps, followup=msg)
 
     def check(self, rm: Json, n: int) -> Json:
@@ -637,24 +614,11 @@ class Calls:
         except rounds.Pause as e:
             raise HW.Pause(str(e)) from None
         # a follow-up that made no tool call never ran: a tooling problem, not the model's result
-        out = {"round": n, **v.record(), "no_tool_calls": bool(rm.get("followup_no_tool_calls"))}
-        if self.rp.continuation and n >= 2:  # v24: the continuation round, at the caps it ran with
-            out["continuation"] = {"minutes": rm.get("wall_cap_min"), "steps": rm.get("step_cap")}
-        return out
+        return {"round": n, **v.record(), "no_tool_calls": bool(rm.get("followup_no_tool_calls"))}
 
     def feedback(self, rec: Json, n: int, total: int) -> str | None:
         t = self.t
-        rp = self.rp
-        if rp.continuation and n == 1 and steps.continuation_due(rec):
-            cc = continuation_caps(t, rec)
-            if cc is None:
-                t.log(f"[{t.raw.name}] no continuation: the task's budget has less than a task's minimum left")
-                return None
-            self.cont = cc
-            rp = dataclasses.replace(rp, fix_steps=cc.steps, fix_minutes=cc.minutes)
-        if rounds.sorry_stop(t.raw, rec, self.facts, t.sc):
-            t.log(f"[{t.raw.name}] no fix round: round {n} left only `sorry` and claims nothing false")
-        msg = rounds.feedback(t.raw, rec, n, t.sc, rp, self.facts, self.host)
+        msg = rounds.feedback(t.raw, rec, n, t.sc, self.rp, self.facts, self.host)
         return msg.text if msg is not None else None
 
     def room(self) -> None:

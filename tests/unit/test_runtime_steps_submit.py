@@ -555,7 +555,7 @@ def test_the_report_names_what_is_not_plainly_ok() -> None:
 
 PLAN: Json = {
     "trial": "t35",
-    "scaffold": "v23",
+    "scaffold": "v27",
     "steps": 100,
     "fix_rounds": 2,
     "lanes": {"hard": {"steps": 70, "minutes": 80, "probe": True}},
@@ -573,13 +573,13 @@ def block(plan: Json | None = None, **b: Any) -> P.Block:
 
 def test_the_plans_own_settings() -> None:
     ps = P.plan_settings(PLAN)
-    assert (ps.trial, ps.sc.scaffold, ps.band, ps.submit_auto, ps.created_by) == ("t35", "v23", 35000, False, "owner")
+    assert (ps.trial, ps.sc.scaffold, ps.band, ps.submit_auto, ps.created_by) == ("t35", "v27", 35000, False, "owner")
     bench = P.plan_settings({**PLAN, "trial": "bench-a", "paired_with": "t34", "submit": "auto", "created_by": "x"})
     assert (bench.band, bench.submit_auto, bench.created_by) == (34000, True, "x")
     assert P.plan_settings({**PLAN, "trial": "bench-a"}).band is None
     with pytest.raises(P.PlanError, match="trial 'T 35' must be"):
         P.plan_settings({**PLAN, "trial": "T 35"})
-    with pytest.raises(P.PlanError, match="this runtime runs v22, v23"):
+    with pytest.raises(P.PlanError, match=r"is not a scaffold of this package \(it runs v22, v27"):
         P.plan_settings({**PLAN, "scaffold": "v21"})
     assert P.ledger_isolate(PLAN, "t35") is False and P.ledger_isolate({"ledger_isolate": True}, "bench-a") is True
     with pytest.raises(P.PlanError, match="ledger_isolate is for benches"):
@@ -587,7 +587,7 @@ def test_the_plans_own_settings() -> None:
 
 
 def test_a_blocks_setting_wins_over_its_lanes_over_the_plans_over_the_scaffolds() -> None:
-    sc = scaffold.load("v23")
+    sc = scaffold.load("v27")
     blk = block(minutes=45)
     assert blk.caps == {
         "steps": 70,  # the lane's, over the plan's 100

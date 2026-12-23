@@ -18,8 +18,9 @@ The rates, each with its cells' counts `[proved, of]`:
 - `fail_type`: what a first try that did not prove in round 1 ended as (Dirichlet): a compile error, `sorry`s left in
   a file that compiles, `sorry`s left beside Lean errors, a disproof, a note that the step is false.
 - `fix_rescue`: a fix round proves the step, by the round before's failure type; `fix_falling`: a failed fix round
-  left fewer errors and `sorry`s than the round before (the extra fix rounds run only then); `continuation_rescue`:
-  v24's continuation round does; `box_extend`: v24's step box extends (the `sorry` count fell).
+  left fewer errors and `sorry`s than the round before (the extra fix rounds run only then). The fitted model also
+  holds two parameters of the retired v24 that no running scaffold reads (`UNREAD`): they are drawn and dropped, so
+  that the posterior draws after them stay what they were, until the model is fitted again without them.
 - `outline`: an outline is accepted at all (first and repair outlines apart), the minutes the accepted ones took
   (`minutes`: an outline is accepted when its time to accept fits in the minutes its rounds have), and the minutes
   the others used (`fail_minutes`).
@@ -50,6 +51,7 @@ POS: tuple[Pos, ...] = get_args(Pos)
 CLS: tuple[Cls, ...] = get_args(Cls)
 # the failure types a fix round may follow (a disproof and a note that the step is false end the task)
 FIXED: tuple[Fail, ...] = ("compile_error", "sorry_only", "sorry_errors")
+UNREAD = ("continuation_rescue", "box_extend")  # the retired v24's, in the fitted model: drawn, never read
 OutlineKind = Literal["first", "repair"]
 MODEL_V = 1
 FIX_REF_MIN = 20.0  # the minutes the recorded fix rounds had (the trials' fix rounds: 20 minutes each)
@@ -172,8 +174,8 @@ def check(m: Model) -> Model:
     m.quantiles("minutes", "fix_proof")
     m.quantiles("minutes", "fix_fail_frac")
     m.pair("fix_falling")
-    m.pair("continuation_rescue")
-    m.pair("box_extend")
+    for name in UNREAD:
+        m.pair(name)
     for k in get_args(OutlineKind):
         m.pair("outline", k, "accepted")
         m.quantiles("outline", k, "minutes")
@@ -226,8 +228,6 @@ class Draw:
     fail_type: dict[Pos, dict[Fail, float]]
     fix_rescue: dict[Fail, float]
     fix_falling: float
-    continuation_rescue: float
-    box_extend: float
     outline_accepted: dict[OutlineKind, float]
 
     def p_step(self, minutes: float, pos: Pos, cls: Cls) -> float:
@@ -274,16 +274,20 @@ def draw(m: Model, rng: random.Random, mean: bool = False) -> Draw:
             fails[p] = {f: (v + 1) / s for f, v in counts.items()}
         else:
             fails[p] = _dirichlet(rng, counts)
+    second_try = post(*m.pair("second_try"))
+    repair_step = {True: post(*m.pair("repair_step", "falsity")), False: post(*m.pair("repair_step", "plain"))}
+    fix_rescue: dict[Fail, float] = {f: post(*m.pair("fix_rescue", f)) for f in FIXED}
+    fix_falling = post(*m.pair("fix_falling"))
+    for name in UNREAD:  # drawn and dropped, so that the draws after them stay what they were
+        post(*m.pair(name))
     return Draw(
         m=m,
         step_r1=step,
-        second_try=post(*m.pair("second_try")),
-        repair_step={True: post(*m.pair("repair_step", "falsity")), False: post(*m.pair("repair_step", "plain"))},
+        second_try=second_try,
+        repair_step=repair_step,
         fail_type=fails,
-        fix_rescue={f: post(*m.pair("fix_rescue", f)) for f in FIXED},
-        fix_falling=post(*m.pair("fix_falling")),
-        continuation_rescue=post(*m.pair("continuation_rescue")),
-        box_extend=post(*m.pair("box_extend")),
+        fix_rescue=fix_rescue,
+        fix_falling=fix_falling,
         outline_accepted={k: post(*m.pair("outline", k, "accepted")) for k in get_args(OutlineKind)},
     )
 

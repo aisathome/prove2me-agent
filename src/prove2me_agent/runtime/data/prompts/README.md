@@ -23,13 +23,13 @@ does not pin. A text a scaffold has shipped with is never edited in place.
 
 ## Changing a text
 
-1. Add a sibling file named for the new scaffold, for example `outline-first-edit.v23.md` or `prompt/frame.v23.md`.
+1. Add a sibling file named for the new scaffold, for example `precheck.v27.md` or `prompt/frame.v28.md`.
    Leave the old file alone.
-2. Add the new scaffold (a member of `scaffold.ScaffoldName` and its declaration, `../scaffolds/v23.json`). Its
+2. Add the new scaffold (a member of `scaffold.ScaffoldName` and its declaration, `../scaffolds/v30.json`). Its
    `texts` point the changed names at the new files (`sha256sum` gives the pins) and keep the pins of the texts that
    did not change. A message with a changed text gets a new id in `messages`.
 3. Update the snapshots (`uv run pytest tests/snapshots --snapshot-update`) and read the diff: it is the change the
    model sees.
 
-When a scaffold retires, its declaration goes, and so does every file here that no remaining scaffold pins (a test
-fails on a file no shipped scaffold pins). History is in git and in the research runtime's records.
+When a scaffold retires, its declaration goes, and so does every file here that no running scaffold pins (a test
+fails on a file no running scaffold pins; the steps are in CONTRIBUTING.md, "Retiring a scaffold"). History is in git and in the research runtime's records.

@@ -146,7 +146,7 @@ def test_a_step_without_a_printed_statement_is_in_place_or_cut_by_its_source(
     rows, got = fates(extraction(tmp_path / "v22", FakeLean(sigs=[printed, SIGS[1]]), "v22"))
     assert got == ["inplace", "open"]
     assert (rows[0]["kind"], rows[0]["why"]) == ("inplace", why) and "source" not in rows[0] and "leaf" not in rows[0]
-    o = extraction(tmp_path / "v23", FakeLean(sigs=[printed, SIGS[1]], closes={"rfl"}), "v23")
+    o = extraction(tmp_path / "v27", FakeLean(sigs=[printed, SIGS[1]], closes={"rfl"}), "v27")
     rows, got = fates(o)
     assert got == ["closed", "closed"]
     assert rows[0]["why"] is None and rows[0]["sig"] == SIGS[0]
@@ -219,13 +219,13 @@ def test_the_hypothesis_carry_is_asked_last_and_only_by_a_scaffold_that_declares
     rows: list[Json] = [{"index": 0, "kind": "lemma", "status": "open", "sig": "(n : ℕ) : n ≤ n + 1"}]
     v22 = extraction(tmp_path / "v22", FakeLean(), "v22")
     assert v22.hyp_carry is None and X.hyp_refusal(v22, OUTLINE, rows, None) is None
-    v23 = extraction(tmp_path / "v23", FakeLean(), "v23", round_at=X.RoundAt(round=1, last=False))
-    assert isinstance(v23.hyp_carry, HypCarry)
+    v27 = extraction(tmp_path / "v27", FakeLean(), "v27", round_at=X.RoundAt(round=1, last=False))
+    assert isinstance(v27.hyp_carry, HypCarry)
     gate: Json = {"rule": "too_few"}
-    assert X.hyp_refusal(v23, OUTLINE, rows, gate) is gate  # refused already: the carry is not asked
-    assert not (v23.out / X.HYP_CARRY_JSON).exists()
-    sent = X.hyp_refusal(v23, OUTLINE, rows, None)
-    assert sent is not None and sent["rule"] == "hyp_carry" and (v23.out / X.HYP_CARRY_JSON).exists()
+    assert X.hyp_refusal(v27, OUTLINE, rows, gate) is gate  # refused already: the carry is not asked
+    assert not (v27.out / X.HYP_CARRY_JSON).exists()
+    sent = X.hyp_refusal(v27, OUTLINE, rows, None)
+    assert sent is not None and sent["rule"] == "hyp_carry" and (v27.out / X.HYP_CARRY_JSON).exists()
 
 
 def test_the_decision_asks_each_rule_until_one_refuses(tmp_path: Path) -> None:
@@ -249,9 +249,9 @@ def test_the_decision_asks_each_rule_until_one_refuses(tmp_path: Path) -> None:
     m = decided(off)
     assert m["rejected"] is not None and m["rejected"]["rule"] != "too_few"
     last = X.RoundAt(round=1, last=False)
-    m = decided(extraction(tmp_path / "carry", FakeLean(sigs=list(SIGS)), "v23", round_at=last))
+    m = decided(extraction(tmp_path / "carry", FakeLean(sigs=list(SIGS)), "v27", round_at=last))
     assert m["rejected"]["rule"] == "hyp_carry" and m["rejected"]["holes"] == [0]
-    m = decided(extraction(tmp_path / "carry-few", FakeLean(sigs=list(SIGS)), "v23", min_holes=3, round_at=last))
+    m = decided(extraction(tmp_path / "carry-few", FakeLean(sigs=list(SIGS)), "v27", min_holes=3, round_at=last))
     assert m["rejected"]["rule"] == "too_few" and not (tmp_path / "carry-few" / "outline" / X.HYP_CARRY_JSON).exists()
 
 

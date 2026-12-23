@@ -4,10 +4,10 @@ budget code and the outcome model (`outcome.py`), with no model call and no GPU.
 
 A leaf is run as the runtime runs it. Its first outline task comes from the poster (`budget_table.first_outline`,
 `post.plan.leaf_spec`); each task's rounds follow the task's round plan (`rounds.funded_plan`) and end where the
-runtime's fix-round rule ends them (`rounds.feedback`, which reads the round's files as the worker writes them), and
-v24's step box and continuation run as `steps` sets them; each task's end goes through the holes' own stage
-(`holes.after.after_run`, `after.assemble`: the attempt records, the leaf's decision with every scaffold rule and gate,
-the reserve's funding, the tasks it creates and cancels) against an in-memory gateway and ledger. Only what a model
+runtime's fix-round rule ends them (`rounds.feedback`, which reads the round's files as the worker writes them); each
+task's end goes through the holes' own stage (`holes.after.after_run`, `after.assemble`: the attempt records, the
+leaf's decision with every scaffold rule and gate, the reserve's funding, the tasks it creates and cancels) against an
+in-memory gateway and ledger. Only what a model
 would do is drawn from the outcome model: whether a round proves, how a failed one ended, the minutes it used, how an
 accepted outline is cut into steps. The leaf's GPU-h are its tasks' model minutes, as the trial records count them.
 
@@ -17,10 +17,10 @@ of `draws` posterior draws of the model, every scaffold under the same draws and
 scaffold with its predecessor (`data/simulate.json`) on proofs per GPU-h and on proofs per leaf: it fails when the
 posterior probability of a drop of `margin` or more is above `prob` on either (RULES.md, "Release safety").
 
-What the simulator cannot see: the words a model reads (a prompt change, v24's budget-exit message), a model change,
-the step pre-check and its patch round, in-place tasks, resumed or adopted outlines (every leaf starts from nothing),
-queue order, waits and preemptions (so v25's `depth_first` and `resume` run as v23 here). A change of those needs a
-trial (or a bench) to measure it.
+What the simulator cannot see: the words a model reads (a prompt change), a model change, the step pre-check and its
+patch round, in-place tasks, resumed or adopted outlines (every leaf starts from nothing), queue order, waits and
+preemptions (so `depth_first` and `resume` change nothing here). A change of those needs a trial (or a bench) to
+measure it.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ from typing import Any, Literal, assert_never, cast
 from prove2me_agent.runtime import budget_table as BT
 from prove2me_agent.runtime import meter as M
 from prove2me_agent.runtime import outcome as O
-from prove2me_agent.runtime import rounds, scaffold, steps
+from prove2me_agent.runtime import rounds, scaffold
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import after as PA
 from prove2me_agent.runtime.holes import budget as B
@@ -407,7 +407,6 @@ class Leaf:
             preamble="",
             offered_imports=False,
             repair=bool(ST.obj(spec.get("v5")).get("repair")),
-            sorry_fix_stop=self.sc.sorry_fix_stop and role in ("hole", "rest") and ST.moderate_hard(cast(T.Spec, spec)),
         )
         match role:
             case "outline":
@@ -530,15 +529,6 @@ class Leaf:
 
     def hole_task(self, spec: Json, raw: Path, caps: Caps, rp: rounds.RoundPlan, facts: rounds.TaskFacts) -> Json:
         cap1 = float(caps.minutes)
-        box: Json | None = None
-        if steps.switches(self.sc).continuation:  # v24: round 1 boxed, extended while the `sorry`s fall
-            bm = float(steps.BOX_MIN)
-            ext: list[Json] = []
-            while bm < cap1 and self.u(spec, f"box{len(ext)}") < self.d.box_extend:
-                ext.append({"at_min": bm, "box_min": bm + steps.EXTEND_MIN})
-                bm += steps.EXTEND_MIN
-            box = {"box_min": bm, "extensions": ext}
-            cap1 = min(cap1, bm)
         p, pos, whole = self.step_rate(spec, cap1)
         host = Host()
         rs: list[Json] = []
@@ -551,17 +541,12 @@ class Leaf:
                 ok = x < p
             elif whole:
                 ok = False
-            elif rp.continuation:
-                ok = x < self.d.continuation_rescue * self.d.fits_fix(cap)
             else:
                 ok = x < self.d.fix_rescue[_fixed(fail)] * self.d.fits_fix(cap)
             if ok:
                 q = self.d.m.quantiles("minutes", "proof_r1", self.d.m.bucket(cap)) if n == 1 else None
                 used = O.below(q or self.d.m.quantiles("minutes", "fix_proof"), cap, self.u(spec, f"min{n}"))
-                rec: Json = {"round": n, "outcome": "proved", "model_min": self._spend(used), "cap": None}
-                if box is not None and n == 1:
-                    rec["box"] = box
-                rs.append(rec)
+                rs.append({"round": n, "outcome": "proved", "model_min": self._spend(used), "cap": None})
                 (raw / "solution.lean").write_text(f"theorem s {_sig('p')} := by\n  simp\n")
                 (raw / "check.json").write_text(json.dumps({"outcome": "proved", "axioms": [], "same_expr": True}))
                 return self._end(rs, "proved", rp)
@@ -575,30 +560,18 @@ class Leaf:
             frac = O.quantile(fq, self.u(spec, f"min{n}"))
             if n > 1 and self.u(spec, f"falling{n}") < self.d.fix_falling:
                 level = max(1, level - 1)
-            rec = self.failed_round(n, fail, cap * min(1.0, frac), cap, box if n == 1 else None, level)
+            rec = self.failed_round(n, fail, cap * min(1.0, frac), cap, level)
             rs.append(rec)
             self.round_files(raw, n, rec)
             if fail == "said_false":
                 (raw / "NOTES.md").write_text("FALSE: the step's statement does not hold as stated (simulated).\n")
             if n >= rp.total or rounds.feedback(raw, rec, n, self.sc, rp, facts, host) is None:
                 break
-            if rp.continuation:
-                cc = steps.continuation_caps(
-                    B.full_cap_min(cast(T.ModelSpec, spec)),
-                    float(rec["model_min"]),
-                    caps.steps,
-                    caps.minutes,
-                    float(self.sc.reserve_min_task_min),
-                )
-                if cc is None:
-                    break
-                cap = float(cc.minutes)
-            else:
-                cap = float(rp.fix_minutes)
+            cap = float(rp.fix_minutes)
             n += 1
         return self.failed_end(raw, rs, rp, fail)
 
-    def failed_round(self, n: int, fail: O.Fail, used: float, cap: float, box: Json | None, level: int) -> Json:
+    def failed_round(self, n: int, fail: O.Fail, used: float, cap: float, level: int) -> Json:
         """A failed round's record as our check writes it; `level`: the errors (a compile error) or the `sorry`s (a
         refusal) it left, so the record, its log and its file agree on whether the round made progress."""
         lines = [3 + 2 * k for k in range(level)]
@@ -606,11 +579,9 @@ class Leaf:
         rec: Json = {
             "round": n,
             "model_min": self._spend(used),
-            "cap": ("box" if box is not None else "time") if capped else None,
+            "cap": "time" if capped else None,
             "detail": "simulated",
         }
-        if box is not None:
-            rec["box"] = box
         match fail:
             case "compile_error":
                 rec.update(outcome="compile_error", errors=level)

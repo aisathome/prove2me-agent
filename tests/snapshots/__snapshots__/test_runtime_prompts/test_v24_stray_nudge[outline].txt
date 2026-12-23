@@ -1,3 +1,0 @@
-# stray-nudge (p2m/stray-nudge/v24)
-
-Your last tool call (`shell echo "$HOME"`) is not part of this task: no one answers questions here, and nothing outside the workspace and `~/NOTES.md` needs changing. Back to the task: write the outline in `Solutions/Sol_Example_lemma.lean` and run `p2m-check` on it. Take the next step of your plan for it.

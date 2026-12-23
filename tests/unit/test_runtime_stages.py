@@ -432,7 +432,7 @@ def test_from_env_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     ep = Endpoint("http://endpoint.invalid/v1", tmp_path / "key", "m")
     monkeypatch.setattr(runner, "gateway_probe", probe)
     assert st.probe_of(ep)()
-    assert callable(st.ask_of(ep, cast(ModelRun, {"task": "t1", "scaffold": "v23"})))
+    assert callable(st.ask_of(ep, cast(ModelRun, {"task": "t1", "scaffold": "v27"})))
     sb = st.sandbox_of({"id": "t1"}, tmp_path / "tree", tmp_path / "home", tmp_path / "state")
     assert getattr(sb, "key", "") == "prove2me/t1"
 
@@ -504,9 +504,9 @@ def test_the_worker_warms_through_its_stages(monkeypatch: pytest.MonkeyPatch) ->
     assert len(built) == 1 and len(warmed) == 2
 
 
-# ----------------------------------------------------------------------------- scaffold v23 end to end
+# ----------------------------------------------------------------------------- scaffold v27 end to end
 
-V23_PINS: Json = {**PINS, "scaffold": "v23"}
+V27_PINS: Json = {**PINS, "scaffold": "v27"}
 CAP_H = 0.68  # the plan's case cap: the outline and both first tries fit; the failed try ends past it
 H01_BAD = "BAD"  # the first try on step 1 leaves a file that does not compile (Lean fake: `unknown identifier`)
 H01_NOTES = "NOTES-H01: induction on n gets stuck at the successor case"
@@ -529,19 +529,19 @@ theorem solution (n : ℕ) : n + 0 = n := by
 SIGS_A = ["(n : ℕ) : n ≤ n", "(n : ℕ) : n ≤ n.succ", "(m : ℕ) : m = m"]
 
 
-def v23_spec(kind: str = "p2m-v17") -> ModelRun:
+def v27_spec(kind: str = "p2m-v17") -> ModelRun:
     sp: Json = dict(outline_spec())
     sp.update(
-        scaffold="v23",
-        pins={**V23_PINS, "kind": kind},
+        scaffold="v27",
+        pins={**V27_PINS, "kind": kind},
         caps={"steps": 60, "minutes": 20, "fix_rounds": 0, "fix_steps": 20, "fix_minutes": 20},
         case_cap={"from_gen": 1, "gpu_h": CAP_H},
     )
     return cast(ModelRun, sp)
 
 
-class V23Model(Model):
-    """The model of the v23 run: the outline task writes the two-step outline, the first try on step 1 fails (a file
+class V27Model(Model):
+    """The model of the v27 run: the outline task writes the two-step outline, the first try on step 1 fails (a file
     that does not compile, its notes in NOTES.md) and runs a minute past its cap, every other try proves its step;
     arm A's repair cuts step 1 into two lemmas. Each task's starting file and prompt are kept for the test."""
 
@@ -583,16 +583,16 @@ class V23Model(Model):
         return {"exit": 0, "timed_out": False, "suspend_interrupted": False, "active_s": model_s, "wall_s": model_s}
 
 
-class V23World(World):
+class V27World(World):
     def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.answer: Json | None = None  # the step pre-check's answer to the first outline (None: no answer)
         super().__init__(tmp, monkeypatch)
-        self.model = V23Model()
+        self.model = V27Model()
         self.results: list[Json] = []
         monkeypatch.setattr(loop, "run_segment", self.model.segment)
 
     def run(self, spec: ModelRun) -> Json:
-        assert isinstance(self.model, V23Model)
+        assert isinstance(self.model, V27Model)
         self.model.spec = dict(spec)
         self.model.home = self.stages.paths(spec).run / "home"
         if ST.obj(spec["v5"]).get("repair"):
@@ -626,8 +626,8 @@ class V23World(World):
 
 
 @pytest.mark.parametrize("arm", ["A", "B"])
-def test_one_leaf_under_v23_with_each_second_try_arm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arm: str) -> None:
-    w = V23World(tmp_path, monkeypatch)
+def test_one_leaf_under_v27_with_each_second_try_arm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arm: str) -> None:
+    w = V27World(tmp_path, monkeypatch)
     coins: list[str] = []
 
     def coin(sp: Mapping[str, Any], key: str) -> Arm:
@@ -636,7 +636,7 @@ def test_one_leaf_under_v23_with_each_second_try_arm(tmp_path: Path, monkeypatch
 
     monkeypatch.setattr(D, "ab_coin", coin)
     kind = R.CANARY_KIND if arm == "B" else "p2m-v17"  # arm B's leaf is queued under the canary kind
-    sp = v23_spec(kind)
+    sp = v27_spec(kind)
     assert spec.errors(sp) == []
     res = w.run(sp)
     assert res["outcome"] == "outline", res
@@ -645,7 +645,7 @@ def test_one_leaf_under_v23_with_each_second_try_arm(tmp_path: Path, monkeypatch
     assert done == ["s1-h02:proved", "s1-h01:compile_error", *second, *(["s2-asm:proved"] if arm == "A" else [])]
     assert len(set(coins)) == 1  # the step that failed its first try met the coin
     m = w.model
-    assert isinstance(m, V23Model)
+    assert isinstance(m, V27Model)
     first = f"{TRIAL}-{LEAF_ID}-s1-h01"
     if arm == "B":  # a fresh task from the first try's last file, told its notes
         b = f"{first}-a2"
@@ -663,7 +663,7 @@ def test_one_leaf_under_v23_with_each_second_try_arm(tmp_path: Path, monkeypatch
         rep = f"{TRIAL}-{LEAF_ID}-s2"
         assert "cut it into smaller lemmas" in m.prompts[rep] and H01_NOTES in m.prompts[rep]
         assert m.started[rep] == OUTLINE  # seeded with the outline it repairs
-    # every v23 session's awake ceiling is the hang guard (8 x its cap), not v22's 3
+    # every v27 session's awake ceiling is the hang guard (8 x its cap), not v22's 3
     assert {c for _, _, c in w.ceilings} == {8}
     # the rule log: the coin, the arm's result, the extension past the cap, and the leaf's stop line
     lines = RL.lines(w.stages.ledger(sp), TRIAL, ST.ledger_leaf(sp))
@@ -683,18 +683,18 @@ def test_one_leaf_under_v23_with_each_second_try_arm(tmp_path: Path, monkeypatch
     assert {t["kind"] for t in w.gw.tasks.values() if t["kind"] != R.SUBMIT_KIND} == {kind}
 
 
-def test_a_pre_check_flag_reaches_the_patch_round_under_v23(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_pre_check_flag_reaches_the_patch_round_under_v27(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """precheck_patch end to end: the pre-check rates step 1 false, so the outline goes back as a patch round before
     any step is sent out, its prompt naming the step's verdict and reason (why `precheck_false`, unchanged)."""
-    w = V23World(tmp_path, monkeypatch)
+    w = V27World(tmp_path, monkeypatch)
     why = "it drops the hypothesis that n is positive"
     w.answer = {"text": f"STEP 1: FALSE - {why}\nSTEP 2: FINE", "usage": {}, "seconds": 1.0}
-    res = w.run(v23_spec())
+    res = w.run(v27_spec())
     v5 = res["score"]["v5"]
     assert res["outcome"] == "outline" and v5["next"] == "reskeleton" and v5["precheck_patch"] == [0], v5
     assert w.drain()[0] == "s2:outline"  # no step task went out before the patch round
-    assert isinstance(w.model, V23Model)
+    assert isinstance(w.model, V27Model)
     p = w.model.prompts[f"{TRIAL}-{LEAF_ID}-s2"]
     assert "Step 1 was flagged before any task tried it" in p and f"rated this step false: {why}" in p
-    patch = next(ln for ln in RL.lines(w.stages.ledger(v23_spec()), TRIAL, LEAF_ID) if ln["rule"] == "precheck_patch")
+    patch = next(ln for ln in RL.lines(w.stages.ledger(v27_spec()), TRIAL, LEAF_ID) if ln["rule"] == "precheck_patch")
     assert patch["outcome"]["patched"] and patch["outcome"]["holes"] == [0]

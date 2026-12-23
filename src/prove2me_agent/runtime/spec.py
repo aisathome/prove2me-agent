@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The task spec: the contract between whoever posts prove2me tasks and the runtime that runs them.
 
-`data/task-spec.schema.json` is the contract (version 2, scaffolds v22 to v29). A spec that does not validate is
-refused before any work, with every error named. The poster can run the same check before it posts (`p2m-runtime
-spec check FILE`).
+`data/task-spec.schema.json` is the contract (version 2, the scaffolds of `scaffold.SCAFFOLDS`). A spec that does
+not validate is refused before any work, with every error named; one that names a retired scaffold is told so. The
+poster can run the same check before it posts (`p2m-runtime spec check FILE`).
 `Spec` is the typed part the runtime routes on; the rest of the spec is read by the stage that owns it, through the
 types in `spec_types` (the schema's shape, key for key).
 """
@@ -18,8 +18,9 @@ from typing import Any, Literal, assert_never, cast
 
 from jsonschema import Draft202012Validator
 
+from prove2me_agent.runtime import scaffold
 from prove2me_agent.runtime import spec_types as T
-from prove2me_agent.runtime.scaffold import ScaffoldName
+from prove2me_agent.runtime.scaffold import KnownName, ScaffoldName
 
 SPEC_VERSION = 2
 
@@ -47,7 +48,7 @@ class Spec:
     trial: str
     leaf_id: str
     theorem: str
-    scaffold: ScaffoldName
+    scaffold: KnownName  # a model task's runs (`errors` refuses a retired one); a submit task's may be retired
     caps: Caps | None  # None for a submit task, which runs no model
     raw: T.PostedSpec  # the whole validated spec, for the stage that reads the rest
 
@@ -66,6 +67,12 @@ def _validator() -> Draft202012Validator:
 def errors(doc: object) -> list[str]:
     """Every way `doc` breaks the contract, as `path: message` lines (empty when it validates)."""
     out: list[str] = []
+    d = cast(dict[str, object], doc) if isinstance(doc, dict) else {}
+    name = d.get("scaffold")
+    # said first: a model task's enum names only what runs. A submit task's scaffold is the proof's provenance, and a
+    # proof a retired scaffold made is still submitted.
+    if isinstance(name, str) and name in scaffold.RETIRED and d.get("role") != "submit":  # dispatch: ok (as _role)
+        out.append(f"scaffold: {scaffold.unknown(name)}")
     found: list[Any] = list(_validator().iter_errors(cast(Any, doc)))  # pyright: ignore[reportUnknownMemberType]
     for e in sorted(found, key=lambda e: [str(p) for p in e.absolute_path]):
         where = "/".join(str(p) for p in e.absolute_path) or "(spec)"
@@ -102,10 +109,9 @@ def _role(doc: T.PostedSpec) -> TaskRole:
             raise SpecError(f"v5/role: {other!r} is not a task role")
 
 
-def _scaffold(x: object) -> ScaffoldName:
+def _provenance(x: object) -> KnownName:
+    """A submit spec's scaffold: the proof's provenance, running or retired."""
     match x:
-        case "v22":
-            return "v22"
         case "v23":
             return "v23"
         case "v24":
@@ -114,6 +120,16 @@ def _scaffold(x: object) -> ScaffoldName:
             return "v25"
         case "v26":
             return "v26"
+        case "v22" | "v27" | "v28" | "v29":
+            return _scaffold(x)
+        case _:
+            raise SpecError(f"scaffold: {scaffold.unknown(x)}")
+
+
+def _scaffold(x: object) -> ScaffoldName:
+    match x:
+        case "v22":
+            return "v22"
         case "v27":
             return "v27"
         case "v28":
@@ -121,7 +137,7 @@ def _scaffold(x: object) -> ScaffoldName:
         case "v29":
             return "v29"
         case _:
-            raise SpecError(f"scaffold: {x!r} is not a scaffold of this runtime")
+            raise SpecError(f"scaffold: {scaffold.unknown(x)}")
 
 
 def check(doc: object) -> Spec:
@@ -156,7 +172,7 @@ def check(doc: object) -> Spec:
         trial=d["trial"],
         leaf_id=d["leaf_id"],
         theorem=d["theorem"],
-        scaffold=_scaffold(d["scaffold"]),
+        scaffold=_provenance(d["scaffold"]) if role == "submit" else _scaffold(d["scaffold"]),
         caps=caps,
         raw=d,
     )

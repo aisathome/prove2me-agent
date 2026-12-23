@@ -4,17 +4,20 @@
 A scaffold is a JSON file under `data/scaffolds/`, checked against `data/scaffold.schema.json` when it is loaded:
 every key is required and no other key is allowed, so a setting can never come from a default in code. Its `texts`
 pin every text its messages are rendered from by file and sha256; loading reads them and fails when one is missing or
-changed (`templates.load`). The package knows eight scaffolds, v22 to v29; v23 and v24 are each the one before plus
-the features its declaration turns on (each one a key that the earlier ones declare off), v25 is v23 with two of
-v24's features on (`resume` and `depth_first`) and every other key v23's, and v26 is v25 with three rules of its own
-for moderate-hard leaves (`first_step_stop` applied, `step_floors`, `first_outline_stop`) and a fourth it declares
-off (`sorry_fix_stop`, kept for an A/B); v27 is v26 with a step's tries scoped to the trial (`try_scope`), the
-earlier trials' outline records in the outline's prompt (`earlier_outlines`), no pre-check patch for a moderate leaf
-(`precheck_patch.verdicts_by_class`) and the leaf's definitions in the pre-check's prompt (`precheck_defs`); v28 is v27
-with its caps counted in completion tokens (`budget_unit`, `runtime/meter.py`) and the texts that state them; v29 is
-v28 with a compaction's completion tokens counted too and a retried round's minutes counted once (`budget_unit`'s
-`compactions` and `retry_own_min`). RULES.md
-(part "Runtime") gives the reason for each setting; the code names the setting.
+changed (`templates.load`). The package runs four scaffolds: v22; v27, which is v22 with the features v23 to v27
+built (each one a key that v22 declares off: the extraction's source cut and hypothesis carry, the pre-check's patch
+round, the extension, the second try's A/B, the rule log, the resume and depth-first order, v26's rules for
+moderate-hard leaves, a step's tries scoped to the trial (`try_scope`), the earlier trials' outline records in the
+outline's prompt (`earlier_outlines`), no pre-check patch for a moderate leaf (`precheck_patch.verdicts_by_class`) and
+the leaf's definitions in the pre-check's prompt (`precheck_defs`)); v28, which is v27 with its caps counted in
+completion tokens (`budget_unit`, `runtime/meter.py`) and the texts that state them; and v29, which is v28 with a
+compaction's completion tokens counted too and a retried round's minutes counted once (`budget_unit`'s `compactions`
+and `retry_own_min`).
+
+A retired scaffold (`RETIRED`) is a name the records of earlier trials carry and no task may name any more: its
+declaration, the texts only it pinned and the code of the features only it turned on are deleted (CONTRIBUTING.md,
+"Retiring a scaffold"). The records that carry its name still read: nothing loads a scaffold by a name read from a
+record. RULES.md (part "Runtime") gives the reason for each setting; the code names the setting.
 """
 
 from __future__ import annotations
@@ -29,15 +32,27 @@ from typing import Any, Literal, assert_never, get_args
 import jsonschema
 
 from prove2me_agent.runtime import templates
-from prove2me_agent.runtime.templates import MESSAGE_KINDS, OPTIONAL_KINDS, MessageKind, Texts
+from prove2me_agent.runtime.templates import MESSAGE_KINDS, MessageKind, Texts
 
-ScaffoldName = Literal["v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29"]
-SCAFFOLDS: tuple[ScaffoldName, ...] = get_args(ScaffoldName)
+ScaffoldName = Literal["v22", "v27", "v28", "v29"]
+SCAFFOLDS: tuple[ScaffoldName, ...] = get_args(ScaffoldName)  # the scaffolds that run a task
+# the scaffolds this package ran and no task may name any more; earlier trials' records still carry their names
+RetiredName = Literal["v23", "v24", "v25", "v26"]
+RETIRED: frozenset[str] = frozenset(get_args(RetiredName))
+KnownName = Literal[ScaffoldName, RetiredName]  # a proof's provenance (a submit task's scaffold): running or retired
 
 
 class ScaffoldError(ValueError):
-    """A scaffold declaration that does not load: unknown, not valid against the schema, or a text that is missing
-    or does not match its pin."""
+    """A scaffold declaration that does not load: unknown, retired, not valid against the schema, or a text that is
+    missing or does not match its pin."""
+
+
+def unknown(name: object) -> str:
+    """Why `name` is no scaffold a task may run: retired (`RETIRED`), or unknown to this package."""
+    runs = ", ".join(SCAFFOLDS)
+    if isinstance(name, str) and name in RETIRED:
+        return f"scaffold {name!r} is retired (this package runs {runs})"
+    return f"scaffold {name!r} is not a scaffold of this package (it runs {runs})"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -193,8 +208,6 @@ class Extension:
 
     total_gpu_h: float
     proved_frac: float
-    riskiest_min: float  # v24: the riskiest step's proof counts only when its task took this many model minutes
-    max_left: int | None  # v24: `proved_frac` counts only with at most this many steps left (None: any)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -236,38 +249,12 @@ def unbuilt(s: Scaffold) -> list[str]:
 
 
 @dataclass(frozen=True, kw_only=True)
-class OutlineCap:
-    """v24: the leaf's first outline's caps at most (`first_min` model minutes in round 1, `fix_rounds` fix rounds of
-    `fix_min`), set when its task is posted; its children keep the plan's caps (`leaf_caps`). A repair outline's
-    round 1 at most `repair_min`."""
-
-    first_min: int
-    fix_rounds: int
-    fix_min: int
-    repair_min: int
-
-    def cut(self, caps: Mapping[str, Any], minutes: int) -> dict[str, Any]:
-        """`caps` with round 1 at most `minutes`, the fix rounds at most `fix_rounds` of at most `fix_min`."""
-        return {
-            **caps,
-            "minutes": min(int(caps.get("minutes") or minutes), minutes),
-            "fix_rounds": min(int(caps.get("fix_rounds") or 0), self.fix_rounds),
-            "fix_minutes": min(int(caps.get("fix_minutes") or self.fix_min), self.fix_min),
-        }
-
-
-StepOrder = Literal["outline", "shortest"]
-
-
-@dataclass(frozen=True, kw_only=True)
 class FirstStepStop:
     """v26 (rule E): a moderate-hard leaf whose first step of the trial failed its first try, with no step of the
     trial proved, ends (`holes.decide.first_step_rule`), unless the step was shown or said false and `falsity_min`
     minutes are free (one plan repair), its round 1 had under `fair_min` minutes, or the awake ceiling cut it under
-    `ceiling_min` model minutes (v23's second try). `apply` false (v23, v25): the decision is v23's and the rule line
-    only says what the rule would have done."""
+    `ceiling_min` model minutes (v23's second try)."""
 
-    apply: bool
     falsity_min: int
     fair_min: int
     ceiling_min: float
@@ -375,22 +362,13 @@ class Scaffold:
     second_try: SecondTry
     rule_log: bool  # every v23 rule that fires writes a line to the leaf's ledger (`holes/rules.py`)
     depth_gate: DepthGate | None
-    # v24's step execution (session, rounds, watches; each off before v24)
-    budget_exit_message: bool  # the thinking budget's exit message in the model's own voice
-    stray_action_watch: bool  # steps in a row off the workspace, Lean and the check get the goal back
-    step_continuation: bool  # a step that ends its box with a compiling file is continued from it, not restarted
+    # v24's resume and depth-first order (holes/resume.py, holes/tasks.py; each off in v22)
     resume: Resume | None
-    # v24's leaf rules (holes/decide.py, holes/budget.py, holes/tasks.py, post/plan.py; each off before v24)
-    stop_loss: bool  # a failed first step with no file to continue from ends the leaf; no unseeded retry or outline
     depth_first: bool  # a leaf's follow-up tasks at its trial's band, ahead of every first task
-    sibling_reserve_min: int  # kept for each untried sibling before a task is funded past its round 1
-    step_order: StepOrder  # after the riskiest: the outline's order, or the shortest statement first
-    outline_cap: OutlineCap | None
     # v26's rules, for moderate-hard leaves (holes/decide.py, holes/budget.py, holes/after.py, rounds.py)
     first_step_stop: FirstStepStop | None  # after a failed first step: end, one falsity repair, or a fair second try
     step_floors: StepFloors | None  # round 1 at least this when the reserve cuts a step task
     first_outline_stop: int | None  # model minutes after which a leaf with no accepted outline gets no new one
-    sorry_fix_stop: bool  # no fix round after a round refused for `sorry` alone (fix rounds follow Lean's errors)
     # v27's features, for every leaf (holes/ledger.py, holes/state.py, holes/seed.py, prompts.py)
     try_scope: TryScope  # whose tries a step's status and try number count: the environment's, or this trial's
     earlier_outlines: EarlierOutlines | None  # the earlier trials' outline records in an outline's prompt
@@ -409,14 +387,6 @@ def _file(name: ScaffoldName) -> str:
     match name:
         case "v22":
             return "v22.json"
-        case "v23":
-            return "v23.json"
-        case "v24":
-            return "v24.json"
-        case "v25":
-            return "v25.json"
-        case "v26":
-            return "v26.json"
         case "v27":
             return "v27.json"
         case "v28":
@@ -439,11 +409,6 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         texts = templates.load(doc["scaffold"], doc["texts"])
     except templates.TemplateError as e:
         raise ScaffoldError(str(e)) from None
-    if doc["budget_unit"] is not None and doc["step_continuation"]:
-        raise ScaffoldError(
-            f"scaffold {doc['scaffold']}: a token budget (`budget_unit`) with v24's step box and continuation "
-            f"(`step_continuation`) is not built: the box counts model minutes"
-        )
     shows = doc["precheck_defs"] is not None
     if ("defs" in templates.fields(texts.text("precheck"))) != shows or ("precheck-defs" in texts.by_name) != shows:
         raise ScaffoldError(
@@ -457,11 +422,7 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         harness_min=doc["harness_min"],
         opencode=Opencode(**doc["opencode"]),
         model_options=dict(doc["model_options"]),
-        messages={
-            kind: doc["messages"][kind]
-            for kind in MESSAGE_KINDS
-            if kind in doc["messages"] or kind not in OPTIONAL_KINDS  # the schema requires every other kind
-        },
+        messages={kind: doc["messages"][kind] for kind in MESSAGE_KINDS},
         texts=texts,
         session=Session(**doc["session"]),
         check=Check(**doc["check"]),
@@ -502,19 +463,11 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         ),
         rule_log=doc["rule_log"],
         depth_gate=DepthGate(**dg) if (dg := doc["depth_gate"]) is not None else None,
-        budget_exit_message=doc["budget_exit_message"],
-        stray_action_watch=doc["stray_action_watch"],
-        step_continuation=doc["step_continuation"],
         resume=Resume(**rs) if (rs := doc["resume"]) is not None else None,
-        stop_loss=doc["stop_loss"],
         depth_first=doc["depth_first"],
-        sibling_reserve_min=doc["sibling_reserve_min"],
-        step_order=doc["step_order"],
-        outline_cap=OutlineCap(**oc) if (oc := doc["outline_cap"]) is not None else None,
         first_step_stop=FirstStepStop(**fs) if (fs := doc["first_step_stop"]) is not None else None,
         step_floors=StepFloors(**sf) if (sf := doc["step_floors"]) is not None else None,
         first_outline_stop=int(fo["model_min"]) if (fo := doc["first_outline_stop"]) is not None else None,
-        sorry_fix_stop=doc["sorry_fix_stop"],
         try_scope=doc["try_scope"],
         earlier_outlines=EarlierOutlines(**eo) if (eo := doc["earlier_outlines"]) is not None else None,
         precheck_defs=PrecheckDefs(**pd) if (pd := doc["precheck_defs"]) is not None else None,

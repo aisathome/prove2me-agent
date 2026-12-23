@@ -65,10 +65,8 @@ def funded_tokens(spec: Mapping[str, Any]) -> int | None:
     if u is None:
         return None
     rp = rounds.funded_plan(sc, caps, role, spec.get("reserve_min"))  # optional by design: only a funded task has one
-    full = B.full_cap_min(sp)
-    # a continuation's one round gets its caps from the budget after round 1: the budget rule's whole cap
     funded = caps.minutes + rp.fix_rounds * rp.fix_minutes + B.precheck_min(sp)
-    minutes = full if rp.continuation else min(full, funded)
+    minutes = min(B.full_cap_min(sp), funded)
     return meter.tokens_of(u, minutes) if minutes > 0 else None
 
 

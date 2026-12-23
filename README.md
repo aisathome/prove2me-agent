@@ -173,19 +173,19 @@ and redacts credential-like fields from what it returns.
 
 ## Runtime
 
-Runs one prove2me task from the queue: an outline, a hole, the in-place steps, an assembly or a submit. Its scaffolds
-are declared in full in `src/prove2me_agent/runtime/data/scaffolds/`: v22; v23, which is v22 with the features of
-[RULES.md, Scaffold v23](RULES.md#scaffold-v23-declared-features-v22-declares-each-one-off) turned on; v24, which is
-v23 with the features of [RULES.md, Scaffold v24](RULES.md#scaffold-v24-declared-features-v22-and-v23-declare-each-one-off)
-turned on; v25, which is v23 with only v24's resume and depth-first order
-([RULES.md, Scaffold v25](RULES.md#scaffold-v25-v23-with-two-of-v24s-features)), its budget v23's; and v26, which is
-v25 with three rules for moderate-hard leaves ([RULES.md, Scaffold v26](RULES.md#scaffold-v26-v25-with-three-rules-for-moderate-hard-leaves)); and v27,
-which is v26 with a step's tries counted per trial and the earlier trials' outline records in the outline's prompt
-([RULES.md, Scaffold v27](RULES.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records)); and v28,
+Runs one prove2me task from the queue: an outline, a hole, the in-place steps, an assembly or a submit. Its running
+scaffolds are declared in full in `src/prove2me_agent/runtime/data/scaffolds/`: v22; v27, which is v22 with the
+features first declared in the retired v23, v25 and v26
+([RULES.md, Scaffold v23](RULES.md#scaffold-v23-declared-features-v22-declares-each-one-off) and the sections after
+it) and a step's tries counted per trial and the earlier trials' outline records in the outline's prompt
+([RULES.md, Scaffold v27](RULES.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records)); v28,
 which is v27 with its caps counted in completion tokens
 ([RULES.md, Scaffold v28](RULES.md#scaffold-v28-v27-with-its-caps-counted-in-completion-tokens)); and v29, which is
 v28 with opencode's compaction requests counted in its caps and a retried round's minutes counted once
-([RULES.md, Scaffold v29](RULES.md#scaffold-v29-v28-with-compactions-counted-and-a-retried-rounds-minutes-counted-once)); a task runs the scaffold its spec names; every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
+([RULES.md, Scaffold v29](RULES.md#scaffold-v29-v28-with-compactions-counted-and-a-retried-rounds-minutes-counted-once)).
+A task runs the scaffold its spec names; one that names a retired scaffold (v23 to v26) is refused as retired, and
+old records naming one are still read ([CONTRIBUTING.md, Retiring a scaffold](CONTRIBUTING.md#retiring-a-scaffold)).
+Every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
 
 - the **task spec** contract, `data/task-spec.schema.json` (version 2): a poster checks a spec with it before posting,
   and the runtime refuses one that does not validate;
@@ -218,8 +218,8 @@ v28 with opencode's compaction requests counted in its caps and a retried round'
   (`tests/unit/test_runtime_trialwrite.py`; `tests/regression/test_trialwrite_records.py` checks a real trial's
   records locally). `p2m-runtime trial sync-ids` is the registry step alone;
 - the **budget table** (`budget_table.py`, `p2m-runtime budget-table`, printed by `post --dry-run` too): the minutes
-  and rounds each kind of task gets under a scaffold at a trial's settings, made by the runtime's own code, with two
-  invariants (no minutes funded for rounds that never run, no watch at its round's wall cap); every scaffold's table
+  and rounds each kind of task gets under a scaffold at a trial's settings, made by the runtime's own code, with an
+  invariant (no minutes funded for rounds that never run); every running scaffold's table
   is a committed snapshot ([RULES.md, Release safety](RULES.md#release-safety-budget_tablepy-testssnapshotstest_budget_tablepy-testsruntime_scaffold_oraclepy));
 - the **outcome simulator** (`simulate.py`, `outcome.py`, `p2m-runtime simulate`): a scaffold's expected proofs and
   GPU-h per 20 moderate-hard leaves at the production caps, with their posterior intervals. Each leaf runs through
@@ -256,42 +256,21 @@ every request to the gateway's request structs and public answers.
 `prompt/<part>.md` for the parts of the first prompt, `fix/<part>.md` for the fix message's. A scaffold's `texts` pin
 each one by file and sha256, and loading the scaffold fails when a file is missing or changed. A text is never edited
 under a scaffold that shipped with it: a later scaffold that changes a text adds a sibling file
-(`outline-first-edit.v23.md`) and its own declaration pointing at it. When a scaffold retires, the files no shipped
+(`precheck.v27.md`) and its own declaration pointing at it. When a scaffold retires, the files no shipped
 scaffold pins are deleted (a test fails on such a file); history is in git and in the research runtime's records.
 [data/prompts/README.md](src/prove2me_agent/runtime/data/prompts/README.md) has the steps.
 
-### Scaffold v25
-
-v25 is v23 with v24's resume (a retried leaf's first outline adopts, repairs or replaces its earlier outline) and its
-depth-first order (a leaf's follow-ups at its trial's band), and nothing else of v24. It sends v23's texts, is claimed
-as v23 is (`p2m-v17`, or the canary kind `p2m-v18`), and its budget table is v23's: `p2m-runtime budget-table
---settings S --scaffold v25 --against v23` prints no delta. A plan posts it alone (`"scaffold": "v25"`) or as the A/B
-arm of a v23 plan (`"ab": {"scaffold": "v25", ...}`, approved in the trial's settings). The rules are in
-[RULES.md, Scaffold v25](RULES.md#scaffold-v25-v23-with-two-of-v24s-features).
-
-### Scaffold v26
-
-v26 is v25 with three rules, each its own key and each for moderate-hard leaves only: a leaf whose first step fails its
-first try with nothing proved in the trial ends (`first_step_stop`), unless the step was shown or said false (one plan
-repair), its round 1 was short (a second try), or the awake ceiling cut it at once; the first step's round 1 gets at
-least 60 minutes and a later step's 30 (`step_floors`); no new outline starts after 60 model minutes without one
-(`first_outline_stop`). A fourth key, no fix round after a round that left only `sorry` (`sorry_fix_stop`), is
-declared off: replays showed moderate-hard steps proved in that fix round. It sends v23's
-texts and is claimed as v25 is. `p2m-runtime budget-table --settings S --scaffold v26 --against v25` shows its changes
-(a longer round 1 at 90 and 110 free minutes, the leaf's end where v25 ran a second try or a repair outline). A plan
-posts it alone or as the A/B arm of a v25 or v23 plan; those scaffolds log what rule E would have done (a `first_step`
-rule line, `applied` false) and decide as before. The rules are in
-[RULES.md, Scaffold v26](RULES.md#scaffold-v26-v25-with-three-rules-for-moderate-hard-leaves).
-
 ### Scaffold v27
 
-v27 is v26 with two keys, each for every leaf. `try_scope: trial`: a leaf's decisions count this trial's tries of a
+v27 is v22 with the features of the retired v23, v25 and v26 (the step extraction and pre-check patch, the
+extension, the second try's coin, resume, the depth-first order, the first-step and first-outline stops and the step
+floors), and two keys of its own, each for every leaf. `try_scope: trial`: a leaf's decisions count this trial's tries of a
 step, so a step an earlier trial failed is open again on a full first try; proofs, steps shown or claimed false and
 the free retry stay shared by every trial, and a resume still reads what the earlier trial's steps did. Each step
 with tries set aside writes a `try_scope` rule line. `earlier_outlines`: an outline's first prompt says what the
 earlier trials' outline tasks of the leaf recorded (accepted or not, our check's reasons, the task's notes), newest
-first, at most 4 tasks and 2,500 characters. Its budget table is v26's (`p2m-runtime budget-table --settings S
---scaffold v27 --against v26` prints no delta), it is claimed as v26 is, and a plan posts it alone or as an A/B arm.
+first, at most 4 tasks and 2,500 characters. It is claimed as `p2m-v17`, and a plan posts it alone or as the A/B arm
+of a v22 plan.
 The rules are in
 [RULES.md, Scaffold v27](RULES.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records).
 
@@ -325,8 +304,8 @@ p2m-runtime post ROOT/plans/t35.json --dry-run   # a plan's tasks, built and che
 p2m-runtime post ROOT/plans/t35.json      # post them (configuration parts gateway and store)
 p2m-runtime post ROOT/plans/t36.json --kind p2m-v18 --only p2m-a6ee9d   # a smoke set on the canary lane
 p2m-runtime budget-table --settings ROOT/trials/t35.json   # the minutes and rounds each task gets, per scaffold
-p2m-runtime budget-table --settings S --scaffold v23 --against v22   # what one scaffold's budget changes
-p2m-runtime simulate [--scaffold v26] [--against v25] [--leaves N] [--draws N] [--seed N]   # proofs and GPU-h, the gate
+p2m-runtime budget-table --settings S --scaffold v27 --against v22   # what one scaffold's budget changes
+p2m-runtime simulate [--scaffold v28] [--against v27] [--leaves N] [--draws N] [--seed N]   # proofs and GPU-h, the gate
 p2m-runtime simulate --scaffold-file draft.json --strict   # a draft declaration against its predecessor
 p2m-runtime render prompt leaf.json       # a task's first prompt (the input format: prompts.leaf_from_json)
 p2m-runtime render fix fix.json           # a fix-round message
@@ -345,7 +324,7 @@ reads the gateway's public task list with no key, and without per-round scores),
 (or `P2M_S3_DIR`) for the store, with the caller's AWS credentials.
 
 ```sh
-p2m-runtime tasks list --trial t39 [--state failed] [--lane hard] [--scaffold v25] [--kind p2m-submit] [--public]
+p2m-runtime tasks list --trial t39 [--state failed] [--lane hard] [--scaffold v28] [--kind p2m-submit] [--public]
 p2m-runtime tasks summary --trial t39 [--trial-file ROOT/trials/t39.json] [--out DIR]   # the results table
 p2m-runtime tasks cancel ID... [--reason R]      # what it would cancel; --yes cancels the open ones
 p2m-runtime tasks resubmit ID...                 # a failed submit task's proof once more as <id>-r<n>; --yes creates it

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Scaffold v23 on small invented ledgers: each feature its declaration turns on (extraction by source text, lemma
+"""The features scaffold v23 added, under v27 (the oldest running scaffold that has them; v23 is retired), on small
+invented ledgers: each one its declaration turns on (extraction by source text, lemma
 steps beside the in-place task, the hypothesis carry, the pre-check's patch round, a claim that a step is false
 anywhere in the notes, the awake ceiling, the targeted extension, the second try's A/B, the depth gate) and the rule
 log every one of them writes. v22 declares each one off; its replays stay as they were (tests/regression)."""
@@ -44,7 +45,7 @@ OUTLINE = (
 )
 
 
-def spec_(role: str = "skeleton", gen: int = 1, task: str = SKEL1, sc: str = "v23", **kw: Any) -> ModelRun:
+def spec_(role: str = "skeleton", gen: int = 1, task: str = SKEL1, sc: str = "v27", **kw: Any) -> ModelRun:
     v5: Json = {"role": role, "gen": gen, "task": task, **kw.pop("v5", {})}
     return cast(
         ModelRun,
@@ -155,8 +156,8 @@ def rules(led: Ledger, rule: str | None = None) -> list[Json]:
 # ----------------------------------------------------------------------------- the declaration
 
 
-def test_v23_is_v22_with_its_features_on() -> None:
-    v22, v23 = scaffold.load("v22"), scaffold.load("v23")
+def test_v27_is_v22_with_v23s_features_on() -> None:
+    v22, v23 = scaffold.load("v22"), scaffold.load("v27")
     assert v22.outline.source_extract is None and v23.outline.source_extract == SourceExtract(strip_private=True)
     assert (v22.lemmas_beside_inplace, v23.lemmas_beside_inplace) == (False, True)
     assert v22.outline.hyp_carry is None and v23.outline.hyp_carry == HypCarry(texts=1, shown=8)
@@ -168,7 +169,7 @@ def test_v23_is_v22_with_its_features_on() -> None:
     assert (v23.second_try.mode, v23.second_try.minutes) == ("ab", 15)
     assert (v22.rule_log, v23.rule_log) == (False, True)
     assert v22.depth_gate is None and v23.depth_gate is not None and v23.depth_gate.minutes == 13
-    d22, d23 = scaffold.declaration("v22"), scaffold.declaration("v23")
+    d22, d23 = scaffold.declaration("v22"), scaffold.declaration("v27")
     same = {k for k in d22 if d22[k] == d23[k]}
     assert set(d22) - same == {
         "scaffold",
@@ -184,12 +185,19 @@ def test_v23_is_v22_with_its_features_on() -> None:
         "second_try",
         "rule_log",
         "depth_gate",
-        "first_step_stop",  # v26's first-step rule, logged only (not applied)
+        "first_step_stop",  # v26's first-step rule
+        "resume",  # v24's, with v25's depth-first order
+        "depth_first",
+        "earlier_outlines",  # v26's
+        "first_outline_stop",
+        "try_scope",
+        "precheck_defs",  # v27's
+        "step_floors",
     }
 
 
 def test_the_second_try_declares_its_cap_and_seed_for_ab_only() -> None:
-    d = copy.deepcopy(scaffold.declaration("v23"))
+    d = copy.deepcopy(scaffold.declaration("v27"))
     d["second_try"] = {"mode": "ab", "minutes": 15}
     with pytest.raises(scaffold.ScaffoldError, match="second_try"):
         scaffold.from_dict(d)
@@ -205,22 +213,22 @@ def test_a_task_spec_may_name_v23_and_its_arm() -> None:
     from test_runtime_units import SPECS
 
     doc = copy.deepcopy(SPECS["hole"])
-    doc["scaffold"] = "v23"
+    doc["scaffold"] = "v27"
     doc["v5"].update(arm="B", seed_last=True, seed_from="t9-p2m-0a1b2c-s1-h01")
     with pytest.raises(spec.SpecError, match=r"pins\.scaffold"):  # the pin must name the same scaffold
         spec.check(doc)
-    doc["pins"]["scaffold"] = "v23"
-    assert spec.check(doc).scaffold == "v23"
+    doc["pins"]["scaffold"] = "v27"
+    assert spec.check(doc).scaffold == "v27"
     doc["v5"]["arm"] = "C"
     with pytest.raises(spec.SpecError, match="arm"):
         spec.check(doc)
 
 
 def test_the_awake_ceiling_for_the_harness() -> None:
-    v22, v23 = scaffold.load("v22"), scaffold.load("v23")
+    v22, v23 = scaffold.load("v22"), scaffold.load("v27")
     assert [session.awake_ceiling(v22, m) for m in (10, 30, 60)] == [3, 3, 3]
     assert [session.awake_ceiling(v23, m) for m in (10, 30, 60)] == [8, 8, 8]
-    d = copy.deepcopy(scaffold.declaration("v23"))
+    d = copy.deepcopy(scaffold.declaration("v27"))
     d["active_ceiling"] = {"factor": 3, "plus_min": 45, "exclude_queue": False, "backstop": 3}
     sc = scaffold.from_dict(d)
     assert [session.awake_ceiling(sc, m) for m in (10, 15, 30, 60)] == [6, 4, 3, 3]  # max(3 x cap, cap + 45)
@@ -366,7 +374,7 @@ def test_lemma_steps_start_beside_the_riskiest_in_place_task(led: Ledger) -> Non
     assert D.held_back(spec_(), m, [{"status": "open"}, {"status": "inplace"}], "open") == set()
     assert D.held_now(spec_(), m, [{"status": "open"}, {"status": "inplace"}], "proved") == []
     (line,) = rules(led, "beside_inplace")
-    assert line["outcome"] == {"started": [0]} and line["scaffold"] == "v23"
+    assert line["outcome"] == {"started": [0]} and line["scaffold"] == "v27"
 
 
 # ----------------------------------------------------------------------------- 2a. the hypothesis carry
@@ -474,7 +482,7 @@ def test_an_outline_the_carry_accepted_is_not_relabelled_no_progress(tmp_path: P
     assert E.hyp_round(dataclasses.replace(o, round_at=E.RoundAt(round=1, last=False)), "outline A", rows)
     assert E.hyp_round(dataclasses.replace(o, round_at=E.RoundAt(round=2, last=last)), "outline A", rows) is None
     caps = spec.Caps(steps=90, minutes=60, fix_rounds=1 if last else 2, fix_steps=40, fix_minutes=20)
-    rp = rounds.round_plan(scaffold.load("v23"), caps, "outline")
+    rp = rounds.round_plan(scaffold.load("v27"), caps, "outline")
 
     def st() -> Json:
         return {
@@ -620,7 +628,7 @@ def test_the_session_reads_claims_as_its_scaffold_says() -> None:
         scaffold.load("v22"), role="hole", slug="X", claim_exit=True, seed_text=None, thinking_budget=None
     )
     p23 = session.plan(
-        scaffold.load("v23"), role="hole", slug="X", claim_exit=True, seed_text=None, thinking_budget=None
+        scaffold.load("v27"), role="hole", slug="X", claim_exit=True, seed_text=None, thinking_budget=None
     )
     assert p22.false_exit is not None and p22.false_exit.notes == "first_line"
     assert p23.false_exit is not None and p23.false_exit.notes == "anywhere"
@@ -661,7 +669,7 @@ def test_the_extension_for_the_riskiest_or_half(led: Ledger) -> None:
     manifest(led, n=3)
     prove(led, 1)  # the riskiest step (`-- riskiest`)
     assert (B.extension(sp, led, LEAF) or {})["why"] == "riskiest_proved"
-    d = copy.deepcopy(scaffold.declaration("v23"))
+    d = copy.deepcopy(scaffold.declaration("v27"))
     d["extension"] = {**d["extension"], "proved_frac": 0.3}
     sc = scaffold.from_dict(d)
     ST._scaffold.cache_clear()  # pyright: ignore[reportPrivateUsage]
@@ -705,7 +713,7 @@ def test_a_step_the_pre_pass_closed_never_triggers_the_extension(led: Ledger, tm
 def test_a_hole_task_proving_the_riskiest_step_triggers_the_extension(led: Ledger) -> None:
     sp = spec_(case_cap={"gpu_h": 2.5})
     manifest(led, n=3)
-    prove(led, 1, trial="t8")  # an earlier trial's proof of the same step, reused at extraction: not this run's
+    led.put_proof(row(1, 1)["key"], {"text": "p", "task": "x"})  # a proof reused at extraction: no task proved it
     assert not B.task_proved(sp, led, row(1, 1)["key"]) and B.extension(sp, led, LEAF) is None
     attempt(led, row(1, 1)["key"], ST.hole_task_id(SKEL1, 1), outcome="proved")  # this trial's hole task
     assert B.task_proved(sp, led, row(1, 1)["key"])
@@ -1022,7 +1030,7 @@ def test_a_step_cut_out_by_its_source_text_is_logged(led: Ledger, tmp_path: Path
 
 
 def test_schema_refuses_an_unknown_feature_value() -> None:
-    d = copy.deepcopy(scaffold.declaration("v23"))
+    d = copy.deepcopy(scaffold.declaration("v27"))
     d["false_claim_notes"] = "everywhere"
     with pytest.raises(scaffold.ScaffoldError, match="false_claim_notes"):
         scaffold.from_dict(d)
@@ -1120,7 +1128,7 @@ def test_the_hypothesis_carry_and_a_false_claim_are_logged(led: Ledger, tmp_path
 def test_render_takes_a_scaffold(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     from prove2me_agent.runtime import cli
 
-    assert cli.main(["render", "nudge", "resume", "--scaffold", "v23"]) == 0
+    assert cli.main(["render", "nudge", "resume", "--scaffold", "v27"]) == 0
     assert capsys.readouterr().out
 
 
@@ -1135,7 +1143,7 @@ def test_the_canary_kind_runs_either_scaffold(capsys: pytest.CaptureFixture[str]
     assert REL.model_kinds() == ["p2m-v17", "p2m-v18"] and REL.claims(REL.eligibility()) == []
     assert cli.main(["release", "claims", "--claim-kinds", "p2m-v18"]) == 0
     assert json.loads(capsys.readouterr().out) == {"kinds": ["p2m-v18"]}
-    for sc in ("v22", "v23"):
+    for sc in ("v22", "v27"):
         pins = {"harness_min": "0.4.1", "kind": "p2m-v18", "scaffold": sc, "spec": 2}
         sp: Json = {
             "v": 2,
@@ -1157,5 +1165,5 @@ def test_the_canary_kind_runs_either_scaffold(capsys: pytest.CaptureFixture[str]
     lanes = [W.Lane("main", "img/p2m:1", None, "p2m-v17"), W.Lane("canary", "img/p2m:2", None, "p2m-v18")]
     t = W.LaneTable.of(lanes, "/none")
     assert t.kinds == ["p2m-v17", "p2m-v18"]
-    lane = t.lane_of(None, {"scaffold": "v23", "pins": {"kind": "p2m-v18"}})
+    lane = t.lane_of(None, {"scaffold": "v27", "pins": {"kind": "p2m-v18"}})
     assert lane is not None and lane.name == "canary"

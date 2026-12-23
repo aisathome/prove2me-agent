@@ -11,23 +11,10 @@
  "scaffolds": {
   "v22": {
    "against": null,
-   "baseline": {"why": "the first scaffold of this runtime: the research runtime's v22, byte for byte, with nothing before it to compare"},
+   "baseline": {"why": "the first scaffold of this runtime (the research runtime's v22, byte for byte) and the baseline the later scaffolds are gated against: its recorded leaf-runs are the simulator's calibration, and nothing before it is left to compare"},
    "override": null
   },
-  "v23": {
-   "against": null,
-   "baseline": {"why": "the baseline the later scaffolds are gated against: it ran as a trial arm before this gate existed, and its recorded leaf-runs are the simulator's calibration"},
-   "override": null
-  },
-  "v24": {
-   "against": "v23",
-   "override": {
-    "why": "v24 is the known-bad scaffold the gate was built to catch: its step box (round 1 cut to 50 minutes) and its continuation in place of fix rounds proved less than v23 in its trial, and it stays registered for its recorded tasks, never as a new arm (the budget table's known-bad scaffold too). Its verdict stays in the report and the tests assert it fails."
-   }
-  },
-  "v25": {"against": "v23", "override": null},
-  "v26": {"against": "v25", "override": null},
-  "v27": {"against": "v26", "override": null},
+  "v27": {"against": "v22", "override": null},
   "v28": {"against": "v27", "override": null},
   "v29": {"against": "v28", "override": null}
  }

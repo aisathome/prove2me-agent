@@ -12,8 +12,7 @@ the task's side of that loop:
   preemptions (a pause, not a failure), the `sorry`s left against the round before, Lean's error count, the
   claimed-false exit and the re-read nudge, and whether the round was the model's at all (`not_the_models`).
 - `feedback`: the fix message for the next round, or None when the task stops there (not fixable, claimed false, a
-  fix round that changed nothing, no more extra rounds because the errors stopped falling; with `sorry_fix_stop` on,
-  a moderate-hard step's round that left only `sorry`, `sorry_stop`).
+  fix round that changed nothing, no more extra rounds because the errors stopped falling).
 - `mark_no_progress`, `unscore_check_error`: the final outcome's adjustments once the engine is done.
 
 The records keep the research runtime's format (rounds.json is part of a task's checkpoint, which either runtime can
@@ -23,7 +22,6 @@ resume). Our check (`check/`) supplies the round's result; the harness's measure
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import re
 import shutil
@@ -33,9 +31,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, assert_never, cast, get_args
 
-from prove2me_agent.runtime import meter, prompts, steps, watches
+from prove2me_agent.runtime import meter, prompts, watches
 from prove2me_agent.runtime.holes import budget
-from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.prompts import Fixable, Message, Role
 from prove2me_agent.runtime.scaffold import Scaffold
 from prove2me_agent.runtime.spec import Caps
@@ -109,16 +106,13 @@ class RoundHost(Protocol):
 @dataclass(frozen=True, kw_only=True)
 class RoundPlan:
     """The task's fix rounds: how many at most, the plan's own number (`base`: the rounds beyond it run only while the
-    file improves; None: no extra rounds), each one's caps, and whether a round the endpoint consumed runs again.
-    `continuation` (v24's `step_continuation`): the one round after round 1 is the continuation from round 1's file,
-    sent only when that file compiles with `sorry`s left; its caps are set from the task's budget after round 1."""
+    file improves; None: no extra rounds), each one's caps, and whether a round the endpoint consumed runs again."""
 
     fix_rounds: int
     base: int | None
     fix_steps: int
     fix_minutes: int
     infra_retry: bool
-    continuation: bool = False  # optional by design: only v24's hole and in-place tasks have one
 
     @property
     def total(self) -> int:
@@ -127,21 +121,11 @@ class RoundPlan:
 
 def round_plan(sc: Scaffold, caps: Caps, role: Role) -> RoundPlan:
     """The spec's fix rounds; a hole or in-place task with any gets `fix_while_falling.extra` more, each only while
-    Lean's errors plus the `sorry`s left fell in the round before. v24 (`step_continuation`): a hole or in-place task
-    with any gets one round instead, the continuation (at most `steps.CONTINUE_MAX_MIN` minutes)."""
+    Lean's errors plus the `sorry`s left fell in the round before."""
     extra = 0
     base: int | None = None
     match role:
         case "hole" | "rest":
-            if caps.fix_rounds >= 1 and steps.switches(sc).continuation:
-                return RoundPlan(
-                    fix_rounds=1,
-                    base=None,
-                    fix_steps=caps.fix_steps,
-                    fix_minutes=steps.CONTINUE_MAX_MIN,
-                    infra_retry=True,
-                    continuation=True,
-                )
             if caps.fix_rounds >= 1:
                 base, extra = caps.fix_rounds, sc.fix_while_falling_extra
         case "outline":
@@ -159,13 +143,10 @@ def round_plan(sc: Scaffold, caps: Caps, role: Role) -> RoundPlan:
 
 def funded_plan(sc: Scaffold, caps: Caps, role: Role, reserve_min: object) -> RoundPlan:
     """The task's rounds as it runs them (`round_plan`); a funded task's (the spec's `reserve_min`) fitted to its
-    reserve, with no retry of a round the endpoint consumed (`holes.budget.fit_rounds`). v24's continuation keeps its
-    one round: its caps come from the budget after round 1 (`steps.continuation_caps`)."""
+    reserve, with no retry of a round the endpoint consumed (`holes.budget.fit_rounds`)."""
     rp = round_plan(sc, caps, role)
     if reserve_min is None:
         return rp
-    if rp.continuation:
-        return dataclasses.replace(rp, infra_retry=False)
     n, base, retry = budget.fit_rounds(rp.fix_rounds, rp.base, caps.minutes, caps.fix_minutes, reserve_min)
     return RoundPlan(fix_rounds=n, base=base, fix_steps=rp.fix_steps, fix_minutes=rp.fix_minutes, infra_retry=retry)
 
@@ -428,30 +409,6 @@ class Verdict:
         return {"outcome": self.outcome, "detail": self.detail, "unscored": self.unscored, **self.data}
 
 
-def step_records(raw: Path, rm: Json, n: int) -> Json:
-    """v24: round n's step records counted (`steps.write_step_records`, with the exit message and thinking budget the
-    requests carried, from the run record's model options), its stray-watch firing, and round 1's box."""
-    mo = obj(rm.get("model_options"))
-    tb = mo.get("thinking_budget_tokens")
-    ours = mo.get("reasoning_budget_message")
-    out: Json = {
-        "step_budget": steps.write_step_records(
-            raw,
-            ours if isinstance(ours, str) else None,
-            steps.budget_tokens(tb if isinstance(tb, int) and not isinstance(tb, bool) else None),
-            n,
-        )
-    }
-    segs: list[object] = list(rm.get("segments") or [])
-    sn = next((obj(s)["stray_nudge"] for s in segs if obj(s).get("stray_nudge")), None)
-    if sn:
-        out["stray_nudge"] = sn
-    box = steps.box_record(raw) if n == 1 else None
-    if box:
-        out["box"] = box
-    return out
-
-
 def verdict(raw: Path, rm: Json, res: Json, n: int, sc: Scaffold, host: RoundHost) -> Verdict:
     """The verdict on round n (`rm`: its run record; `res`: our check's result on its files). Raises Pause when the
     round waited for the endpoint as long as it may."""
@@ -480,8 +437,6 @@ def verdict(raw: Path, rm: Json, res: Json, n: int, sc: Scaffold, host: RoundHos
     rr = next((obj(s)["reread_nudge"] for s in segs if obj(s).get("reread_nudge")), None)
     if rr:
         rec["reread_nudge"] = rr
-    if steps.switches(sc).any:  # v24: what the measurement plan reads, per step and per round
-        rec.update(step_records(raw, rm, n))
     why = not_the_models(raw, rm, rec, n, sc)
     if why:  # not the model's result: unscored, and the harness runs the round once more
         rec.update(unscored="infra", unscored_why=why)
@@ -508,7 +463,6 @@ class TaskFacts:
     preamble: str
     offered_imports: bool  # the task may import proved Formalpedia results
     repair: bool  # an outline that repairs an earlier one
-    sorry_fix_stop: bool = False  # a moderate-hard leaf's step task gets no fix round after `sorry` alone (off)
 
 
 def _detail(x: object) -> str:
@@ -574,36 +528,6 @@ def fix_input(rec: Json, n: int, rp: RoundPlan, task: TaskFacts, errors: Sequenc
     )
 
 
-def sorry_only(rec: Json) -> bool:
-    """The round was refused for `sorry` alone (our scan found nothing else), with no claimed-false exit, and the hole
-    check (the file built with its gaps) reports no Lean error: nothing is left for a fix round to fix. A refused
-    round is not built by our check, so its own error count says nothing; the hole check's errors do."""
-    return (
-        rec.get("outcome") == "refused"
-        and set(obj(rec.get("refused_lines"))) == {"sorry"}
-        and not rec.get("false_exit")
-        and rec.get("file") != "neg"
-        and not obj(rec.get("holes")).get("errors")
-    )
-
-
-def notes_say_false(raw: Path, sc: Scaffold) -> bool:
-    """The task's NOTES.md (collected after the round) says its step is false: its head as the next outline reads it
-    (`holes.state.says_false`), or a claim where the scaffold's claim watch reads one (`false_claim_notes`: a
-    `FALSE:` line below a heading too)."""
-    text = _text(raw / watches.NOTES)
-    if not text:
-        return False
-    return ST.says_false(text[: ST.SAID_MAX]) or watches.claim_reader(sc.false_claim_notes)(text) is not None
-
-
-def sorry_stop(raw: Path, rec: Json, task: TaskFacts, sc: Scaffold) -> bool:
-    """`sorry_fix_stop` (declared off in every scaffold): the task stops after a round refused for `sorry` alone that
-    claims nothing false (not in its exit, not in its NOTES.md): fix rounds follow Lean's errors only. False for any
-    task the scaffold does not stop (`TaskFacts.sorry_fix_stop`)."""
-    return task.sorry_fix_stop and sorry_only(rec) and not notes_say_false(raw, sc)
-
-
 def feedback(
     raw: Path, rec: Json, n: int, sc: Scaffold, rp: RoundPlan, task: TaskFacts, host: RoundHost
 ) -> Message | None:
@@ -611,14 +535,8 @@ def feedback(
     the task stops there."""
     if rec["outcome"] not in FIXABLE:
         return None
-    if rp.continuation:  # v24: one continuation from a compiling file with `sorry`s left, else the task ends
-        if n != 1 or not steps.continuation_due(rec):
-            return None
-        return prompts.continuation_message(sc, fix_input(rec, n, rp, task, ()))
     if rec.get("false_exit"):
         return None  # the claimed-false exit ends the task (the claim goes to the next outline)
-    if sorry_stop(raw, rec, task, sc):
-        return None  # `sorry_fix_stop`: a round left only `sorry`, with no claim that the step is false: no fix round
     if obj(rec.get("progress")).get("no_progress"):
         return None  # a fix round that left the file and its `sorry`s unchanged
     if rp.base is not None and n >= 1 + rp.base and not falling(raw, n, host):

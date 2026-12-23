@@ -398,12 +398,12 @@ def fund(
 
 
 def first_step_fields(spec: Spec, raw: Path | None = None) -> Json:
-    """v26 (`first_step_stop` applied): a step try keeps its round 1 minutes (`r1_min`), which the first-step rule's
+    """v26 (`first_step_stop`): a step try keeps its round 1 minutes (`r1_min`), which the first-step rule's
     fair-try guard reads, and an in-place try (`raw`: its files) its NOTES.md's head (`rest_said`; no outline or
     prompt reads it), which the rule reads for a claim that the step is false; {} before v26."""
     cfg = ST.scaffold_of(spec).first_step_stop
     m = ST.obj(spec.get("caps")).get("minutes")
-    if cfg is None or not cfg.apply or not isinstance(m, (int, float)):
+    if cfg is None or not isinstance(m, (int, float)):
         return {}
     said = notes_head(raw) if raw is not None else None
     return {"r1_min": m, **({"rest_said": said[: ST.SAID_MAX]} if said else {})}
@@ -831,7 +831,7 @@ def _outline_refused(
     refused = ST.obj(ST.obj(ck.get("salvage")).get("refused"))
     if refused.get("rule") == "main_replaced" and refused.get("detail"):
         rej = {"text": refused["detail"]}  # salvage made `solution` one hole; the next outline is told so
-    stop = D.outline_retry_stop(dspec, w.led) or D.refused_outline_stop(dspec) or D.first_outline_stop(dspec, w.led)
+    stop = D.outline_retry_stop(dspec, w.led) or D.first_outline_stop(dspec, w.led)
     hist = rejected_rows(st, int(v5.get("gen") or 1), str(ST.obj(rej).get("text") or why))
     tasks = [] if stop else TK.skeleton_retry(spec, int(spec.get("order") or 0), why, w.record, rej, history=hist)
     out.update(rejected=outcome, **({"next": "done", **stop} if stop else {}))
