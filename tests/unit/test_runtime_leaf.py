@@ -23,7 +23,7 @@ from prove2me_agent.runtime import prepare as PR
 from prove2me_agent.runtime import prompts as P
 from prove2me_agent.runtime import scaffold
 from prove2me_agent.runtime.holes import seed as SD
-from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
+from prove2me_agent.runtime.holes.ledger import Ledger
 from prove2me_agent.runtime.spec_types import ModelRun
 from prove2me_agent.runtime.task import GiveBack
 
@@ -496,11 +496,6 @@ def spec(role: str | None, **kw: Any) -> ModelRun:
     if role:
         s["v5"] = {"role": role, "gen": 1}
     return cast(ModelRun, {**s, **kw})
-
-
-@pytest.fixture
-def led(tmp_path: Path) -> Ledger:
-    return Ledger(DirStore(tmp_path / "bucket"), "env")
 
 
 def test_task_leaf_names_the_leaf_for_the_task(led: Ledger) -> None:

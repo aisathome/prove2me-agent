@@ -1,18 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """The scaffold: one complete declaration of everything a proving task's settings decide.
 
-A scaffold is a JSON file under `data/scaffolds/`, checked against `data/scaffold.schema.json` when it is loaded:
-every key is required and no other key is allowed, so a setting can never come from a default in code. Its `texts`
-pin every text its messages are rendered from by file and sha256; loading reads them and fails when one is missing or
-changed (`templates.load`). The package runs four scaffolds: v22; v27, which is v22 with the features v23 to v27
-built (each one a key that v22 declares off: the extraction's source cut and hypothesis carry, the pre-check's patch
-round, the extension, the second try's A/B, the rule log, the resume and depth-first order, v26's rules for
-moderate-hard leaves, a step's tries scoped to the trial (`try_scope`), the earlier trials' outline records in the
-outline's prompt (`earlier_outlines`), no pre-check patch for a moderate leaf (`precheck_patch.verdicts_by_class`) and
-the leaf's definitions in the pre-check's prompt (`precheck_defs`)); v28, which is v27 with its caps counted in
-completion tokens (`budget_unit`, `runtime/meter.py`) and the texts that state them; and v29, which is v28 with a
-compaction's completion tokens counted too and a retried round's minutes counted once (`budget_unit`'s `compactions`
-and `retry_own_min`).
+A scaffold is a JSON file under `data/scaffolds/` (`vN.json`; the folder is the one list of the scaffolds that run):
+its `base` (an earlier running scaffold, or `root`, `data/scaffold-root.json`) and the `changes` it makes to it, deep
+merged (an object into an object, anything else replaced), with the keys it takes away (`remove`). `declaration`
+resolves it to the complete declaration, which is checked against `data/scaffold.schema.json` when it is loaded: every
+key is required and no other key is allowed, so a setting can never come from a default in code. The root gives every
+key its value, a feature's off; a new feature key gets its off value there once, and no scaffold's file changes (each
+running scaffold's resolved declaration is a committed snapshot, `tests/snapshots/test_scaffold_declarations.py`). Its
+`texts` pin every text its messages are rendered from by file and sha256; loading reads them and fails when one is
+missing or changed (`templates.load`). The package runs the scaffolds of that folder (`SCAFFOLDS`); each file's
+`about` says what it changes, and `p2m-runtime scaffold show NAME` prints its resolved declaration.
 
 A retired scaffold (`RETIRED`) is a name the records of earlier trials carry and no task may name any more: its
 declaration, the texts only it pinned and the code of the features only it turned on are deleted (CONTRIBUTING.md,
@@ -22,29 +20,52 @@ record. RULES.md (part "Runtime") gives the reason for each setting; the code na
 
 from __future__ import annotations
 
+import copy
 import functools
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import resources
-from typing import Any, Literal, assert_never, get_args
+from importlib.resources.abc import Traversable
+from typing import Any, Literal, NewType, cast
 
 import jsonschema
 
 from prove2me_agent.runtime import templates
 from prove2me_agent.runtime.templates import MESSAGE_KINDS, MessageKind, Texts
 
-ScaffoldName = Literal["v22", "v27", "v28", "v29"]
-SCAFFOLDS: tuple[ScaffoldName, ...] = get_args(ScaffoldName)  # the scaffolds that run a task
-# the scaffolds this package ran and no task may name any more; earlier trials' records still carry their names
-RetiredName = Literal["v23", "v24", "v25", "v26"]
-RETIRED: frozenset[str] = frozenset(get_args(RetiredName))
-KnownName = Literal[ScaffoldName, RetiredName]  # a proof's provenance (a submit task's scaffold): running or retired
+# A running scaffold's name: a file of `data/scaffolds/`. Only `name` (and the registry) makes one, so a value of this
+# type was checked against the folder; every name read from a spec, a plan or the command line goes through `name`.
+ScaffoldName = NewType("ScaffoldName", str)
+ROOT = "root"  # the base of a lineage: `data/scaffold-root.json`, not a scaffold
+_FILE = re.compile(r"^(v[0-9]+)\.json$")
 
 
 class ScaffoldError(ValueError):
     """A scaffold declaration that does not load: unknown, retired, not valid against the schema, or a text that is
     missing or does not match its pin."""
+
+
+def _data() -> Traversable:
+    return resources.files("prove2me_agent.runtime").joinpath("data")
+
+
+def _registry() -> tuple[ScaffoldName, ...]:
+    """The scaffolds that run a task: the files of `data/scaffolds/`, by number. A file there that is not `vN.json`
+    stops the import: the folder is the registry, and a stray file in it would be a scaffold nobody registered."""
+    names: list[str] = []
+    for f in _data().joinpath("scaffolds").iterdir():
+        m = _FILE.match(f.name)
+        if m is None:
+            raise ScaffoldError(f"data/scaffolds/{f.name}: not a scaffold declaration (vN.json)")
+        names.append(m.group(1))
+    return tuple(ScaffoldName(n) for n in sorted(names, key=lambda n: int(n[1:])))
+
+
+SCAFFOLDS: tuple[ScaffoldName, ...] = _registry()  # the scaffolds that run a task
+# the scaffolds this package ran and no task may name any more; earlier trials' records still carry their names
+RETIRED: frozenset[str] = frozenset({"v23", "v24", "v25", "v26"})
 
 
 def unknown(name: object) -> str:
@@ -53,6 +74,18 @@ def unknown(name: object) -> str:
     if isinstance(name, str) and name in RETIRED:
         return f"scaffold {name!r} is retired (this package runs {runs})"
     return f"scaffold {name!r} is not a scaffold of this package (it runs {runs})"
+
+
+def name(x: object) -> ScaffoldName:
+    """`x` as a running scaffold's name; ScaffoldError (`unknown`: retired, or not a scaffold) for anything else."""
+    if isinstance(x, str) and x in SCAFFOLDS:
+        return ScaffoldName(x)
+    raise ScaffoldError(unknown(x))
+
+
+def known(x: object) -> bool:
+    """`x` names a scaffold this package runs or ran (`RETIRED`): a proof's provenance in a submit task."""
+    return isinstance(x, str) and (x in SCAFFOLDS or x in RETIRED)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -379,22 +412,111 @@ class Scaffold:
 
 
 def schema() -> dict[str, Any]:
-    raw = resources.files("prove2me_agent.runtime").joinpath("data", "scaffold.schema.json").read_text("utf-8")
-    return json.loads(raw)
+    return json.loads(_data().joinpath("scaffold.schema.json").read_text("utf-8"))
 
 
-def _file(name: ScaffoldName) -> str:
-    match name:
-        case "v22":
-            return "v22.json"
-        case "v27":
-            return "v27.json"
-        case "v28":
-            return "v28.json"
-        case "v29":
-            return "v29.json"
-        case _:
-            assert_never(name)
+def delta_schema() -> dict[str, Any]:
+    return json.loads(_data().joinpath("scaffold-delta.schema.json").read_text("utf-8"))
+
+
+def root() -> dict[str, Any]:
+    """The root (`data/scaffold-root.json`): every key of a declaration but `scaffold`, each feature's off."""
+    return json.loads(_data().joinpath("scaffold-root.json").read_text("utf-8"))
+
+
+def written(n: ScaffoldName) -> dict[str, Any]:
+    """Scaffold `n`'s file as written: its base, what it changes and why (`about`), checked against
+    `data/scaffold-delta.schema.json`."""
+    doc = json.loads(_data().joinpath("scaffolds", f"{n}.json").read_text("utf-8"))
+    check_delta(doc)
+    if doc["scaffold"] != n:
+        raise ScaffoldError(f"data/scaffolds/{n}.json: names scaffold {doc['scaffold']!r}")
+    return doc
+
+
+def check_delta(doc: object) -> None:
+    """ScaffoldError when `doc` is not a scaffold file's form (`data/scaffold-delta.schema.json`)."""
+    try:
+        jsonschema.Draft202012Validator(delta_schema()).validate(doc)  # pyright: ignore[reportUnknownMemberType]
+    except jsonschema.ValidationError as e:
+        where = "/".join(map(str, e.absolute_path)) or "<root>"
+        raise ScaffoldError(f"scaffold file, at {where}: {e.message}") from None
+
+
+def base_of(n: ScaffoldName) -> ScaffoldName | None:
+    """The running scaffold `n` is written against; None for one written against the root."""
+    b = written(n)["base"]
+    return None if b == ROOT else name(b)
+
+
+def _merge(base: Mapping[str, Any], changes: Mapping[str, Any], at: str) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in changes.items():
+        if k in base and isinstance(base[k], dict) and isinstance(v, dict):
+            out[k] = _merge(cast(Mapping[str, Any], base[k]), cast(Mapping[str, Any], v), f"{at}/{k}")
+        elif k in base and base[k] == v:
+            raise ScaffoldError(f"{at}/{k}: the change is its base's value (a file states only what it changes)")
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def _remove(doc: dict[str, Any], path: list[str], at: str) -> None:
+    node: object = doc
+    for k in path[:-1]:
+        node = cast(dict[str, object], node).get(k) if isinstance(node, dict) else None
+    if not isinstance(node, dict) or path[-1] not in node:
+        raise ScaffoldError(f"{at}: removes {'/'.join(path)}, which its base does not have")
+    del cast(dict[str, object], node)[path[-1]]
+
+
+def resolve(doc: Mapping[str, Any]) -> dict[str, Any]:
+    """The complete declaration of scaffold file `doc`: its base's (the root's, or a running scaffold's, resolved)
+    with its changes merged and its removals made, `scaffold` first. Not yet checked against the full schema
+    (`from_dict` does that); raises ScaffoldError for a file that is not of the form, a base that is no earlier
+    running scaffold, a change to its base's own value or a removal of a key its base lacks."""
+    check_delta(doc)
+    n, b = str(doc["scaffold"]), str(doc["base"])
+    removed = cast(list[list[str]], doc.get("remove") or [])  # dispatch: ok (most files remove nothing)
+    if "scaffold" in cast(Mapping[str, Any], doc["changes"]) or ["scaffold"] in removed:
+        raise ScaffoldError(f"scaffold {n}: its name is its file's `scaffold`, not a change")
+    if b == ROOT:
+        start = root()
+    else:
+        bn = name(b)
+        if int(bn[1:]) >= int(n[1:]):
+            raise ScaffoldError(f"scaffold {n}: its base {bn} is no earlier scaffold")
+        start = declaration(bn)
+        del start["scaffold"]
+    out = _merge(start, cast(Mapping[str, Any], doc["changes"]), n)
+    for path in removed:
+        _remove(out, path, n)
+    return {"scaffold": n, **out}
+
+
+def changes(base: Mapping[str, Any], full: Mapping[str, Any]) -> tuple[dict[str, Any], list[list[str]]]:
+    """What turns declaration `base` into `full` (both complete, `scaffold` aside): the changes `resolve` merges and
+    the paths it removes. The inverse of `resolve`, for writing a scaffold's file from a complete draft."""
+    ch: dict[str, Any] = {}
+    rm: list[list[str]] = []
+
+    def walk(a: Mapping[str, Any], b: Mapping[str, Any], at: list[str], out: dict[str, Any]) -> None:
+        for k, v in b.items():
+            if k == "scaffold" and not at:
+                continue
+            if k not in a:
+                out[k] = copy.deepcopy(v)
+            elif isinstance(a[k], dict) and isinstance(v, dict):
+                sub: dict[str, Any] = {}
+                walk(cast(Mapping[str, Any], a[k]), cast(Mapping[str, Any], v), [*at, k], sub)
+                if sub:
+                    out[k] = sub
+            elif a[k] != v:
+                out[k] = copy.deepcopy(v)
+        rm.extend([*at, k] for k in a if k not in b and not (k == "scaffold" and not at))
+
+    walk(base, full, [], ch)
+    return ch, rm
 
 
 def from_dict(doc: dict[str, Any]) -> Scaffold:
@@ -489,14 +611,19 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
     )
 
 
-def declaration(name: ScaffoldName) -> dict[str, Any]:
-    """The scaffold's declaration as written (data/scaffolds/<name>.json)."""
-    raw = resources.files("prove2me_agent.runtime").joinpath("data", "scaffolds", _file(name)).read_text("utf-8")
-    return json.loads(raw)
+@functools.cache
+def _resolved(n: ScaffoldName) -> str:
+    return json.dumps(resolve(written(n)))
+
+
+def declaration(n: ScaffoldName) -> dict[str, Any]:
+    """Scaffold `n`'s complete declaration, resolved from its file (`resolve`): what `scaffold show` prints. A fresh
+    copy each call, so a caller may change it (a test's variant)."""
+    return json.loads(_resolved(n))
 
 
 @functools.cache
-def load(name: ScaffoldName) -> Scaffold:
-    """The scaffold `name`, validated. Read once per process: the package's files do not change under it, and every
+def load(n: ScaffoldName) -> Scaffold:
+    """The scaffold `n`, validated. Read once per process: the package's files do not change under it, and every
     decision asks for its scaffold."""
-    return from_dict(declaration(name))
+    return from_dict(declaration(n))

@@ -657,7 +657,7 @@ def _fixed(f: O.Fail | None) -> O.Fail:
 @dataclass(frozen=True, kw_only=True)
 class Settings:
     """The simulator's settings (`data/simulate.json`): the trial's caps and case cap it runs at, the leaves and draws
-    per run, the seed, the gate's rule, and each scaffold's predecessor with its override."""
+    per run, the seed, the gate's rule; and each scaffold's predecessor (its base) with its override."""
 
     regime: BT.Regime
     leaves: int
@@ -681,31 +681,28 @@ def _why(x: object) -> str | None:
 
 
 def load_settings(doc: Mapping[str, Any] | None = None) -> Settings:
+    """The settings, and each scaffold's predecessor: its base (`scaffold.base_of`). A scaffold written against the
+    root is a baseline, gated against nothing, and needs its reason in `baselines`; an override (`overrides`) is a
+    reason for a failing verdict that is known and accepted."""
     d = dict(doc) if doc is not None else settings_doc()
     known = set(scaffold.SCAFFOLDS)
-    reg = ST.obj(d.get("scaffolds"))
     against: dict[str, str] = {}
+    baselines = ST.obj(d.get("baselines"))
+    for n in scaffold.SCAFFOLDS:
+        b = scaffold.base_of(n)
+        if b is not None:
+            against[n] = b
+        elif not _why(baselines.get(n)):
+            raise SimError(f"simulate.json: {n} is written against the root, so it needs its reason (`baselines`)")
+    extra = sorted(set(baselines) - (known - set(against)))
+    if extra:
+        raise SimError(f"simulate.json: baselines {extra} are no scaffold written against the root")
     overrides: dict[str, str] = {}
-    order = list(scaffold.SCAFFOLDS)
-    for name, x in reg.items():
-        e = ST.obj(x)
-        a = e.get("against")
-        if name not in known or (a is not None and a not in known):
-            raise SimError(f"simulate.json: {name} against {a}: not a registered scaffold")
-        if a is not None:
-            if order.index(a) >= order.index(name):
-                raise SimError(f"simulate.json: {name} against {a}: the predecessor is an earlier scaffold")
-            against[str(name)] = str(a)
-        elif not _why(e.get("baseline")):
-            raise SimError(f"simulate.json: {name} has no predecessor, so it needs its reason (`baseline.why`)")
-        ov = e.get("override")
-        if ov is not None:
-            why = _why(ov)
-            if not why:
-                raise SimError(f"simulate.json: {name}'s override needs its reason (`why`, a sentence or more)")
-            overrides[str(name)] = why
-    if set(reg) != known:
-        raise SimError(f"simulate.json: every scaffold is registered, these are not: {sorted(known - set(reg))}")
+    for n, x in ST.obj(d.get("overrides")).items():
+        why = _why(x)
+        if n not in known or not why:
+            raise SimError(f"simulate.json: the override of {n} needs a running scaffold and its reason (`why`)")
+        overrides[str(n)] = why
     r = ST.obj(d.get("regime"))
     caps = {k: int(ST.obj(r.get("caps"))[k]) for k in BT.CAP_KEYS}
     g = ST.obj(d.get("gate"))
@@ -752,10 +749,10 @@ def leaf_class(i: int) -> Cls:
 
 @contextmanager
 def as_declared(sc: scaffold.Scaffold) -> Generator[None]:
-    """The runtime reads scaffold `sc` wherever it reads its name (`holes.state.scaffold_of`, `scaffold.load`): a
-    variant of a registered scaffold (a draft declaration, or one with a feature turned off) runs as written. A
-    registered scaffold is itself."""
-    real_of, real_load = ST.scaffold_of, scaffold.load
+    """The runtime reads scaffold `sc` wherever it reads its name (`holes.state.scaffold_of`, `scaffold.name`,
+    `scaffold.load`): a variant of a registered scaffold (a draft declaration, or one with a feature turned off) and
+    a draft not yet in the registry run as written. A registered scaffold is itself."""
+    real_of, real_load, real_name = ST.scaffold_of, scaffold.load, scaffold.name
 
     def of(spec: T.Spec) -> scaffold.Scaffold:
         return sc if spec.get("scaffold") == sc.scaffold else real_of(spec)
@@ -763,11 +760,14 @@ def as_declared(sc: scaffold.Scaffold) -> Generator[None]:
     def load(name: scaffold.ScaffoldName) -> scaffold.Scaffold:
         return sc if name == sc.scaffold else real_load(name)
 
-    ST.scaffold_of, scaffold.load = of, load
+    def name(x: str) -> scaffold.ScaffoldName:
+        return sc.scaffold if x == sc.scaffold else real_name(x)
+
+    ST.scaffold_of, scaffold.load, scaffold.name = of, load, name
     try:
         yield
     finally:
-        ST.scaffold_of, scaffold.load = real_of, real_load
+        ST.scaffold_of, scaffold.load, scaffold.name = real_of, real_load, real_name
 
 
 def run(sc: scaffold.Scaffold, st: Settings, model: O.Model | None = None, regime: BT.Regime | None = None) -> Run:

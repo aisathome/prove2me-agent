@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # pyright: strict
 """The named steps of the runtime's long functions, each alone: what one step decides, without the steps around it.
-The functions as a whole are held by their own tests (test_runtime_verdicts.py, test_runtime_v23.py,
+The functions as a whole are held by their own tests (test_runtime_verdicts.py, test_runtime_leaf_rules.py,
 test_runtime_post.py, test_runtime_worker.py) and by the replays in tests/regression."""
 
 from __future__ import annotations
@@ -21,6 +21,9 @@ from prove2me_agent.runtime.check import verdict as V
 from prove2me_agent.runtime.holes import extract as X
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
 from prove2me_agent.runtime.scaffold import HypCarry, ScaffoldName, SourceExtract
+
+V22 = scaffold.name("v22")
+V27 = scaffold.name("v27")
 
 Json = dict[str, Any]
 
@@ -61,7 +64,7 @@ def frozen(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(X, "now", lambda: "2000-01-01T00:00:00Z")
 
 
-def extraction(tmp: Path, lean: FakeLean, sc: ScaffoldName = "v22", **kw: Any) -> X.Outline:
+def extraction(tmp: Path, lean: FakeLean, sc: ScaffoldName = V22, **kw: Any) -> X.Outline:
     """An outline's extraction with Lean faked, under scaffold `sc`'s features."""
     tick = itertools.count()
     ck = V.Checker(
@@ -143,10 +146,10 @@ def test_a_step_without_a_printed_statement_is_in_place_or_cut_by_its_source(
 ) -> None:
     """The one point where the scaffolds differ in a hole's steps: v22 leaves the step in place, v23 tries its
     source text there, and from then on the step runs like any other."""
-    rows, got = fates(extraction(tmp_path / "v22", FakeLean(sigs=[printed, SIGS[1]]), "v22"))
+    rows, got = fates(extraction(tmp_path / "v22", FakeLean(sigs=[printed, SIGS[1]]), V22))
     assert got == ["inplace", "open"]
     assert (rows[0]["kind"], rows[0]["why"]) == ("inplace", why) and "source" not in rows[0] and "leaf" not in rows[0]
-    o = extraction(tmp_path / "v27", FakeLean(sigs=[printed, SIGS[1]], closes={"rfl"}), "v27")
+    o = extraction(tmp_path / "v27", FakeLean(sigs=[printed, SIGS[1]], closes={"rfl"}), V27)
     rows, got = fates(o)
     assert got == ["closed", "closed"]
     assert rows[0]["why"] is None and rows[0]["sig"] == SIGS[0]
@@ -217,9 +220,9 @@ def test_the_manifest_counts_its_rows(tmp_path: Path) -> None:
 
 def test_the_hypothesis_carry_is_asked_last_and_only_by_a_scaffold_that_declares_it(tmp_path: Path) -> None:
     rows: list[Json] = [{"index": 0, "kind": "lemma", "status": "open", "sig": "(n : ℕ) : n ≤ n + 1"}]
-    v22 = extraction(tmp_path / "v22", FakeLean(), "v22")
+    v22 = extraction(tmp_path / "v22", FakeLean(), V22)
     assert v22.hyp_carry is None and X.hyp_refusal(v22, OUTLINE, rows, None) is None
-    v27 = extraction(tmp_path / "v27", FakeLean(), "v27", round_at=X.RoundAt(round=1, last=False))
+    v27 = extraction(tmp_path / "v27", FakeLean(), V27, round_at=X.RoundAt(round=1, last=False))
     assert isinstance(v27.hyp_carry, HypCarry)
     gate: Json = {"rule": "too_few"}
     assert X.hyp_refusal(v27, OUTLINE, rows, gate) is gate  # refused already: the carry is not asked
@@ -249,9 +252,9 @@ def test_the_decision_asks_each_rule_until_one_refuses(tmp_path: Path) -> None:
     m = decided(off)
     assert m["rejected"] is not None and m["rejected"]["rule"] != "too_few"
     last = X.RoundAt(round=1, last=False)
-    m = decided(extraction(tmp_path / "carry", FakeLean(sigs=list(SIGS)), "v27", round_at=last))
+    m = decided(extraction(tmp_path / "carry", FakeLean(sigs=list(SIGS)), V27, round_at=last))
     assert m["rejected"]["rule"] == "hyp_carry" and m["rejected"]["holes"] == [0]
-    m = decided(extraction(tmp_path / "carry-few", FakeLean(sigs=list(SIGS)), "v27", min_holes=3, round_at=last))
+    m = decided(extraction(tmp_path / "carry-few", FakeLean(sigs=list(SIGS)), V27, min_holes=3, round_at=last))
     assert m["rejected"]["rule"] == "too_few" and not (tmp_path / "carry-few" / "outline" / X.HYP_CARRY_JSON).exists()
 
 
@@ -260,7 +263,7 @@ def test_the_decision_asks_each_rule_until_one_refuses(tmp_path: Path) -> None:
 SOL = "Solutions/Sol_ex.lean"
 
 
-def round_(tmp: Path, lean: FakeLean, text: str | None = OUTLINE, sc: ScaffoldName = "v22") -> O.Round:
+def round_(tmp: Path, lean: FakeLean, text: str | None = OUTLINE, sc: ScaffoldName = V22) -> O.Round:
     """An outline task's round with Lean faked, the model's file `text` in its tree."""
     tick = itertools.count()
     ck = V.Checker(

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_runtime_v23 import (
+from test_runtime_leaf_rules import (
     LEAF,
     TRIAL,
     Queue,
@@ -48,7 +48,7 @@ PC_FALSE: Json = {"steps": {"0": {"verdict": "fine", "why": ""}, "1": {"verdict"
 
 
 def _variant(change: Any) -> scaffold.Scaffold:
-    d = copy.deepcopy(scaffold.declaration("v27"))
+    d = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     change(d)
     return scaffold.from_dict(d)
 
@@ -59,15 +59,10 @@ EVERY_CLASS = _variant(lambda d: d["precheck_patch"].update(verdicts_by_class={}
 def _no_defs(d: Json) -> None:  # with the pre-check text before it, which has no {defs} field
     d["precheck_defs"] = None
     del d["texts"]["precheck-defs"]
-    d["texts"]["precheck"] = scaffold.declaration("v22")["texts"]["precheck"]
+    d["texts"]["precheck"] = scaffold.declaration(scaffold.name("v22"))["texts"]["precheck"]
 
 
 NO_DEFS = _variant(_no_defs)
-
-
-@pytest.fixture
-def led(tmp_path: Path) -> Ledger:
-    return Ledger(DirStore(tmp_path / "bucket"), "env")
 
 
 @pytest.fixture(autouse=True)
@@ -88,7 +83,7 @@ def test_the_class_rule_is_v27s_alone() -> None:
     assert scaffold.load("v22").precheck_patch is None
     pp = EVERY_CLASS.precheck_patch
     assert pp is not None and pp.by_class == {} and pp.verdicts_of("moderate") == ("false", "doubtful")
-    bad = copy.deepcopy(scaffold.declaration("v27"))
+    bad = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     bad["precheck_patch"]["verdicts_by_class"] = {"medium": []}
     with pytest.raises(scaffold.ScaffoldError):
         scaffold.from_dict(bad)
@@ -98,11 +93,11 @@ def test_the_definitions_key_and_its_text_go_together() -> None:
     assert scaffold.load("v27").precheck_defs == scaffold.PrecheckDefs(chars=8000)
     for name in scaffold.SCAFFOLDS[: scaffold.SCAFFOLDS.index("v27")]:
         assert scaffold.load(name).precheck_defs is None
-    no_key = copy.deepcopy(scaffold.declaration("v27"))
+    no_key = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     no_key["precheck_defs"] = None
     with pytest.raises(scaffold.ScaffoldError, match="go together"):
         scaffold.from_dict(no_key)
-    no_part = copy.deepcopy(scaffold.declaration("v27"))
+    no_part = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     del no_part["texts"]["precheck-defs"]
     with pytest.raises(scaffold.ScaffoldError, match="go together"):
         scaffold.from_dict(no_part)

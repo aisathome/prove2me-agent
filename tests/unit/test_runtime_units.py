@@ -30,7 +30,7 @@ def test_a_name_the_scaffold_does_not_pin_raises() -> None:
     tx = scaffold.load("v22").texts
     with pytest.raises(templates.TemplateError, match="pins no text prompt/no-such-part"):
         tx.text("prompt/no-such-part")
-    d = copy.deepcopy(scaffold.declaration("v22"))
+    d = copy.deepcopy(scaffold.declaration(scaffold.name("v22")))
     del d["texts"]["go-on"]
     with pytest.raises(templates.TemplateError, match="scaffold v22 pins no text go-on"):
         prompts.go_on(scaffold.from_dict(d), "Example_lemma")
@@ -86,12 +86,11 @@ def test_v22_loads_with_every_text_it_pins() -> None:
     sc = scaffold.load("v22")
     assert sc.scaffold == "v22"
     assert set(sc.messages) == set(templates.MESSAGE_KINDS)
-    assert set(sc.texts.by_name) == set(scaffold.declaration("v22")["texts"])
+    assert set(sc.texts.by_name) == set(scaffold.declaration(scaffold.name("v22"))["texts"])
     assert sc.texts.text("first-edit").startswith("Work in `{sol}` now")
     assert sc.session.first_edit_step == 8
     assert sc.outline.max_holes == 12
-    assert scaffold.SCAFFOLDS == ("v22", "v27", "v28", "v29")
-    assert {"v23", "v24", "v25", "v26"} == scaffold.RETIRED and not scaffold.RETIRED & set(scaffold.SCAFFOLDS)
+    assert scaffold.SCAFFOLDS[0] == "v22" and not scaffold.RETIRED & set(scaffold.SCAFFOLDS)
 
 
 def test_every_prompt_file_is_pinned_by_a_shipped_scaffold() -> None:
@@ -102,7 +101,7 @@ def test_every_prompt_file_is_pinned_by_a_shipped_scaffold() -> None:
 
 
 def declaration() -> dict[str, Any]:
-    return copy.deepcopy(scaffold.declaration("v22"))
+    return copy.deepcopy(scaffold.declaration(scaffold.name("v22")))
 
 
 def test_a_declaration_without_a_key_is_refused() -> None:
@@ -169,8 +168,11 @@ def test_a_declaration_without_a_texts_pin_is_refused() -> None:
 
 
 def test_another_scaffold_is_refused() -> None:
+    """A name no file of data/scaffolds/ has is no scaffold, and a declaration's name is a scaffold's name's form."""
+    with pytest.raises(scaffold.ScaffoldError, match="'v21' is not a scaffold of this package"):
+        scaffold.name("v21")
     d = declaration()
-    d["scaffold"] = "v21"
+    d["scaffold"] = "21"
     with pytest.raises(scaffold.ScaffoldError, match="scaffold"):
         scaffold.from_dict(d)
 
@@ -364,10 +366,20 @@ def typed(values: Iterable[object]) -> set[tuple[str, object]]:
     return {(type(v).__name__, v) for v in values}
 
 
+# the schema's scaffold names, filled from the registry (`spec.schema`): a running scaffold's is `ScaffoldName` (made by
+# `scaffold.name` only), a proof's provenance a plain str checked by `scaffold.known`
+REGISTRY_TYPES: dict[str, object] = {"#/$defs/running": scaffold.ScaffoldName, "#/$defs/known": str}
+
+
 def drift(node: dict[str, Any], hint: Any, at: str) -> list[str]:
     """Every way the type `hint` differs from the schema `node` (`at`: the path, for the message)."""
     if get_origin(hint) in (Required, NotRequired):
         return drift(node, get_args(hint)[0], at)
+    if "$ref" in node:
+        want = REGISTRY_TYPES.get(node["$ref"])
+        defs = spec.schema()["$defs"][str(node["$ref"]).rsplit("/", 1)[-1]]
+        ok = want is hint and set(defs["enum"]) <= set(scaffold.SCAFFOLDS) | scaffold.RETIRED
+        return [] if ok else [f"{at}: {hint} is not the registry's {node['$ref']} ({want})"]
     if "oneOf" in node:  # one TypedDict per branch, told apart by `role`
         members = {get_args(get_type_hints(m)["role"])[0]: m for m in get_args(hint)}
         branches = {b["properties"]["role"]["const"]: b for b in node["oneOf"]}

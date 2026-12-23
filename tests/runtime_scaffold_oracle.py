@@ -26,6 +26,8 @@ import hashlib
 import json
 import sys
 import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -68,7 +70,7 @@ def expected() -> Json:
     return cast(Json, json.loads((recordings.EXPECTED / EXPECTED).read_text(encoding="utf-8")))
 
 
-# ----------------------------------------------------------------------------- v28 against v27
+# ----------------------------------------------------------------------------- a scaffold against its base
 
 
 def rule_name(key: str) -> str | None:
@@ -79,57 +81,101 @@ def rule_name(key: str) -> str | None:
     return next((r for r in sorted(RL.RULES, key=len, reverse=True) if f"-{r}" in parts[-1]), "other")
 
 
-# what v28 (`budget_unit`) adds to a record v27 writes too: a run's or an attempt's tokens; a rule line's
-# budget-minutes beside its model minutes; a proving in-place task's attempt its rounds' spend (v27 records none)
-V28_TOKENS = frozenset({"metered_tokens", "estimated_tokens"})
-V28_REST_SPEND = frozenset({"trial", "leaf", "model_min", "completion_tokens", "steps_without_usage", *V28_TOKENS})
+# what `budget_unit` (counting in tokens) adds to a record the scaffold without it writes too: a run's or an attempt's
+# tokens; a rule line's budget-minutes beside its model minutes; a proving in-place task's attempt its rounds' spend
+TOKENS = frozenset({"metered_tokens", "estimated_tokens"})
+REST_SPEND = frozenset({"trial", "leaf", "model_min", "completion_tokens", "steps_without_usage", *TOKENS})
 
 
-def _v28_rec(key: str, rec: Json) -> Json:
-    out = {k: v for k, v in rec.items() if k not in V28_TOKENS}
+def _token_rec(key: str, rec: Json) -> Json:
+    out = {k: v for k, v in rec.items() if k not in TOKENS}
     if isinstance(out.get("inputs"), dict):
         out["inputs"] = {k: v for k, v in cast(Json, out["inputs"]).items() if k != "budget_min"}
-    if rule_name(key) == "active_ceiling" and isinstance(out.get("outcome"), dict):  # the awake backstop, 8 -> 4
-        out["outcome"] = {k: v for k, v in cast(Json, out["outcome"]).items() if k != "backstop"}
     if (
         "/attempts/" in key
         and str(out.get("task") or "").endswith("-rest")
         and out.get("outcome") in ("proved", "disproved")
     ):
-        out = {k: v for k, v in out.items() if k not in V28_REST_SPEND}
+        out = {k: v for k, v in out.items() if k not in REST_SPEND}
     return out
 
 
-def without_v28(result: Json) -> Json:
-    """`result` without what v28 adds to its records (`V28_TOKENS`, a rule line's `budget_min`, the active ceiling's
-    backstop, a proving in-place task's spend)."""
+def _backstop_rec(key: str, rec: Json) -> Json:
+    if rule_name(key) == "active_ceiling" and isinstance(rec.get("outcome"), dict):
+        return {**rec, "outcome": {k: v for k, v in cast(Json, rec["outcome"]).items() if k != "backstop"}}
+    return rec
+
+
+def _same(key: str, rec: Json) -> Json:
+    return rec
+
+
+def precheck_tokens(result: Json) -> list[Json]:
+    """The pre-check runs a case's end writes whose answer reported its completion tokens: a scaffold that counts
+    tokens counts those (`holes.budget.record_precheck`), where one in minutes counts the answer's model minutes."""
     if "error" in result:
-        return result
-    writes = [
-        {**w, "rec": _v28_rec(str(w["key"]), cast(Json, w["rec"])) if isinstance(w["rec"], dict) else w["rec"]}
-        for w in cast(list[Json], result["writes"])
-    ]
-    return {**result, "writes": writes}
-
-
-def precheck_tokens(v28: Json) -> list[Json]:
-    """The pre-check runs a case's end writes under v28 whose answer reported its completion tokens: v28 counts those
-    (`holes.budget.record_precheck`), where v27 counts the answer's model minutes."""
-    if "error" in v28:
         return []
     return [
         cast(Json, w["rec"])
-        for w in cast(list[Json], v28["writes"])
+        for w in cast(list[Json], result["writes"])
         if str(w["key"]).endswith("-precheck.json") and isinstance(cast(Json, w["rec"]).get("metered_tokens"), int)
     ]
 
 
-def v28_unexplained(v27: dict[str, Json], v28: dict[str, Json]) -> list[str]:
-    """The cases v28 decides otherwise than v27 (records, tasks, orders or cancels), what v28 adds to its records left
-    out (`without_v28`), whose end writes no pre-check run counted in tokens (`precheck_tokens`): a recorded round has
-    no token count, so v28 reads its minutes at the anchor and decides as v27; only a recorded pre-check answer
-    carries its tokens."""
-    return sorted(k for k in v27 if without_v28(v28[k]) != without_v28(v27[k]) and not precheck_tokens(v28[k]))
+@dataclass(frozen=True)
+class Recorded:
+    """A declaration key whose change moves no recorded case's decisions but for what it adds to the records (`mask`,
+    the record without it) and the cases it explains (`explains`: the case may decide otherwise)."""
+
+    mask: Callable[[str, Json], Json]
+    explains: Callable[[Json], bool] | None = None
+
+
+# The declaration keys a scaffold may change from its base and still decide every recorded case as its base, record
+# for record: the corpus's rounds carry no token count, so a scaffold that counts tokens reads them at the anchor (a
+# model minute is a budget-minute) and decides as its base but where a pre-check answer reports its tokens. A pair
+# whose changes are all here is held to that (`unexplained`); any other pair moves decisions, and its budget report,
+# recorded proofs and stops hold it (tests/regression/test_runtime_after.py).
+RECORDED: dict[str, Recorded] = {
+    "messages": Recorded(_same),  # what a model reads: no decision reads a message id
+    "texts": Recorded(_same),  # what a model reads: the corpus's rounds are recorded, not rendered again
+    "active_ceiling": Recorded(_backstop_rec),  # the awake ceiling's backstop: a rule line's number
+    "budget_unit": Recorded(_token_rec, lambda r: bool(precheck_tokens(r))),
+}
+
+
+def changed(a: str, b: str) -> list[str]:
+    """The top-level declaration keys scaffold `b` changes from scaffold `a`."""
+    ch, rm = scaffold.changes(scaffold.declaration(scaffold.name(a)), scaffold.declaration(scaffold.name(b)))
+    return sorted({*ch, *(p[0] for p in rm)})
+
+
+def record_only(a: str, b: str) -> bool:
+    """Every key `b` changes from `a` is one that moves no recorded decision (`RECORDED`)."""
+    return all(k in RECORDED for k in changed(a, b))
+
+
+def without(keys: list[str], result: Json) -> Json:
+    """`result` without what the features `keys` add to its records (`RECORDED`)."""
+    if "error" in result:
+        return result
+    masks = [RECORDED[k].mask for k in keys]
+    writes: list[Json] = []
+    for w in cast(list[Json], result["writes"]):
+        rec = w["rec"]
+        if isinstance(rec, dict):
+            for m in masks:
+                rec = m(str(w["key"]), cast(Json, rec))
+        writes.append({**w, "rec": rec})
+    return {**result, "writes": writes}
+
+
+def unexplained(a: str, b: str, ra: dict[str, Json], rb: dict[str, Json]) -> list[str]:
+    """The cases scaffold `b` decides otherwise than its base `a` (records, tasks, orders or cancels), what its
+    changed features add to their records left out (`without`), that none of them explains."""
+    keys = changed(a, b)
+    why = [x for k in keys if (x := RECORDED[k].explains) is not None]
+    return sorted(k for k in ra if without(keys, rb[k]) != without(keys, ra[k]) and not any(f(rb[k]) for f in why))
 
 
 # ----------------------------------------------------------------------------- the budget delta report
@@ -155,7 +201,7 @@ def _caps(c: object) -> str:
 def _plan(name: str, sp: Json) -> str:
     """The rounds a task's spec gets under scaffold `name`, as the runtime runs them (`budget_table.row_of`): round 1,
     what may follow it, the most minutes it can use."""
-    r = BT.row_of(scaffold.load(cast(scaffold.ScaffoldName, name)), "riskiest step", {**sp, "scaffold": name}, None, 0)
+    r = BT.row_of(scaffold.load(scaffold.name(name)), "riskiest step", {**sp, "scaffold": name}, None, 0)
     return f"r1 {r.r1} min, {r.after}, usable {r.usable}"
 
 
@@ -242,7 +288,7 @@ def _recorded_row(p: Json) -> BT.Row:
     as the package's v22 runs them; a retired scaffold's as `RETIRED_FUNDING`)."""
     sp = cast(Json, p["spec"])
     name = RAC.SAME_AS.get(str(sp["scaffold"]), RETIRED_FUNDING)
-    sc = scaffold.load(cast(scaffold.ScaffoldName, name))
+    sc = scaffold.load(scaffold.name(name))
     return BT.row_of(sc, "riskiest step", {**sp, "scaffold": name}, None, 0.0)
 
 
@@ -252,7 +298,7 @@ def proof_losses(doc: Json, name: str, res: dict[str, Json], base: dict[str, Jso
     rounds than the proof took; and, given the base scaffold's decisions
     (`base`), a recorded proving task the base creates and `name` does not (deferred, dropped). Minutes are short
     when they fall short by more than `OVERRUN_MIN`."""
-    sc = scaffold.load(cast(scaffold.ScaffoldName, name))
+    sc = scaffold.load(scaffold.name(name))
     proved = proved_tasks(doc)
     out: list[str] = []
     for k in sorted(res):

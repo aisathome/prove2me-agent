@@ -32,9 +32,9 @@ REGRESSION = "v27 without the extension and the second try's A/B"
 def regression() -> dict[str, Any]:
     """v27 without the targeted extension and with v22's blank second try: a new scaffold that takes funding and
     rounds away from the steps that would prove."""
-    d = copy.deepcopy(scaffold.declaration("v27"))
+    d = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     d["extension"] = None
-    d["second_try"] = scaffold.declaration("v22")["second_try"]
+    d["second_try"] = scaffold.declaration(scaffold.name("v22"))["second_try"]
     return d
 
 
@@ -58,23 +58,24 @@ def test_the_settings_are_the_production_lane(settings: S.Settings) -> None:
     assert not prod.limits, "the production lane has hole limits now: give the simulator's regime them too"
 
 
-def test_every_scaffold_is_registered_once() -> None:
+def test_each_scaffold_is_gated_against_its_base(settings: S.Settings) -> None:
+    """No scaffold is listed in simulate.json: each one's predecessor is its file's base, and one written against the
+    root is a baseline with its reason."""
+    assert settings.against == {n: b for n in scaffold.SCAFFOLDS if (b := scaffold.base_of(n)) is not None}
     doc = S.settings_doc()
-    assert set(doc["scaffolds"]) == set(scaffold.SCAFFOLDS)
+    assert "scaffolds" not in doc and set(doc["baselines"]) == {"v22"}
     bad = copy.deepcopy(doc)
-    del bad["scaffolds"]["v28"]
-    with pytest.raises(S.SimError, match="every scaffold is registered"):
+    del bad["baselines"]["v22"]
+    with pytest.raises(S.SimError, match="written against the root, so it needs its reason"):
         S.load_settings(bad)
     bad = copy.deepcopy(doc)
-    bad["scaffolds"]["v28"]["override"] = {"why": "fine"}
-    with pytest.raises(S.SimError, match="reason"):
+    bad["baselines"]["v28"] = bad["baselines"]["v22"]
+    with pytest.raises(S.SimError, match=r"baselines \['v28'\] are no scaffold written against the root"):
         S.load_settings(bad)
-    for to in ("v28", "v28 later"):  # itself, or a later one: the gate would compare it with itself
+    for ov in ({"v28": {"why": "fine"}}, {"v99": doc["baselines"]["v22"]}):
         bad = copy.deepcopy(doc)
-        bad["scaffolds"]["v28"]["against"] = to.split()[0] if to == "v28" else None
-        if to != "v28":
-            bad["scaffolds"]["v27"]["against"] = "v28"
-        with pytest.raises(S.SimError, match=r"earlier scaffold|baseline"):
+        bad["overrides"] = ov
+        with pytest.raises(S.SimError, match="needs a running scaffold and its reason"):
             S.load_settings(bad)
 
 
@@ -120,7 +121,7 @@ def test_the_runs_are_seeded(settings: S.Settings) -> None:
 def test_a_draft_runs_as_written(settings: S.Settings) -> None:
     """A declaration that is not on disk runs with its own numbers, and the registered one is back after."""
     small = dataclasses.replace(settings, leaves=4, draws=1)
-    d = copy.deepcopy(scaffold.declaration("v27"))
+    d = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     d["first_outline_stop"] = None
     sc = scaffold.from_dict(d)
     with S.as_declared(sc):

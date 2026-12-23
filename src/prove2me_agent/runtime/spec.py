@@ -20,7 +20,7 @@ from jsonschema import Draft202012Validator
 
 from prove2me_agent.runtime import scaffold
 from prove2me_agent.runtime import spec_types as T
-from prove2me_agent.runtime.scaffold import KnownName, ScaffoldName
+from prove2me_agent.runtime.scaffold import ScaffoldName
 
 SPEC_VERSION = 2
 
@@ -48,15 +48,24 @@ class Spec:
     trial: str
     leaf_id: str
     theorem: str
-    scaffold: KnownName  # a model task's runs (`errors` refuses a retired one); a submit task's may be retired
+    scaffold: str  # a model task's runs (`errors` refuses a retired one); a submit task's may be retired
     caps: Caps | None  # None for a submit task, which runs no model
     raw: T.PostedSpec  # the whole validated spec, for the stage that reads the rest
 
 
 @functools.cache
-def schema() -> dict[str, Any]:
+def _schema() -> str:
     path = resources.files("prove2me_agent.runtime").joinpath("data", "task-spec.schema.json")
-    return cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+    doc = cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+    defs = cast(dict[str, dict[str, Any]], doc["$defs"])
+    defs["running"]["enum"] = list(scaffold.SCAFFOLDS)  # the registry: the files of data/scaffolds/
+    defs["known"]["enum"] = [*scaffold.SCAFFOLDS, *sorted(scaffold.RETIRED)]
+    return json.dumps(doc)
+
+
+def schema() -> dict[str, Any]:
+    """The contract, its scaffold names filled from the registry (`$defs`: `running`, `known`)."""
+    return cast(dict[str, Any], json.loads(_schema()))
 
 
 @functools.cache
@@ -109,35 +118,18 @@ def _role(doc: T.PostedSpec) -> TaskRole:
             raise SpecError(f"v5/role: {other!r} is not a task role")
 
 
-def _provenance(x: object) -> KnownName:
+def _provenance(x: object) -> str:
     """A submit spec's scaffold: the proof's provenance, running or retired."""
-    match x:
-        case "v23":
-            return "v23"
-        case "v24":
-            return "v24"
-        case "v25":
-            return "v25"
-        case "v26":
-            return "v26"
-        case "v22" | "v27" | "v28" | "v29":
-            return _scaffold(x)
-        case _:
-            raise SpecError(f"scaffold: {scaffold.unknown(x)}")
+    if scaffold.known(x):
+        return str(x)
+    raise SpecError(f"scaffold: {scaffold.unknown(x)}")
 
 
 def _scaffold(x: object) -> ScaffoldName:
-    match x:
-        case "v22":
-            return "v22"
-        case "v27":
-            return "v27"
-        case "v28":
-            return "v28"
-        case "v29":
-            return "v29"
-        case _:
-            raise SpecError(f"scaffold: {scaffold.unknown(x)}")
+    try:
+        return scaffold.name(x)
+    except scaffold.ScaffoldError as e:
+        raise SpecError(f"scaffold: {e}") from None
 
 
 def check(doc: object) -> Spec:

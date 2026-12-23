@@ -21,7 +21,6 @@ def test_follow_ups_are_claimed_at_the_trials_band_when_depth_first(tmp_path: Pa
     led = Ledger(DirStore(tmp_path / "bucket"), "env")
     m = manifest(led, n=3)
     deep = scaffold.load(sc).depth_first
-    assert deep is (sc != "v22")
     assert TK.child_order(spec_(sc=sc), 9004) == (9000 if deep else 9004)
     assert [r["index"] for r in TK.step_rows(m, ST.rows_of(m))] == [0, 1, 2]
     tasks = TK.next_tasks(spec_(sc=sc), m, {"next": "start", "holes": [0, 2]}, led, 9004, record)

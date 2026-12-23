@@ -173,9 +173,9 @@ scaffold keeps its GPU-h wording; `p2m-runtime post --dry-run` prints the same c
 # Runtime rules
 
 Every rule the proving runtime applies to a prove2me task under scaffold v22, with the reason for it. The numbers are
-in one place, `src/prove2me_agent/runtime/data/scaffolds/v22.json` (the *declaration*); the rule column names the key.
-The declaration is complete: every key is required, an unknown key is refused, and nothing in the code supplies a
-value it lacks. A leaf is proved in parts: an *outline* task writes the proof's plan as lemmas proved by `sorry`, each
+in one place, v22's *declaration* (`p2m-runtime scaffold show v22`: `src/prove2me_agent/runtime/data/scaffold-root.json`,
+which v22 changes nothing of); the rule column names the key. The declaration is complete: every key is required, an
+unknown key is refused, and nothing in the code supplies a value it lacks. A leaf is proved in parts: an *outline* task writes the proof's plan as lemmas proved by `sorry`, each
 lemma becomes a *hole* task, the gaps that cannot be cut out go to one *in-place* (rest) task, and an *assembly* puts
 the proved parts together. Round 1 is a task's main model session; a *fix round* is a short session after it, started
 from our check's verdict.
@@ -188,13 +188,14 @@ The texts, the contract, the session, its watches, the rounds and the check are 
 
 | rule | reason |
 |---|---|
-| a task spec must validate against `data/task-spec.schema.json` (version 2, a running scaffold) or the task is refused before any work | a runner that guesses a missing field runs a different experiment than the one posted |
+| a task spec must validate against `data/task-spec.schema.json` (version 2, a running scaffold: the names filled in from the registry, `p2m-runtime spec schema`) or the task is refused before any work | a runner that guesses a missing field runs a different experiment than the one posted |
 | the spec's `pins` (harness, claim kind, scaffold, spec version, statement index) must match the runner, or the task is given back | a task run with another harness or index is not comparable, and another runner may have the right one |
-| the running scaffolds are v22, v27, v28 and v29 (`scaffold.SCAFFOLDS`); each declares every feature, on or off, and the declaration is validated against `data/scaffold.schema.json` at load | a default or an inherited setting is how a run silently used another version's texts |
+| the running scaffolds are the files of `data/scaffolds/` (`scaffold.SCAFFOLDS`, the one list): each states its base (the root, `data/scaffold-root.json`, or an earlier running scaffold) and only the keys it changes; `scaffold.declaration` resolves it to the complete declaration, which is validated against `data/scaffold.schema.json` at load, and each running scaffold's resolved declaration is a committed snapshot (`tests/snapshots/test_scaffold_declarations.py`) | a default or an inherited setting is how a run silently used another version's texts: the resolved declaration is complete and checked, and any change to a scaffold's lineage shows in its snapshot; a file that states only what differs is the scaffold's whole change, so a new scaffold edits no other file |
+| a new feature key gets its off value once, in the root; no scaffold's file names it until one turns it on (`tests/unit/test_runtime_scaffold_files.py` fails on a switch the root turns on) | a key added to every shipped file was an edit of every shipped scaffold |
 | a scaffold no lane runs is retired (`scaffold.RETIRED`: v23 to v26): its declaration, the texts only it pins, its tests and its expected files are deleted, and so is every feature no running scaffold turns on, with its schema key (a test fails on a switch every running scaffold declares off). A spec, plan or claimed task that names a retired scaffold is refused with a message that says it is retired; old records that name one are still read (the summary, the task list, reconcile, the ledger's rule lines) | each scaffold kept costs every later change its tests, snapshots and replay oracles, and a feature nothing runs is code that is read, typed and tested for no task; history is in git and in the records |
 | every text a scaffold's messages are rendered from is pinned in its declaration by file and sha256 (`texts`); loading fails when a pinned file is missing, is not named `<name>.md` or `<name>.vN.md`, or has another sha256, and rendering fails for a name the scaffold does not pin | a text edited under a scaffold that shipped with it would run another experiment under the same name |
 | a template is a file under `data/prompts/`; a missing field or an extra field raises | a message with a hole in it, or with another task's text, must stop the run, not reach the model |
-| a later scaffold that changes a text adds a sibling file (`outline-first-edit.v23.md`) and its own declaration pointing at it, with a new id for that message in `messages`; the old file stays as long as a shipped scaffold pins it | a shipped scaffold keeps sending the words it was measured with, and a run's record still says which text was read |
+| a later scaffold that changes a text adds a sibling file (`precheck.v27.md`) and its own file pointing at it, with a new id for that message in `messages`; the old file stays as long as a shipped scaffold pins it | a shipped scaffold keeps sending the words it was measured with, and a run's record still says which text was read |
 | `data/prompts/` holds only files a shipped scaffold pins: when a scaffold retires, the files no remaining scaffold pins are deleted (a test fails on an unpinned file) | the folder is what the live scaffolds send, not an archive; history is in git and in the research runtime's records |
 | the outline gate's least number of steps is the spec's `outline_min_holes` | the plan decides how far a leaf is split; the runtime keeps no second value that could disagree |
 
@@ -351,7 +352,7 @@ leaves that failed (`tests/regression/test_runtime_after.py`).
 v27 is v26 with two keys of its own, and two changes to the step pre-check (the last part of this section); every
 other key is v26's. Both keys hold for every leaf, whatever its class: they are
 about a retried leaf, not about its difficulty, and the default lane's decisions read the tries the same way. Each key
-can be declared without the other. Neither moves a row of the budget table (`tests/unit/test_runtime_v27.py`), and
+can be declared without the other. Neither moves a row of the budget table (`tests/unit/test_runtime_earlier_trials.py`), and
 the recorded tasks decide as under v26, record for record: the corpus holds other trials' proofs and no other trial's
 failed try (`tests/regression/test_runtime_after.py`). The simulator starts every leaf from nothing, so it cannot
 see either key.
@@ -376,7 +377,7 @@ v27 also changes the step pre-check, by two keys v22 to v26 declare as they ran 
 in its prompt's hash (the recorded answer is replayed); the one recorded moderate outline the pre-check flagged had
 its patch round stopped by v26's gates (the leaf's budget was spent), so v27 starts the same task and adds only the
 rule line (`tests/regression/test_runtime_after.py`). The decisions are tested on invented ledgers
-(`tests/unit/test_runtime_v27_precheck.py`), the prompt by its snapshots.
+(`tests/unit/test_runtime_precheck_by_class.py`), the prompt by its snapshots.
 
 | rule | reason |
 |---|---|
@@ -392,7 +393,7 @@ that falls under about 30 %, or when such steps are disproved more than once.
 
 v28 is v27 with one key of its own, `budget_unit` (v22 to v27 declare null), the texts that state a budget, and the
 awake backstop halved; every other key is v27's, with the same numbers. The conversion lives in one module
-(`meter.py`); the rules below say where it is read. Its tests: `tests/unit/test_runtime_v28.py`, the prompts'
+(`meter.py`); the rules below say where it is read. Its tests: `tests/unit/test_runtime_token_caps.py`, the prompts'
 snapshots, the budget table and the recorded tasks (`tests/regression/test_runtime_after.py`).
 
 | rule | reason |
@@ -425,7 +426,7 @@ it used.
 
 v29 is v28 with two keys of `budget_unit` turned on, `compactions` and `retry_own_min` (v28 declares both false);
 every other key, text and number is v28's, so its budget table is v28's (`p2m-runtime budget-table --scaffold v29
---against v28`: no delta). Its tests: `tests/unit/test_runtime_v29.py`, the budget table and the recorded tasks.
+--against v28`: no delta). Its tests: `tests/unit/test_runtime_compactions.py`, the budget table and the recorded tasks.
 
 | rule | reason |
 |---|---|
@@ -446,7 +447,7 @@ give the time and rounds the same review.
 | an invariant holds for every running scaffold (`tests/unit/test_runtime_budget_table.py`): no minutes funded for rounds the task's round plan never runs | a scaffold shipped with minutes kept for fix rounds it no longer ran |
 | every running scaffold decides the recorded tasks as the committed digests say (`tests/expected/runtime-after-decisions.json`, `tests/expected/runtime-rounds.json`); a later scaffold's tasks funded otherwise than the scaffold before it, in their caps, their reserve or the rounds they give, are in a committed report (`tests/expected/runtime-budget-<from>-<to>.txt`), not explained away | a change that moves a running scaffold's decisions shows in review; the replay once counted every budget difference as explained, and showed none of them |
 | no recorded proving task may go uncreated where the scaffold before created it, or get fewer usable minutes, a shorter round 1 or fewer rounds than its proof used (`proof_losses`), and no new stop may end the path of a recorded leaf proved by its assembly or by a task of its own (`new_stops`) | a recorded proof is the evidence a step can be proved in that budget; a rule that would have lost it loses proofs |
-| every scaffold with a predecessor (`data/simulate.json`: v27 against v22, v28 against v27, v29 against v28) is simulated on moderate-hard leaves at the production caps (`simulate.py`, `p2m-runtime simulate`, `tests/unit/test_runtime_simulate.py`): each leaf runs through the holes' own stage (`holes.after`: the decisions, stops, gates and reserve) with each task's own round plan and fix-round rule, and only what a model would do is drawn, from an outcome model fitted on the recorded trials (`data/outcome-model.json`, counts only, refitted by `tools/fit_outcome_model.py`): whether a round proves at the minutes it has, by step position and leaf class, how a failed round ended, whether a fix round rescues it, the outline's acceptance and steps. It fails when the posterior probability that the scaffold is worse than its predecessor by 10 % or more, in proofs per GPU-h or in proofs per leaf, is above 0.9 (the same posterior draws and random numbers for both); a failing verdict stands only with a reasoned override in `simulate.json` | the budget table shows the minutes a task gets, not what they buy: a scaffold that cut round 1 from 110 to 50 minutes and replaced fix rounds by one continuation lost most of its first tries in a trial, a loss the recorded rates (first steps at 40 minutes or less proved 1 in 6, fix rounds after a compile error 1 in 2) predicted. The simulator cannot see a text or a model change: those still need a trial |
+| every scaffold with a predecessor (its base; one written against the root is a baseline, with its reason in `data/simulate.json`) is simulated on moderate-hard leaves at the production caps (`simulate.py`, `p2m-runtime simulate`, `tests/unit/test_runtime_simulate.py`): each leaf runs through the holes' own stage (`holes.after`: the decisions, stops, gates and reserve) with each task's own round plan and fix-round rule, and only what a model would do is drawn, from an outcome model fitted on the recorded trials (`data/outcome-model.json`, counts only, refitted by `tools/fit_outcome_model.py`): whether a round proves at the minutes it has, by step position and leaf class, how a failed round ended, whether a fix round rescues it, the outline's acceptance and steps. It fails when the posterior probability that the scaffold is worse than its predecessor by 10 % or more, in proofs per GPU-h or in proofs per leaf, is above 0.9 (the same posterior draws and random numbers for both); a failing verdict stands only with a reasoned override in `simulate.json` | the budget table shows the minutes a task gets, not what they buy: a scaffold that cut round 1 from 110 to 50 minutes and replaced fix rounds by one continuation lost most of its first tries in a trial, a loss the recorded rates (first steps at 40 minutes or less proved 1 in 6, fix rounds after a compile error 1 in 2) predicted. The simulator cannot see a text or a model change: those still need a trial |
 | a v28 attempt's status record carries `used_tokens` and `budget_tokens`, which the gateway accepts from the release that added them (aisathome/aisathome#295); an older gateway refuses an attempt with a field it does not know (HTTP 400). v28 is released only where the gateway accepts them; v22 to v27 never send them | a refused status record loses the attempt's record on the project's page |
 
 ## Messages (`prompts.py`, `data/prompts/`)

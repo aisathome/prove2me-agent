@@ -16,7 +16,6 @@ if os.environ.get("P2M_HARNESS_REQUIRED") != "1":
 
 import gateway_fake as F
 import research_v22 as RV
-from leaf_builders import led as led  # the fixture
 from leaf_builders import manifest, spec_
 
 from prove2me_agent.runtime import budget_label as BL

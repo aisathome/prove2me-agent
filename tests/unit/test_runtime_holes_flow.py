@@ -177,11 +177,6 @@ class Queue:
         return f"/v1/projects/prove2me/tasks/{task}"
 
 
-@pytest.fixture
-def led(tmp_path: Path) -> Ledger:
-    return Ledger(DirStore(tmp_path / "bucket"), "env")
-
-
 @pytest.fixture(autouse=True)
 def frozen(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = iter(f"2000-01-01T00:{m:02d}:00Z" for m in range(1, 60))
