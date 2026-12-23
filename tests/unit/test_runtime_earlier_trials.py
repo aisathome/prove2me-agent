@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Scaffold v27: two features, each its own key, for every leaf (RULES.md, "Scaffold v27"), and two
 changes to the step pre-check (`precheck_patch.verdicts_by_class`, `precheck_defs`), tested in
-`test_runtime_v27_precheck.py`.
+`test_runtime_precheck_by_class.py`.
 
 - `try_scope: trial`: a leaf's decisions count this trial's tries of a step. Another trial's try that neither proved
   the step nor showed or claimed it false is set aside (`ledger.TrialTries`), so a step an earlier trial failed is
@@ -57,7 +57,7 @@ FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "post"
 ROOT = Path(__file__).resolve().parents[2]
 SETTINGS: Json = json.loads((ROOT / "examples" / "settings.json").read_text())
 V27_KEYS = {"try_scope", "earlier_outlines", "precheck_patch", "precheck_defs"}
-CHANGED_TEXTS = {"precheck"}  # v27's pre-check text (`precheck.v27.md`, tests/unit/test_runtime_v27_precheck.py)
+CHANGED_TEXTS = {"precheck"}  # v27's pre-check text (`precheck.v27.md`, tests/unit/test_runtime_precheck_by_class.py)
 NEW_TEXTS = {
     "precheck-defs",
     "prompt/earlier-outlines",
@@ -78,11 +78,6 @@ OUTLINE = (
 )
 LINES = (3, 6, 9, 13)
 RISKIEST = 3
-
-
-@pytest.fixture
-def led(tmp_path: Path) -> Ledger:
-    return Ledger(DirStore(tmp_path / "bucket"), "env")
 
 
 @pytest.fixture(autouse=True)
@@ -166,7 +161,7 @@ def scope_lines(led: Ledger) -> list[Json]:
 
 
 def _prior() -> scaffold.Scaffold:
-    d = copy.deepcopy(scaffold.declaration("v27"))
+    d = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     d.update(try_scope="env", earlier_outlines=None)
     return scaffold.from_dict(d)
 
@@ -202,7 +197,7 @@ def test_v27_declares_its_keys_and_prior_neither() -> None:
 def test_each_key_is_declared_alone(key: str) -> None:
     """Each feature alone is a declaration that loads, and none moves a row of the budget table: the table's leaf
     starts from nothing, and no key funds or cuts a task."""
-    d, d27 = copy.deepcopy(scaffold.declaration("v27")), scaffold.declaration("v27")
+    d, d27 = copy.deepcopy(scaffold.declaration(scaffold.name("v27"))), scaffold.declaration(scaffold.name("v27"))
     d.update(try_scope="env", earlier_outlines=None)
     d[key] = d27[key]
     one = scaffold.from_dict(d)
@@ -211,7 +206,7 @@ def test_each_key_is_declared_alone(key: str) -> None:
         rg = BT.regime_from_settings(SETTINGS, lane)
         assert BT.delta(PRIOR, one, rg) == [] and BT.delta(PRIOR, v27, rg) == []
         assert BT.violations(BT.rows(v27, rg)) == []
-    bad = copy.deepcopy(scaffold.declaration("v27"))
+    bad = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     bad["try_scope"] = "leaf"
     with pytest.raises(scaffold.ScaffoldError):
         scaffold.from_dict(bad)

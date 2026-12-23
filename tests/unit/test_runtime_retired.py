@@ -128,13 +128,14 @@ def test_a_task_spec_naming_a_retired_scaffold_is_refused_as_retired(name: str) 
     doc["scaffold"] = name
     doc["pins"]["scaffold"] = name
     errs = spec.errors(doc)
-    assert errs[0] == f"scaffold: scaffold '{name}' is retired (this package runs v22, v27, v28, v29)"
+    assert errs[0] == f"scaffold: scaffold '{name}' is retired (this package runs {', '.join(scaffold.SCAFFOLDS)})"
     with pytest.raises(spec.SpecError, match=f"scaffold '{name}' is retired"):
         spec.check(doc)
 
 
 def test_an_unknown_name_is_not_called_retired() -> None:
-    assert scaffold.unknown("v99") == "scaffold 'v99' is not a scaffold of this package (it runs v22, v27, v28, v29)"
+    runs = ", ".join(scaffold.SCAFFOLDS)
+    assert scaffold.unknown("v999") == f"scaffold 'v999' is not a scaffold of this package (it runs {runs})"
     assert scaffold.unknown("v24").startswith("scaffold 'v24' is retired")
 
 

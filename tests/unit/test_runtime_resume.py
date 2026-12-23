@@ -133,11 +133,6 @@ def fail(led: Ledger, i: int, trial: str = OLD, **kw: Any) -> None:
     led.add_attempt(key, task, {"failure": "compile_error", **rec})
 
 
-@pytest.fixture
-def led(tmp_path: Path) -> Ledger:
-    return Ledger(DirStore(tmp_path / "bucket"), "env")
-
-
 @pytest.fixture(autouse=True)
 def frozen(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = iter(f"2000-01-01T01:{m:02d}:00Z" for m in range(1, 60))

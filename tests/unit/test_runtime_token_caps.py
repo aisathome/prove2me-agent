@@ -12,7 +12,6 @@ from typing import Any, cast
 
 import pytest
 from leaf_builders import LEAF, TRIAL, hole_id, manifest, row, spec_
-from leaf_builders import led as led  # the fixture
 from test_runtime_watches import CLAIM, NEG, SLUG, Events, Host, Loop, RoundHost
 
 from prove2me_agent.runtime import budget_table as BT
@@ -56,7 +55,7 @@ def size(ev: Events) -> int:
 
 
 def test_v28_is_v27_with_its_budget_unit() -> None:
-    d27, d28 = scaffold.declaration("v27"), scaffold.declaration("v28")
+    d27, d28 = scaffold.declaration(scaffold.name("v27")), scaffold.declaration(scaffold.name("v28"))
     assert {k for k in d28 if d28[k] != d27[k]} == {"scaffold", "messages", "texts", "active_ceiling", "budget_unit"}
     assert sc28().budget_unit == scaffold.BudgetUnit(
         count="completion_tokens", tokens_per_min=3000, time_backstop=2, compactions=False, retry_own_min=False
@@ -485,10 +484,10 @@ def test_older_scaffolds_convert_nothing(name: scaffold.ScaffoldName) -> None:
 def test_the_depth_gate_reads_budget_minutes(tmp_path: Path) -> None:
     """A first outline of 30 model minutes but 27,000 tokens (9 budget-minutes) is fast for the depth gate under
     v28 (13 minutes); under v27 it is not."""
-    from test_runtime_v23 import Queue as Q23
-    from test_runtime_v23 import manifest as m23
-    from test_runtime_v23 import outline_raw, rules, world
-    from test_runtime_v23 import spec_ as s23
+    from test_runtime_leaf_rules import Queue as Q23
+    from test_runtime_leaf_rules import manifest as m23
+    from test_runtime_leaf_rules import outline_raw, rules, world
+    from test_runtime_leaf_rules import spec_ as s23
 
     from prove2me_agent.runtime.holes.ledger import DirStore
 

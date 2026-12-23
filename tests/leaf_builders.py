@@ -1,17 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Builders for the holes' unit tests: an invented leaf (`LEAF` in trial `TRIAL`) with a three-step outline, its task
-specs (`spec_`, a running scaffold's), its manifest in a ledger, and the gateway record a decision makes. A test
-module that uses the `led` fixture imports it (`from leaf_builders import led as led`)."""
+specs (`spec_`, a running scaffold's), its manifest in a ledger, and the gateway record a decision makes. The `led`
+fixture (an empty ledger) is in `tests/conftest.py`."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any, cast
 
-import pytest
-
 from prove2me_agent.runtime.holes import state as ST
-from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
+from prove2me_agent.runtime.holes.ledger import Ledger
 from prove2me_agent.runtime.spec_types import ModelRun
 
 Json = dict[str, Any]
@@ -99,8 +96,3 @@ def record(
     spec: Json, tid: str, title: str, order: int, role: ST.SpecRole, *, gen: int | None = None, **kw: Any
 ) -> Json:
     return {"id": tid, "title": title, "order": order, "role": role, "spec": spec, "labels": {"trial": spec["trial"]}}
-
-
-@pytest.fixture
-def led(tmp_path: Path) -> Ledger:
-    return Ledger(DirStore(tmp_path / "bucket"), "env")

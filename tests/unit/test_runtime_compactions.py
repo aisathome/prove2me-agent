@@ -20,6 +20,8 @@ from test_runtime_watches import SLUG, Host, Loop, RoundHost
 from prove2me_agent.runtime import compactions as C
 from prove2me_agent.runtime import meter, rounds, scaffold, session
 
+V29 = scaffold.name("v29")
+
 Json = dict[str, Any]
 SID = "ses_test"
 T0 = 1_700_000_000_000
@@ -112,7 +114,7 @@ def reader(home: Path, work: Path) -> Callable[[str], list[C.Compaction] | None]
 
 
 def test_v29_is_v28_with_compactions_counted_and_a_retry_counted_once() -> None:
-    d28, d29 = scaffold.declaration("v28"), scaffold.declaration("v29")
+    d28, d29 = scaffold.declaration(scaffold.name("v28")), scaffold.declaration(V29)
     assert {k for k in d29 if d29[k] != d28[k]} == {"scaffold", "budget_unit"}
     on = {"compactions": True, "retry_own_min": True}
     assert d29["budget_unit"] == {**d28["budget_unit"], **on}
@@ -181,7 +183,7 @@ def rm_of(start: int = 0, **kw: Any) -> Json:
     return {"events_start": start, "step_cap": 100, "wall_cap_min": 220, "model_s": 600.0, "cap": "time", **kw}
 
 
-def verdict(raw: Path, rm: Json, name: scaffold.ScaffoldName = "v29", host: Any = None) -> Json:
+def verdict(raw: Path, rm: Json, name: scaffold.ScaffoldName = V29, host: Any = None) -> Json:
     (raw / "solution.lean").write_text("a := sorry\n")
     (raw / "check.json").write_text("{}")
     res: Json = {"outcome": "compile_error", "detail": "x"}
@@ -194,7 +196,7 @@ def test_a_round_counts_its_compactions_as_the_gateway_bills_them(raw: Path, ev:
     export(raw, *(comp(t + 500, n) for t, n in zip(stamps, COMPACTED, strict=False)))
     d = verdict(raw, rm_of())
     assert (d["metered_tokens"], d["compaction_tokens"], d["compactions"]) == (245_168, 36_135, 4)
-    d28 = verdict(raw, rm_of(), "v28")
+    d28 = verdict(raw, rm_of(), scaffold.name("v28"))
     assert d28["metered_tokens"] == STEP_OUT and "compaction_tokens" not in d28  # v28: the steps only
 
 
@@ -329,11 +331,11 @@ def test_a_retried_round_counts_its_minutes_once(raw: Path, ev: Ev) -> None:
     long_step(ev, 300)
     rf = {"segment": 1, "events_offset": off, "steps": 1}
     rm = rm_of(model_s=900.0, retry_from=rf, segments=[{"events_offset": 0}, {"events_offset": off}])
-    d = verdict(raw, rm, "v29", TimedHost())
+    d = verdict(raw, rm, V29, TimedHost())
     assert (d["model_min"], d["model_min_from_start"]) == (5.0, 15.0)
-    d28 = verdict(raw, rm, "v28", TimedHost())
+    d28 = verdict(raw, rm, scaffold.name("v28"), TimedHost())
     assert d28["model_min"] == 15.0 and "model_min_from_start" not in d28
-    d29 = verdict(raw, {k: v for k, v in rm.items() if k != "retry_from"}, "v29", TimedHost())
+    d29 = verdict(raw, {k: v for k, v in rm.items() if k != "retry_from"}, V29, TimedHost())
     assert d29["model_min"] == 15.0 and "model_min_from_start" not in d29  # a round run once: as the harness says
 
 

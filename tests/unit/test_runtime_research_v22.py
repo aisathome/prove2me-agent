@@ -28,6 +28,7 @@ from prove2me_agent.common.prove2me import KEY_REJECTED, SUBMIT, Prove2meClient,
 from prove2me_agent.runtime import gateway as G
 from prove2me_agent.runtime import release as R
 from prove2me_agent.runtime import results as RS
+from prove2me_agent.runtime import scaffold
 from prove2me_agent.runtime import store as S
 from prove2me_agent.runtime import submit as SB
 from prove2me_agent.runtime import worker as W
@@ -500,7 +501,7 @@ def test_release_eligibility() -> None:
     kinds = ["p2m-v17", "p2m-v18"]  # DIFFERS release canary
     assert R.eligibility() == {
         **g["eligibility"],
-        "scaffolds": ["v22", "v27", "v28", "v29"],
+        "scaffolds": list(scaffold.SCAFFOLDS),
         "model_kinds": kinds,
         "opt_in_kinds": kinds,
     }

@@ -39,6 +39,10 @@ A set of names the code branches on is a `Literal[...]` alias (`readers.Kind`, `
 environment, a settings file, the command line) is checked against the set where it enters (the settings schema's
 `enum`, or an explicit check that raises) and is typed as the set from there on.
 
+One set is data, not code: the scaffold names are the files of `runtime/data/scaffolds/`, so a new scaffold edits no
+code. A name is a `scaffold.ScaffoldName` (a `NewType` of `str`) made only by `scaffold.name`, which checks it against
+the folder and raises; no code branches on a scaffold's name, only on what its declaration says.
+
 ### 2. Every choice over a closed set is exhaustive and fails on an unknown value
 
 Write a `match` with one `case` per member and end it with `case _: assert_never(value)`:
@@ -116,8 +120,8 @@ before a trial runs it:
   and its decisions and rounds in the committed digests (`tests/expected/runtime-after-decisions.json`,
   `tests/expected/runtime-rounds.json`): add the new scaffold's with `python tests/runtime_scaffold_oracle.py` and
   `python tests/runtime_rounds_oracle.py`, and a running scaffold's digest moves only with a change meant to move it;
-- the outcome simulator's gate against its predecessor (`tests/unit/test_runtime_simulate.py`): register the scaffold
-  and its predecessor in `runtime/data/simulate.json`, and read `p2m-runtime simulate --scaffold <it>`. A verdict
+- the outcome simulator's gate against its predecessor, its base (`tests/unit/test_runtime_simulate.py`): read
+  `p2m-runtime simulate --scaffold <it>`. A verdict
   that fails stands only with an override whose `why` says what was measured and accepted. When the regression
   corpus or the trials grow, refit the model (`python tools/fit_outcome_model.py --help`) and commit it with the
   verdicts it gives.
@@ -190,16 +194,37 @@ The tests have four layers:
 - Without the network the regression tests skip and say why. CI sets `P2M_CORPUS_REQUIRED=1`, so there they never
   skip.
 
+## Adding a scaffold
+
+The files of `runtime/data/scaffolds/` are the registry: a file there is a scaffold that runs (`scaffold.SCAFFOLDS`),
+and nothing else names it. A name read from a spec, a plan or the command line becomes a `scaffold.ScaffoldName`
+only through `scaffold.name`, which refuses one the folder does not have (retired, or unknown); the task spec's
+schema gets its names from the same registry (`spec.schema`, its `$defs`). So a new scaffold is:
+
+1. `data/scaffolds/vN.json`: its `base` (the scaffold it changes, usually the newest), `about` (what it changes, in a
+   sentence) and `changes`, only the keys it changes (`data/scaffold-delta.schema.json`). An object is merged into its
+   base's key by key, anything else replaces; `remove` takes a key away. From a complete draft,
+   `scaffold.changes(base, draft)` gives the two. `p2m-runtime scaffold show vN` prints what it resolves to.
+2. A changed text: its sibling file, pinned in `changes.texts` ([runtime/data/prompts/README.md](src/prove2me_agent/runtime/data/prompts/README.md)).
+3. A new feature: its key in `data/scaffold.schema.json`, its off value in `data/scaffold-root.json` (no scaffold's
+   file changes; every resolved snapshot shows the new key), its field in `Scaffold`, and its line in
+   `tests/unit/test_runtime_capabilities.py`: a check there that every scaffold does what it declares, or the test file
+   that holds its rule.
+4. The snapshots (`uv run pytest tests/snapshots --snapshot-update`: its resolved declaration, its budget table, its
+   texts), the expected digests (`python tests/runtime_scaffold_oracle.py`, `python tests/runtime_rounds_oracle.py`) and
+   the budget report against its base (`python tests/runtime_scaffold_oracle.py budget <base> vN`), each read like
+   code. The scaffold checks above then hold it against its base with no test written for it.
+
 ## Retiring a scaffold
 
-The package keeps two lists (`runtime/scaffold.py`): the scaffolds that can run a task (`ScaffoldName`, `SCAFFOLDS`)
-and the names that are only known (`RETIRED`). A scaffold retires when no lane runs it and no trial plans it; the
-maintainer decides, from the gateway's open tasks (none may name it). One pull request does all of this:
+The package keeps two lists (`runtime/scaffold.py`): the scaffolds that can run a task (the files of
+`data/scaffolds/`, `SCAFFOLDS`) and the names that are only known (`RETIRED`). A scaffold retires when no lane runs it
+and no trial plans it; the maintainer decides, from the gateway's open tasks (none may name it). One pull request does
+all of this:
 
-1. Move its name from `ScaffoldName` to `RETIRED`, and take it out of the schemas' scaffold enums
-   (`data/scaffold.schema.json`, `data/task-spec.schema.json`) and of `data/simulate.json` (a scaffold whose
-   predecessor it was is gated against a running one instead).
-2. Delete its declaration (`data/scaffolds/<name>.json`) and every text under `data/prompts/` that no running scaffold
+1. Add its name to `RETIRED`. A running scaffold whose base it is takes its changes first (merge the retiring file's
+   `changes` under its own and set its `base` to the retiring one's): its resolved snapshot must not move.
+2. Delete its file (`data/scaffolds/<name>.json`) and every text under `data/prompts/` that no running scaffold
    pins (`tests/unit/test_runtime_units.py` fails on one that stays).
 3. Delete its tests, snapshots (`uv run pytest tests/snapshots --snapshot-update` drops the unused ones), budget
    reports (`tests/expected/runtime-budget-<it>-*.txt`) and its entries in the expected digests; a test that used it

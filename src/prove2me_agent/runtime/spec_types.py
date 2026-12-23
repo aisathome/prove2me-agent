@@ -18,7 +18,7 @@ No `from __future__ import annotations` here: `__required_keys__` is wrong for a
 
 from typing import Any, Literal, NotRequired, TypedDict
 
-from prove2me_agent.runtime.scaffold import KnownName, ScaffoldName
+from prove2me_agent.runtime.scaffold import ScaffoldName
 
 SpecVersion = Literal[2]
 SpecRole = Literal["skeleton", "hole", "rest", "asm"]  # a holes task's role (`v5.role`)
@@ -220,7 +220,7 @@ class _SubmitFields(TypedDict):
     leaf_id: str
     selection: str
     theorem: str
-    scaffold: KnownName  # the proof's provenance: a proof a retired scaffold made is still submitted
+    scaffold: str  # the proof's provenance, running or retired (`scaffold.known`): a retired one's proof is submitted
     group: str
     bundle: str
     proof: ProofRef

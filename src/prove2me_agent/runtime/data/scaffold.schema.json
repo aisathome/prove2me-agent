@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/aisathome/prove2me-agent/runtime/scaffold.schema.json",
   "title": "A proving scaffold: every setting the runtime applies, with no defaults",
-  "description": "RULES.md, part \"Runtime\", gives the reason for each setting. Every key is required and no other key is allowed. A switch is a key that can be off: null, false, or the value its `x-off` names; a switch every running scaffold declares off is dead code (tests/unit/test_runtime_retired.py).",
+  "description": "A scaffold's complete declaration, resolved from its file (scaffold-delta.schema.json) against its base. RULES.md, part \"Runtime\", gives the reason for each setting. Every key is required and no other key is allowed. A switch is a key that can be off: null, false, or the value its `x-off` names; a switch every running scaffold declares off is dead code (tests/unit/test_runtime_retired.py).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -54,13 +54,9 @@
   ],
   "properties": {
     "scaffold": {
-      "enum": [
-        "v22",
-        "v27",
-        "v28",
-        "v29"
-      ],
-      "description": "the scaffold's name; a task spec names it"
+      "type": "string",
+      "pattern": "^v[0-9]+$",
+      "description": "the scaffold's name, its file's (data/scaffolds/<name>.json); a task spec names it"
     },
     "claim_kind": {
       "type": "string",

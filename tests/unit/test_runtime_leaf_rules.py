@@ -118,11 +118,6 @@ def record(
     return {"id": tid, "title": title, "order": order, "role": role, "spec": spec, "labels": labels}
 
 
-@pytest.fixture
-def led(tmp_path: Path) -> Ledger:
-    return Ledger(DirStore(tmp_path / "bucket"), "env")
-
-
 @pytest.fixture(autouse=True)
 def frozen(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = iter(f"2000-01-01T00:{m:02d}:00Z" for m in range(1, 60))
@@ -169,7 +164,7 @@ def test_v27_is_v22_with_v23s_features_on() -> None:
     assert (v23.second_try.mode, v23.second_try.minutes) == ("ab", 15)
     assert (v22.rule_log, v23.rule_log) == (False, True)
     assert v22.depth_gate is None and v23.depth_gate is not None and v23.depth_gate.minutes == 13
-    d22, d23 = scaffold.declaration("v22"), scaffold.declaration("v27")
+    d22, d23 = scaffold.declaration(scaffold.name("v22")), scaffold.declaration(scaffold.name("v27"))
     same = {k for k in d22 if d22[k] == d23[k]}
     assert set(d22) - same == {
         "scaffold",
@@ -197,7 +192,7 @@ def test_v27_is_v22_with_v23s_features_on() -> None:
 
 
 def test_the_second_try_declares_its_cap_and_seed_for_ab_only() -> None:
-    d = copy.deepcopy(scaffold.declaration("v27"))
+    d = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     d["second_try"] = {"mode": "ab", "minutes": 15}
     with pytest.raises(scaffold.ScaffoldError, match="second_try"):
         scaffold.from_dict(d)
@@ -228,7 +223,7 @@ def test_the_awake_ceiling_for_the_harness() -> None:
     v22, v23 = scaffold.load("v22"), scaffold.load("v27")
     assert [session.awake_ceiling(v22, m) for m in (10, 30, 60)] == [3, 3, 3]
     assert [session.awake_ceiling(v23, m) for m in (10, 30, 60)] == [8, 8, 8]
-    d = copy.deepcopy(scaffold.declaration("v27"))
+    d = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     d["active_ceiling"] = {"factor": 3, "plus_min": 45, "exclude_queue": False, "backstop": 3}
     sc = scaffold.from_dict(d)
     assert [session.awake_ceiling(sc, m) for m in (10, 15, 30, 60)] == [6, 4, 3, 3]  # max(3 x cap, cap + 45)
@@ -669,7 +664,7 @@ def test_the_extension_for_the_riskiest_or_half(led: Ledger) -> None:
     manifest(led, n=3)
     prove(led, 1)  # the riskiest step (`-- riskiest`)
     assert (B.extension(sp, led, LEAF) or {})["why"] == "riskiest_proved"
-    d = copy.deepcopy(scaffold.declaration("v27"))
+    d = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     d["extension"] = {**d["extension"], "proved_frac": 0.3}
     sc = scaffold.from_dict(d)
     ST._scaffold.cache_clear()  # pyright: ignore[reportPrivateUsage]
@@ -1030,7 +1025,7 @@ def test_a_step_cut_out_by_its_source_text_is_logged(led: Ledger, tmp_path: Path
 
 
 def test_schema_refuses_an_unknown_feature_value() -> None:
-    d = copy.deepcopy(scaffold.declaration("v27"))
+    d = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     d["false_claim_notes"] = "everywhere"
     with pytest.raises(scaffold.ScaffoldError, match="false_claim_notes"):
         scaffold.from_dict(d)

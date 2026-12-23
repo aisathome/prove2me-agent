@@ -26,8 +26,14 @@ import runtime_scaffold_oracle as OR
 
 from prove2me_agent.runtime import scaffold
 
-# each scaffold after v22 and the scaffold its budget is compared with (its committed delta report)
-LATER = (("v27", "v28"), ("v28", "v29"))
+# A scaffold written against the root is no pair's later half. One running scaffold is unpaired, with its reason; a new
+# scaffold is paired with its base and is listed nowhere.
+UNPAIRED = {
+    "v27": "v22 with the features of four retired scaffolds and its own: each retired pair was replayed when it ran "
+    "(proofs funded, no new stop on a proved leaf), and v27's own decisions are pinned by digest",
+}
+# each running scaffold with its base: the budget report (committed), the recorded proofs and the stops compare them
+PAIRS = tuple((b, n) for n in scaffold.SCAFFOLDS if (b := scaffold.base_of(n)) is not None and n not in UNPAIRED)
 
 
 @pytest.fixture(scope="module")
@@ -121,45 +127,54 @@ def test_each_running_scaffold_decides_every_recorded_task_as_before(
     assert set(got) == set(want) and not moved, f"{name} decides {len(moved)} cases otherwise: {moved[:5]}"
 
 
-def test_v28_decides_as_v27_where_no_token_count_is_recorded(
-    every: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]]
+def test_the_pairs_are_the_bases() -> None:
+    assert set(UNPAIRED) <= set(scaffold.SCAFFOLDS)
+    assert {n for _, n in PAIRS} | set(UNPAIRED) == {n for n in scaffold.SCAFFOLDS if scaffold.base_of(n) is not None}
+
+
+@pytest.mark.parametrize(("base", "name"), [p for p in PAIRS if OR.record_only(*p)])
+def test_a_scaffold_that_changes_only_records_decides_as_its_base(
+    decisions: Callable[[str], dict[str, RAC.Json]], base: str, name: str
 ) -> None:
-    """v28 is v27 with its caps counted in completion tokens (`budget_unit`). The corpus's recorded rounds carry no
-    token count (the rounds record one from a later release on), so v28 reads each recorded round, attempt and run at
-    the anchor (a model minute is a budget-minute) and decides as v27, record for record, but for what v28 adds to its
-    records (`without_v28`): tokens, a rule line's budget-minutes, the awake ceiling's backstop (8 -> 4) and the
-    spend of an in-place task that proved its leaf. The pre-check answers do carry their completion tokens: a case
-    whose end writes such a pre-check run counts its tokens, and only there may the leaf's spend, and with it the
-    reserve and the caps a task gets, move (the committed budget report lists them; `proof_losses` and `new_stops`
-    hold the recorded proofs)."""
-    v27, v28 = decisions("v27"), decisions("v28")
-    assert not [k for k, v in v28.items() if "error" in v]
-    assert OR.v28_unexplained(v27, v28) == []
-    counted = {k: OR.precheck_tokens(v) for k, v in v28.items() if OR.precheck_tokens(v)}
-    assert counted  # the corpus's pre-check answers report their tokens
-    for recs in counted.values():
-        assert all(0 < int(r["metered_tokens"]) < 10**6 for r in recs)
-    moved = sorted(k for k in counted if OR.without_v28(v28[k]) != OR.without_v28(v27[k]))
-    for k in moved:  # where the leaf's spend moved: the tasks made are v27's, their minutes from the reserve
-        a, b = OR.without_v28(v27[k]), OR.without_v28(v28[k])
-        assert [t["id"] for t in a["tasks"]] == [t["id"] for t in b["tasks"]]
-        assert a["cancelled"] == b["cancelled"]
-    rests = [
-        cast(RAC.Json, w["rec"])
-        for v in v28.values()
-        if "error" not in v
-        for w in v["writes"]
-        if "/attempts/" in str(w["key"])
-        and str(cast(RAC.Json, w["rec"]).get("task") or "").endswith("-rest")
-        and cast(RAC.Json, w["rec"]).get("outcome") in ("proved", "disproved")
-    ]
-    assert rests and all(isinstance(r.get("model_min"), float) for r in rests)  # the proving task's spend is kept
+    """A scaffold whose changes from its base are all of `OR.RECORDED` (a text, a message id, a rule line's number,
+    its caps counted in tokens) decides every recorded case as its base, record for record, but for what those
+    features add to their records; a case one of them explains (a pre-check answer that reports its tokens) may move,
+    and there only the leaf's spend, and with it the reserve and the caps a task gets, moves (the budget report lists
+    them; `proof_losses` and `new_stops` hold the recorded proofs)."""
+    ra, rb = decisions(base), decisions(name)
+    assert not [k for k, v in rb.items() if "error" in v]
+    assert OR.unexplained(base, name, ra, rb) == []
+    keys = OR.changed(base, name)
+    for k in sorted(ra):  # where a case moved: the tasks made are its base's, their minutes from the reserve
+        a, b = OR.without(keys, ra[k]), OR.without(keys, rb[k])
+        if a != b:
+            assert [t["id"] for t in a["tasks"]] == [t["id"] for t in b["tasks"]]
+            assert a["cancelled"] == b["cancelled"]
+
+
+def test_counting_tokens_reads_the_recorded_precheck_answers(decisions: Callable[[str], dict[str, RAC.Json]]) -> None:
+    """The corpus's pre-check answers carry their completion tokens, and a scaffold that counts tokens counts them; a
+    proving in-place task's attempt keeps its spend."""
+    for n in [n for n in scaffold.SCAFFOLDS if scaffold.load(n).budget_unit is not None]:
+        got = decisions(n)
+        counted = [r for v in got.values() for r in OR.precheck_tokens(v)]
+        assert counted and all(0 < int(r["metered_tokens"]) < 10**6 for r in counted)
+        rests = [
+            cast(RAC.Json, w["rec"])
+            for v in got.values()
+            if "error" not in v
+            for w in v["writes"]
+            if "/attempts/" in str(w["key"])
+            and str(cast(RAC.Json, w["rec"]).get("task") or "").endswith("-rest")
+            and cast(RAC.Json, w["rec"]).get("outcome") in ("proved", "disproved")
+        ]
+        assert rests and all(isinstance(r.get("model_min"), float) for r in rests)
 
 
 # ----------------------------------------------------------------------------- the budget and the recorded proofs
 
 
-@pytest.mark.parametrize(("base", "name"), LATER)
+@pytest.mark.parametrize(("base", "name"), PAIRS)
 def test_the_budget_delta_is_the_committed_report(
     decisions: Callable[[str], dict[str, RAC.Json]], base: str, name: str
 ) -> None:
@@ -170,7 +185,7 @@ def test_the_budget_delta_is_the_committed_report(
     assert got == want, f"the {base} -> {name} budget moved; read the diff and commit the report again"
 
 
-@pytest.mark.parametrize(("base", "name"), LATER)
+@pytest.mark.parametrize(("base", "name"), PAIRS)
 def test_no_recorded_proof_is_funded_short(
     every: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]], base: str, name: str
 ) -> None:
@@ -181,7 +196,7 @@ def test_no_recorded_proof_is_funded_short(
     assert not lost, "\n".join(lost)
 
 
-@pytest.mark.parametrize(("base", "name"), LATER)
+@pytest.mark.parametrize(("base", "name"), PAIRS)
 def test_no_new_stop_ends_a_recorded_proved_leaf(
     every: RAC.Json, decisions: Callable[[str], dict[str, RAC.Json]], base: str, name: str
 ) -> None:

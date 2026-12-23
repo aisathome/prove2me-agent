@@ -6,8 +6,8 @@ p2m-runtime run-task SPEC OUT ERR         the worker's child: one task to its en
 p2m-runtime reconcile [--since DATE]      the submit tasks' results against the gateway's (exit 1: some left wrong)
 p2m-runtime release write DIR --commit C  DIR/RELEASE.json (also: release claims, release show, release package)
 p2m-runtime statement-index build ...     the statement index from a checkout of the export (also: inputs, digest)
-p2m-runtime scaffold show                 the scaffold declaration, as loaded and checked
-p2m-runtime spec check FILE...            check task specs against the contract (exit 1 on any error)
+p2m-runtime scaffold show|file [NAME]     a scaffold's declaration, resolved and checked (file: as written)
+p2m-runtime spec check FILE...            check task specs against the contract (exit 1 on any error; spec schema)
 p2m-runtime release check FILE            check a RELEASE.json against its schema (also: release schema, eligible)
 p2m-runtime lane-table check FILE         check a runner's lane table against its schema (also: lane-table schema)
 p2m-runtime post PLAN [--dry-run]         a trial's plan as tasks on the queue (post/: approval, specs, bundles)
@@ -97,12 +97,25 @@ def _read_json(path: Path) -> object:
 
 
 def cmd_scaffold(a: argparse.Namespace) -> int:
-    scaffold.load(a.name)  # loads and checks it
-    print(json.dumps(scaffold.declaration(a.name), indent=2, ensure_ascii=False))
+    n = scaffold.name(a.name)
+    scaffold.load(n)  # loads and checks it
+    match a.action:
+        case "show":
+            print(json.dumps(scaffold.declaration(n), indent=2, ensure_ascii=False))
+        case "file":
+            print(json.dumps(scaffold.written(n), indent=2, ensure_ascii=False))
+        case _:
+            raise ValueError(f"scaffold: no action {a.action!r}")
     return 0
 
 
 def cmd_spec(a: argparse.Namespace) -> int:
+    if a.action == "schema":  # dispatch: ok (argparse's choices are check and schema)
+        print(json.dumps(spec.schema(), indent=2, ensure_ascii=False))
+        return 0
+    if not a.files:
+        print("spec check: name the spec files", file=sys.stderr)
+        return 2
     bad = 0
     for f in a.files:
         try:
@@ -261,11 +274,15 @@ def cmd_simulate(a: argparse.Namespace) -> int:
             d = _read_json(a.scaffold_file)
             if not isinstance(d, dict):
                 raise SIM.SimError(f"{a.scaffold_file.name}: not a scaffold declaration")
-            decl = cast(dict[str, Any], d)
+            raw = cast(dict[str, Any], d)
+            # a scaffold's file (its base and changes, data/scaffold-delta.schema.json) or a complete declaration
+            decl = scaffold.resolve(raw) if "base" in raw else raw  # dispatch: ok (only a scaffold's file has a base)
             scaffold.from_dict(decl)  # it loads, or it says why not
             label = f"{a.scaffold_file.name} ({decl['scaffold']})"
             decls[label] = decl
-            pairs.append((label, a.against or st.against.get(str(decl["scaffold"])) or str(decl["scaffold"])))
+            base = str(raw.get("base") or scaffold.ROOT)  # dispatch: ok (as above)
+            own = None if base == scaffold.ROOT else base
+            pairs.append((label, a.against or own or st.against.get(str(decl["scaffold"])) or str(decl["scaffold"])))
         want = set(a.scaffold or ([] if a.scaffold_file is not None else st.against))
         chosen: list[scaffold.ScaffoldName] = [k for k in scaffold.SCAFFOLDS if str(k) in want]
         for n in chosen:
@@ -274,7 +291,7 @@ def cmd_simulate(a: argparse.Namespace) -> int:
             if p is not None and p != n:
                 pairs.append((n, p))
         for _, p in pairs:
-            decls.setdefault(p, scaffold.declaration(cast(scaffold.ScaffoldName, p)))
+            decls.setdefault(p, scaffold.declaration(scaffold.name(p)))
     except (SIM.SimError, scaffold.ScaffoldError, ValueError, OSError) as e:
         print(f"simulate: {e}", file=sys.stderr)
         return 2
@@ -488,12 +505,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("scaffold", help="the scaffold declaration")
-    p.add_argument("action", choices=("show",))
+    p.add_argument("action", choices=("show", "file"), help="show: resolved and complete; file: as written")
     p.add_argument("name", nargs="?", choices=scaffold.SCAFFOLDS, default="v22")
     p.set_defaults(fn=cmd_scaffold)
-    p = sub.add_parser("spec", help="check task specs")
-    p.add_argument("action", choices=("check",))
-    p.add_argument("files", nargs="+", type=Path)
+    p = sub.add_parser("spec", help="check task specs, or print the contract")
+    p.add_argument("action", choices=("check", "schema"))
+    p.add_argument("files", nargs="*", type=Path)
     p.set_defaults(fn=cmd_spec)
     p = sub.add_parser("lane-table", help="a runner's lane table: its schema, a file checked against it")
     p.add_argument("action", choices=("schema", "check"))
@@ -532,7 +549,9 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=cmd_budget_table)
     p = sub.add_parser("simulate", help="a scaffold's expected proofs and GPU-h on moderate-hard leaves, and its gate")
     p.add_argument("--scaffold", action="append", choices=scaffold.SCAFFOLDS, help="this scaffold (repeatable)")
-    p.add_argument("--scaffold-file", type=Path, help="a scaffold declaration to simulate as written (a draft)")
+    p.add_argument(
+        "--scaffold-file", type=Path, help="a draft: a scaffold file (gated against its base) or a declaration"
+    )
     p.add_argument("--against", choices=scaffold.SCAFFOLDS, help="the gate against this scaffold (default: its own)")
     p.add_argument("--leaves", type=int, help="leaves per draw (default: data/simulate.json's)")
     p.add_argument("--draws", type=int, help="posterior draws (default: data/simulate.json's)")

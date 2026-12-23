@@ -174,7 +174,8 @@ and redacts credential-like fields from what it returns.
 ## Runtime
 
 Runs one prove2me task from the queue: an outline, a hole, the in-place steps, an assembly or a submit. Its running
-scaffolds are declared in full in `src/prove2me_agent/runtime/data/scaffolds/`: v22; v27, which is v22 with the
+scaffolds are the files of `src/prove2me_agent/runtime/data/scaffolds/`, each its base and the keys it changes
+(`p2m-runtime scaffold show NAME` prints the complete declaration; [CONTRIBUTING.md, Adding a scaffold](CONTRIBUTING.md#adding-a-scaffold)): v22; v27, which is v22 with the
 features first declared in the retired v23, v25 and v26
 ([RULES.md, Scaffold v23](RULES.md#scaffold-v23-declared-features-v22-declares-each-one-off) and the sections after
 it) and a step's tries counted per trial and the earlier trials' outline records in the outline's prompt
@@ -187,8 +188,9 @@ A task runs the scaffold its spec names; one that names a retired scaffold (v23 
 old records naming one are still read ([CONTRIBUTING.md, Retiring a scaffold](CONTRIBUTING.md#retiring-a-scaffold)).
 Every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
 
-- the **task spec** contract, `data/task-spec.schema.json` (version 2): a poster checks a spec with it before posting,
-  and the runtime refuses one that does not validate;
+- the **task spec** contract, `data/task-spec.schema.json` (version 2) with the running scaffolds' names filled in
+  from the registry (`p2m-runtime spec schema` prints it, `p2m-runtime spec check` checks a spec): a poster checks a
+  spec with it before posting, and the runtime refuses one that does not validate;
 - the **scaffold declaration**, validated at load: every key required, no defaults, and every text it sends pinned by
   file and sha256, so a text cannot change under a shipped scaffold;
 - every **message** a model reads (first prompts, fix rounds, nudges, the resume text), as templates under
@@ -499,7 +501,7 @@ src/prove2me_agent/runtime/
   config.py     configuration from the environment, by part
   spec.py       the task spec contract (data/task-spec.schema.json)
   spec_types.py the task spec's shape as types (TypedDicts held to the schema by a test)
-  scaffold.py   the scaffold declaration (data/scaffolds/v22.json, data/scaffold.schema.json)
+  scaffold.py   the scaffold registry and declarations (data/scaffolds/, data/scaffold-root.json, the schemas)
   templates.py  message kinds, the pinned text loader, strict fill
   prompts.py    every message: first prompts, fix rounds, nudges, resume (data/prompts/)
   session.py    a task's model session: the harness's settings, the round-1 watch, the segment's watches

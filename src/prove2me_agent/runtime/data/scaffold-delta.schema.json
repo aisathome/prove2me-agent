@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/aisathome/prove2me-agent/runtime/scaffold-delta.schema.json",
+  "title": "A scaffold's file (data/scaffolds/vN.json)",
+  "description": "What a scaffold changes from its base. `scaffold.resolve` merges `changes` into the base's complete declaration (an object into an object, key by key; any other value replaces the base's) and then takes away each path in `remove`; the result is checked against scaffold.schema.json. A change equal to its base's value is refused: the file states only what differs. The root (`root`, data/scaffold-root.json) gives every key its value; a new feature key gets its off value there, so no scaffold's file changes for it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["scaffold", "base", "about", "changes"],
+  "properties": {
+    "scaffold": {"type": "string", "pattern": "^v[0-9]+$", "description": "the file's own name"},
+    "base": {
+      "type": "string",
+      "pattern": "^(root|v[0-9]+)$",
+      "description": "`root`, or an earlier running scaffold whose resolved declaration this one changes"
+    },
+    "about": {"type": "string", "minLength": 1, "description": "what the scaffold changes, in a sentence"},
+    "changes": {"type": "object", "description": "the keys it changes, merged into its base's"},
+    "remove": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+      "description": "the paths (keys from the top) it takes away from its base's, after the merge: a text it no longer pins, a key of an object it no longer uses"
+    }
+  }
+}

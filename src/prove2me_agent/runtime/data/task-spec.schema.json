@@ -1,8 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/aisathome/prove2me-agent/runtime/task-spec.schema.json",
-  "title": "prove2me task spec, version 2, for scaffolds v22 to v29",
-  "description": "The contract between whoever posts prove2me tasks to the queue and the runtime that runs them. A spec that does not validate is refused before any work. RULES.md, part \"Runtime\", says what the fields decide.",
+  "title": "prove2me task spec, version 2",
+  "description": "The contract between whoever posts prove2me tasks to the queue and the runtime that runs them. A spec that does not validate is refused before any work. RULES.md, part \"Runtime\", says what the fields decide. The scaffold names (`$defs`) are the package's own: `spec.schema()` fills their enums from its registry (the files of data/scaffolds/ and `scaffold.RETIRED`), and `p2m-runtime spec schema` prints the schema so filled.",
+  "$defs": {
+    "running": {"type": "string", "pattern": "^v[0-9]+$", "description": "a scaffold this package runs; its enum is filled from data/scaffolds/ at load (`p2m-runtime spec schema` prints the filled contract)"},
+    "known": {"type": "string", "pattern": "^v[0-9]+$", "description": "a scaffold this package runs or ran (retired): a proof's provenance; its enum is filled from data/scaffolds/ and scaffold.RETIRED at load"}
+  },
   "oneOf": [
     {
       "type": "object",
@@ -57,9 +61,7 @@
           "type": "string",
           "description": "the leaf's theorem name"
         },
-        "scaffold": {
-          "enum": ["v22", "v27", "v28", "v29"]
-        },
+        "scaffold": {"$ref": "#/$defs/running"},
         "thinking_budget": {
           "type": [
             "integer",
@@ -356,9 +358,7 @@
               "enum": ["p2m-v17", "p2m-v18"],
               "description": "the kind the task is claimed as: the scaffold's, or the canary kind (the canary lanes only)"
             },
-            "scaffold": {
-              "enum": ["v22", "v27", "v28", "v29"]
-            },
+            "scaffold": {"$ref": "#/$defs/running"},
             "spec": {
               "const": 2
             },
@@ -626,7 +626,7 @@
           "type": "string"
         },
         "scaffold": {
-          "enum": ["v22", "v27", "v28", "v29", "v23", "v24", "v25", "v26"],
+          "$ref": "#/$defs/known",
           "description": "the scaffold the proof came from, as provenance: a running one or a retired one (scaffold.RETIRED), so a proof a retired scaffold made is still submitted and resubmitted"
         },
         "group": {

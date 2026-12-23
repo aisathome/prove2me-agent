@@ -49,7 +49,7 @@ V26_KEYS = ("first_step_stop", "step_floors", "first_outline_stop")
 
 
 def _off() -> scaffold.Scaffold:
-    d = copy.deepcopy(scaffold.declaration("v27"))
+    d = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
     d.update(dict.fromkeys(V26_KEYS))
     return scaffold.from_dict(d)
 
@@ -63,7 +63,7 @@ def under(name: str) -> AbstractContextManager[None]:
 
 
 def load(name: str) -> scaffold.Scaffold:
-    return OFF if name == "off" else scaffold.load(cast(scaffold.ScaffoldName, name))
+    return OFF if name == "off" else scaffold.load(scaffold.name(name))
 
 
 STEP = BT.RISKIEST  # the invented outline's riskiest step: the leaf's first step
@@ -98,7 +98,7 @@ def test_v27_declares_v26s_three_rules_and_the_off_variant_none() -> None:
 
 def test_each_rule_is_a_key_a_declaration_may_turn_off() -> None:
     for k in V26_KEYS:
-        d = copy.deepcopy(scaffold.declaration("v27"))
+        d = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
         del d[k]
         with pytest.raises(scaffold.ScaffoldError, match=k):
             scaffold.from_dict(d)
