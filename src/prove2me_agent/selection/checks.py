@@ -241,6 +241,8 @@ def candidate(
         flags.append(f"status now {det.get('status') or r.get('status')}")
     if det.get("deprecated_at") or r.get("deprecated_at"):
         flags.append("deprecated")
+    if "error" not in det and (det.get("visibility") or "public") != "public":
+        flags.append(f"visibility now {det.get('visibility')}")
     if sub.get("accepted"):
         flags.append("an accepted proof or sketch exists")
     if is_leaf is False:

@@ -42,6 +42,7 @@ export P2M_QWEN_API_KEY=...              # an AIs@home API key (the first reader
 export P2M_STATE_DIR=/path/to/state      # pool, history, yields, definitions, lookup cache
 export P2M_CATALOG_DIR=/path/to/catalog  # every open theorem (optional: without it, scan pages the window itself)
 uv run p2m-select catalog --settings t33.json --run runs/t33   # refresh the catalog: the whole open list
+                                                               # (the only command that brings new theorems in)
 uv run p2m-select scan    --settings t33.json --run runs/t33
 uv run p2m-select run     --settings t33.json --out runs/t33   # read, check, choose; a dry-run proposal
 uv run p2m-select refresh --settings t33.json --run runs/t33   # the chosen leaves, live, just before the plan
@@ -62,6 +63,7 @@ error naming it. `selection.leaves` is the trial's size and `selection.reserves`
 `selection.per_source` is the most easy and moderate leaves one paper gives (a moderate-hard leaf is always its
 paper's only one). `selection.max_closure` is the most definition modules a candidate's whole import closure may
 have (4 when left out; the proposal records it, and `p2m-runtime trial write` checks the leaves against it again).
+`selection.source` says where the new leaves come from: `pool` (the default) or `catalog` (below, "The catalog").
 One run gives the whole trial, whatever its mix of classes, and the proposal counts each class and
 the shortfall. Settings
 written for two separately sized lanes (`selection.lane` with `lanes.moderate_hard.leaves`) are refused with a message
@@ -91,7 +93,25 @@ catalog instead of paging the list again, and `run` leaves out every theorem the
 backlog as leaves in hand: up to `selection.backlog` read theorems that are open, were never taken and have a reading
 a trial could take, best first (check-read, not uncertain, easy before moderate before moderate-hard, few definition
 modules). They are rechecked live with the other leaves in hand, and every chosen leaf is still refreshed live before
-a plan is written. The backlog is saved in the run folder (`backlog.json`), so a resumed run holds the same leaves.
+a plan is written. The backlog is saved in the run folder (`backlog.json`), with the readings its theorems were
+taken with, so a resumed run holds the same leaves, and `close` keeps the row and the reading of every leaf the trial
+took from it in the state (a later trial can retry it). A backlog theorem may never have been looked up by a
+selection, so the recheck resolves its definitions and fetches its namespace's siblings first; a recheck that runs out
+of budget leaves the leaves not yet rechecked out and still writes the proposal.
+
+The catalog folder may also hold the theorems' readings (`readings/<created month>-<part>.jsonl`, one line a theorem,
+written by a reading tool outside this package; the line format is in `catalog.py`'s module text). The backlog takes
+a theorem's reading from there before the state's. An entry marked `not_read` or `defs_shortened` (read from cut
+definitions) gives no reading, and one marked `tried` (a trial already took it) is never a new leaf (nor ranked in a pool run). A theorem whose
+closure is already known to be wider than `selection.max_closure` is left out of the backlog.
+
+With `selection.source` set to `catalog`, a selection takes its new leaves only from the catalog: the backlog
+(`selection.backlog`, at least 1) is the whole supply of new leaves, the run ranks, looks up and reads nothing else
+(no reader is started and `scan` does nothing), and the catalog is taken at any age, since its status is only a hint
+and every leaf in hand is fetched live with its parent check; the requests are capped by `selection.lookup_budget`
+alone. The leaves in hand from the settings (the previously-failed half) are rechecked as before. New theorems reach
+the catalog only through `p2m-select catalog` and the reading tool; the proposal records the source (`rules.source`)
+and stops on `catalog`.
 
 ### Readers
 
@@ -120,7 +140,7 @@ All from the environment (`config.py` lists every variable).
 | `P2M_API_BASE` | prove2me API base URL (default `https://prove2.me/api/v1`) |
 | `P2M_STATE_DIR` | the state folder (or `--state`) |
 | `P2M_LOOKUP_CACHE` | the lookup cache folder (default: the state folder) |
-| `P2M_CATALOG_DIR` | the catalog folder (or `--catalog`; scan and run read it when given) |
+| `P2M_CATALOG_DIR` | the catalog folder (or `--catalog`; scan and run read it when given; a run from the catalog needs it) |
 | `P2M_READER_FIRST`, `P2M_READER_CHECK` | the readers per role (default `qwen`, `claude-code`) |
 | `P2M_QWEN_BASE_URL`, `P2M_QWEN_MODEL` | the Qwen reader's API (default `https://api.aisathome.org/v1`, `qwen3.8-27b-q3`) |
 | `P2M_QWEN_KEY_ENV` | the variable that holds its key (default `P2M_QWEN_API_KEY`) |

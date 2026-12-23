@@ -14,7 +14,8 @@ The folder:
     snapshot.json.gz      what the lookups saw (and recheck.json.gz: the leaves in hand)
     definitions.json.gz   the definitions resolved so far
     readings.json         this run's readings (first readings and checks)
-    backlog.json          the read theorems taken from the catalog as leaves in hand (kept on a resume)
+    backlog.json          the read theorems taken from the catalog as leaves in hand, with their readings (kept on
+                          a resume)
     unreadable.json       candidates whose reader output could not be read, and why (not asked again on a resume;
                           remove the file to have them asked again)
     result.json.gz        the candidates and the choice
@@ -32,7 +33,7 @@ from . import api, proposal, readers
 from .cache import Cache
 from .pipeline import Result, Run
 from .settings import Settings
-from .shapes import Candidate, Row, Snapshot
+from .shapes import Candidate, ReadingRecord, Row, Snapshot
 from .state import State
 from .store import read_json, utcnow, write_json, write_text
 
@@ -101,6 +102,7 @@ def run(
     closed: frozenset[str] = frozenset(),
     backlog: list[str] | None = None,
     extra_rows: Mapping[str, Row] | None = None,
+    extra_readings: Mapping[str, ReadingRecord] | None = None,
 ) -> dict[str, Any]:
     """One attempt at the run in `out` (a new one, or the resumption of an earlier one). Returns the dry-run
     selection record. `budget` is what this attempt may spend (the earlier attempts' requests already taken off)."""
@@ -126,6 +128,7 @@ def run(
         closed=closed,
         backlog=list(backlog or []),
         extra_rows=dict(extra_rows or {}),
+        extra_readings=dict(extra_readings or {}),
     )
     r.defs.update(read_json(out / "definitions.json.gz", {}) or {})
     resumed = {"readings": len(r.readings), "snapshot": len(r.snap.get("subs", {}))}

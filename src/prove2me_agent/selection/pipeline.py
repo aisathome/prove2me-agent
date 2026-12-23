@@ -9,6 +9,10 @@ candidate. It stops looking up once the usable easy/moderate leaves reach the ta
 or when fewer than MIN_LEFT requests of the budget are left. When the trial is still short then, the moderate-hard
 candidates that would fill it get their parent check (`mh_fill`).
 
+A selection from the catalog (`selection.source` "catalog") takes its new leaves only from the backlog it holds as
+leaves in hand: the run ranks nothing and looks up and reads nothing (it stops on "catalog"); the recheck, the
+parent checks of the leaves in hand and the choice are as above.
+
 A reader may leave a candidate unread when its output could not be read (`readers`): the run records it in
 `unreadable` and does not ask again. `stats` holds the seconds spent per stage and the reader calls per stage;
 `checkpoint`, when given, is called after every chunk and every reading batch, so a run can be resumed from what it
@@ -24,11 +28,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, TypedDict, assert_never, cast
 
-from . import api, checks, choose, ranking, readers, rubric
+from . import api, checks, choose, lean, ranking, readers, rubric
 from .cache import Cache
 from .lookups import Lookups, empty_snapshot
 from .settings import Settings
-from .shapes import Candidate, Definition, Defs, Reading, Readings, Row, Snapshot
+from .shapes import Candidate, Definition, Defs, Reading, ReadingRecord, Readings, Row, Snapshot
 from .state import State
 from .store import utcnow
 
@@ -94,6 +98,8 @@ class Run:
     closed: frozenset[str] = frozenset()  # what the catalog knows is no longer open: never ranked
     backlog: list[str] = field(default_factory=lambda: list[str]())  # read theorems from the catalog, held as in hand
     extra_rows: Mapping[str, Row] = field(default_factory=lambda: dict[str, Row]())  # their rows, when not in the pool
+    # the backlog's readings (the catalog's, by name): they take precedence over the state's
+    extra_readings: Mapping[str, ReadingRecord] = field(default_factory=lambda: dict[str, ReadingRecord]())
 
     def __post_init__(self) -> None:
         self._at: str = self.now or utcnow()  # the run's clock and its cap, as the fields give them or their defaults
@@ -114,7 +120,12 @@ class Run:
     # ------------------------------------------------------------------ readings
 
     def all_readings(self) -> Readings:
-        return {**self.state.readings, **self.readings}
+        return {**self.state.readings, **self.extra_readings, **self.readings}
+
+    @property
+    def from_catalog(self) -> bool:
+        """A selection from the catalog only: no ranking, no lookups, no readings."""
+        return self.settings.source == "catalog"
 
     @contextmanager
     def timed(self, stage: str) -> Generator[None, None, None]:
@@ -219,16 +230,29 @@ class Run:
 
     def recheck(self) -> None:
         """The leaves in hand (default lane, moderate-hard, the backlog), fetched live again with their parent
-        check."""
+        check. A backlog theorem may never have been looked up by a selection (one read for the catalog only): its
+        definitions are resolved and its namespace's siblings fetched first, as a lookup would. When the budget runs
+        out, the leaves not yet rechecked stay out (their checks are incomplete) and the run goes on."""
         ids = self.held()
         rows = [self.rows[t] for t in ids if t in self.rows]
+        held = set(self.backlog)
         with self.timed("recheck"):
-            self.lk.refresh(rows, self.recheck_snap)
-            for r in rows:
-                self.lk.parent(r, self.recheck_snap)
+            try:
+                for r in rows:
+                    if r["theorem_id"] in held:
+                        self.lk.walk_defs(r)
+                        self.lk.ns(lean.namespace(r["theorem_name"]), self.recheck_snap)
+                self.lk.refresh(rows, self.recheck_snap)
+                for r in rows:
+                    self.lk.parent(r, self.recheck_snap)
+            except api.BudgetSpent:
+                self.log("recheck: the request budget is spent; the leaves in hand not rechecked yet stay out")
         self._save()
 
     def rank(self) -> list[Row]:
+        if self.from_catalog:
+            self.ranked, self.rank_info = [], {"prescreened": {}, "scores": {}, "eligible": 0}
+            return self.ranked
         rows = self.state.eligible(
             self.settings.per_ns, self.settings.per_ns_proven, [*self.settings.in_hand, *self.backlog], self.closed
         )
@@ -253,7 +277,10 @@ class Run:
         return sum(min(k, self.settings.per_source) for k in n.values())
 
     def lookups(self) -> str:
-        """Look up and read the ranked rows chunk by chunk. Returns why it stopped: target, budget or rows."""
+        """Look up and read the ranked rows chunk by chunk. Returns why it stopped: target, budget or rows (catalog:
+        a selection from the catalog, which looks up nothing)."""
+        if self.from_catalog:
+            return "catalog"
         self.lk.lookahead(self.ranked)
         parented: set[str] = set()
         for k in range(0, len(self.ranked), CHUNK):

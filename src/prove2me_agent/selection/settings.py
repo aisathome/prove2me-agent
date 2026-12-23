@@ -48,6 +48,7 @@ class SelectionSettings(TypedDict):
     in_hand: dict[str, str]
     mh_in_hand: dict[str, str]
     backlog: NotRequired[int]
+    source: NotRequired[Literal["pool", "catalog"]]
     max_closure: NotRequired[int]
     own_accounts: list[str]
     platform_broken: dict[str, str]
@@ -159,6 +160,11 @@ class Settings:
             raise SettingsError("; ".join(f"{'/'.join(map(str, e.path)) or '(top)'}: {e.message}" for e in errors))
         if set(d["selection"]["in_hand"]) & set(d["selection"]["mh_in_hand"]):
             raise SettingsError("selection: a theorem is both in_hand and mh_in_hand")
+        if d["selection"].get("source") == "catalog" and not d["selection"].get("backlog"):
+            raise SettingsError(
+                "selection/source: a selection from the catalog takes its new leaves from the catalog's backlog: "
+                "give selection/backlog, the most of them the run rechecks (at least 1)"
+            )
         return cls(cast(SettingsDoc, d))  # the schema check above is what makes it one
 
     # the parts the code reads
@@ -220,6 +226,13 @@ class Settings:
     def backlog(self) -> int:
         """The most read theorems the run takes from the catalog as leaves in hand (0: none)."""
         return self.sel.get("backlog", 0)
+
+    @property
+    def source(self) -> Literal["pool", "catalog"]:
+        """Where the run's new leaves come from: "pool" (the default: the scan window and the pool, looked up and read,
+        with the catalog's backlog when one is given) or "catalog" (only the catalog's backlog: no scan, no lookups,
+        no readings, the catalog at any age)."""
+        return self.sel.get("source", "pool")
 
     @property
     def max_closure(self) -> int:
