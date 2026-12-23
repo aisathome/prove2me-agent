@@ -181,6 +181,16 @@ def merge_check(readings: Readings, out: Readings, reader: str) -> list[str]:
 # ----------------------------------------------------------------------------- backends
 
 
+class NoReader:
+    """The reader of a run that reads nothing (a selection from the catalog, `selection.source` "catalog"): a call
+    is a fault in the run, not a busy reader, so it raises instead of reading."""
+
+    name = "none"
+
+    def read(self, kind: Kind, batch: str, names: list[str]) -> Readings:
+        raise RuntimeError(f"a selection from the catalog reads nothing, but a {kind} reading of {names} was asked")
+
+
 class RecordedReader:
     """Answers from saved readings (a selection's readings.json): a first reading as it was before its check, a
     check as the final reading. A name with no saved reading is an error."""

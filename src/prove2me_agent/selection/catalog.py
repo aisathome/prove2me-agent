@@ -15,6 +15,20 @@ A refresh pages the whole open list (newest first, `PAGE` rows a page, each page
 - `meta.json`: the last refresh (when, the environment, the total prove2me gave, the rows and pages read, how far
   back it reached, and whether it reached the end).
 
+The folder may also hold `readings/<created month>-<part>.jsonl`, the theorems' difficulty readings, written by a
+reading tool outside this package (a refresh never writes or removes them). This package reads them as a contract:
+one JSON object a line, one line a theorem,
+
+    {"theorem_id": str, "theorem_name": str, "origin": str,
+     "reading": {"signals": [str], "trivial": bool, "false_risk": bool, "uncertain": bool,
+                 "reader": str, "checked_by"?: str, "note"?: str, "first_reading"?: {...}, ...},
+     "defs_shortened"?: true, "not_read"?: str, "tried"?: {...}, ...}
+
+`reading` is a reading record as the selection keeps one (`shapes.ReadingRecord`). An entry without a `reading`, with
+`not_read` (the theorem counts as not read) or with `defs_shortened` (read from cut definitions: never a leaf) gives
+no reading. `tried` marks a theorem some trial already took: it is a retry, never a new leaf. Other keys are the
+tool's own records and are not read. A later line for the same theorem replaces an earlier one.
+
 prove2me answers an offset past the end of the list with HTTP 500, not an empty page, so a refresh ends at the
 page that reaches the total the list gives. A refresh that stops early (prove2me busy, the request cap spent)
 reaches back only to the oldest row it read (`reached`): a theorem older than that keeps the status the last refresh
@@ -38,10 +52,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
-from . import api, rubric, screens
+from . import api, lean, rubric, screens
 from .lean import imports
 from .scan import Scan, pool_row
-from .shapes import Readings, Row
+from .shapes import Definition, ReadingRecord, Readings, Row, is_obj
 
 PAGE = api.PAGE
 OVERLAP = 20
@@ -83,6 +97,8 @@ class Catalog:
     rows: dict[str, Row] = field(default_factory=dict[str, Row])
     status: dict[str, Status] = field(default_factory=dict[str, Status])
     meta: Meta | None = None
+    readings: dict[str, ReadingRecord] = field(default_factory=dict[str, ReadingRecord])  # by theorem id
+    tried: frozenset[str] = frozenset()  # theorem ids a trial already took (`tried` in `readings/`)
     _new_days: set[str] = field(default_factory=set[str])
 
     # ------------------------------------------------------------------ files
@@ -99,6 +115,7 @@ class Catalog:
                 cat.status[s["theorem_id"]] = s  # pyright: ignore[reportArgumentType]
         m = f / "meta.json"
         cat.meta = json.loads(m.read_text()) if m.exists() else None
+        cat.readings, cat.tried = load_readings(f)
         return cat
 
     def save(self) -> None:
@@ -263,6 +280,38 @@ def static_screen(r: Row, rev: str, own_accounts: frozenset[str]) -> str | None:
     return screens.screen({**r, "status": "Open"}, rev, FAR, (), own_accounts)
 
 
+# ---------------------------------------------------------------------- the readings
+
+
+def load_readings(folder: str | Path) -> tuple[dict[str, ReadingRecord], frozenset[str]]:
+    """The readings in `folder/readings/` (the format is in the module text): ({theorem id: reading}, the theorem ids
+    marked `tried`). An entry with no reading, with `not_read` or with `defs_shortened` gives none."""
+    out: dict[str, ReadingRecord] = {}
+    tried: set[str] = set()
+    for p in sorted(Path(folder, "readings").glob("*.jsonl")):
+        try:
+            entries = list(_read_lines(p))
+        except ValueError as e:
+            raise ValueError(f"{p}: not a readings file: {e}") from None
+        for x in entries:
+            tid = x.get("theorem_id")
+            if not isinstance(tid, str):
+                continue
+            if x.get("tried"):
+                tried.add(tid)
+            rd = x.get("reading")
+            if (
+                x.get("not_read")
+                or x.get("defs_shortened")
+                or not is_obj(rd)
+                or not isinstance(rd.get("signals"), list)
+            ):
+                out.pop(tid, None)
+                continue
+            out[tid] = rd  # pyright: ignore[reportArgumentType]  a reading record, as the format says
+    return out, frozenset(tried)
+
+
 # ---------------------------------------------------------------------- the read backlog
 
 
@@ -276,12 +325,19 @@ class BacklogEntry(TypedDict):
 
 
 class SavedBacklog(TypedDict):
-    """A run's backlog as `backlog.json` keeps it: the catalog refresh it came from, the entries in order, and the
-    rows of those not in the pool."""
+    """A run's backlog as `backlog.json` keeps it: the catalog refresh it came from, the entries in order, the rows
+    of those not in the pool, and the readings the entries were taken with, by name (a backlog saved before the
+    catalog had readings has none: its readings are the state's)."""
 
     catalog_asof: str | None
     entries: list[BacklogEntry]
     rows: dict[str, Row]
+    readings: NotRequired[Readings]
+
+
+def reading_of(cat: Catalog, readings: Readings, r: Row) -> ReadingRecord | None:
+    """A theorem's reading for the backlog: the catalog's (by id), else `readings`' (the state's, by name)."""
+    return cat.readings.get(r["theorem_id"]) or readings.get(r["theorem_name"])
 
 
 def backlog(
@@ -290,19 +346,29 @@ def backlog(
     rows: Mapping[str, Row],
     excluded: Collection[str],
     limit: int,
+    *,
+    max_closure: int,
+    defs: Mapping[str, Definition | None] | None = None,
+    own_accounts: Collection[str] = (),
 ) -> list[BacklogEntry]:
     """The read theorems the last refresh listed open that no trial took (`excluded`: the taken and the leaves in
-    hand), that pass the static screens now, whose reading a trial could take (a check-read easy or moderate one, or
-    moderate-hard with `long_chain` its only hard signal; not trivial, no false-statement risk), best first:
-    check-read, not uncertain, the class, few definition modules, then the id. At most `limit`. `rows`: the theorem
-    rows by id (the pool's, then the catalog's)."""
+    hand; and the catalog's `tried`), that pass the static screens now, whose closure is not already known to be over
+    `max_closure` modules (its direct definition imports, or `defs`, the definitions known so far), whose reading a
+    trial could take (a check-read easy or moderate one, or moderate-hard with `long_chain` its only hard signal; not
+    trivial, no false-statement risk), best first: check-read, not uncertain, the class, few definition modules, then
+    the id. At most `limit`. `rows`: the theorem rows by id (the pool's, then the catalog's). The reading is the
+    catalog's when it has one (`reading_of`). A theorem of `own_accounts` is left out whatever screen the refresh
+    recorded (the settings' accounts may have changed since)."""
     live = cat.open_now()
+    known = defs or {}
     out: list[BacklogEntry] = []
     for tid in live:
         r = rows.get(tid)
-        if r is None or tid in excluded or cat.status[tid]["screen"]:
+        if r is None or tid in excluded or tid in cat.tried or cat.status[tid]["screen"]:
             continue
-        x = readings.get(r["theorem_name"])
+        if (r.get("created_by_username") or "") in own_accounts:
+            continue
+        x = reading_of(cat, readings, r)
         if not x or "signals" not in x or x.get("trivial") or x.get("false_risk"):
             continue
         try:
@@ -314,6 +380,11 @@ def backlog(
                 continue
         elif cl not in rubric.DEFAULT_CLASSES or not x.get("checked_by"):
             continue  # an easy or moderate leaf needs a check reading, and a leaf in hand is not read again
+        imps = imports(r.get("preamble") or "")
+        if sum(m.startswith(lean.DEF_PREFIX) for m in imps) > max_closure or lean.closure_out(
+            r, known, max_closure=max_closure
+        ):
+            continue  # its recheck would flag the closure: the place goes to a theorem that can be a leaf
         out.append(
             {
                 "theorem_id": tid,
@@ -321,7 +392,7 @@ def backlog(
                 "reading_class": cl,
                 "checked": bool(x.get("checked_by")),
                 "uncertain": bool(x.get("uncertain")),
-                "defs": sum(m.startswith("Definitions.") for m in imports(r.get("preamble") or "")),
+                "defs": sum(m.startswith("Definitions.") for m in imps),
             }
         )
     order = {c: k for k, c in enumerate((*rubric.DEFAULT_CLASSES, "moderate-hard"))}

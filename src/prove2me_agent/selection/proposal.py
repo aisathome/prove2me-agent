@@ -149,6 +149,7 @@ def selection_record(s: Settings, result: Result, existing: dict[str, str], asof
             "per_ns": s.per_ns,
             "per_ns_proven": s.per_ns_proven,
             "max_closure": s.max_closure,
+            "source": "catalog" if result["stopped"] == "catalog" else "pool",  # how the run chose, not the settings
         },
         "search": {
             "eligible": result["ranking"].get("eligible"),

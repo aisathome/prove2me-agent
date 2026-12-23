@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """p2m-select: one trial's selection, step by step.
 
-    p2m-select catalog --settings tN.json --run DIR     refresh the catalog: every open theorem, paged
-    p2m-select scan    --settings tN.json --run DIR     the window scan into the pool (from the catalog when given)
+    p2m-select catalog --settings tN.json --run DIR     refresh the catalog: every open theorem, paged (the only
+                                                        command that brings new theorems in)
+    p2m-select scan    --settings tN.json --run DIR     the window scan into the pool (from the catalog when given;
+                                                        nothing with selection.source "catalog")
     p2m-select run     --settings tN.json --out DIR     recheck, rank, look up, read, choose; a dry-run proposal
                                                         (headless and resumable: run it again to resume)
     p2m-select refresh --settings tN.json --run DIR     fetch the chosen leaves live again (the shortlist refresh)
@@ -37,7 +39,7 @@ from .cache import Cache
 from .config import READERS, RESEARCH_LOOKUP_CACHE, Config
 from .lookups import empty_snapshot
 from .settings import Settings
-from .shapes import Row, Snapshot
+from .shapes import Readings, Row, Snapshot
 from .state import AlreadyFolded, State, YieldRecord
 from .store import read_json, utcnow, write_json, write_text
 
@@ -74,12 +76,14 @@ def _say(m: str) -> None:
     print(m, file=sys.stderr, flush=True)
 
 
-CATALOG_FRESH_H = 3  # scan and run read a catalog refreshed at most this many hours ago
+CATALOG_FRESH_H = 3  # scan and run read a catalog refreshed at most this many hours ago (not from the catalog only)
 
 
 def _catalog(a: argparse.Namespace, s: Settings, what: str, fresh: bool = True) -> catalog.Catalog | None:
     """The catalog a scan or run reads, or None when none is given. Refused when its last refresh is of another
-    environment, did not finish, or (`fresh`) is older than CATALOG_FRESH_H hours."""
+    environment, did not finish, or (`fresh`) is older than CATALOG_FRESH_H hours. A selection from the catalog
+    (`selection.source` "catalog") takes it at any age: its status is only a hint, and every leaf is fetched live."""
+    fresh = fresh and s.source != "catalog"
     if a.catalog is None:
         return None
     cat = catalog.Catalog.load(a.catalog)
@@ -118,6 +122,9 @@ def cmd_catalog(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> N
 
 
 def cmd_scan(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
+    if s.source == "catalog":
+        print("scan: nothing to do: selection.source is catalog, so the run reads no window scan")
+        return
     floor = st.extra.get("scan_floor") or a.floor
     if not floor:
         raise SystemExit("scan: no floor (the state has none): give --floor YYYY-MM-DDTHH:MM:SS")
@@ -136,14 +143,24 @@ def cmd_scan(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None
     print(f"scan: {len(res['rows'])} rows, {len(passed)} passed, complete {res['complete']}, {requests} requests")
 
 
+def _scan(a: argparse.Namespace, s: Settings) -> Any:
+    """The run's window scan, or None: a selection from the catalog reads none."""
+    return None if s.source == "catalog" else read_json(a.run / "scan.json.gz")
+
+
 def cmd_run(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
-    sc = read_json(a.run / "scan.json.gz")
+    sc = _scan(a, s)
     if sc and sc["complete"]:
         st.add_rows(sc["passed"], window=s.trial)
     cache = Cache.load(cfg.cache_dir or a.state, s.rule)
-    closed, held, extra = _from_catalog(a, s, st)
-    budget = max(0, s.budget(len(s.in_hand)) - headless.requests_spent(a.run))
-    reader = _reader(a, cfg)
+    closed, held, extra, extra_readings = _from_catalog(a, s, st)
+    if s.source == "catalog":
+        # no lookups: the requests are the recheck's, capped by the settings' cap alone; nothing is read
+        budget = max(0, s.sel["lookup_budget"] - headless.requests_spent(a.run))
+        reader: readers.ReaderBackend = readers.NoReader()
+    else:
+        budget = max(0, s.budget(len(s.in_hand)) - headless.requests_spent(a.run))
+        reader = _reader(a, cfg)
     c = _client(cfg, budget)
     try:
         headless.run(
@@ -158,6 +175,7 @@ def cmd_run(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
             closed=closed,
             backlog=held,
             extra_rows=extra,
+            extra_readings=extra_readings,
         )
     except readers.ReaderUnavailable as e:
         raise SystemExit(
@@ -167,28 +185,59 @@ def cmd_run(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
         raise SystemExit(f"run: stopped, prove2me is busy: {e}. Start the same command again to resume.") from None
 
 
-def _from_catalog(a: argparse.Namespace, s: Settings, st: State) -> tuple[frozenset[str], list[str], dict[str, Row]]:
-    """What a run takes from the catalog: the theorems it knows are closed, the backlog (kept in the run folder, so a
-    resumed run holds the same leaves) and the backlog's rows that are not in the pool. A run folder that holds a
-    backlog keeps it even without the catalog, and a resumed run reads the catalog at any age (its backlog is
-    already chosen; the closed theorems only grow)."""
+def _from_catalog(
+    a: argparse.Namespace, s: Settings, st: State
+) -> tuple[frozenset[str], list[str], dict[str, Row], Readings]:
+    """What a run takes from the catalog: the theorems it knows are closed or marks tried, the backlog (kept in the
+    run folder, so a resumed run holds the same leaves), the rows of the backlog and of the leaves in hand that are
+    not in the pool, and the readings the backlog was taken with (the catalog's before the state's). A run folder
+    that holds a backlog keeps it even without the catalog, and a resumed run reads the catalog at any age (its
+    backlog is already chosen; the closed theorems only grow). A selection from the catalog needs one."""
     saved: catalog.SavedBacklog | None = cast("catalog.SavedBacklog | None", read_json(a.run / "backlog.json"))
     cat = _catalog(a, s, "run", fresh=saved is None)
     if saved is None:
         if cat is None:
-            return frozenset(), [], {}
+            if s.source == "catalog":
+                raise SystemExit("run: selection.source is catalog: give --catalog DIR or set P2M_CATALOG_DIR")
+            return frozenset(), [], {}, {}
         pool = {r["theorem_id"]: r for r in st.pool}
         rows = {**cat.rows, **pool}
         out = set(st.taken) | set(s.in_hand) | set(s.mh_in_hand) | set(s.platform_broken)
-        entries = catalog.backlog(cat, st.readings, rows, out, s.backlog) if s.backlog else []
+        entries = (
+            catalog.backlog(
+                cat,
+                st.readings,
+                rows,
+                out,
+                s.backlog,
+                max_closure=s.max_closure,
+                defs=st.definitions,
+                own_accounts=s.own_accounts,
+            )
+            if s.backlog
+            else []
+        )
+        took: Readings = {}
+        for e in entries:
+            rd = catalog.reading_of(cat, st.readings, rows[e["theorem_id"]])
+            if rd is not None:
+                took[e["theorem_name"]] = rd
         saved = {
             "catalog_asof": cat.meta["asof"] if cat.meta else None,
             "entries": entries,
-            "rows": {e["theorem_id"]: rows[e["theorem_id"]] for e in entries if e["theorem_id"] not in pool},
+            # the backlog's rows, and those of the settings' leaves in hand (an earlier backlog leaf, retried), when
+            # the pool does not have them
+            "rows": {
+                t: rows[t]
+                for t in [*(e["theorem_id"] for e in entries), *s.in_hand, *s.mh_in_hand]
+                if t not in pool and t in rows
+            },
+            "readings": took,
         }
         write_json(a.run / "backlog.json", saved)
-    closed = cat.closed() if cat is not None else frozenset[str]()
-    return closed, [e["theorem_id"] for e in saved["entries"]], dict(saved["rows"])
+    # never ranked: what the catalog knows is closed, and what it marks tried (a trial took it)
+    closed = cat.closed() | cat.tried if cat is not None else frozenset[str]()
+    return closed, [e["theorem_id"] for e in saved["entries"]], dict(saved["rows"]), dict(saved.get("readings", {}))
 
 
 def _chosen_rows(res: dict[str, Any]) -> list[Row]:
@@ -280,7 +329,7 @@ def _fold(a: argparse.Namespace, s: Settings, st: State, res: dict[str, Any], di
     if earlier is not None:
         raise AlreadyFolded(earlier, st.folder)
     snap = read_json(a.run / "snapshot.json.gz")
-    sc = read_json(a.run / "scan.json.gz")
+    sc = _scan(a, s)
     if sc and sc["complete"]:
         st.add_rows(sc["passed"], window=s.trial)
         st.extra["scan_floor"] = sc["young"]
@@ -292,9 +341,15 @@ def _fold(a: argparse.Namespace, s: Settings, st: State, res: dict[str, Any], di
     # the trial's leaves only: a reserve was not run, so it is not taken and a later trial may have it in hand
     chosen: list[dict[str, str]] = sel.get("leaves", []) + sel.get("moderate_hard", [])
     taken = [x["theorem_id"] for x in chosen]
+    # a leaf from the catalog's backlog keeps its row and the reading it was taken with, so a later trial can retry it
+    kept = cast("catalog.SavedBacklog | None", read_json(a.run / "backlog.json"))
+    held: Readings = kept.get("readings", {}) if kept else {}
+    names = {x.get("theorem_name") for x in chosen}
+    if kept:
+        st.add_rows([kept["rows"][t] for t in taken if t in kept["rows"]])
     st.close(
         looked,
-        read_json(a.run / "readings.json", {}),
+        {**{n: rd for n, rd in held.items() if n in names}, **read_json(a.run / "readings.json", {})},
         recs,
         read_json(a.run / "definitions.json.gz", {}),
         taken,
