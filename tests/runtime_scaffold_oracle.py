@@ -122,13 +122,57 @@ def precheck_tokens(result: Json) -> list[Json]:
     ]
 
 
+# A path into a case's result: keys, and "[]" for every element of a list.
+Path_ = tuple[str, ...]
+# What a leaf's spend moves in a case where it is counted otherwise: the minutes a task gets and the reserve they come
+# from, the caps of the step that follows, and the cap a stop rule read.
+SPEND: frozenset[Path_] = frozenset(
+    {
+        ("tasks", "[]", "spec", "reserve_min"),
+        ("tasks", "[]", "spec", "caps", "minutes"),
+        ("next", "[]", "caps", "minutes"),
+        ("writes", "[]", "rec", "inputs", "cap", "used_h"),
+        ("writes", "[]", "rec", "inputs", "cap", "free_min"),
+    }
+)
+
+
+def _counted_otherwise(ra: Json, rb: Json) -> bool:
+    """A case whose pre-check answer the two scaffolds count otherwise (one its tokens, the other its minutes)."""
+    return bool(precheck_tokens(rb)) and precheck_tokens(ra) != precheck_tokens(rb)
+
+
 @dataclass(frozen=True)
 class Recorded:
     """A declaration key whose change moves no recorded case's decisions but for what it adds to the records (`mask`,
-    the record without it) and the cases it explains (`explains`: the case may decide otherwise)."""
+    the record without it) and the cases it explains (`explains`), where only the paths of `moves` may differ."""
 
     mask: Callable[[str, Json], Json]
-    explains: Callable[[Json], bool] | None = None
+    explains: Callable[[Json, Json], bool] | None = None  # (the base's result, the scaffold's)
+    moves: frozenset[Path_] = frozenset()
+
+
+def _drop(x: object, path: Path_) -> object:
+    """`x` without what `path` reaches."""
+    if not path:
+        return None
+    head, rest = path[0], path[1:]
+    if head == "[]":
+        return [_drop(e, rest) for e in cast(list[object], x)] if isinstance(x, list) else x
+    if not isinstance(x, dict):
+        return x
+    d = cast(Json, x)
+    if head not in d:
+        return d
+    return {k: v for k, v in d.items() if k != head} if not rest else {**d, head: _drop(d[head], rest)}
+
+
+def dropped(result: Json, paths: frozenset[Path_]) -> Json:
+    """`result` without the paths `paths` reach."""
+    out: object = result
+    for p in sorted(paths):
+        out = _drop(out, p)
+    return cast(Json, out)
 
 
 # The declaration keys a scaffold may change from its base and still decide every recorded case as its base, record
@@ -140,7 +184,7 @@ RECORDED: dict[str, Recorded] = {
     "messages": Recorded(_same),  # what a model reads: no decision reads a message id
     "texts": Recorded(_same),  # what a model reads: the corpus's rounds are recorded, not rendered again
     "active_ceiling": Recorded(_backstop_rec),  # the awake ceiling's backstop: a rule line's number
-    "budget_unit": Recorded(_token_rec, lambda r: bool(precheck_tokens(r))),
+    "budget_unit": Recorded(_token_rec, _counted_otherwise, SPEND),
 }
 
 
@@ -172,10 +216,20 @@ def without(keys: list[str], result: Json) -> Json:
 
 def unexplained(a: str, b: str, ra: dict[str, Json], rb: dict[str, Json]) -> list[str]:
     """The cases scaffold `b` decides otherwise than its base `a` (records, tasks, orders or cancels), what its
-    changed features add to their records left out (`without`), that none of them explains."""
+    changed features add to their records left out (`without`): in a case no changed feature explains, anywhere; in
+    one a feature explains, beyond what it moves (`Recorded.moves`)."""
     keys = changed(a, b)
-    why = [x for k in keys if (x := RECORDED[k].explains) is not None]
-    return sorted(k for k in ra if without(keys, rb[k]) != without(keys, ra[k]) and not any(f(rb[k]) for f in why))
+    out: list[str] = []
+    for k in sorted(ra):
+        x, y = without(keys, ra[k]), without(keys, rb[k])
+        if x == y:
+            continue
+        moves = frozenset(
+            p for c in keys if (f := RECORDED[c].explains) is not None and f(ra[k], rb[k]) for p in RECORDED[c].moves
+        )
+        if not moves or dropped(x, moves) != dropped(y, moves):
+            out.append(k)
+    return out
 
 
 # ----------------------------------------------------------------------------- the budget delta report

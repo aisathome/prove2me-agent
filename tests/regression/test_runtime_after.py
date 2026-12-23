@@ -138,18 +138,28 @@ def test_a_scaffold_that_changes_only_records_decides_as_its_base(
 ) -> None:
     """A scaffold whose changes from its base are all of `OR.RECORDED` (a text, a message id, a rule line's number,
     its caps counted in tokens) decides every recorded case as its base, record for record, but for what those
-    features add to their records; a case one of them explains (a pre-check answer that reports its tokens) may move,
-    and there only the leaf's spend, and with it the reserve and the caps a task gets, moves (the budget report lists
-    them; `proof_losses` and `new_stops` hold the recorded proofs)."""
+    features add to their records; in a case one of them explains (a pre-check answer that reports its tokens) only
+    what it moves may differ (`OR.SPEND`: the leaf's spend, the reserve and the minutes a task gets; the budget report
+    lists them, `proof_losses` and `new_stops` hold the recorded proofs)."""
     ra, rb = decisions(base), decisions(name)
     assert not [k for k, v in rb.items() if "error" in v]
     assert OR.unexplained(base, name, ra, rb) == []
-    keys = OR.changed(base, name)
-    for k in sorted(ra):  # where a case moved: the tasks made are its base's, their minutes from the reserve
-        a, b = OR.without(keys, ra[k]), OR.without(keys, rb[k])
-        if a != b:
-            assert [t["id"] for t in a["tasks"]] == [t["id"] for t in b["tasks"]]
-            assert a["cancelled"] == b["cancelled"]
+
+
+def test_an_explained_case_may_move_only_its_spend() -> None:
+    """A case whose pre-check answer the two scaffolds count otherwise (minutes, then tokens) passes where only its
+    spend moved, and fails on anything else; one they count alike explains nothing."""
+
+    def case(minutes: int, thinking: int, tokens: bool = True) -> RAC.Json:
+        task = {"id": "t1", "spec": {"reserve_min": 100 - minutes, "caps": {"minutes": minutes}, "thinking": thinking}}
+        pre = {"key": "leaf/s1-precheck.json", "rec": {"metered_tokens": 500} if tokens else {}}
+        return {"tasks": [task], "next": [], "cancelled": [], "writes": [pre]}
+
+    base = {"c": case(30, 1, tokens=False)}
+    assert OR.unexplained("v27", "v28", base, {"c": case(25, 1)}) == []
+    assert OR.unexplained("v27", "v28", base, {"c": case(30, 2)}) == ["c"]
+    assert OR.unexplained("v27", "v28", base, {"c": case(25, 2)}) == ["c"]
+    assert OR.unexplained("v28", "v29", {"c": case(30, 1)}, {"c": case(25, 1)}) == ["c"]
 
 
 def test_counting_tokens_reads_the_recorded_precheck_answers(decisions: Callable[[str], dict[str, RAC.Json]]) -> None:

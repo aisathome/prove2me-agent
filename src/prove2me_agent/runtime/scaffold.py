@@ -519,6 +519,20 @@ def changes(base: Mapping[str, Any], full: Mapping[str, Any]) -> tuple[dict[str,
     return ch, rm
 
 
+# The texts the earlier trials' outline records are rendered with (`prompts._earlier_section`): a scaffold that shows
+# them pins every one, and one that does not pins none; it also renders the texts of EARLIER_OUTLINE_USES, which
+# other sections render too.
+EARLIER_OUTLINE_TEXTS = (
+    "prompt/earlier-outlines",
+    "prompt/earlier-outline-accepted",
+    "prompt/earlier-outline-refused",
+    "prompt/earlier-outline-not-written",
+    "prompt/earlier-outline-time-cap",
+    "prompt/earlier-outline-notes",
+)
+EARLIER_OUTLINE_USES = ("prompt/rejected-row",)
+
+
 def from_dict(doc: dict[str, Any]) -> Scaffold:
     """A scaffold from its declaration, with its texts read; raises ScaffoldError when it is not valid against the
     schema, or a text's file is missing or does not match its sha256."""
@@ -536,6 +550,14 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
         raise ScaffoldError(
             f"scaffold {doc['scaffold']}: `precheck_defs`, the pre-check text's {{defs}} field and the text "
             f"precheck-defs go together"
+        )
+    on = doc["earlier_outlines"] is not None
+    odd = [t for t in EARLIER_OUTLINE_TEXTS if (t in texts.by_name) != on]
+    odd += [t for t in EARLIER_OUTLINE_USES if on and t not in texts.by_name]
+    if odd:
+        raise ScaffoldError(
+            f"scaffold {doc['scaffold']}: `earlier_outlines` and its texts go together: "
+            + (f"it shows them, and {', '.join(odd)} is not pinned" if on else f"it is off, and pins {', '.join(odd)}")
         )
     o, w = doc["outline"], doc["write_nudge"]
     return Scaffold(

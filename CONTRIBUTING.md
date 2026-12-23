@@ -205,6 +205,9 @@ schema gets its names from the same registry (`spec.schema`, its `$defs`). So a 
    sentence) and `changes`, only the keys it changes (`data/scaffold-delta.schema.json`). An object is merged into its
    base's key by key, anything else replaces; `remove` takes a key away. From a complete draft,
    `scaffold.changes(base, draft)` gives the two. `p2m-runtime scaffold show vN` prints what it resolves to.
+   Round 1's and the fix rounds' caps (`post`) are what a plan without caps gets; a trial's settings state them and
+   win, so new caps are a change to the trial settings, not to a scaffold (the budget table reads
+   `examples/settings.json`).
 2. A changed text: its sibling file, pinned in `changes.texts` ([runtime/data/prompts/README.md](src/prove2me_agent/runtime/data/prompts/README.md)).
 3. A new feature: its key in `data/scaffold.schema.json`, its off value in `data/scaffold-root.json` (no scaffold's
    file changes; every resolved snapshot shows the new key), its field in `Scaffold`, and its line in
