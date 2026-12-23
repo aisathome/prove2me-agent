@@ -2,7 +2,7 @@
 """The poster (`p2m-runtime post`, runtime/post/): a plan made into the research poster's tasks, byte for byte.
 
 `tests/fixtures/post/root/` is a synthetic trial in the research layout (plans/, trials/, raw/, leaves.jsonl): a
-calibration leaf on v22 under a block cap, and 20 moderate-hard leaves on v23 from four selections, as a real trial's
+calibration leaf on v22 under a block cap, and 20 moderate-hard leaves on v27 from four selections, as a real trial's
 two plans are made. Its leaves, statements and settings are invented. `expected/` holds what the research runtime's
 poster (`p2m_queue.py add --dry-run`, its tasks and the lines it printed) made from these files; the package must make
 the same bytes."""
@@ -172,11 +172,11 @@ def test_a_post_publishes_the_bundles_creates_the_tasks_and_puts_the_campaign(tm
     camp = gw.campaigns["t35"]
     assert camp["title"] == "Trial 35"
     assert camp["status"] == "running"
-    assert camp["labels"]["scaffold"] == "v22 (moderate-hard leaf: v23)"
+    assert camp["labels"]["scaffold"] == "v22 (moderate-hard leaf: v27)"
     assert len(camp["items"]) == 21
     assert camp["text"].split("\n\n") == [
         "Trial 35 runs the calibration leaf on scaffold v22.",
-        "Trial 35's 20 moderate-hard leaves on scaffold v23.",
+        "Trial 35's 20 moderate-hard leaves on scaffold v27.",
     ]
     assert gw.priority["t35"]["class"] == "trial"
 
@@ -244,15 +244,15 @@ def test_a_plan_not_made_from_the_settings_is_refused(tmp_path: Path) -> None:
     why = A.unapproved(P.load(root / "plans" / "t35-mh.json"), root / "trials" / "t35.json")
     assert why is not None
     assert "steps: plan 100, settings 110" in why
-    assert "scaffold v23 cap 3.0: neither the lane's" in why
+    assert "scaffold v27 cap 3.0: neither the lane's" in why
 
 
 @pytest.mark.parametrize(
     ("change", "says"),
     [
-        ({"trial": "bench-v24"}, "posts trials t<N>"),
+        ({"trial": "bench-v29"}, "posts trials t<N>"),
         ({"trial": "t20"}, "posts trials t<N>"),
-        ({"trial": "bench-t35-v23"}, "a paired run's bench"),
+        ({"trial": "bench-t35-v27"}, "a paired run's bench"),
         ({"paired_with": "t35"}, "a paired run's bench"),
         ({"trial": "t36"}, "no trial settings file t36.json"),
     ],
@@ -279,7 +279,7 @@ def test_a_settings_file_of_another_trial_or_shape_is_refused(tmp_path: Path) ->
 
 def test_a_split_arm_must_be_marked(tmp_path: Path) -> None:
     root = copy_root(tmp_path)
-    split = {"candidate": "v23", "share": 0.5, "seed": "t35"}
+    split = {"candidate": "v27", "share": 0.5, "seed": "t35"}
     edit(root / "trials" / "t35.json", lambda d: d["lanes"]["default"].update(split=split))
     plan = P.load(root / "plans" / "t35.json")
     plan["blocks"].append({"group": "open", "lane": "default", "selection": "2000-01-01", "leaves": []})
@@ -287,12 +287,12 @@ def test_a_split_arm_must_be_marked(tmp_path: Path) -> None:
     assert why is not None and "the split's control plan" in why
     plan["blocks"][-1]["arm"] = "control"
     assert A.unapproved(plan, root / "trials" / "t35.json") is None
-    cand = {**plan, "scaffold": "v23", "pins": A.candidate_pins("v23"), "campaign_part": "candidate arm"}
+    cand = {**plan, "scaffold": "v27", "pins": A.candidate_pins("v27"), "campaign_part": "candidate arm"}
     cand["blocks"] = [{**plan["blocks"][-1], "arm": "candidate"}]
     assert A.unapproved(cand, root / "trials" / "t35.json") is None
     assert A.candidate_pins("v21") is None
-    why = A.unapproved({**cand, "ab": {"scaffold": "v24", "seed": "s"}}, root / "trials" / "t35.json")
-    assert why is not None and "ab: plan 'v24', settings None" in why  # the candidate arm's A/B is not approved
+    why = A.unapproved({**cand, "ab": {"scaffold": "v29", "seed": "s"}}, root / "trials" / "t35.json")
+    assert why is not None and "ab: plan 'v29', settings None" in why  # the candidate arm's A/B is not approved
 
 
 def test_a_task_that_breaks_the_spec_contract_is_never_posted(tmp_path: Path) -> None:
@@ -321,7 +321,7 @@ def test_a_leaf_the_gateway_would_take_for_personal_data_is_left_out(tmp_path: P
 @pytest.mark.parametrize(
     ("top", "block", "says"),
     [
-        ({"scaffold": "v21"}, {}, "this runtime runs v22, v23"),
+        ({"scaffold": "v21"}, {}, r"is not a scaffold of this package \(it runs v22, v27"),
         ({"bogus": 1}, {}, "'bogus' does not match"),
         ({}, {"order": 999}, "order 999: 0-998 within a trial's band"),
         ({}, {"group": "open"}, "the calibration lane is the calibration group"),
@@ -329,7 +329,7 @@ def test_a_leaf_the_gateway_would_take_for_personal_data_is_left_out(tmp_path: P
         ({}, {"rubric": "xyz"}, "the rubric's 12-hex id"),
         ({}, {"skeletons": 0}, "skeletons"),
         ({"pins": {"statement_index": "0123456789ab"}}, {}, "but scaffold v22 runs on 627eb1723e31"),
-        ({"pins": {"scaffold": "v23"}}, {}, "but the plan runs 'v22'"),
+        ({"pins": {"scaffold": "v27"}}, {}, "but the plan runs 'v22'"),
         ({"pins": {}}, {}, "the index is on, so pin its export"),
         ({"ledger_isolate": True}, {}, "ledger_isolate is for benches"),
         ({}, {"leaves": ["C99"]}, r"unknown leaf id\(s\) \['C99'\]"),
@@ -400,7 +400,7 @@ def test_a_campaign_part_with_a_colon_is_put_as_the_trials_own(tmp_path: Path) -
     assert C.after_post(
         {**plan, "campaign_part": "a: b"}, tasks, gw, Registry(root / "leaves.jsonl"), root, logs.append
     )
-    assert gw.campaigns["t35"]["labels"]["scaffold"] == "v23"
+    assert gw.campaigns["t35"]["labels"]["scaffold"] == "v27"
     assert gw.campaigns["t35"]["labels"]["budget"] == (
         "one round of 110 steps / 110 min for the outline and for each hole, then one fix round of 20 / 20; "
         "up to 2 tries per task"
@@ -517,7 +517,7 @@ def test_the_selections_own_settings_file_approves_the_plans_it_writes(tmp_path:
     root = copy_root(tmp_path)
     d: Json = json.loads((Path(__file__).resolve().parents[2] / "examples" / "settings.json").read_text())
     d.update(trial=35, approved="approved: a synthetic trial for the tests")
-    for lane, sc in (("default", "v22"), ("moderate_hard", "v23")):
+    for lane, sc in (("default", "v22"), ("moderate_hard", "v27")):
         d["lanes"][lane]["scaffold"] = sc
         d["lanes"][lane]["pins"] = {"scaffold": sc, "harness_min": "0.4.1", "statement_index": "627eb1723e31"}
     f = root / "trials" / "selection-t35.json"
@@ -591,7 +591,7 @@ def test_an_ab_splits_the_plans_leaves_within_their_strata(tmp_path: Path) -> No
         assert len(mine) == n and sum(a["arm"] == "ab" for a in mine) == n // 2
     for t in out:
         sp, a = t["spec"], t["spec"]["ab"]
-        assert sp["scaffold"] == sp["pins"]["scaffold"] == a["scaffold"] == ("v22" if a["arm"] == "ab" else "v23")
+        assert sp["scaffold"] == sp["pins"]["scaffold"] == a["scaffold"] == ("v22" if a["arm"] == "ab" else "v27")
         assert a["seed"] == "t35-ab"
     again = P.tasks(plan, root).tasks
     assert [t["spec"]["ab"] for t in again] == arms  # seeded: the same split every time
@@ -615,9 +615,11 @@ def test_an_ab_needs_another_scaffold_and_the_settings_approval(tmp_path: Path) 
     root = copy_root(tmp_path)
     plan = P.load(root / "plans" / "t35-mh.json")
     with pytest.raises(P.PlanError, match="is the plan's own"):
-        P.plan_settings({**plan, "ab": {"scaffold": "v23", "seed": "s"}})
-    with pytest.raises(P.PlanError, match="this runtime runs"):
+        P.plan_settings({**plan, "ab": {"scaffold": "v27", "seed": "s"}})
+    with pytest.raises(P.PlanError, match="is not a scaffold of this package"):
         P.plan_settings({**plan, "ab": {"scaffold": "v9", "seed": "s"}})
+    with pytest.raises(P.PlanError, match="scaffold 'v24' is retired"):
+        P.plan_settings({**plan, "ab": {"scaffold": "v24", "seed": "s"}})
     ab_plan = {**plan, "ab": {"scaffold": "v22", "seed": "s"}}
     settings = root / "trials" / "t35.json"
     why = A.unapproved(ab_plan, settings)
@@ -629,7 +631,7 @@ def test_an_ab_needs_another_scaffold_and_the_settings_approval(tmp_path: Path) 
 
 
 def test_the_calibration_lane_is_never_split() -> None:
-    plan: Json = {"trial": "t35", "scaffold": "v23", "blocks": [], "pins": {"statement_index": "627eb1723e31"}}
+    plan: Json = {"trial": "t35", "scaffold": "v27", "blocks": [], "pins": {"statement_index": "627eb1723e31"}}
     ps = P.plan_settings(plan)
     cal = P.block_settings(
         plan, ps, 0, {"group": "calibration", "lane": "calibration", "selection": "2000-01-01", "leaves": []}
@@ -651,10 +653,10 @@ def test_preserve_thinking_is_a_bench_arm_a_plan_may_set() -> None:
 
 # ----------------------------------------------------------------------------- a paired run's two benches
 
-PAIRED = ("bench-t35-v22", "bench-t35-v23")
+PAIRED = ("bench-t35-v22", "bench-t35-v27")
 
 
-def paired_root(tmp_path: Path, arms: tuple[str, ...] = ("v22", "v23"), listed: bool = False) -> Path:
+def paired_root(tmp_path: Path, arms: tuple[str, ...] = ("v22", "v27"), listed: bool = False) -> Path:
     """The fixture with trial 35 paired: its settings name a bench per arm (v22, the lane's scaffold, then the
     candidates: `candidate` for one, or the `candidates` list when `listed` or there are more), and each arm's plan
     runs the same two leaves under the trial's settings, submit off, its own ledger."""
@@ -696,7 +698,7 @@ def test_a_paired_runs_two_benches_are_posted_under_the_trials_approval(tmp_path
         assert PC.run(opts(root / "plans" / f"{bench}.json", dry_run=False), services(q, st, gw), lambda _: None) == 0
     arms = {b: [t for t in q.tasks.values() if t["spec"]["trial"] == b] for b in PAIRED}
     assert [len(ts) for ts in arms.values()] == [2, 2]
-    for bench, sc in zip(PAIRED, ("v22", "v23"), strict=True):
+    for bench, sc in zip(PAIRED, ("v22", "v27"), strict=True):
         for t in arms[bench]:
             sp = t["spec"]
             assert t["id"] == f"{bench}-{sp['leaf_id']}-s1" and sp["scaffold"] == sc
@@ -737,12 +739,12 @@ def _without_pairing(d: Json) -> None:
 
 
 def _other_bench(d: Json) -> None:
-    d["lanes"]["default"]["paired"]["benches"] = ["bench-t35-v22", "bench-t35-v24"]
-    d["lanes"]["default"]["paired"]["candidate"] = "v24"
+    d["lanes"]["default"]["paired"]["benches"] = ["bench-t35-v22", "bench-t35-v29"]
+    d["lanes"]["default"]["paired"]["candidate"] = "v29"
 
 
 def _research_pairing(d: Json) -> None:  # one bench beside the trial's own arm: not a pairing of benches
-    d["lanes"]["default"]["paired"] = {"candidate": "v23", "bench": "bench-t35-v23", "why": "synthetic"}
+    d["lanes"]["default"]["paired"] = {"candidate": "v27", "bench": "bench-t35-v27", "why": "synthetic"}
 
 
 @pytest.mark.parametrize(
@@ -751,16 +753,16 @@ def _research_pairing(d: Json) -> None:  # one bench beside the trial's own arm:
         (None, _unapproved, r"t35\.json has no approval line"),
         (None, _without_pairing, "no pairing of benches"),
         (None, _research_pairing, "no pairing of benches"),
-        (None, _other_bench, "does not name bench-t35-v23"),
+        (None, _other_bench, "does not name bench-t35-v27"),
         ({"ledger_isolate": False}, None, "ledger_isolate: plan False, want True"),
         ({"submit": "auto"}, None, "submit: plan 'auto', want 'off'"),
         ({"submit": None}, None, "submit: plan None, want 'off'"),
         ({"paired_with": "t34"}, None, "names its trial t35 in `paired_with`"),
-        ({"trial": "bench-t34-v23"}, None, "names its trial t34 in `paired_with`"),
-        ({"trial": "bench-t35-v24"}, None, "does not name bench-t35-v24"),
-        ({"trial": "bench-35-v23"}, None, "not a paired run's bench id"),
-        ({"trial": "bench-t1000-v23", "paired_with": "t1000"}, None, "of a trial from 21 to 999"),
-        ({"scaffold": "v22", "pins": None}, None, "scaffold: plan 'v22', want 'v23'"),
+        ({"trial": "bench-t34-v27"}, None, "names its trial t34 in `paired_with`"),
+        ({"trial": "bench-t35-v29"}, None, "does not name bench-t35-v29"),
+        ({"trial": "bench-35-v27"}, None, "not a paired run's bench id"),
+        ({"trial": "bench-t1000-v27", "paired_with": "t1000"}, None, "of a trial from 21 to 999"),
+        ({"scaffold": "v22", "pins": None}, None, "scaffold: plan 'v22', want 'v27'"),
         ({"steps": 100}, None, "steps: plan 100, settings 110"),
         ({"case_cap": {"gpu_h": 3.0}}, None, r"case_cap: plan \{'gpu_h': 3\.0\}, want \{'gpu_h': 2\.0\}"),
         ({"thinking_budget": 4096}, None, r"keys a paired bench may not set: \['thinking_budget'\]"),
@@ -831,7 +833,7 @@ def test_a_paired_benchs_blocks_set_nothing_the_approval_does_not_name(tmp_path:
 
 # ----------------------------------------------------------------------------- a paired run with more candidates
 
-ARMS3 = ("v22", "v23", "v28")  # the control and two candidates, one of them with a token budget
+ARMS3 = ("v22", "v27", "v28")  # the control and two candidates, one of them with a token budget
 
 
 def test_a_paired_run_with_two_candidates_posts_all_three_benches(tmp_path: Path) -> None:
@@ -856,16 +858,16 @@ def test_a_paired_run_with_two_candidates_posts_all_three_benches(tmp_path: Path
 
 def test_one_candidate_as_a_list_is_the_two_arm_form(tmp_path: Path) -> None:
     root = paired_root(tmp_path, listed=True)
-    for sc in ("v22", "v23"):
+    for sc in ("v22", "v27"):
         plan = P.load(root / "plans" / f"bench-t35-{sc}.json")
         assert A.unapproved(plan, root / "trials" / "t35.json", root / "plans") is None
 
 
 def test_every_arms_plan_must_be_beside_it(tmp_path: Path) -> None:
     root = paired_root(tmp_path, ARMS3)
-    (root / "plans" / "bench-t35-v23.json").unlink()
+    (root / "plans" / "bench-t35-v27.json").unlink()
     for sc in ("v22", "v28"):
-        with pytest.raises(SystemExit, match=r"plans/bench-t35-v23\.json, the plan of another arm, is not beside it"):
+        with pytest.raises(SystemExit, match=r"plans/bench-t35-v27\.json, the plan of another arm, is not beside it"):
             PC.run(opts(root / "plans" / f"bench-t35-{sc}.json", dry_run=False), no_services(), lambda _: None)
 
 
@@ -892,13 +894,13 @@ def _paired(change: Callable[[Json], None]) -> Callable[[Json], None]:
 @pytest.mark.parametrize(
     ("settings", "says"),
     [
-        (_paired(lambda p: p.update(candidates=["v23", "v23"])), r"\['v23'\] named more than once"),
-        (_paired(lambda p: p.update(candidates=["v22", "v23"])), r"candidates: 'v22', not another scaffold"),
-        (_paired(lambda p: p.update(candidates=["v23", "v99"])), r"candidates: 'v99', not another scaffold"),
-        (_paired(lambda p: p.update(candidate="v23")), "exactly one of `candidate` .* and `candidates`"),
+        (_paired(lambda p: p.update(candidates=["v27", "v27"])), r"\['v27'\] named more than once"),
+        (_paired(lambda p: p.update(candidates=["v22", "v27"])), r"candidates: 'v22', not another scaffold"),
+        (_paired(lambda p: p.update(candidates=["v27", "v99"])), r"candidates: 'v99', not another scaffold"),
+        (_paired(lambda p: p.update(candidate="v27")), "exactly one of `candidate` .* and `candidates`"),
         (_paired(lambda p: p.pop("candidates")), "exactly one of `candidate` .* and `candidates`"),
         (_paired(lambda p: p.update(benches=p["benches"][:2])), r"benches: .*, not the arms"),
-        (_paired(lambda p: p.update(benches=[*p["benches"], "bench-t35-v24"])), r"benches: .*, not the arms"),
+        (_paired(lambda p: p.update(benches=[*p["benches"], "bench-t35-v29"])), r"benches: .*, not the arms"),
         (_paired(lambda p: p.update(candidates=[])), r"paired/candidates: \[\] should be non-empty"),
     ],
 )
@@ -906,12 +908,12 @@ def test_a_pairings_candidates_are_checked(tmp_path: Path, settings: Callable[[J
     root = paired_root(tmp_path, ARMS3)
     edit(root / "trials" / "t35.json", settings)
     with pytest.raises(SystemExit) as e:
-        PC.run(opts(root / "plans" / "bench-t35-v23.json", dry_run=False), no_services(), lambda _: None)
+        PC.run(opts(root / "plans" / "bench-t35-v27.json", dry_run=False), no_services(), lambda _: None)
     assert re.search(says, str(e.value)), str(e.value)
 
 
 def test_a_pairing_without_benches_is_not_checked_for_a_trials_own_plan(tmp_path: Path) -> None:
     root = copy_root(tmp_path)  # an older note of a pairing (no `benches`): the trial's own plan still posts
-    note = {"candidate": None, "bench": "bench-t35-v23", "why": "synthetic"}
+    note = {"candidate": None, "bench": "bench-t35-v27", "why": "synthetic"}
     edit(root / "trials" / "t35.json", lambda d: d["lanes"]["default"].update(paired=note))
     assert A.unapproved(P.load(root / "plans" / "t35.json"), root / "trials" / "t35.json") is None

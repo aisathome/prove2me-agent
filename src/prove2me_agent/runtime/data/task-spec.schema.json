@@ -58,7 +58,7 @@
           "description": "the leaf's theorem name"
         },
         "scaffold": {
-          "enum": ["v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29"]
+          "enum": ["v22", "v27", "v28", "v29"]
         },
         "thinking_budget": {
           "type": [
@@ -357,7 +357,7 @@
               "description": "the kind the task is claimed as: the scaffold's, or the canary kind (the canary lanes only)"
             },
             "scaffold": {
-              "enum": ["v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29"]
+              "enum": ["v22", "v27", "v28", "v29"]
             },
             "spec": {
               "const": 2
@@ -626,7 +626,8 @@
           "type": "string"
         },
         "scaffold": {
-          "enum": ["v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29"]
+          "enum": ["v22", "v27", "v28", "v29", "v23", "v24", "v25", "v26"],
+          "description": "the scaffold the proof came from, as provenance: a running one or a retired one (scaffold.RETIRED), so a proof a retired scaffold made is still submitted and resubmitted"
         },
         "group": {
           "type": "string",

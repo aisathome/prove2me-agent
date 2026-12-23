@@ -35,7 +35,6 @@ from syrupy.extensions.single_file import SingleFileSnapshotExtension, WriteMode
 
 from prove2me_agent.runtime import cli, prompts, scaffold, templates
 from prove2me_agent.runtime.holes import precheck
-from prove2me_agent.runtime.steps import budget_message
 
 
 class Text(SingleFileSnapshotExtension):
@@ -124,7 +123,7 @@ def test_the_snapshots_cover_every_role_and_message_kind() -> None:
     fix_roles = {str(f["role"]) for f in FIXES.values()}
     assert roles == fix_roles == set(prompts.ROLES)
     kinds = {"prompt", "fix"} | {cli.nudge(sc(), k, "Example_lemma").kind for k in cli.NUDGES}
-    assert kinds == set(templates.MESSAGE_KINDS) - templates.OPTIONAL_KINDS  # v24's own: test_v24_stray_nudge
+    assert kinds == set(templates.MESSAGE_KINDS)
 
 
 def all_messages() -> Iterator[Callable[[], object]]:
@@ -155,12 +154,12 @@ def test_every_template_file_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
     assert set(sc().texts.by_name) - used == set()
 
 
-# ----------------------------------------------------------------------------- v23: what it adds to v22's prompts
+# ----------------------------------------------------------------------------- v23's parts, as v27 sends them
 
 
-@functools.cache
 def sc23() -> scaffold.Scaffold:
-    return scaffold.load("v23")
+    """The oldest running scaffold with v23's prompt parts (v23 is retired)."""
+    return sc27()
 
 
 def first23(leaf: Json) -> prompts.Message:
@@ -215,176 +214,22 @@ def test_v23_first_prompt(case: str, snap: SnapshotAssertion) -> None:
     assert f"# {m.kind} ({m.template}), v23, as a diff from the same leaf without it\n\n{diff}" == snap
 
 
-def test_v23_renders_v22s_prompts_with_its_own_message_id() -> None:
-    """v23 changes no text v22 pins: every v22 case renders the same under v23 (only the prompt's id differs)."""
+def test_v27_renders_v22s_prompts_with_its_own_message_id() -> None:
+    """v27 changes no text v22 pins but the step pre-check's: every v22 case renders the same under v27 (only the
+    prompt's id differs). It adds v23's five parts and v27's own."""
     for leaf in BASES.values():
         a, b = first(leaf), first23(leaf)
-        assert a.text == b.text and (a.template, b.template) == ("p2m/prompt/v21", "p2m/prompt/v23")
+        assert a.text == b.text and (a.template, b.template) == ("p2m/prompt/v21", "p2m/prompt/v27")
     v22 = set(sc().texts.by_name)
-    assert all(sc23().texts.by_name[n] == sc().texts.by_name[n] for n in v22)
-    assert set(sc23().texts.by_name) - v22 == {
+    assert all(sc27().texts.by_name[n] == sc().texts.by_name[n] for n in v22 - {"precheck"})
+    assert set(sc27().texts.by_name) - v22 == {
         "prompt/precheck-step",
         "prompt/split-step",
         "prompt/continue",
         "prompt/continue-notes",
         "prompt/start-continue",
+        *V27_TEXTS,
     }
-
-
-# ----------------------------------------------------------------------------- v24: the step execution's messages
-
-
-@functools.cache
-def sc24() -> scaffold.Scaffold:
-    return scaffold.load("v24")
-
-
-V24_CONTINUATIONS = {
-    "one-goal": {
-        **FIXES["refused-holes-full-goals"],
-        "check": {**FIXES["refused-holes-full-goals"]["check"], "holes": rc.holes(1), "progress": rc.progress(1, [10])},
-        "minutes": 45,
-        "steps": 41,
-    },
-    "two-goals": {
-        **FIXES["refused-holes-full-goals"],
-        "check": {
-            **FIXES["refused-holes-full-goals"]["check"],
-            "holes": rc.holes(2),
-            "progress": rc.progress(2, [10, 11]),
-        },
-        "minutes": 45,
-        "steps": 41,
-    },
-    "in-place-many": {
-        **FIXES["refused-holes-many"],
-        "role": "rest",
-        "slug": rc.SLUG,
-        "check": {**FIXES["refused-holes-many"]["check"], "progress": rc.progress(39, list(range(1, 40)))},
-        "minutes": 30,
-        "steps": 27,
-    },
-}
-
-
-def v24_messages() -> Iterator[Callable[[], object]]:
-    yield functools.partial(budget_message, sc24())
-    for role in prompts.ROLES:
-        yield functools.partial(prompts.stray_nudge, sc24(), role, "Example_lemma", "question")
-    for f in V24_CONTINUATIONS.values():
-        yield functools.partial(prompts.continuation_message, sc24(), prompts.fix_from_json(f))
-
-
-def test_v24_budget_exit_message(snap: SnapshotAssertion) -> None:
-    """The text the node forces before `</think>` when a v24 request's thinking budget runs out (shown with its
-    newlines as `\\n`, then as the model sees it)."""
-    msg = budget_message(sc24())
-    assert msg is not None and budget_message(sc23()) is None
-    assert f"# reasoning_budget_message (v24)\n\n{msg!r}\n\n{msg}</think>\n" == snap
-
-
-@pytest.mark.parametrize("role", prompts.ROLES)
-def test_v24_stray_nudge(role: prompts.Role, snap: SnapshotAssertion) -> None:
-    m = prompts.stray_nudge(sc24(), role, "Example_lemma", 'shell echo "$HOME"')
-    assert m.kind == "stray-nudge" and m.template == "p2m/stray-nudge/v24"
-    assert shown(m) == snap
-
-
-@pytest.mark.parametrize("case", list(V24_CONTINUATIONS))
-def test_v24_continuation_message(case: str, snap: SnapshotAssertion) -> None:
-    m = prompts.continuation_message(sc24(), prompts.fix_from_json(V24_CONTINUATIONS[case]))
-    assert m.kind == "fix" and m.template == "p2m/fix/v24"
-    assert shown(m) == snap
-
-
-def test_v24_renders_v23s_messages_alike() -> None:
-    """v24 changes no text v23 pins: every v22 case renders the same under v24 (only the fix message's id differs)."""
-    for leaf in BASES.values():
-        assert prompts.first_prompt(sc24(), prompts.leaf_from_json(leaf), 110, 90).text == first23(leaf).text
-    for f in FIXES.values():
-        a, b = (
-            prompts.fix_message(sc23(), prompts.fix_from_json(f)),
-            prompts.fix_message(sc24(), prompts.fix_from_json(f)),
-        )
-        assert a.text == b.text and (a.template, b.template) == ("p2m/fix/v3", "p2m/fix/v24")
-
-
-def test_every_v24_text_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
-    used: set[str] = set()
-    real = templates.Texts.text
-
-    def spy(self: templates.Texts, name: str) -> str:
-        used.add(name)
-        return real(self, name)
-
-    monkeypatch.setattr(templates.Texts, "text", spy)
-    for render in v24_messages():
-        render()
-    assert set(sc24().texts.by_name) - set(sc23().texts.by_name) - used == set()
-
-
-# ----------------------------------------------------------------------------- v25: v23's messages
-
-
-@functools.cache
-def sc25() -> scaffold.Scaffold:
-    return scaffold.load("v25")
-
-
-def test_v25_sends_v23s_messages() -> None:
-    """v25 pins v23's texts and message ids: every case renders under v25 as under v23, text and id, so v23's
-    snapshots are v25's (it has none of v24's messages)."""
-    assert sc25().texts.by_name == sc23().texts.by_name and sc25().messages == sc23().messages
-    assert budget_message(sc25()) is None
-
-    def renders(s: scaffold.Scaffold) -> Iterator[prompts.Message]:
-        for leaf in BASES.values():
-            yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), 110, 90)
-        for leaf, steps, minutes in PROMPTS.values():
-            yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), steps, minutes)
-        for leaf, _ in V23_CASES.values():
-            yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), 110, 90)
-        for f in FIXES.values():
-            yield prompts.fix_message(s, prompts.fix_from_json(f))
-        for k in cli.NUDGES:
-            yield cli.nudge(s, k, "Example_lemma")
-
-    pairs = list(zip(renders(sc23()), renders(sc25()), strict=True))
-    assert pairs and all((a.kind, a.template, a.text) == (b.kind, b.template, b.text) for a, b in pairs)
-    pre = precheck.prompt(sc25(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
-    assert pre == precheck.prompt(sc23(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
-
-
-# ----------------------------------------------------------------------------- v26: v23's messages
-
-
-@functools.cache
-def sc26() -> scaffold.Scaffold:
-    return scaffold.load("v26")
-
-
-def test_v26_sends_v23s_messages() -> None:
-    """v26's rules decide what a leaf does next, never what a task reads: it pins v23's texts and message ids, and
-    every case renders under v26 as under v23, text and id."""
-    assert sc26().texts.by_name == sc23().texts.by_name and sc26().messages == sc23().messages
-    assert budget_message(sc26()) is None
-
-    def renders(s: scaffold.Scaffold) -> Iterator[prompts.Message]:
-        for leaf in BASES.values():
-            yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), 110, 90)
-        for leaf, steps, minutes in PROMPTS.values():
-            yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), steps, minutes)
-        for leaf, _ in V23_CASES.values():
-            yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), 110, 90)
-        for f in FIXES.values():
-            yield prompts.fix_message(s, prompts.fix_from_json(f))
-        for k in cli.NUDGES:
-            yield cli.nudge(s, k, "Example_lemma")
-
-    pairs = list(zip(renders(sc23()), renders(sc26()), strict=True))
-    assert pairs and all((a.kind, a.template, a.text) == (b.kind, b.template, b.text) for a, b in pairs)
-    pre = precheck.prompt(sc26(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
-    assert pre == precheck.prompt(sc23(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
 
 
 def every_render(s: scaffold.Scaffold) -> Iterator[prompts.Message]:
@@ -409,30 +254,42 @@ def sc27() -> scaffold.Scaffold:
     return scaffold.load("v27")
 
 
-def test_v27_sends_v26s_messages_under_a_new_prompt_id() -> None:
-    """A task no earlier trial's outline record reaches reads what it reads under v26, word for word: v27 pins every
-    text of v26 as it is but the step pre-check's, and adds the parts of one section and the pre-check's definitions.
-    The first prompt carries a new message id (its text can hold the section); every other message keeps its id. The
-    pre-check (no session message) reads v27's own text (`test_v27_precheck_prompt`)."""
-    v26_texts = {k: v for k, v in sc26().texts.by_name.items() if k != "precheck"}
-    assert {k: v for k, v in sc27().texts.by_name.items() if k in v26_texts} == v26_texts
-    assert sc27().texts.text("precheck") != sc26().texts.text("precheck")
-    assert sorted(set(sc27().texts.by_name) - set(sc26().texts.by_name)) == [
-        "precheck-defs",
-        "prompt/earlier-outline-accepted",
-        "prompt/earlier-outline-not-written",
-        "prompt/earlier-outline-notes",
-        "prompt/earlier-outline-refused",
-        "prompt/earlier-outline-time-cap",
-        "prompt/earlier-outlines",
-    ]
-    pairs = list(zip(every_render(sc26()), every_render(sc27()), strict=True))
+V27_TEXTS = (
+    "precheck-defs",
+    "prompt/earlier-outline-accepted",
+    "prompt/earlier-outline-not-written",
+    "prompt/earlier-outline-notes",
+    "prompt/earlier-outline-refused",
+    "prompt/earlier-outline-time-cap",
+    "prompt/earlier-outlines",
+)
+
+
+def v22_render(s: scaffold.Scaffold) -> Iterator[prompts.Message]:
+    """The cases v22 renders whole (none with a v23 part) under a scaffold."""
+    for leaf in BASES.values():
+        yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), 110, 90)
+    for leaf, steps, minutes in PROMPTS.values():
+        yield prompts.first_prompt(s, prompts.leaf_from_json(leaf), steps, minutes)
+    for f in FIXES.values():
+        yield prompts.fix_message(s, prompts.fix_from_json(f))
+    for k in cli.NUDGES:
+        yield cli.nudge(s, k, "Example_lemma")
+
+
+def test_v27_sends_v22s_messages_under_a_new_prompt_id() -> None:
+    """A task no earlier trial's outline record reaches reads what it read before v27, word for word: v27 pins every
+    text v22 pins as it is but the step pre-check's, and adds the parts of one section and the pre-check's definitions
+    (`V27_TEXTS`). The first prompt carries a new message id (its text can hold the section); every other message
+    keeps its id. The pre-check (no session message) reads v27's own text (`test_v27_precheck_prompt`)."""
+    assert sc27().texts.text("precheck") != sc().texts.text("precheck")
+    pairs = list(zip(v22_render(sc()), v22_render(sc27()), strict=True))
     assert pairs and all((a.kind, a.text) == (b.kind, b.text) for a, b in pairs)
     assert {(a.kind, a.template, b.template) for a, b in pairs if a.template != b.template} == {
-        ("prompt", "p2m/prompt/v23", "p2m/prompt/v27")
+        ("prompt", "p2m/prompt/v21", "p2m/prompt/v27")
     }
     pre = precheck.prompt(sc27(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
-    assert pre != precheck.prompt(sc26(), PRECHECK_LEAF, PRECHECK_OUTLINE, precheck.steps(PRECHECK_OUTLINE, 12))
+    assert pre != precheck_prompt()
 
 
 # the leaf's definitions as v27's pre-check reads them: a preamble that declares one itself, and a module
@@ -496,15 +353,16 @@ V27_CASES: dict[str, tuple[Json, Json]] = {
 
 @pytest.mark.parametrize("case", list(V27_CASES))
 def test_v27_first_prompt(case: str, snap: SnapshotAssertion) -> None:
-    """An outline prompt with the earlier trials' outline tasks, as a diff from the same leaf without them; v26
-    renders both leaves alike (it has no such section)."""
+    """An outline prompt with the earlier trials' outline tasks, as a diff from the same leaf without them (the diff's
+    base is labelled v26, the last scaffold before the section); v22 renders both leaves alike (it has no such
+    section)."""
     with_, without = V27_CASES[case]
     m = prompts.first_prompt(sc27(), prompts.leaf_from_json(with_), 110, 90)
     base = prompts.first_prompt(sc27(), prompts.leaf_from_json(without), 110, 90)
     diff = "".join(difflib.unified_diff(shown(base).splitlines(True), shown(m).splitlines(True), "v26", case, n=2))
     assert diff and not [ln for ln in diff.splitlines()[2:] if ln.startswith("-")]  # the section is added, no more
     assert f"# {m.kind} ({m.template}), v27, as a diff from the same leaf without it\n\n{diff}" == snap
-    old = [prompts.first_prompt(sc26(), prompts.leaf_from_json(x), 110, 90).text for x in (with_, without)]
+    old = [prompts.first_prompt(sc(), prompts.leaf_from_json(x), 110, 90).text for x in (with_, without)]
     assert old[0] == old[1] == base.text
 
 

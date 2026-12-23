@@ -122,7 +122,7 @@ RELEASE_BAD: list[tuple[Change, str]] = [
     (lambda r: r["eligibility"]["opt_in_kinds"].append("p2m-v99"), "eligibility/opt_in_kinds: p2m-v99 not in model"),
     (lambda r: r["eligibility"]["scaffolds"].pop(), "eligibility/scaffolds: not the names in scaffolds"),
     (lambda r: r["scaffolds"]["v22"].update(kind="p2m-submit"), "scaffolds/v22: p2m-submit not in eligibility/model"),
-    (lambda r: r["scaffolds"]["v23"]["kinds"].append("p2m-v99"), "scaffolds/v23: p2m-v99 not in eligibility/model"),
+    (lambda r: r["scaffolds"]["v27"]["kinds"].append("p2m-v99"), "scaffolds/v27: p2m-v99 not in eligibility/model"),
 ]
 
 
@@ -182,7 +182,7 @@ def test_release_check_and_schema_on_the_command_line(tmp_path: Path, capsys: py
 TASKS: list[Json] = [
     {"id": "t1-a-s1", "kind": "p2m-v17", "labels": {"scaffold": "v22", "selection": "2030-01-01", "bundle": "b1"}},
     {"id": "t1-b-s1", "kind": "p2m-v17", "labels": {"scaffold": "v99"}},
-    {"id": "t1-c-s1", "kind": "p2m-v18", "labels": {"scaffold": "v23"}},
+    {"id": "t1-c-s1", "kind": "p2m-v18", "labels": {"scaffold": "v27"}},
     {"id": "t1-a-submit", "kind": "p2m-submit"},
     {"id": "t1-d-s1", "kind": "p2m-v17", "labels": {"scaffold": "v22", "selection": "2030-01-01"}},
 ]

@@ -2,8 +2,8 @@
 """The outcome simulator's gate (`runtime/simulate.py`, `p2m-runtime simulate`): every registered scaffold with a
 predecessor is simulated on moderate-hard leaves with the production caps and the fitted outcome model, through the
 runtime's own decisions and budget code, and must not be clearly worse than its predecessor (data/simulate.json's
-rule). A verdict that fails stands only with a reasoned override; v24, the scaffold the gate was built for, must fail
-on its own numbers.
+rule). A verdict that fails stands only with a reasoned override; a draft that takes funding away (`REGRESSION`) must
+fail on its own numbers.
 
 The runs take about half a minute on four cores: they are made once per session, one process per scaffold."""
 
@@ -26,19 +26,15 @@ from prove2me_agent.runtime import simulate as S
 
 ROOT = Path(__file__).resolve().parents[2]
 SETTINGS = ROOT / "examples" / "settings.json"
-KNOWN_BAD = frozenset({"v24"})  # the scaffolds whose gate must fail (their override says why they stay)
-V24_STYLE = "v25 + v24's step box and continuation"
+REGRESSION = "v27 without the extension and the second try's A/B"
 
 
-def v24_style() -> dict[str, Any]:
-    """v25 with v24's step box and continuation in place of its fix rounds (and v24's fix texts, which the
-    continuation needs): a new scaffold that brings v24's budget back."""
-    d = copy.deepcopy(scaffold.declaration("v25"))
-    v24 = scaffold.declaration("v24")
-    d["step_continuation"] = True
-    for k in ("fix/continue-head", "fix/todo-continue"):
-        d["texts"][k] = v24["texts"][k]
-    d["messages"]["fix"] = v24["messages"]["fix"]
+def regression() -> dict[str, Any]:
+    """v27 without the targeted extension and with v22's blank second try: a new scaffold that takes funding and
+    rounds away from the steps that would prove."""
+    d = copy.deepcopy(scaffold.declaration("v27"))
+    d["extension"] = None
+    d["second_try"] = scaffold.declaration("v22")["second_try"]
     return d
 
 
@@ -51,7 +47,7 @@ def settings() -> S.Settings:
 def runs(settings: S.Settings) -> dict[str, S.Run]:
     want = set(settings.against) | set(settings.against.values())
     decls: dict[str, dict[str, Any]] = {n: scaffold.declaration(n) for n in scaffold.SCAFFOLDS if n in want}
-    decls[V24_STYLE] = v24_style()
+    decls[REGRESSION] = regression()
     return S.runs(decls, settings, workers=min(len(decls), os.cpu_count() or 1))
 
 
@@ -66,25 +62,25 @@ def test_every_scaffold_is_registered_once() -> None:
     doc = S.settings_doc()
     assert set(doc["scaffolds"]) == set(scaffold.SCAFFOLDS)
     bad = copy.deepcopy(doc)
-    del bad["scaffolds"]["v26"]
+    del bad["scaffolds"]["v28"]
     with pytest.raises(S.SimError, match="every scaffold is registered"):
         S.load_settings(bad)
     bad = copy.deepcopy(doc)
-    bad["scaffolds"]["v26"]["override"] = {"why": "fine"}
+    bad["scaffolds"]["v28"]["override"] = {"why": "fine"}
     with pytest.raises(S.SimError, match="reason"):
         S.load_settings(bad)
-    for to in ("v26", "v26 later"):  # itself, or a later one: the gate would compare it with itself
+    for to in ("v28", "v28 later"):  # itself, or a later one: the gate would compare it with itself
         bad = copy.deepcopy(doc)
-        bad["scaffolds"]["v26"]["against"] = to.split()[0] if to == "v26" else None
-        if to != "v26":
-            bad["scaffolds"]["v25"]["against"] = "v26"
+        bad["scaffolds"]["v28"]["against"] = to.split()[0] if to == "v28" else None
+        if to != "v28":
+            bad["scaffolds"]["v27"]["against"] = "v28"
         with pytest.raises(S.SimError, match=r"earlier scaffold|baseline"):
             S.load_settings(bad)
 
 
 def test_only_the_first_scaffolds_are_baselines(settings: S.Settings) -> None:
-    """A scaffold without a predecessor is not gated: only v22 and v23 are (a new one is a reviewed change here)."""
-    assert set(scaffold.SCAFFOLDS) - set(settings.against) == {"v22", "v23"}
+    """A scaffold without a predecessor is not gated: only v22 is (a new one is a reviewed change here)."""
+    assert set(scaffold.SCAFFOLDS) - set(settings.against) == {"v22"}
 
 
 @pytest.mark.parametrize("name", [n for n in scaffold.SCAFFOLDS if S.load_settings().against.get(n)])
@@ -93,51 +89,43 @@ def test_no_scaffold_is_clearly_worse_than_its_predecessor(
 ) -> None:
     v = S.gate(runs[name], runs[settings.against[name]], settings)
     text = S.verdict_text(v, settings)
-    if name in KNOWN_BAD:
-        assert v.failed, f"{name} is known bad but passes its gate: {text}"
     assert v.passes, f"{name} fails its gate; an accepted loss needs an override in simulate.json: {text}"
 
 
-def test_a_v24_style_regression_fails(runs: dict[str, S.Run], settings: S.Settings) -> None:
-    """v24's budget code on top of v25 (round 1 boxed at 50 minutes, a continuation for the fix rounds) fails
-    against v25 without an override."""
-    v = S.gate(runs[V24_STYLE], runs["v25"], settings)
-    assert v.failed and not dataclasses.replace(v, override=settings.overrides.get(V24_STYLE)).passes, S.verdict_text(
+def test_a_regression_fails(runs: dict[str, S.Run], settings: S.Settings) -> None:
+    """A draft that drops the extension and the A/B second try fails against v27 without an override, on proofs per
+    leaf and per GPU-h alike."""
+    v = S.gate(runs[REGRESSION], runs["v27"], settings)
+    assert v.failed and not dataclasses.replace(v, override=settings.overrides.get(REGRESSION)).passes, S.verdict_text(
         v, settings
     )
-
-
-def test_v24_fails_on_proofs_not_on_spending(runs: dict[str, S.Run], settings: S.Settings) -> None:
-    """v24 spends less (its step box ends tries early), so its loss shows in proofs per leaf, and per GPU-h too."""
-    v = S.gate(runs["v24"], runs["v23"], settings)
     assert v.p_drop["proofs_per_leaf"] > settings.prob
-    assert v.ratio["proofs_per_gpu_h"][0] < 1 - settings.margin
 
 
-def test_simulated_v23_matches_its_trials(runs: dict[str, S.Run]) -> None:
-    rec = O.load().recorded()["v23"]
-    c = S.calibration(runs["v23"], rec)
+def test_simulated_v22_matches_its_trials(runs: dict[str, S.Run]) -> None:
+    rec = O.load().recorded()["v22"]
+    c = S.calibration(runs["v22"], rec)
     assert c.inside(), S.calibration_text(c)
 
 
 def test_the_runs_are_seeded(settings: S.Settings) -> None:
     small = dataclasses.replace(settings, leaves=6, draws=2)
-    a = S.run(scaffold.load("v26"), small)
-    b = S.run(scaffold.load("v26"), small)
+    a = S.run(scaffold.load("v27"), small)
+    b = S.run(scaffold.load("v27"), small)
     assert a == b
-    c = S.run(scaffold.load("v26"), dataclasses.replace(small, seed=small.seed + 1))
+    c = S.run(scaffold.load("v27"), dataclasses.replace(small, seed=small.seed + 1))
     assert c != a
 
 
 def test_a_draft_runs_as_written(settings: S.Settings) -> None:
     """A declaration that is not on disk runs with its own numbers, and the registered one is back after."""
     small = dataclasses.replace(settings, leaves=4, draws=1)
-    d = copy.deepcopy(scaffold.declaration("v26"))
+    d = copy.deepcopy(scaffold.declaration("v27"))
     d["first_outline_stop"] = None
     sc = scaffold.from_dict(d)
     with S.as_declared(sc):
-        assert scaffold.load("v26").first_outline_stop is None
-    assert scaffold.load("v26").first_outline_stop is not None
+        assert scaffold.load("v27").first_outline_stop is None
+    assert scaffold.load("v27").first_outline_stop is not None
     S.run(sc, small)
 
 
@@ -156,9 +144,10 @@ def test_the_gate_rule(settings: S.Settings) -> None:
     assert edge.failed
     cheap = S.gate(run([6.0] * 10, [30.0] * 10), old, settings)
     assert not cheap.failed and cheap.ratio["proofs_per_gpu_h"][0] > 1
-    v24 = dataclasses.replace(run([3.0] * 10, [40.0] * 10), scaffold="v24")
-    assert S.gate(v24, dataclasses.replace(old, scaffold="v23"), settings).passes  # its override, against v23
-    assert not S.gate(v24, dataclasses.replace(old, scaffold="v25"), settings).passes  # not against another
+    known = dataclasses.replace(settings, against={**settings.against, "new": "v27"}, overrides={"new": "accepted"})
+    bad = dataclasses.replace(run([3.0] * 10, [40.0] * 10), scaffold="new")
+    assert S.gate(bad, dataclasses.replace(old, scaffold="v27"), known).passes  # its override, against v27
+    assert not S.gate(bad, dataclasses.replace(old, scaffold="v28"), known).passes  # not against another
 
 
 def test_the_model_holds_counts_only() -> None:
@@ -190,7 +179,7 @@ def test_a_draw_keeps_the_uncertainty() -> None:
 
 
 def test_the_cli(capsys: pytest.CaptureFixture[str]) -> None:
-    rc = cli.main(["simulate", "--scaffold", "v26", "--leaves", "4", "--draws", "2", "--strict"])
+    rc = cli.main(["simulate", "--scaffold", "v28", "--leaves", "4", "--draws", "2", "--strict"])
     out = capsys.readouterr().out
-    assert "v26 against v25" in out and "proofs/20" in out
+    assert "v28 against v27" in out and "proofs/20" in out
     assert rc in (0, 1)

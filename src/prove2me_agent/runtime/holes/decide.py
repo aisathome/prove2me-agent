@@ -9,9 +9,8 @@ newest outline (`state.decide`: wait, retry, assemble, a new outline, done), the
    repair of the outline instead of a new one (`plan_repair`), and the steps held back behind the riskiest one once
    it is proved;
 2. `resume_deferred`: steps the reserve deferred start once nothing of the outline is left to wait for;
-3. `first_step_rule`: v26's first-step stop (rule E) for a moderate-hard leaf whose first step failed its first try,
-   logged only under v23 and v25;
-4. `ab_split`: the second try's A/B arms (v23), then `stop_loss` (v24);
+3. `first_step_rule`: v26's first-step stop (rule E) for a moderate-hard leaf whose first step failed its first try;
+4. `ab_split`: the second try's A/B arms (v23);
 5. `gates`: the lemma budget, then the plan's case cap;
 6. a leaf with a result (an outline or in-place task proved it) is done.
 
@@ -477,11 +476,8 @@ def ab_split(spec: Spec, m: Mapping[str, Any], led: Ledger, d: Json) -> Json:
     depth = _repair_room(spec) if m.get("outline") else None
     pending = _split_pending(spec, led, rows, due)
     why: Json = {"repair_room": depth is not None, "split_pending": pending}
-    loss = ST.scaffold_of(spec).stop_loss
-    if loss:  # v24: no re-cut before the leaf has progress in this trial (the first step's failure ends it)
-        why["progress"] = trial_progress(spec, led)
-    can_a = depth is not None and not pending and (not loss or bool(why.get("progress")))
-    arms = _arms(spec, m, led, rows, due, can_a, why, prefer_b=loss)
+    can_a = depth is not None and not pending
+    arms = _arms(spec, m, led, rows, due, can_a, why)
     a_steps = [i for i in due if arms[str(i)]["arm"] == "A"]
     if not a_steps:
         return {**d, "ab": arms}
@@ -517,21 +513,16 @@ def _arms(
     due: list[int],
     can_a: bool,
     why: Json,
-    prefer_b: bool = False,
 ) -> Json:
     """Each due step's arm by its coin, or the other arm when the coin's cannot run (`forced`), or `blank`; one
-    `ab_arm` line each. `prefer_b` (v24's `stop_loss`): no coin, arm B (the try's file continued) when the try kept
-    a file, else arm A, else `blank` (which v24 never runs: `stop_loss`)."""
+    `ab_arm` line each."""
     sc = ST.scaffold_of(spec).second_try
     arms: Json = {}
     for i in due:
         coin: Arm = ab_coin(spec, str(rows[i]["key"]))
         first = _scored(led, rows[i])[0]
         can: dict[str, bool] = {"A": can_a, "B": bool(first.get("last_text"))}
-        if prefer_b:
-            arm = next((x for x in ("B", "A") if can[x]), "blank")
-        else:
-            arm = coin if can[coin] else next((x for x in ("B", "A") if can[x]), "blank")
+        arm = coin if can[coin] else next((x for x in ("B", "A") if can[x]), "blank")
         arms[str(i)] = {"arm": arm, "coin": coin, "forced": arm != coin, "from": first.get("task")}
         RL.write(
             led,
@@ -551,13 +542,13 @@ def _arms(
     return arms
 
 
-# ----------------------------------------------------------------------------- v24's stop-loss
+# ----------------------------------------------------------------------------- a trial's progress
 
 
 def trial_progress(spec: Spec, led: Ledger, rest_done: bool = False) -> bool:
     """A step of the leaf proved by a task of this trial (any of its outlines; the in-place task too): an earlier
     trial's proof, the pre-pass or a reuse is no progress of this trial's. With `rest_done` (v26) an in-place task
-    that closed its gaps counts too (v24 reads its `proved` outcome only)."""
+    that closed its gaps counts too."""
     trial = spec["trial"]
     done = ("proved", "rest_done") if rest_done else ("proved",)
     for m in led.manifests(str(trial), ST.ledger_leaf(spec)):
@@ -573,38 +564,6 @@ def trial_progress(spec: Spec, led: Ledger, rest_done: bool = False) -> bool:
 def _stopped(d: Json, outcome: str) -> Json:
     kept = {k: v for k, v in d.items() if k not in STOP_DROPS}
     return {**kept, "next": "done", "outcome": outcome, "stopped": d["next"]}
-
-
-def stop_loss(spec: Spec, led: Ledger, d: Json) -> Json:
-    """v24 (`stop_loss`): new model work on a failed step only from something to continue (RULES.md, "Scaffold
-    v24"). The decision becomes the leaf's end when
-    - its first step run in this trial failed and nothing continues it (`first_step_failed`): no step proved by a task
-      of this trial, and the decision is a repair outline or a retry with no file kept;
-    - a step's second try would start from an empty file (`unseeded_retry`): its arm is `blank` and nothing else of
-      the decision or of the leaf runs (with a live sibling the decision waits; the step gets no second try);
-    - a new outline would be written from nothing (`unseeded_outline`): a new outline that is no repair.
-    Unchanged before v24."""
-    if not ST.scaffold_of(spec).stop_loss or d.get("next") not in ("reskeleton", "retry"):
-        return d
-    progress = trial_progress(spec, led)
-    if d["next"] == "reskeleton":
-        rep = ST.obj(d.get("repair"))
-        if not rep:
-            return _stopped(d, "unseeded_outline")
-        return d if progress or rep.get("split") else _stopped(d, "first_step_failed")
-    arms = ST.obj(d.get("ab"))
-    blank = {int(i) for i, a in arms.items() if ST.obj(a).get("arm") == "blank"}
-    if not blank:
-        return d
-    holes = [i for i in ST.ints(d.get("holes")) if i not in blank]
-    if not progress:
-        return _stopped(d, "first_step_failed")
-    if holes or d.get("v17_rest") or d.get("rest_attempt"):
-        return {**d, "holes": holes, "unseeded": sorted(blank)}
-    rv = spec.get("reserve")
-    if not isinstance(rv, dict) or ST.items(ST.obj(cast(object, rv)).get("live")):  # a sibling runs, or unknown
-        return {**d, "next": "wait", "holes": [], "unseeded": sorted(blank)}
-    return {**_stopped(d, "unseeded_retry"), "unseeded": sorted(blank)}
 
 
 # ----------------------------------------------------------------------------- v26's first-step stop (rule E)
@@ -768,8 +727,8 @@ def first_step_rule(
     `first_step_eval` says: the decision ends the leaf (`first_step_failed`: no second try, no A/B arm, no plan or
     in-place repair, no disproof attempt), becomes one plan repair of the false step, waits for the leaf's live
     tasks, or stays v23's (a second try after an unfair first one). A decision that starts no new work, and any
-    later step, outline or try, is left as it is. Each firing writes a `first_step` line; with `apply` false (v23,
-    v25) the line says what the rule would have done and the decision is unchanged."""
+    later step, outline or try, is left as it is. Each firing writes a `first_step` line (`applied` true: the
+    records of scaffolds that only logged the rule say false)."""
     cfg = ST.scaffold_of(spec).first_step_stop
     if cfg is None or not ST.moderate_hard(spec) or not _new_work(d):
         return d
@@ -777,21 +736,19 @@ def first_step_rule(
     if f is None or trial_progress(spec, led, rest_done=True):
         return d
     would, why, inputs = first_step_eval(spec, m, st, led, f, rounds)
-    out = d
-    if cfg.apply:
-        match would:
-            case "retry":
-                out = d
-            case "falsity_repair":
-                out = _falsity_repair(spec, m, d, f["index"]) or _stopped(d, "first_step_failed")
-            case "wait":
-                kept: Json = {k: v for k, v in d.items() if k not in (*STOP_DROPS, "deferred", "v17_rest")}
-                none: list[int] = []
-                out = {**kept, "next": "wait", "outcome": None, "holes": none}
-            case "stop":
-                out = _stopped(d, "first_step_failed")
-            case _:
-                assert_never(would)
+    match would:
+        case "retry":
+            out = d
+        case "falsity_repair":
+            out = _falsity_repair(spec, m, d, f["index"]) or _stopped(d, "first_step_failed")
+        case "wait":
+            kept: Json = {k: v for k, v in d.items() if k not in (*STOP_DROPS, "deferred", "v17_rest")}
+            none: list[int] = []
+            out = {**kept, "next": "wait", "outcome": None, "holes": none}
+        case "stop":
+            out = _stopped(d, "first_step_failed")
+        case _:
+            assert_never(would)
     a = ST.obj(f["attempt"])
     RL.write(
         led,
@@ -800,7 +757,7 @@ def first_step_rule(
         task=str(a.get("task") or "") or None,
         hole=str(f["key"]) if f["kind"] == "hole" else None,
         inputs={**inputs, "decision": d.get("next"), "repair": bool(ST.obj(d.get("repair")))},
-        outcome={"rule1_would": would, "why": why, "applied": cfg.apply, "next": out.get("next")},
+        outcome={"rule1_would": would, "why": why, "applied": True, "next": out.get("next")},
     )
     return out
 
@@ -853,15 +810,6 @@ def outline_retry_stop(spec: Spec, led: Ledger) -> Json | None:
     return {"outcome": "case_cap", "cap": c} if c else None
 
 
-def refused_outline_stop(spec: Spec) -> Json | None:
-    """v24 (`stop_loss`): an outline task that wrote no accepted outline gets no new one (it would start from
-    nothing): {"outcome", "end": "unseeded_outline"}; None before v24. A gateway's lost outline still gets its free
-    one (`after._skeleton_end`)."""
-    if not ST.scaffold_of(spec).stop_loss:
-        return None
-    return {"outcome": "unseeded_outline", "end": "unseeded_outline"}
-
-
 def first_outline_stop(spec: Spec, led: Ledger) -> Json | None:
     """v26 (`first_outline_stop`): an outline task that wrote no accepted outline gets no new one when the
     moderate-hard leaf has no accepted outline in this trial and its tasks used `first_outline_stop` model minutes
@@ -912,7 +860,6 @@ def advance(
     d = resume_deferred(sp, m, st, led, d)
     d = first_step_rule(sp, m, st, led, d, rounds)
     d = ab_split(sp, m, led, d)
-    d = stop_loss(sp, led, d)
     d = gates(sp, m, led, leaf, d)
     res = led.result(str(sp["trial"]), str(m["leaf"]))
     if res:

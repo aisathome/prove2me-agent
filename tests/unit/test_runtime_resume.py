@@ -2,8 +2,8 @@
 """v24's resume from the ledger (`holes/resume.py`) on small invented ledgers: which earlier outline a retried leaf
 starts from, its checks (statement, environment), the three modes (adopt, repair, fresh), the outline adopted without
 a model (its extraction again, its tasks, its result, a fallback), the record it leaves (the manifest's `resume`, the
-rule line), a failed try's Lean errors kept for the next trial, and v23 unchanged by any of it. Each test runs under
-v24 and under v25, which has v24's resume as it is (`RESUMING`)."""
+rule line), a failed try's Lean errors kept for the next trial, and v22 unchanged by any of it. Each test runs under
+every running scaffold that resumes (`RESUMING`)."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from prove2me_agent.runtime.spec_types import ModelRun
 Json = dict[str, Any]
 LEAF = "p2m-abc123"
 OLD, NEW = "t8", "t9"
-RESUMING = ["v24"]  # the resuming scaffold the tests below run under (`resuming`: v24, then v25)
+RESUMING = ["v27"]  # the resuming scaffold the tests below run under (`resuming`: each running one that resumes)
 SIGS = ("(n : ℕ) : n + 0 = n", "(n : ℕ) : 0 + n = n", "(n : ℕ) : n * 1 = n")
 OUTLINE = (
     "import Mathlib\n\ntheorem s1 (n : ℕ) : n + 0 = n := by\n  sorry\n\n"
@@ -44,7 +44,7 @@ STATEMENT: Json = {
 }
 
 
-@pytest.fixture(autouse=True, params=["v24", "v25"])
+@pytest.fixture(autouse=True, params=[n for n in scaffold.SCAFFOLDS if scaffold.load(n).resume is not None])
 def resuming(request: pytest.FixtureRequest) -> None:
     RESUMING[0] = str(request.param)
 
@@ -213,17 +213,17 @@ def rules(led: Ledger, rule: str) -> list[Json]:
 # ----------------------------------------------------------------------------- the declaration
 
 
-def test_v24_resumes_and_v23_does_not() -> None:
-    assert scaffold.load("v23").resume is None and scaffold.load("v22").resume is None
-    assert scaffold.load("v24").resume == scaffold.Resume(min_proved=1, errors_max=1500) == scaffold.load("v25").resume
+def test_the_resume_is_v24s_in_every_scaffold_that_resumes_and_v22_does_not() -> None:
+    assert scaffold.load("v22").resume is None
+    assert scaffold.load(cast(Any, RESUMING[0])).resume == scaffold.Resume(min_proved=1, errors_max=1500)
 
 
 def test_v23_carries_nothing_into_a_first_outline(led: Ledger) -> None:
-    manifest(led, sc="v23")
+    manifest(led, sc="v22")
     prove(led, 0)
-    assert SD.outline_fields(spec_(sc="v23"), led, STATEMENT) == {}
-    assert RS.plan(spec_(sc="v23"), led, STATEMENT) == {}
-    assert RS.manifest_fields(spec_(sc="v23"), STATEMENT) == {}
+    assert SD.outline_fields(spec_(sc="v22"), led, STATEMENT) == {}
+    assert RS.plan(spec_(sc="v22"), led, STATEMENT) == {}
+    assert RS.manifest_fields(spec_(sc="v22"), STATEMENT) == {}
 
 
 # ----------------------------------------------------------------------------- which earlier run, which mode
@@ -291,7 +291,7 @@ def test_a_false_step_or_another_statement_means_fresh(led: Ledger, tmp_path: Pa
 
 
 def test_a_manifest_from_before_v24_has_no_statement_hash(led: Ledger) -> None:
-    manifest(led, sc="v23")
+    manifest(led, sc="v22")
     prove(led, 0)
     rs = RS.plan(spec_(), led, STATEMENT)["v24_resume"]
     assert rs["checks"]["statement"] == "unrecorded" and rs["mode"] == "adopt"  # the re-extraction checks it
@@ -387,7 +387,7 @@ def test_adopt_only_runs_for_the_adopt_mode_and_before_the_model(led: Ledger, tm
     manifest(led)
     prove(led, 0)
     w = world(led, Queue())
-    assert PA.adopt_outline(spec_(sc="v23"), adopt_lf(led), tmp_path / "a", "ref", w) is None
+    assert PA.adopt_outline(spec_(sc="v22"), adopt_lf(led), tmp_path / "a", "ref", w) is None
     assert PA.adopt_outline(spec_(), {"v24_resume": {"mode": "fresh"}}, tmp_path / "b", "ref", w) is None
     raw = tmp_path / "c"
     raw.mkdir()
@@ -415,8 +415,8 @@ def test_a_model_outline_records_its_resume(led: Ledger, tmp_path: Path) -> None
 # ----------------------------------------------------------------------------- what a try keeps, what counts
 
 
-def test_a_failed_try_keeps_leans_first_errors_under_v24(led: Ledger, tmp_path: Path) -> None:
-    for sc in ("v23", RESUMING[0]):
+def test_a_failed_try_keeps_leans_first_errors_when_it_resumes(led: Ledger, tmp_path: Path) -> None:
+    for sc in ("v22", RESUMING[0]):
         lg = Ledger(DirStore(tmp_path / sc), "env")
         manifest(lg, NEW, sc=sc)
         raw = tmp_path / f"h-{sc}"
@@ -427,13 +427,13 @@ def test_a_failed_try_keeps_leans_first_errors_under_v24(led: Ledger, tmp_path: 
         sp = spec_(NEW, sc, role="hole", task=hole_task(NEW, 1), v5=v5)
         PA.after_run(sp, {"slug": "ex"}, raw, {"final": {"outcome": "compile_error"}, "rounds": []}, world(lg))
         (a,) = lg.attempts(row(1)["key"])
-        assert (a.get("errors") == "error: unsolved goals\n⊢ 0 + n = n") == (sc != "v23")
+        assert (a.get("errors") == "error: unsolved goals\n⊢ 0 + n = n") == (sc != "v22")
 
 
-def test_an_earlier_trials_proof_is_progress_for_v24(led: Ledger) -> None:
+def test_an_earlier_trials_proof_is_progress_when_it_resumes(led: Ledger) -> None:
     prove(led, 0)
     key = row(0)["key"]
-    assert not B.task_proved(spec_(sc="v23"), led, key)
+    assert not B.task_proved(spec_(sc="v22"), led, key)
     assert B.task_proved(spec_(), led, key)
 
 

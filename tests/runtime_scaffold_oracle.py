@@ -1,23 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The recorded tasks decided again under a later scaffold: the oracle that holds v23's decisions where they are, and
-shows where a later scaffold's differ from them.
+"""The recorded tasks decided again under each running scaffold: the oracle that holds their decisions where they are,
+and shows where a scaffold's differ from the one before it.
 
 The holes' part of the test corpus (`runtime_after_corpus`) holds what followed each recorded task of the research
-runtime's v21/v22 runs. Replayed with the package's holes under scaffold v23 (`as_scaffold`), each case gives the
-ledger objects the task's end writes, the tasks its decision creates (each one's order and spec) and what it cancels.
-`tests/expected/runtime-after-v23.json` holds a digest of each case's result, made when v23 was the newest scaffold
-(before any v24 rule was written): a change that moves one of v23's decisions changes its digest. A later scaffold's
-results are compared with v23's case by case; a difference must come with a rule line of one of its rules
-(`tests/regression`).
+runtime's v21/v22 runs and of the package's own recorded runs. Replayed with the package's holes under a scaffold
+(`as_scaffold`), each case gives the ledger objects the task's end writes, the tasks its decision creates (each one's
+order and spec) and what it cancels. `tests/expected/runtime-after-decisions.json` holds a digest of each case's
+result under each running scaffold: a change that moves one of their decisions changes its digest
+(`tests/regression`). A new scaffold adds its digests, and its results are compared with its predecessor's case by
+case; a difference must come with one of its rules. A retired scaffold's digests go with it.
 
-What a later scaffold changes in the time and rounds a task gets is not explained away: it is the budget delta report
+What a scaffold changes in the time and rounds a task gets is not explained away: it is the budget delta report
 (`budget_report`), committed as `tests/expected/runtime-budget-<from>-<to>.txt` and compared, so every budget change is
 a reviewed diff. Two checks hold the recorded proofs: no recorded proving task may be funded fewer minutes, or fewer
 rounds, than its proof used (`proof_losses`), and no new stop may end a recorded proved leaf's path (`new_stops`).
 
-`python tests/runtime_scaffold_oracle.py` prints the v23 digests (the expected file's content); it is only ever made
-again for a change that means to move v23's decisions, and the commit says why. `python tests/runtime_scaffold_oracle.py
-budget <from> <to>` prints the budget delta report.
+`python tests/runtime_scaffold_oracle.py` prints the digests (the expected file's content); it is only ever made again
+for a change that means to move a running scaffold's decisions, or for a new scaffold, and the commit says why.
+`python tests/runtime_scaffold_oracle.py budget <from> <to>` prints the budget delta report.
 """
 
 from __future__ import annotations
@@ -33,13 +33,13 @@ import recordings
 import runtime_after_corpus as RAC
 
 from prove2me_agent.runtime import budget_table as BT
-from prove2me_agent.runtime import rounds, scaffold, steps
-from prove2me_agent.runtime.holes import ledger as HL
+from prove2me_agent.runtime import scaffold
 from prove2me_agent.runtime.holes import rules as RL
 from prove2me_agent.runtime.holes import state as ST
 
 Json = dict[str, Any]
-V23 = "runtime-after-v23.json"  # in tests/expected/
+EXPECTED = "runtime-after-decisions.json"  # in tests/expected/
+BUDGET_FIELDS = frozenset({"caps", "leaf_caps", "reserve_min"})
 
 
 def decided(doc: Json, tmp: Path, scaffold: str) -> dict[str, Json]:
@@ -59,168 +59,16 @@ def digest(result: Json) -> str:
 
 
 def digests(results: dict[str, Json]) -> dict[str, str]:
-    """Each case's digest, of its result without the shadow lines (`without_shadow`)."""
-    return {k: digest(without_shadow(v)) for k, v in sorted(results.items())}
+    """Each case's digest, of its whole result (its first 16 hex digits: the file holds one per case and scaffold)."""
+    return {k: digest(v)[:16] for k, v in sorted(results.items())}
 
 
-# what v24 adds to a record v23 writes too (holes/resume.py): a manifest's statement hash and resume record, a failed
-# try's Lean errors for the next trial
-V24_FIELDS: dict[str, frozenset[str]] = {
-    "manifest": frozenset({"statement_sha256", "resume"}),
-    "attempt": frozenset({"errors", "continuation"}),  # the try's Lean errors; its box and continuation (steps)
-    "": frozenset(),  # any other record: as v23 writes it
-}
+def expected() -> Json:
+    """{"scaffolds": {name: {case: digest}}}, the committed digests."""
+    return cast(Json, json.loads((recordings.EXPECTED / EXPECTED).read_text(encoding="utf-8")))
 
 
-def _kind(key: str) -> str:
-    parts = key.split("/")
-    if parts[0] == "leaves" and parts[-1].startswith("gen"):
-        return "manifest"
-    return "attempt" if "attempts" in parts else ""
-
-
-def _shadow(w: Json) -> bool:
-    """A rule line that only says what a rule would have done (`holes.rules.shadow`: v23 and v25's `first_step`)."""
-    rec: object = w["rec"]
-    return "/rules/" in str(w["key"]) and isinstance(rec, dict) and RL.shadow(cast(Json, rec))
-
-
-def without_shadow(result: Json) -> Json:
-    """`result` without its shadow lines (`_shadow`) and without what an outline's run record keeps for a later
-    outline (`RAC.unkept`: read by no decision): what the scaffold decided and wrote for its decisions. v23's digests
-    are of this (they were made before the shadow log and the kept fields), so neither moves a digest and anything
-    else v23 writes or decides otherwise does."""
-    if "error" in result:
-        return result
-    return RAC.unkept({**result, "writes": [w for w in cast(list[Json], result["writes"]) if not _shadow(w)]})
-
-
-def shadow_lines(result: Json) -> list[Json]:
-    """The shadow lines a case's result wrote (their records)."""
-    return [cast(Json, w["rec"]) for w in cast(list[Json], result.get("writes") or []) if _shadow(w)]
-
-
-def without_v24(result: Json) -> Json:
-    """`result` without what v24 adds to v23's records (`V24_FIELDS`) and without the shadow lines (`without_shadow`:
-    v24 writes none): equal to v23's result where v24's rules did not change a decision."""
-    if "error" in result:
-        return result
-    result = without_shadow(result)
-    writes: list[Json] = []
-    for w in cast(list[Json], result["writes"]):
-        drop = V24_FIELDS[_kind(str(w["key"]))]
-        rec = w["rec"]
-        if isinstance(rec, dict) and drop:
-            rec = {k: v for k, v in cast(Json, rec).items() if k not in drop}
-        writes.append({**w, "rec": rec})
-    return {**result, "writes": writes}
-
-
-# the rule lines v24's rules change (the extension's, the second try's arms, the leaf's stop line)
-V24_RULES = frozenset({"extension", "ab_arm", "ab_result", "leaf_stop"})
-# v24's stop-loss reasons (`decide.stop_loss`)
-V24_STOPS = frozenset({"first_step_failed", "unseeded_retry", "unseeded_outline"})
-# the spec fields a scaffold's budget sets (the reserve, the extension, the outline caps): a difference in them is no
-# rule's to explain; it is the budget delta report's (`budget_report`), which is committed and compared
-BUDGET_FIELDS = frozenset({"caps", "leaf_caps", "reserve_min"})
-
-
-def _rule_of(key: str) -> str | None:
-    parts = key.split("/")
-    if len(parts) < 2 or parts[-2] != "rules":
-        return None
-    return next((r for r in sorted(V24_RULES, key=len, reverse=True) if f"-{r}" in parts[-1]), "other")
-
-
-def _v24_stop(result: Json) -> bool:
-    return any(
-        cast(Json, w["rec"]).get("rule") == "leaf_stop"
-        and cast(Json, cast(Json, w["rec"]).get("outcome") or {}).get("why") in V24_STOPS
-        for w in cast(list[Json], result["writes"])
-        if isinstance(w["rec"], dict)
-    )
-
-
-def _arm_b(result: Json) -> bool:
-    return any(
-        isinstance(w["rec"], dict)
-        and cast(Json, w["rec"]).get("rule") == "ab_arm"
-        and cast(Json, cast(Json, w["rec"]).get("outcome") or {}).get("arm") == "B"
-        for w in cast(list[Json], result["writes"])
-    )
-
-
-def differences(case: Json, v23: Json, v24: Json) -> list[str]:
-    """What in v24's result of `case` no v24 rule explains (empty: every difference from v23's is one of v24's):
-    - a record other than v24's own fields (`V24_FIELDS`) or the lines of the rules v24 changes (`V24_RULES`);
-    - a task both create with another order than its trial's band (`depth_first`) or other spec fields than the
-      budget's (`BUDGET_FIELDS`, which the committed budget delta report holds instead: `budget_report`);
-    - a task only one of them creates that is no model task of the leaf, or a new outline v23 makes that v24 does
-      not without a v24 stop line or arm B instead (`stop_loss`); a step task is funded or not by the budget's order
-      (`step_order`, the reserve) only under a case cap;
-    - other cancels without a v24 stop line."""
-    a, b = without_v24(v23), without_v24(v24)
-    if a == b:
-        return []
-    if "error" in a or "error" in b:
-        return [f"error: {a.get('error') or b.get('error')}"]
-    out: list[str] = []
-    wa = {str(w["key"]): w["rec"] for w in cast(list[Json], a["writes"])}
-    wb = {str(w["key"]): w["rec"] for w in cast(list[Json], b["writes"])}
-    for k in sorted(set(wa) | set(wb)):
-        if wa.get(k) != wb.get(k) and _rule_of(k) not in V24_RULES:
-            out.append(f"record {k}")
-    ta = {str(x["id"]): x for x in cast(list[Json], a["tasks"])}
-    tb = {str(x["id"]): x for x in cast(list[Json], b["tasks"])}
-    for i in sorted(set(ta) & set(tb)):
-        sa, sb = cast(Json, ta[i]["spec"]), cast(Json, tb[i]["spec"])
-        if ta[i]["order"] != tb[i]["order"] and tb[i]["order"] != sb.get("band"):
-            out.append(f"order {i}")
-        moved = {f for f in set(sa) | set(sb) if sa.get(f) != sb.get(f)} - BUDGET_FIELDS
-        if moved:
-            out.append(f"spec {i}: {sorted(moved)}")
-    capped = bool(cast(Json, case["spec"]).get("case_cap"))
-    for i in sorted(set(ta) ^ set(tb)):
-        x = ta.get(i) or tb[i]
-        role = cast(Json, cast(Json, x["spec"]).get("v5") or {}).get("role")
-        match role:
-            case "skeleton":
-                if i in ta and not (_v24_stop(b) or _arm_b(b)):
-                    out.append(f"outline {i} dropped")
-                elif i in tb:
-                    out.append(f"outline {i} added")
-            case "hole" | "rest":
-                if not (capped or _v24_stop(b) or (_arm_b(b) and i in tb)):
-                    out.append(f"task {i}")
-            case _:  # dispatch: ok (an assembly v24 creates or not is no rule of v24's)
-                out.append(f"task {i} ({role})")
-    if a["cancelled"] != b["cancelled"] and not _v24_stop(b):
-        out.append("cancels")
-    return out
-
-
-def unexplained(doc: Json, v23: dict[str, Json], v24: dict[str, Json]) -> dict[str, list[str]]:
-    """The cases where v24's result differs from v23's in what no v24 rule explains (`differences`)."""
-    cases = {str(c.get("case") or c.get("task")): c for c in cast(list[Json], doc["cases"])}
-    out = {k: differences(cases[k], v23[k], v24[k]) for k in v23}
-    return {k: v for k, v in out.items() if v}
-
-
-# ----------------------------------------------------------------------------- v26 against v25
-
-# what v26 adds to a record v25 writes too: a step try's round 1 minutes (the first-step rule's fair-try guard), an
-# in-place try's notes head (its falsity reading)
-V26_FIELDS: dict[str, frozenset[str]] = {
-    "manifest": frozenset(),
-    "attempt": frozenset({"r1_min", "rest_said"}),
-    "": frozenset(),
-}
-# the rule lines v26's rules write or change (the first-step rule's, the leaf's stop line)
-V26_RULES = frozenset({"first_step", "leaf_stop"})
-# a v25 line v26 leaves out when one of its rules stops the leaf: the coin of a second try the stop never creates
-V26_STOPPED_RULES = frozenset({"ab_arm"})
-# the reasons v26's rules end a leaf (`decide.first_step_rule`, `decide.first_outline_stop`)
-V26_STOPS = frozenset({"first_step_failed", "first_outline_cap"})
+# ----------------------------------------------------------------------------- v28 against v27
 
 
 def rule_name(key: str) -> str | None:
@@ -229,154 +77,6 @@ def rule_name(key: str) -> str | None:
     if len(parts) < 2 or parts[-2] != "rules":
         return None
     return next((r for r in sorted(RL.RULES, key=len, reverse=True) if f"-{r}" in parts[-1]), "other")
-
-
-def without_v26(result: Json) -> Json:
-    """`result` without the shadow lines and without what v26 adds to v25's records (`V26_FIELDS`)."""
-    if "error" in result:
-        return result
-    result = without_shadow(result)
-    writes: list[Json] = []
-    for w in cast(list[Json], result["writes"]):
-        drop = V26_FIELDS[_kind(str(w["key"]))]
-        rec = w["rec"]
-        if isinstance(rec, dict) and drop:
-            rec = {k: v for k, v in cast(Json, rec).items() if k not in drop}
-        writes.append({**w, "rec": rec})
-    return {**result, "writes": writes}
-
-
-def v26_stops(result: Json) -> set[str]:
-    """The leaf stops of v26's rules in a case's result."""
-    return _stops(result) & V26_STOPS
-
-
-def _first_step_waits(result: Json) -> bool:
-    """Rule E waited: the first step failed while a sibling of the leaf still runs, so v26 decides again when it
-    ends (no plan repair, no cancel now)."""
-    return any(
-        isinstance(w["rec"], dict)
-        and cast(Json, w["rec"]).get("rule") == "first_step"
-        and cast(Json, cast(Json, w["rec"]).get("outcome") or {}).get("applied") is True
-        and cast(Json, cast(Json, w["rec"]).get("outcome") or {}).get("next") == "wait"
-        for w in cast(list[Json], result["writes"])
-    )
-
-
-def _falsity_repairs(result: Json) -> bool:
-    return any(
-        isinstance(w["rec"], dict)
-        and cast(Json, w["rec"]).get("rule") == "first_step"
-        and cast(Json, cast(Json, w["rec"]).get("outcome") or {}).get("rule1_would") == "falsity_repair"
-        for w in cast(list[Json], result["writes"])
-    )
-
-
-def v26_differences(base: Json, v26: Json) -> list[str]:
-    """What in v26's result of a case none of its rules explains (empty: every difference from v25's is v26's):
-    - a record other than its round-1 field (`V26_FIELDS`) and the lines of its rules (`V26_RULES`), or than a
-      second try's line a v26 stop leaves out (`V26_STOPPED_RULES`);
-    - a task both create with another order, or with spec fields other than the budget's (`BUDGET_FIELDS`: the step
-      floors, which the committed budget delta report holds);
-    - a task only v25 creates without a v26 stop (`V26_STOPS`) or rule E's wait for a live sibling, a task only v26
-      creates that is no falsity repair;
-    - other cancels without a v26 stop, and under rule E's wait any cancel v25 does not make."""
-    a, b = without_v26(base), without_v26(v26)
-    if a == b:
-        return []
-    if "error" in a or "error" in b:
-        return [f"error: {a.get('error') or b.get('error')}"]
-    out: list[str] = []
-    wa = {str(w["key"]): w["rec"] for w in cast(list[Json], a["writes"])}
-    wb = {str(w["key"]): w["rec"] for w in cast(list[Json], b["writes"])}
-    stopped = bool(v26_stops(b))
-    for k in sorted(set(wa) | set(wb)):
-        if wa.get(k) == wb.get(k) or rule_name(k) in V26_RULES:
-            continue
-        if stopped and k not in wb and rule_name(k) in V26_STOPPED_RULES:
-            continue
-        out.append(f"record {k}")
-    ta = {str(x["id"]): x for x in cast(list[Json], a["tasks"])}
-    tb = {str(x["id"]): x for x in cast(list[Json], b["tasks"])}
-    for i in sorted(set(ta) & set(tb)):
-        sa, sb = cast(Json, ta[i]["spec"]), cast(Json, tb[i]["spec"])
-        if ta[i]["order"] != tb[i]["order"]:
-            out.append(f"order {i}")
-        moved = {f for f in set(sa) | set(sb) if sa.get(f) != sb.get(f)} - BUDGET_FIELDS
-        if moved:
-            out.append(f"spec {i}: {sorted(moved)}")
-    held = stopped or _first_step_waits(b)
-    for i in sorted(set(ta) - set(tb)):
-        if not held:
-            out.append(f"task {i} dropped")
-    for i in sorted(set(tb) - set(ta)):
-        role = cast(Json, cast(Json, tb[i]["spec"]).get("v5") or {}).get("role")
-        if not (role == "skeleton" and _falsity_repairs(b)):
-            out.append(f"task {i} added")
-    waited = not stopped and _first_step_waits(b)  # a wait cancels nothing v25 would not: the sibling it waits for runs
-    if a["cancelled"] != b["cancelled"] and not (stopped or (waited and set(b["cancelled"]) <= set(a["cancelled"]))):
-        out.append("cancels")
-    return out
-
-
-def v26_unexplained(v25: dict[str, Json], v26: dict[str, Json]) -> dict[str, list[str]]:
-    out = {k: v26_differences(v25[k], v26[k]) for k in v25}
-    return {k: v for k, v in out.items() if v}
-
-
-# ----------------------------------------------------------------------------- v27 against v26
-
-
-def other_trials_tries(case: Json) -> list[str]:
-    """The tries in a case's ledger that v27 sets aside (`try_scope: trial`): another trial's tries of a statement
-    that neither proved it nor showed or claimed it false, as `<key>/<task>`. v27 may decide such a case otherwise
-    than v26; any other case it decides as v26 does."""
-    trial = str(cast(Json, case["spec"])["trial"])
-    return sorted(k for k, a in attempts_in(case).items() if not (HL.of_trial(a, trial) or HL.env_wide(a)))
-
-
-def attempts_in(case: Json) -> dict[str, Json]:
-    """The step tries a case's ledger holds, by their object's key."""
-    led = cast(Json, case.get("ledger") or {})
-    return {k: cast(Json, json.loads(str(t))) for k, t in led.items() if "/attempts/" in k}
-
-
-def without_precheck_prompt(result: Json) -> Json:
-    """`result` without its pre-check records' prompt hash: v27's pre-check reads its own text (`precheck_defs`), so
-    the hash of what it was sent differs from v26's while its recorded answer, and every decision read from it, is the
-    same."""
-    if "error" in result:
-        return result
-    writes: list[Json] = []
-    for w in cast(list[Json], result["writes"]):
-        rec = w["rec"]
-        if isinstance(rec, dict) and isinstance(pc := cast(Json, rec).get("precheck"), dict):
-            rec = {**cast(Json, rec), "precheck": {k: v for k, v in cast(Json, pc).items() if k != "prompt_sha256"}}
-        writes.append({**w, "rec": rec})
-    return {**result, "writes": writes}
-
-
-def precheck_by_class(case: Json, v26: Json, v27: Json) -> bool:
-    """A moderate leaf's outline end whose pre-check flagged a step: v26 sends it to a patch round (or its gates stop
-    the patch), v27 keeps the outline (`precheck_patch.verdicts_by_class`) and says so in its rule line."""
-    if cast(Json, case["spec"]).get("rubric_class") != "moderate" or "error" in v26 or "error" in v27:
-        return False
-    lines = [w["rec"] for w in cast(list[Json], v27["writes"]) if rule_name(str(w["key"])) == "precheck_patch"]
-    return any(ST.obj(r.get("outcome")).get("by_class") for r in lines)
-
-
-def v27_unexplained(doc: Json, v26: dict[str, Json], v27: dict[str, Json]) -> list[str]:
-    """The cases v27 decides otherwise than v26 (records, tasks, orders or cancels), its pre-check's prompt hash left
-    out, whose ledger holds no try of another trial that v27 sets aside and that are no moderate leaf's pre-check
-    (`precheck_by_class`). v27's other keys change a prompt, never a decision."""
-    cases = {str(c.get("case") or c.get("task")): c for c in cast(list[Json], doc["cases"])}
-    return sorted(
-        k
-        for k in v26
-        if without_precheck_prompt(v27[k]) != without_precheck_prompt(v26[k])
-        and not other_trials_tries(cases[k])
-        and not precheck_by_class(cases[k], v26[k], v27[k])
-    )
 
 
 # what v28 (`budget_unit`) adds to a record v27 writes too: a run's or an attempt's tokens; a rule line's
@@ -432,10 +132,6 @@ def v28_unexplained(v27: dict[str, Json], v28: dict[str, Json]) -> list[str]:
     return sorted(k for k in v27 if without_v28(v28[k]) != without_v28(v27[k]) and not precheck_tokens(v28[k]))
 
 
-def expected_v23() -> Json:
-    return cast(Json, json.loads((recordings.EXPECTED / V23).read_text(encoding="utf-8")))
-
-
 # ----------------------------------------------------------------------------- the budget delta report
 
 
@@ -465,8 +161,8 @@ def _plan(name: str, sp: Json) -> str:
 
 def budget_report(a: str, b: str, ra: dict[str, Json], rb: dict[str, Json]) -> str:
     """Each recorded task whose budget differs between scaffold `a`'s decisions (`ra`) and `b`'s (`rb`): its caps,
-    the leaf's caps it carries, its reserve and the rounds it gets from them (`rounds`: equal caps may run otherwise,
-    as v24's continuation in place of fix rounds), as `<case> <task>: <field> <a's> -> <b's>`; a task one of them does
+    the leaf's caps it carries, its reserve and the rounds it gets from them (`rounds`: equal caps may run otherwise),
+    as `<case> <task>: <field> <a's> -> <b's>`; a task one of them does
     not create (the reserve deferred it, or a stop) as `only <scaffold>`. A summary line first."""
     lines: list[str] = []
     both = moved = 0
@@ -523,16 +219,6 @@ def proved_tasks(doc: Json) -> dict[str, Json]:
     return out
 
 
-def sorry_stop_round(sc: scaffold.Scaffold, p: Json) -> int | None:
-    """v26 (`sorry_fix_stop`): the round of a recorded moderate-hard proof, before the round that proved it, after
-    which the scaffold runs no fix round (`rounds.sorry_only`: refused for `sorry` alone, no claimed-false exit; the
-    recording keeps no NOTES.md per round, so none is taken to claim the step false); None when there is none."""
-    if not sc.sorry_fix_stop or not p.get("mh"):
-        return None
-    rs = cast(list[Json], p.get("rounds") or [])
-    return next((k + 1 for k, r in enumerate(rs[: int(p["round"]) - 1]) if rounds.sorry_only(r)), None)
-
-
 # A round ends at the first step boundary past its minute cap, so a recorded round can use a little more than the cap
 # it ran under (part of one step's overrun): a proof whose minutes exceed its recorded cap by at most this many
 # model-minutes was made under that cap, and the same cap (or more) funds it. A smaller cap does not.
@@ -545,10 +231,17 @@ def short(funded: float, used: float, cap: float) -> bool:
     return used > funded and not (funded >= cap and used - cap <= OVERRUN_MIN)
 
 
+# The scaffold whose funding stands for a recorded proving task's own when that scaffold is retired: v23's recorded
+# proofs get the same row under v27 (the same posted caps, reserve and fix rounds; the step floors raise no round 1
+# of theirs), and v24's differ only in usable minutes (110 for 95), all above what those proofs used.
+RETIRED_FUNDING = "v27"
+
+
 def _recorded_row(p: Json) -> BT.Row:
-    """The funding the recorded proving task ran under: its own spec under its own scaffold."""
+    """The funding the recorded proving task ran under: its own spec under its own scaffold (research's v21 tasks ran
+    as the package's v22 runs them; a retired scaffold's as `RETIRED_FUNDING`)."""
     sp = cast(Json, p["spec"])
-    name = RAC.SAME_AS[str(sp["scaffold"])]  # research's v21 tasks ran as the package's v22 runs them
+    name = RAC.SAME_AS.get(str(sp["scaffold"]), RETIRED_FUNDING)
     sc = scaffold.load(cast(scaffold.ScaffoldName, name))
     return BT.row_of(sc, "riskiest step", {**sp, "scaffold": name}, None, 0.0)
 
@@ -556,8 +249,7 @@ def _recorded_row(p: Json) -> BT.Row:
 def proof_losses(doc: Json, name: str, res: dict[str, Json], base: dict[str, Json] | None = None) -> list[str]:
     """Recorded proofs scaffold `name` would not have funded: a recorded proving task it creates with fewer usable
     minutes than the proof used, round 1 shorter than the proof's round 1 used (whichever round proved it), fewer
-    rounds than the proof took (or a continuation its first round would not have started), a fix round the proof
-    needed after a round its scaffold runs none after (`sorry_stop_round`); and, given the base scaffold's decisions
+    rounds than the proof took; and, given the base scaffold's decisions
     (`base`), a recorded proving task the base creates and `name` does not (deferred, dropped). Minutes are short
     when they fall short by more than `OVERRUN_MIN`."""
     sc = scaffold.load(cast(scaffold.ScaffoldName, name))
@@ -583,11 +275,6 @@ def proof_losses(doc: Json, name: str, res: dict[str, Json], base: dict[str, Jso
                 why.append(f"round 1 {r.r1} min < {first} the proof's round 1 used")
             if n > r.rounds:
                 why.append(f"proved in round {n}, but the task runs at most {r.rounds}")
-            elif n > 1 and r.cont_min is not None and not steps.continuation_due(cast(Json, p["first"])):
-                why.append(f"proved in round {n}, but round 1 would start no continuation")
-            stop_at = sorry_stop_round(sc, p)
-            if stop_at is not None:
-                why.append(f"proved in round {n}, but round {stop_at} left only `sorry`: no fix round follows it")
             if why:
                 out.append(f"{k} {i}: " + "; ".join(why))
     return out
@@ -637,21 +324,23 @@ def new_stops(doc: Json, ra: dict[str, Json], rb: dict[str, Json]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    doc = RAC.load()
+    every = RAC.combined(RAC.load(), RAC.load_runs())  # both parts, as the tests decide them
     if argv[:1] == ["budget"] and len(argv) == 3:
         a, b = argv[1], argv[2]
-        every = RAC.combined(doc, RAC.load_runs())  # the report covers both parts, as the tests do
         with tempfile.TemporaryDirectory() as td:
             ra, rb = decided(every, Path(td) / a, a), decided(every, Path(td) / b, b)
         print(budget_report(a, b, ra, rb), end="")
         return 0
+    out: dict[str, dict[str, str]] = {}
     with tempfile.TemporaryDirectory() as td:
-        res = decided(doc, Path(td), "v23")
-    errors = sorted(k for k, v in res.items() if "error" in v)
-    if errors:
-        print(f"{len(errors)} cases raised: {errors[:3]}", file=sys.stderr)
-        return 1
-    print(json.dumps({"scaffold": "v23", "cases": digests(res)}, indent=1))
+        for name in scaffold.SCAFFOLDS:
+            res = decided(every, Path(td) / name, name)
+            errors = sorted(k for k, v in res.items() if "error" in v)
+            if errors:
+                print(f"{name}: {len(errors)} cases raised: {errors[:3]}", file=sys.stderr)
+                return 1
+            out[name] = digests(res)
+    print(json.dumps({"scaffolds": out}, indent=1, sort_keys=True))
     return 0
 
 

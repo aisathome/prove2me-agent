@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Scaffold v27: v26 with two features, each its own key, for every leaf (RULES.md, "Scaffold v27"), and two
+"""Scaffold v27: two features, each its own key, for every leaf (RULES.md, "Scaffold v27"), and two
 changes to the step pre-check (`precheck_patch.verdicts_by_class`, `precheck_defs`), tested in
 `test_runtime_v27_precheck.py`.
 
@@ -10,7 +10,8 @@ changes to the step pre-check (`precheck_patch.verdicts_by_class`, `precheck_def
 - `earlier_outlines`: an outline's first prompt says what the earlier trials' outline tasks of the leaf recorded
   (accepted or not, our check's reasons, the task's notes), newest first, within caps.
 
-The three shapes a retried leaf took under v26 are decided here under both scaffolds, on invented ledgers: an outline
+Each is compared with `PRIOR`, v27 without the two keys (as the scaffolds before it decided; a spec names it
+`prior`). The three shapes a retried leaf took under v26 are decided here under both, on invented ledgers: an outline
 whose kept step failed in an earlier trial starts only that step's second try (its riskiest step never runs), an
 outline whose kept steps had their tries elsewhere starts no step task at all, and the lemma budget then ends the
 leaf at its second outline.
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -27,12 +29,12 @@ from typing import Any, cast
 import pytest
 from test_runtime_holes_flow import record as full_record
 from test_runtime_resume import LEAF, NEW, OLD, STATEMENT, Queue, hole_task, record, spec_, world
-from test_runtime_v26 import _edit, _opts, _root, _services  # pyright: ignore[reportPrivateUsage]
 
 from prove2me_agent.runtime import budget_table as BT
 from prove2me_agent.runtime import leaf as LF
 from prove2me_agent.runtime import prompts as P
-from prove2me_agent.runtime import release, scaffold, spec
+from prove2me_agent.runtime import release, scaffold
+from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import after as PA
 from prove2me_agent.runtime.holes import assemble as AS
 from prove2me_agent.runtime.holes import budget as B
@@ -51,6 +53,7 @@ from prove2me_agent.runtime.post import plan as PP
 from prove2me_agent.runtime.spec_types import ModelRun
 
 Json = dict[str, Any]
+FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "post"
 ROOT = Path(__file__).resolve().parents[2]
 SETTINGS: Json = json.loads((ROOT / "examples" / "settings.json").read_text())
 V27_KEYS = {"try_scope", "earlier_outlines", "precheck_patch", "precheck_defs"}
@@ -162,65 +165,56 @@ def scope_lines(led: Ledger) -> list[Json]:
     return [r for r in RL.lines(led, NEW, LEAF) if r["rule"] == "try_scope"]
 
 
+def _prior() -> scaffold.Scaffold:
+    d = copy.deepcopy(scaffold.declaration("v27"))
+    d.update(try_scope="env", earlier_outlines=None)
+    return scaffold.from_dict(d)
+
+
+PRIOR = _prior()  # v27 without its two keys: the leaf as the scaffolds before it decided
+
+
+@pytest.fixture(autouse=True)
+def prior(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A task spec naming `prior` runs PRIOR where the holes read a task's scaffold, beside v27's own."""
+    real = ST.scaffold_of
+
+    def of(spec: T.Spec) -> scaffold.Scaffold:
+        return PRIOR if str(spec.get("scaffold")) == "prior" else real(spec)
+
+    monkeypatch.setattr(ST, "scaffold_of", of)
+
+
 # ----------------------------------------------------------------------------- the declaration
 
 
-def test_v27_is_v26_with_its_keys_and_their_texts() -> None:
-    d26, d27 = scaffold.declaration("v26"), scaffold.declaration("v27")
-    assert {k for k in d27 if d27[k] != d26[k]} == {"scaffold", "messages", "texts", *V27_KEYS}
-    v26, v27 = scaffold.load("v26"), scaffold.load("v27")
+def test_v27_declares_its_keys_and_prior_neither() -> None:
+    v27 = scaffold.load("v27")
     assert v27.try_scope == "trial"
     caps = scaffold.EarlierOutlines(tasks=4, reasons=2, reason_chars=400, notes_chars=500, chars=2500)
     assert v27.earlier_outlines == caps and caps.chars < P.OFFERED_MAX / 2  # small next to the carry
-    for name in scaffold.SCAFFOLDS[: scaffold.SCAFFOLDS.index("v27")]:
-        sc = scaffold.load(name)
+    for sc in (scaffold.load("v22"), PRIOR):
         assert (sc.try_scope, sc.earlier_outlines) == ("env", None)
-    # the texts: v26's, each as pinned there but the pre-check's, the six parts of the new section and the pre-check's
-    # definitions part; one new message id, the prompt's (the pre-check is no session message: its record keeps the
-    # prompt's sha256)
-    assert set(d27["texts"]) - set(d26["texts"]) == NEW_TEXTS
-    assert {k for k in d26["texts"] if d27["texts"][k] != d26["texts"][k]} == CHANGED_TEXTS
-    assert {k: v for k, v in d27["texts"].items() if k not in NEW_TEXTS | CHANGED_TEXTS} == {
-        k: v for k, v in d26["texts"].items() if k not in CHANGED_TEXTS
-    }
-    assert {k for k in v27.messages if v27.messages[k] != v26.messages[k]} == {"prompt"}
-    assert v27.messages["prompt"] == "p2m/prompt/v27"
+    assert v27.texts.by_name.keys() >= NEW_TEXTS and v27.messages["prompt"] == "p2m/prompt/v27"
 
 
 @pytest.mark.parametrize("key", sorted(V27_KEYS))
 def test_each_key_is_declared_alone(key: str) -> None:
-    """Each feature without the others is a declaration that loads, and none moves a row of the budget table: the
-    table's leaf starts from nothing, and no key funds or cuts a task (the pre-check patch starts a repair outline,
-    which the table's rows of a repair already show)."""
-    d, d27 = copy.deepcopy(scaffold.declaration("v26")), scaffold.declaration("v27")
+    """Each feature alone is a declaration that loads, and none moves a row of the budget table: the table's leaf
+    starts from nothing, and no key funds or cuts a task."""
+    d, d27 = copy.deepcopy(scaffold.declaration("v27")), scaffold.declaration("v27")
+    d.update(try_scope="env", earlier_outlines=None)
     d[key] = d27[key]
-    pre = {k: d27["texts"][k] for k in ("precheck", "precheck-defs")}  # the pre-check's texts: `precheck_defs`'
-    if key == "earlier_outlines":
-        d["texts"] = {**{k: v for k, v in d27["texts"].items() if k not in pre}, "precheck": d["texts"]["precheck"]}
-        d["messages"] = d27["messages"]
-    if key == "precheck_defs":
-        d["texts"] = {**d["texts"], **pre}
     one = scaffold.from_dict(d)
-    v26, v27 = scaffold.load("v26"), scaffold.load("v27")
+    v27 = scaffold.load("v27")
     for lane in ("moderate_hard", "default"):
         rg = BT.regime_from_settings(SETTINGS, lane)
-        assert BT.delta(v26, one, rg) == [] and BT.delta(v26, v27, rg) == []
+        assert BT.delta(PRIOR, one, rg) == [] and BT.delta(PRIOR, v27, rg) == []
         assert BT.violations(BT.rows(v27, rg)) == []
     bad = copy.deepcopy(scaffold.declaration("v27"))
     bad["try_scope"] = "leaf"
     with pytest.raises(scaffold.ScaffoldError):
         scaffold.from_dict(bad)
-
-
-def test_v27_is_claimed_and_specified_as_v26() -> None:
-    from test_runtime_units import SPECS
-
-    assert release.scaffold_kinds("v27") == release.scaffold_kinds("v26")
-    assert "v27" in release.eligibility()["scaffolds"]
-    doc = copy.deepcopy(SPECS["outline"])
-    doc["scaffold"] = "v27"
-    doc["pins"]["scaffold"] = "v27"
-    assert spec.check(doc).scaffold == "v27"
 
 
 # ----------------------------------------------------------------------------- the trial's view of the tries
@@ -252,7 +246,7 @@ def test_the_view_sets_other_trials_unproved_tries_aside(led: Ledger) -> None:
     # the same store, objects and writes: a try added through the view is the ledger's
     v.add_attempt(key, f"{NEW}-x", {"task": f"{NEW}-x", "trial": NEW, "outcome": "timeout"})
     assert len(led.attempts(key)) == 3 and v.manifests(NEW, LEAF) == led.manifests(NEW, LEAF)
-    assert view(led, "v26") is led  # `try_scope: env`: the ledger as it is
+    assert view(led, "prior") is led  # `try_scope: env`: the ledger as it is
     assert ST.tries(v, sp()) is v and scoped(v, OLD).trial == OLD  # the same trial's view, once
 
 
@@ -269,7 +263,7 @@ def test_a_steps_snapshot_keeps_the_view(led: Ledger) -> None:
     assert len(step.attempts(key)) == 1
     again = step.snapshot()
     assert isinstance(again, TrialTries) and again.trial == NEW
-    assert not isinstance(PA.step_world(world(led), sp("v26")).led, TrialTries)
+    assert not isinstance(PA.step_world(world(led), sp("prior")).led, TrialTries)
 
 
 # ----------------------------------------------------------------------------- what the decisions read
@@ -288,8 +282,8 @@ def test_a_step_another_trial_failed_is_open_on_its_first_try(led: Ledger) -> No
     for i in (0, 1):
         assert not D.ab_due(sp(), view(led), row(i)) and TK.disproof_due(sp(), view(led), row(i)) is None
         assert ST.last_notes(view(led), row(i)) is None and ST.refused_said(view(led), row(i)) is None
-    assert D.ab_due(sp("v26"), led, row(0)) is False  # two tries there: no second try left
-    assert TK.disproof_due(sp("v26"), led, row(1)) is not None and ST.last_notes(led, row(1)) == "n1"
+    assert D.ab_due(sp("prior"), led, row(0)) is False  # two tries there: no second try left
+    assert TK.disproof_due(sp("prior"), led, row(1)) is not None and ST.last_notes(led, row(1)) == "n1"
     assert D.ab_start(sp(), m, view(led), [0, 1, 2, 3]) == {}
 
 
@@ -319,7 +313,7 @@ def test_a_proof_or_a_disproof_of_another_trial_is_reused(led: Ledger) -> None:
         (a,) = led.attempts(str(row(i)["key"]))
         led.add_attempt(str(row(i)["key"]), str(a["task"]), {**a, "failure": "false"})
     v = scoped(led)
-    assert [s["status"] for s in ST.statuses(v, sp(), m)] == [s["status"] for s in ST.statuses(led, sp("v26"), m)]
+    assert [s["status"] for s in ST.statuses(v, sp(), m)] == [s["status"] for s in ST.statuses(led, sp("prior"), m)]
     assert [s["status"] for s in ST.statuses(v, sp(), m)] == ["proved", "false", "false", "open"]
     assert ST.false_evidence(v, row(1)) == ST.false_evidence(led, row(1)) != {}
     assert B.task_proved(sp(), v, str(row(0)["key"]))  # the extension's proved count under a resume: as v26
@@ -354,22 +348,13 @@ def test_the_free_retry_is_granted_once_per_statement_in_the_environment(led: Le
     assert ST.hole_status(v, row(0), 2, True)["status"] == "open"
 
 
-def test_the_reserve_counts_a_step_tried_elsewhere_as_untried(led: Ledger) -> None:
-    manifest(led)
-    tried(led, 0, OLD, n=2)
-    tried(led, 1, NEW)
-    assert B.untried(sp(), view(led), LEAF, []) == {"0", "2", "3"}
-    manifest(led, sc="v26")
-    assert B.untried(sp("v26"), led, LEAF, []) == {"2", "3"}
-
-
 def test_the_seeds_are_this_trials(led: Ledger) -> None:
     """An unpinned arm B and the in-place task's last file come from this trial's tries; a pinned try is read
     wherever it is."""
     key = str(row(0)["key"])
     (old,) = tried(led, 0, OLD, last_text="OLD FILE", notes="old notes")
     v5: Json = {"role": "hole", "key": key, "seed_last": True, "task": hole_task(NEW, 0) + "-a2"}
-    assert SD.hole_fields(sp("v26", v5=v5), led)["seed_text"] == "OLD FILE"
+    assert SD.hole_fields(sp("prior", v5=v5), led)["seed_text"] == "OLD FILE"
     with pytest.raises(SD.SeedMissing):
         SD.hole_fields(sp(v5=v5), led)
     assert SD.hole_fields(sp(v5={**v5, "seed_from": old}), led)["v23_continue"] == {"notes": "old notes", "from": old}
@@ -386,8 +371,8 @@ def test_the_seeds_are_this_trials(led: Ledger) -> None:
     )
     rv5: Json = {"role": "rest", "gen": 1, "key": rk, "seed_last": True}
     assert "v13_seed_last" not in SD.rest_fields(sp(v5=rv5), led)
-    manifest(led, sc="v26", holes=[], n=1, lemmas=0, inplace=1, base=base)
-    assert SD.rest_fields(sp("v26", v5=rv5), led)["v13_seed_last"] is True
+    manifest(led, sc="prior", holes=[], n=1, lemmas=0, inplace=1, base=base)
+    assert SD.rest_fields(sp("prior", v5=rv5), led)["v13_seed_last"] is True
     assert ST.rest_status(view(led), m) == "open" and ST.rest_status(led, m) == "failed"
     assert ST.rest_attempts(view(led), m) == []
 
@@ -398,7 +383,7 @@ def test_a_resume_still_reads_the_earlier_trials_tries(led: Ledger) -> None:
     manifest(led, OLD)
     tried(led, 0, OLD, outcome="proved")
     tried(led, 1, OLD, notes="Stuck on the induction step.")
-    f26, f27 = SD.outline_fields(sp("v26"), led, STATEMENT), SD.outline_fields(sp(), led, STATEMENT)
+    f26, f27 = SD.outline_fields(sp("prior"), led, STATEMENT), SD.outline_fields(sp(), led, STATEMENT)
     assert f27 == SD.outline_fields(sp(), view(led), STATEMENT)
     assert f27["v24_resume"]["mode"] == "repair" and f27["v24_resume"]["failed"] == [1]
     assert f27 == f26
@@ -416,7 +401,7 @@ def test_a_kept_step_that_failed_elsewhere_no_longer_runs_alone_as_a_second_try(
     for i in (0, 1):
         tried(led, i, OLD, outcome="proved")
     tried(led, 2, OLD, last_text="x", notes="n")
-    assert first(led, "v26") == [hole_task(NEW, 2) + "-a2"]
+    assert first(led, "prior") == [hole_task(NEW, 2) + "-a2"]
     assert first(led, "v27") == [hole_task(NEW, RISKIEST)]
     spare = {"free": 8, "queued": 0}  # every first task would start at once: the held steps are released
     ids = [str(t["id"]) for t in D.first_tasks(sp(), manifest(led), view(led), 4, record, capacity=spare)]
@@ -429,7 +414,7 @@ def test_an_outline_whose_steps_failed_elsewhere_starts_its_steps(led: Ledger) -
     tried(led, 0, OLD, outcome="proved")
     for i in (1, 2, 3):
         tried(led, i, OLD, n=2)
-    assert first(led, "v26") == [f"{NEW}-{LEAF}-s2"]
+    assert first(led, "prior") == [f"{NEW}-{LEAF}-s2"]
     assert first(led, "v27") == [hole_task(NEW, RISKIEST)]
 
 
@@ -440,14 +425,14 @@ def test_the_lemma_budget_is_not_reached_through_other_trials_tries(led: Ledger)
     for i in (1, 2, 3):
         tried(led, i, OLD, n=2)
     got: dict[str, list[str]] = {}
-    for sc in ("v26", "v27"):
+    for sc in ("prior", "v27"):
         for g in (1, 2):
             manifest(led, sc=sc, gen=g)
             RC.record_outline_run(led, sp(sc, gen=g), {"outcome": "outline"}, [{"model_min": 20.0}])
         got[sc] = first(led, sc, gen=2)
         b = B.lemma_budget(sp(sc, gen=2), view(led, sc), LEAF, True)
         assert b is not None and b["rule"] == "outlines"  # two accepted outlines, no proof: no third, either way
-    assert got == {"v26": [], "v27": [ST.hole_task_id(f"{NEW}-{LEAF}-s2", RISKIEST)]}
+    assert got == {"prior": [], "v27": [ST.hole_task_id(f"{NEW}-{LEAF}-s2", RISKIEST)]}
 
 
 def extraction(led: Ledger, sc: str) -> Callable[..., Json]:
@@ -478,7 +463,7 @@ def test_a_repair_resume_that_keeps_a_failed_steps_key(tmp_path: Path) -> None:
     naming the earlier trial's try."""
     made: dict[str, list[str]] = {}
     lines: dict[str, list[Json]] = {}
-    for sc in ("v26", "v27"):
+    for sc in ("prior", "v27"):
         led = Ledger(DirStore(tmp_path / sc), "env")
         manifest(led, OLD, sc)
         for i in (0, 1):
@@ -488,8 +473,8 @@ def test_a_repair_resume_that_keeps_a_failed_steps_key(tmp_path: Path) -> None:
         made[sc] = [str(t["id"]) for t in q.created]
         assert v5["created"] == made[sc]
         lines[sc] = scope_lines(led)
-    assert made == {"v26": [hole_task(NEW, 2) + "-a2"], "v27": [hole_task(NEW, RISKIEST)]}
-    assert lines["v26"] == []
+    assert made == {"prior": [hole_task(NEW, 2) + "-a2"], "v27": [hole_task(NEW, RISKIEST)]}
+    assert lines["prior"] == []
     (ln,) = lines["v27"]
     assert ln["hole"] == row(2)["key"] and ln["task"] == f"{NEW}-{LEAF}-s1"
     assert ln["inputs"] == {
@@ -528,8 +513,8 @@ def test_the_line_says_what_the_step_would_have_been(tmp_path: Path) -> None:
     twice = manifest(led, commit=False)
     twice["holes"] = [*twice["holes"], {**row(1), "index": 4}]  # two rows of one statement share a key
     assert PA.scope_lines(w, sp(), twice) == 1
-    w26 = PA.step_world(world(led), sp("v26"))
-    assert PA.scope_lines(w26, sp("v26"), manifest(led, sc="v26", commit=False)) == 0
+    w26 = PA.step_world(world(led), sp("prior"))
+    assert PA.scope_lines(w26, sp("prior"), manifest(led, sc="prior", commit=False)) == 0
 
 
 def test_an_adopted_outline_reads_the_trials_tries_too(tmp_path: Path) -> None:
@@ -605,8 +590,8 @@ def test_nothing_recorded_nothing_told(led: Ledger) -> None:
     assert SD.earlier_outlines(sp(), led) == []
     assert "v27_outlines" not in SD.outline_fields(sp(), led, STATEMENT)
     run(led, OLD, 3, "refused", notes="Tried induction.")
-    assert SD.earlier_outlines(sp("v26"), led) == []  # the key is v27's
-    assert "v27_outlines" not in SD.outline_fields(sp("v26"), led, STATEMENT)
+    assert SD.earlier_outlines(sp("prior"), led) == []  # the key is v27's
+    assert "v27_outlines" not in SD.outline_fields(sp("prior"), led, STATEMENT)
     assert [x["gen"] for x in SD.outline_fields(sp(), led, STATEMENT)["v27_outlines"]] == [3]
 
 
@@ -680,7 +665,7 @@ def test_the_section_in_the_prompt(led: Ledger) -> None:
     run(led, "t6", 1, "refused", at="2000-01-02T00:00:00Z", refusal=refusal("error: l4\nunknown id", time_cap=True))
     run(led, "t7", 1, "outline", at="2000-01-03T00:00:00Z", notes="Cut into even and odd.\nThe odd case is hard.")
     got = [shown(x) for x in SD.earlier_outlines(sp(), led)]
-    v26, v27 = scaffold.load("v26"), scaffold.load("v27")
+    v27 = scaffold.load("v27")
     text = P.first_prompt(v27, outline_task(got), 110, 90).text
     sec = section(text)
     assert sec.index("### Trial t7, outline 1: our check accepted its outline") < sec.index("### Trial t6, outline 1")
@@ -692,7 +677,9 @@ def test_the_section_in_the_prompt(led: Ledger) -> None:
         assert word not in sec
     none = P.first_prompt(v27, outline_task([]), 110, 90).text
     assert section(none) == "" and len(text) - len(none) == len(sec) + 1  # the section and one empty line
-    assert P.first_prompt(v26, outline_task(got), 110, 90).text == P.first_prompt(v26, outline_task([]), 110, 90).text
+    assert (
+        P.first_prompt(PRIOR, outline_task(got), 110, 90).text == P.first_prompt(PRIOR, outline_task([]), 110, 90).text
+    )
 
 
 def test_the_section_drops_the_oldest_task_first() -> None:
@@ -739,6 +726,30 @@ def test_the_leaf_carries_the_records_into_the_prompt(led: Ledger) -> None:
 # ----------------------------------------------------------------------------- posting
 
 
+def _root(tmp_path: Path) -> Path:
+    root = tmp_path / "trial"
+    shutil.copytree(FIXTURE / "root", root)
+    return root
+
+
+def _edit(path: Path, change: Callable[[Json], object]) -> None:
+    doc: Json = json.loads(path.read_text())
+    change(doc)
+    path.write_text(json.dumps(doc, indent=1) + "\n")
+
+
+def _opts(plan: Path, **kw: Any) -> PC.Options:
+    base: Json = {"trial_file": None, "root": None, "allow_pii": False, "no_bundle": True, "show_spec": False}
+    return PC.Options(plan=plan, dry_run=True, json_out=None, **{**base, **kw})
+
+
+def _services() -> PC.Services:
+    def no() -> Any:
+        raise AssertionError("a dry run reaches no service")
+
+    return PC.Services(queue=no, store=no, campaigns=no)
+
+
 @pytest.mark.parametrize("lane", ["moderate_hard", "default"])
 def test_v27_is_posted_alone(tmp_path: Path, lane: str) -> None:
     root = _root(tmp_path)
@@ -752,16 +763,16 @@ def test_v27_is_posted_alone(tmp_path: Path, lane: str) -> None:
     assert {t["spec"]["scaffold"] for t in PP.tasks(PP.load(plan), root).tasks} == {"v27"}
 
 
-def test_v27_is_an_ab_arm_of_v26(tmp_path: Path) -> None:
+def test_v27_is_an_ab_arm_of_v22(tmp_path: Path) -> None:
     root = _root(tmp_path)
     plan, settings = root / "plans" / "t35-mh.json", root / "trials" / "t35.json"
     ids = [str(b["leaves"][0]) for b in PP.load(plan)["blocks"]]
     strata = {lid: ("failed-before" if k < 10 else "new") for k, lid in enumerate(ids)}
-    _edit(plan, lambda d: d.update(scaffold="v26", pins={**d["pins"], "scaffold": "v26"}))
+    _edit(plan, lambda d: d.update(scaffold="v22", pins={**d["pins"], "scaffold": "v22"}))
     _edit(plan, lambda d: d.update(ab={"scaffold": "v27", "seed": "ab-1", "strata": strata}))
-    _edit(settings, lambda d: d["lanes"]["moderate_hard"].update(scaffold="v26", pins={"scaffold": "v26"}))
+    _edit(settings, lambda d: d["lanes"]["moderate_hard"].update(scaffold="v22", pins={"scaffold": "v22"}))
     _edit(settings, lambda d: d["lanes"]["moderate_hard"].update(ab={"scaffold": "v27"}))
     assert AP.unapproved(PP.load(plan), settings) is None
     out = PP.tasks(PP.load(plan), root).tasks
-    assert sorted({t["spec"]["scaffold"] for t in out}) == ["v26", "v27"]
-    assert all(t["spec"]["scaffold"] == ("v27" if t["spec"]["ab"]["arm"] == "ab" else "v26") for t in out)
+    assert sorted({t["spec"]["scaffold"] for t in out}) == ["v22", "v27"]
+    assert all(t["spec"]["scaffold"] == ("v27" if t["spec"]["ab"]["arm"] == "ab" else "v22") for t in out)

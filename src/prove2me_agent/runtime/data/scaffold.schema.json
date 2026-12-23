@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/aisathome/prove2me-agent/runtime/scaffold.schema.json",
   "title": "A proving scaffold: every setting the runtime applies, with no defaults",
-  "description": "RULES.md, part \"Runtime\", gives the reason for each setting. Every key is required and no other key is allowed.",
+  "description": "RULES.md, part \"Runtime\", gives the reason for each setting. Every key is required and no other key is allowed. A switch is a key that can be off: null, false, or the value its `x-off` names; a switch every running scaffold declares off is dead code (tests/unit/test_runtime_retired.py).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -41,19 +41,11 @@
     "second_try",
     "rule_log",
     "depth_gate",
-    "budget_exit_message",
-    "stray_action_watch",
-    "step_continuation",
     "resume",
-    "stop_loss",
     "depth_first",
-    "sibling_reserve_min",
-    "step_order",
-    "outline_cap",
     "first_step_stop",
     "step_floors",
     "first_outline_stop",
-    "sorry_fix_stop",
     "try_scope",
     "earlier_outlines",
     "precheck_defs",
@@ -64,10 +56,6 @@
     "scaffold": {
       "enum": [
         "v22",
-        "v23",
-        "v24",
-        "v25",
-        "v26",
         "v27",
         "v28",
         "v29"
@@ -212,11 +200,6 @@
         "go-on": {
           "type": "string",
           "pattern": "^p2m/[a-z-]+/v[0-9]+$"
-        },
-        "stray-nudge": {
-          "type": "string",
-          "pattern": "^p2m/[a-z-]+/v[0-9]+$",
-          "description": "v24: declared by a scaffold that sends the stray-action message (stray_action_watch), and only then"
         }
       },
       "description": "the id each message records, by kind: the research runtime's id for the same text, so session logs compare. A changed text gets a new id in a new scaffold"
@@ -710,7 +693,8 @@
         "first_line",
         "anywhere"
       ],
-      "description": "where NOTES.md's claim that the step is false may stand"
+      "description": "where NOTES.md's claim that the step is false may stand",
+      "x-off": "first_line"
     },
     "active_ceiling": {
       "type": "object",
@@ -751,9 +735,7 @@
           "additionalProperties": false,
           "required": [
             "total_gpu_h",
-            "proved_frac",
-            "riskiest_min",
-            "max_left"
+            "proved_frac"
           ],
           "properties": {
             "total_gpu_h": {
@@ -764,23 +746,6 @@
               "type": "number",
               "exclusiveMinimum": 0,
               "maximum": 1
-            },
-            "riskiest_min": {
-              "type": "number",
-              "minimum": 0,
-              "description": "v24: the riskiest step's proof counts for the extension only when its task took at least this many model minutes (0: any)"
-            },
-            "max_left": {
-              "oneOf": [
-                {
-                  "type": "null"
-                },
-                {
-                  "type": "integer",
-                  "minimum": 1
-                }
-              ],
-              "description": "v24: `proved_frac` holds only with at most this many steps left (null: any)"
             }
           }
         }
@@ -823,7 +788,10 @@
             }
           }
         }
-      ]
+      ],
+      "x-off": {
+        "mode": "blank"
+      }
     },
     "rule_log": {
       "type": "boolean",
@@ -855,20 +823,8 @@
         }
       ]
     },
-    "budget_exit_message": {
-      "type": "boolean",
-      "description": "v24: the thinking budget's exit message in the model's own voice (the step execution's; false: the engine's own)"
-    },
-    "stray_action_watch": {
-      "type": "boolean",
-      "description": "v24: steps in a row that touch neither the workspace, Lean nor the check get the goal back (false: no such watch)"
-    },
-    "step_continuation": {
-      "type": "boolean",
-      "description": "v24: a step that ends its box with a compiling file is continued from that file, not restarted (false: v23's rounds and second tries)"
-    },
     "resume": {
-      "description": "v24, v25: a leaf an earlier trial ran starts from that trial's record: its outline adopted (with at least `min_proved` steps a model proved, no false step), else a fresh outline told which steps failed and why (null: off)",
+      "description": "v24: a leaf an earlier trial ran starts from that trial's record: its outline adopted (with at least `min_proved` steps a model proved, no false step), else a fresh outline told which steps failed and why (null: off)",
       "oneOf": [
         {
           "type": "null"
@@ -895,64 +851,12 @@
         }
       ]
     },
-    "stop_loss": {
-      "type": "boolean",
-      "description": "v24: a leaf ends when its first step run in the trial fails with no file to continue from, a step gets no second try from an empty file, and no outline is written again from nothing (each stop a leaf_stop line)"
-    },
     "depth_first": {
       "type": "boolean",
-      "description": "v24, v25: a leaf's follow-up tasks are created at its trial's band, ahead of every leaf's first task"
-    },
-    "sibling_reserve_min": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "v24: model minutes kept for each untried sibling step before a task is funded past its round 1 (0: none)"
-    },
-    "step_order": {
-      "enum": [
-        "outline",
-        "shortest"
-      ],
-      "description": "the order a decision's steps are created and funded in after the riskiest: the outline's (v22, v23) or the shortest statement first (v24)"
-    },
-    "outline_cap": {
-      "description": "v24: the leaf's first outline's caps at most (its children keep the plan's), and a repair outline's minutes (null: the plan's caps)",
-      "oneOf": [
-        {
-          "type": "null"
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "first_min",
-            "fix_rounds",
-            "fix_min",
-            "repair_min"
-          ],
-          "properties": {
-            "first_min": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "fix_rounds": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "fix_min": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "repair_min": {
-              "type": "integer",
-              "minimum": 1
-            }
-          }
-        }
-      ]
+      "description": "v24: a leaf's follow-up tasks are created at its trial's band, ahead of every leaf's first task"
     },
     "first_step_stop": {
-      "description": "v23, v25, v26: what follows a moderate-hard leaf's first step when its first try failed and no step of the trial is proved: end the leaf, unless the step was shown or said false and `falsity_min` minutes are free (one plan repair), its round 1 had under `fair_min` minutes, or the awake ceiling cut it under `ceiling_min` model minutes (v23's second try). Each such decision writes a `first_step` rule line; `apply`: the decision follows it (v26), else the line only says what it would be (null: neither)",
+      "description": "v26: what follows a moderate-hard leaf's first step when its first try failed and no step of the trial is proved: end the leaf, unless the step was shown or said false and `falsity_min` minutes are free (one plan repair), its round 1 had under `fair_min` minutes, or the awake ceiling cut it under `ceiling_min` model minutes (v23's second try). Each such decision writes a `first_step` rule line (null: off)",
       "oneOf": [
         {
           "type": "null"
@@ -961,16 +865,11 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "apply",
             "falsity_min",
             "fair_min",
             "ceiling_min"
           ],
           "properties": {
-            "apply": {
-              "type": "boolean",
-              "description": "the decision follows the rule (false: the rule line only)"
-            },
             "falsity_min": {
               "type": "integer",
               "minimum": 0,
@@ -1037,16 +936,13 @@
         }
       ]
     },
-    "sorry_fix_stop": {
-      "type": "boolean",
-      "description": "off in every scaffold (v26 included): when on, a moderate-hard leaf's hole or in-place task gets no fix round after a round refused for `sorry` alone with no claim that the step is false (fix rounds follow Lean's errors only)"
-    },
     "try_scope": {
       "enum": [
         "env",
         "trial"
       ],
-      "description": "whose tries of a step a leaf's decisions count. `env`: every try of the statement in the environment, whichever trial made it. `trial` (v27): this trial's only, so a step an earlier trial failed is open again, on its first try, with no second try or disproof attempt due and counted as untried; the proofs, the steps shown or claimed false and the free retry after an end that was not the model's stay the environment's. Each step with tries set aside writes a `try_scope` rule line"
+      "description": "whose tries of a step a leaf's decisions count. `env`: every try of the statement in the environment, whichever trial made it. `trial` (v27): this trial's only, so a step an earlier trial failed is open again, on its first try, with no second try or disproof attempt due and counted as untried; the proofs, the steps shown or claimed false and the free retry after an end that was not the model's stay the environment's. Each step with tries set aside writes a `try_scope` rule line",
+      "x-off": "env"
     },
     "earlier_outlines": {
       "description": "v27: an outline task's first prompt says what the earlier trials' outline tasks of the leaf recorded (accepted or not, our check's reasons, the task's notes), newest first: at most `tasks` tasks, of each its last `reasons` reasons of `reason_chars` characters and `notes_chars` characters of notes, `chars` characters in all, the oldest task dropped first (null: no such section)",

@@ -102,17 +102,20 @@ by file and sha256: loading it fails when a file is missing or changed. A change
 scaffold pins; a new branch gets a new case there.
 
 What a task gets in time and rounds follows the same rule: `tests/snapshots/test_budget_table.py` holds every
-scaffold's budget table at a trial's production settings (`runtime/budget_table.py`), so a change to a budget, round
-or stop rule shows as the minutes a task now gets. The table's invariants (`tests/unit/test_runtime_budget_table.py`)
-and the replay's budget report and recorded-proof checks (`tests/regression/test_runtime_after.py`) hold for every new
-scaffold; a unit test of a budget rule also runs it at the production values, not only at small test values.
+running scaffold's budget table at a trial's production settings (`runtime/budget_table.py`), so a change to a budget, round
+or stop rule shows as the minutes a task now gets. The table's invariant (`tests/unit/test_runtime_budget_table.py`)
+and the replay's digests, budget report and recorded-proof checks (`tests/regression/test_runtime_after.py`) hold for
+every running scaffold; a unit test of a budget rule also runs it at the production values, not only at small test values.
 
 **Scaffold checks.** A new scaffold (or a change to a decision, budget, round or stop rule) passes all of these
 before a trial runs it:
 
 - its budget table snapshot (`tests/snapshots/test_budget_table.py`), read like code;
-- the table's invariants (`tests/unit/test_runtime_budget_table.py`);
-- the replay of the recorded tasks: the budget report and no lost recorded proof (`tests/regression/test_runtime_after.py`);
+- the table's invariant (`tests/unit/test_runtime_budget_table.py`);
+- the replay of the recorded tasks: the budget report and no lost recorded proof (`tests/regression/test_runtime_after.py`),
+  and its decisions and rounds in the committed digests (`tests/expected/runtime-after-decisions.json`,
+  `tests/expected/runtime-rounds.json`): add the new scaffold's with `python tests/runtime_scaffold_oracle.py` and
+  `python tests/runtime_rounds_oracle.py`, and a running scaffold's digest moves only with a change meant to move it;
 - the outcome simulator's gate against its predecessor (`tests/unit/test_runtime_simulate.py`): register the scaffold
   and its predecessor in `runtime/data/simulate.json`, and read `p2m-runtime simulate --scaffold <it>`. A verdict
   that fails stands only with an override whose `why` says what was measured and accepted. When the regression
@@ -186,6 +189,33 @@ The tests have four layers:
   more real data.
 - Without the network the regression tests skip and say why. CI sets `P2M_CORPUS_REQUIRED=1`, so there they never
   skip.
+
+## Retiring a scaffold
+
+The package keeps two lists (`runtime/scaffold.py`): the scaffolds that can run a task (`ScaffoldName`, `SCAFFOLDS`)
+and the names that are only known (`RETIRED`). A scaffold retires when no lane runs it and no trial plans it; the
+maintainer decides, from the gateway's open tasks (none may name it). One pull request does all of this:
+
+1. Move its name from `ScaffoldName` to `RETIRED`, and take it out of the schemas' scaffold enums
+   (`data/scaffold.schema.json`, `data/task-spec.schema.json`) and of `data/simulate.json` (a scaffold whose
+   predecessor it was is gated against a running one instead).
+2. Delete its declaration (`data/scaffolds/<name>.json`) and every text under `data/prompts/` that no running scaffold
+   pins (`tests/unit/test_runtime_units.py` fails on one that stays).
+3. Delete its tests, snapshots (`uv run pytest tests/snapshots --snapshot-update` drops the unused ones), budget
+   reports (`tests/expected/runtime-budget-<it>-*.txt`) and its entries in the expected digests; a test that used it
+   only as a "feature off" control builds that control from a running declaration with the keys nulled
+   (`scaffold.from_dict`, run under `simulate.as_declared`).
+4. Delete every feature no running scaffold turns on, with its schema key and the `Scaffold` field
+   (`tests/unit/test_runtime_retired.py` fails on a switch every running scaffold declares off; an enum switch names
+   its off value with `x-off` in the schema). A key a running scaffold declares on stays, whatever scaffold added it.
+5. Check that nothing a running scaffold does moved: its budget table (`p2m-runtime budget-table --scaffold <it>`),
+   its decisions and rounds on the recorded tasks (the two digests files, unchanged), and `p2m-runtime simulate`.
+
+What stays readable: old records. A spec, plan or claimed task naming a retired scaffold is refused with a message
+that says it is retired (`scaffold.unknown`), but the summary, the task list, reconcile and the hole ledger still read
+its tasks: a scaffold name there is a label, and a rule line it wrote (the `first_step` shadow lines of v23 and v25,
+`holes/rules.shadow`) is still read as it was written. The reason is in
+[RULES.md, The contract](RULES.md#the-contract-specpy-scaffoldpy-templatespy).
 
 ## Pull requests
 

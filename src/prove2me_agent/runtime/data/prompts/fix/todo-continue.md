@@ -1,1 +1,0 @@
-State each remaining gap as its own lemma above `solution`: the goal printed above is its statement, with the hypotheses it uses. Prove it by `sorry` for now and use it where the gap was, then run `p2m-check` (shell `timeout: 900000`): the file must still build. Then prove the lemmas one at a time, **in `{sol}` itself**, running `p2m-check` after each.

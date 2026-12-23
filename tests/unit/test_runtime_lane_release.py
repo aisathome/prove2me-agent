@@ -348,7 +348,7 @@ def test_post_kind_pins_every_task_and_its_follow_ups_keep_it(tmp_path: Path) ->
     # a follow-up task of the leaf (made by the child from the first task's spec) keeps the canary kind
     follow = G.task_record(tasks[0]["spec"], "t35-x-h1", "a hole", 1, "hole", gen=1, parent=tasks[0]["id"])
     assert follow["kind"] == R.CANARY_KIND
-    with pytest.raises(SystemExit, match="--kind p2m-v99: a task of scaffold v23 is claimed as p2m-v17 or p2m-v18"):
+    with pytest.raises(SystemExit, match="--kind p2m-v99: a task of scaffold v27 is claimed as p2m-v17 or p2m-v18"):
         post(tmp_path, kind="p2m-v99")
 
 

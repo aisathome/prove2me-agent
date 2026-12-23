@@ -1,4 +1,4 @@
-# prompt (p2m/prompt/v23), v23, as a diff from the same leaf without it
+# prompt (p2m/prompt/v27), v23, as a diff from the same leaf without it
 
 --- v22
 +++ ab-arm-b-unseeded

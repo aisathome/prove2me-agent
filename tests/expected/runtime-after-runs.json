@@ -1,16 +1,16 @@
 {
  "scaffold": "recorded",
  "counts": {
-  "cases": 278,
-  "roles": {"asm": 14, "hole": 156, "rest": 8, "skeleton": 100},
-  "writes": 723,
-  "created": {"asm": 14, "hole": 152, "rest": 8, "skeleton": 32},
-  "created_all": 216,
-  "cancelled": 1,
-  "lean_runs": 42,
-  "prechecks": 77,
-  "scaffolds": {"v22": 52, "v23": 176, "v24": 50}
+  "cases": 52,
+  "roles": {"asm": 2, "hole": 28, "rest": 7, "skeleton": 15},
+  "writes": 92,
+  "created": {"asm": 2, "hole": 25, "rest": 7, "skeleton": 6},
+  "created_all": 40,
+  "cancelled": 0,
+  "lean_runs": 6,
+  "prechecks": 9,
+  "scaffolds": {"v22": 52}
  },
- "same_as_research": 278,
- "digest": "af8a3981a6a2c121bec8ec6150130b55a8f345492e3a4743cc8522b92592d675"
+ "same_as_research": 52,
+ "digest": "9749c8a5a73ec42b778a4d441d3ec76b028ec04635c9d5f691b2e6afba428fa4"
 }

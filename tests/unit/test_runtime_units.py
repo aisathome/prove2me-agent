@@ -85,12 +85,13 @@ def test_no_template_file_starts_with_a_licence_comment() -> None:
 def test_v22_loads_with_every_text_it_pins() -> None:
     sc = scaffold.load("v22")
     assert sc.scaffold == "v22"
-    assert set(sc.messages) == set(templates.MESSAGE_KINDS) - templates.OPTIONAL_KINDS
+    assert set(sc.messages) == set(templates.MESSAGE_KINDS)
     assert set(sc.texts.by_name) == set(scaffold.declaration("v22")["texts"])
     assert sc.texts.text("first-edit").startswith("Work in `{sol}` now")
     assert sc.session.first_edit_step == 8
     assert sc.outline.max_holes == 12
-    assert scaffold.SCAFFOLDS == ("v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29")
+    assert scaffold.SCAFFOLDS == ("v22", "v27", "v28", "v29")
+    assert {"v23", "v24", "v25", "v26"} == scaffold.RETIRED and not scaffold.RETIRED & set(scaffold.SCAFFOLDS)
 
 
 def test_every_prompt_file_is_pinned_by_a_shipped_scaffold() -> None:

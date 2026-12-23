@@ -209,13 +209,13 @@ def _limits(opt: Callable[[str], Any], i: int) -> Json:
 
 def _scaffold(name: str) -> scaffold.Scaffold:
     match name:
-        case "v22" | "v23" | "v24" | "v25" | "v26" | "v27" | "v28" | "v29":
+        case "v22" | "v27" | "v28" | "v29":
             sc = scaffold.load(name)
             if scaffold.unbuilt(sc):
                 raise PlanError(f"plan: scaffold {name!r} turns on {', '.join(scaffold.unbuilt(sc))}, not built yet")
             return sc
         case _:
-            raise PlanError(f"plan: scaffold {name!r}; this runtime runs {', '.join(scaffold.SCAFFOLDS)}")
+            raise PlanError(f"plan: {scaffold.unknown(name)}")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -471,10 +471,6 @@ def leaf_spec(
     spec.update(order=blk.order, v5={"role": "skeleton", "gen": 1, "task": tid}, **blk.limits)
     if blk.outline_min_holes is not None:
         spec["outline_min_holes"] = blk.outline_min_holes
-    if ps.sc.outline_cap is not None:  # v24: the first outline's own caps; its children keep the plan's
-        cut = ps.sc.outline_cap.cut(cast(Json, spec["caps"]), ps.sc.outline_cap.first_min)
-        if cut != spec["caps"]:
-            spec.update(leaf_caps=spec["caps"], caps=cut)
     if blk.case_cap is not None:
         spec = _within_case_cap(spec, blk.case_cap, ps.sc)
     if isolate:

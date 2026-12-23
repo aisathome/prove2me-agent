@@ -39,7 +39,7 @@ Rule = Literal[
     "depth_gate",  # a fast, shallow first outline (item 7)
     "leaf_stop",  # why the leaf stopped (item 6)
     "resume",  # v24: what the leaf's first outline took from an earlier trial's (`resume`)
-    "first_step",  # v26's rule E after a failed first step: what it decided (v26) or would have (v23, v25)
+    "first_step",  # v26's rule E after a failed first step: what it decided
     "try_scope",  # v27: a step of an accepted outline whose tries of other trials were set aside (`try_scope: trial`)
 ]
 RULES: tuple[Rule, ...] = get_args(Rule)
@@ -53,9 +53,7 @@ StopWhy = Literal[
     "outlines",
     "assembly",
     "refused",
-    "first_step_failed",  # v24's stop-loss (`decide.stop_loss`), v26's rule E (`decide.first_step_rule`)
-    "unseeded_retry",
-    "unseeded_outline",
+    "first_step_failed",  # v26's rule E (`decide.first_step_rule`)
     "first_outline_cap",  # v26: no accepted outline after `first_outline_stop` model minutes
     "other",
 ]
@@ -115,8 +113,9 @@ def lines(led: Ledger, trial: str, leaf: str) -> list[Json]:
 
 
 def shadow(line: Mapping[str, Any]) -> bool:
-    """A line that only says what a rule would have done (v23 and v25's `first_step` lines): no rule fired on the
-    leaf, so the leaf's stop line does not count it."""
+    """A line that only says what a rule would have done: the `first_step` lines the retired v23 and v25 wrote
+    (`applied` false), which ledgers still hold. No rule fired on the leaf, so the leaf's stop line does not count
+    it."""
     return line.get("rule") == "first_step" and ST.obj(line.get("outcome")).get("applied") is False
 
 
@@ -141,10 +140,6 @@ def stop_why(d: Mapping[str, Any]) -> StopWhy:
             return "refused"
         case "first_step_failed":
             return "first_step_failed"
-        case "unseeded_retry":
-            return "unseeded_retry"
-        case "unseeded_outline":
-            return "unseeded_outline"
         case "first_outline_cap":
             return "first_outline_cap"
         case _:  # dispatch: ok (any other end is recorded as it is, in the line's `outcome`)

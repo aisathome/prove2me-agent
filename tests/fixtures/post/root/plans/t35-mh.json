@@ -1,6 +1,6 @@
 {
  "trial": "t35",
- "scaffold": "v23",
+ "scaffold": "v27",
  "submit": "auto",
  "index": true,
  "outline_min_holes": 1,
@@ -15,11 +15,11 @@
  },
  "campaign_part": "moderate-hard leaf",
  "pins": {
-  "scaffold": "v23",
+  "scaffold": "v27",
   "harness_min": "0.4.1",
   "statement_index": "627eb1723e31"
  },
- "text": "Trial 35's 20 moderate-hard leaves on scaffold v23.",
+ "text": "Trial 35's 20 moderate-hard leaves on scaffold v27.",
  "_notes": [
   "A synthetic plan for the tests."
  ],

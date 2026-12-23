@@ -4,8 +4,7 @@
 A scaffold decides what a task's text says (the prompt snapshots show that) and what time and rounds it gets. This
 table shows the second, made by the runtime's own code and nothing else: the poster's first outline (`post.plan`),
 the outline-end and later decisions (`holes.decide`), the tasks they ask for (`holes.tasks`), the leaf's reserve
-(`holes.budget.allot`, `clamp`), the rounds a task runs (`rounds.funded_plan`, `holes.budget.fit_rounds`), the
-continuation (`steps.continuation_caps`) and the step box (`session.plan`, `steps.BOX_MIN`).
+(`holes.budget.allot`, `clamp`) and the rounds a task runs (`rounds.funded_plan`, `holes.budget.fit_rounds`).
 
 The leaf is invented: an outline of `STEPS` lemma steps, the second marked riskiest (or, for the in-place row, the
 same steps beside in-place gaps). Each row is funded at a level of the leaf's free budget: the case cap's minutes not
@@ -13,14 +12,12 @@ yet spent (`FREE_LEVELS`, those the cap allows). A row says:
 
 - `funded`: the minutes the reserve sets aside for the task (its `reserve_min`; its whole cap when there is no reserve);
 - `r1`: round 1's minutes, the harness's wall cap for that round;
-- `after r1`: the rounds the task may run after round 1 (fix rounds, or v24's continuation and when it runs);
-- `box`: v24's step box and its extension (`-`: none);
+- `after r1`: the rounds the task may run after round 1 (its fix rounds);
 - `usable`: the most minutes those rounds can use (an outline's step pre-check included);
 - `idle`: minutes funded for rounds the task's round plan can never run (`funded - usable`).
 
-Two invariants hold for every scaffold but the known bad one (`violations`): no idle minutes, and no in-round watch at
-or past the round's wall cap (the box, and the first extension, must end inside round 1). RULES.md ("Release safety")
-gives the reasons. `p2m-runtime budget-table` prints the table; `post --dry-run` prints it for the plan's scaffolds.
+One invariant holds for every scaffold (`violations`): no idle minutes. RULES.md ("Release safety") gives the
+reason. `p2m-runtime budget-table` prints the table; `post --dry-run` prints it for the plan's scaffolds.
 """
 
 from __future__ import annotations
@@ -34,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, assert_never, cast
 
-from prove2me_agent.runtime import rounds, scaffold, session, steps
+from prove2me_agent.runtime import rounds, scaffold
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import budget as B
 from prove2me_agent.runtime.holes import decide as D
@@ -60,7 +57,6 @@ LATER = "2000-01-01T01:00:00Z"
 Task = Literal[
     "outline",
     "riskiest step",
-    "continuation",
     "other step",
     "in-place",
     "in-place beside",
@@ -177,13 +173,10 @@ class Row:
     funded: int | None  # None: the reserve defers it
     r1: int
     after: str
-    box: str
     usable: int
     idle: int
-    box_min: float | None = None  # v24's box, when the task has one
-    cont_min: int | None = None  # v24's continuation after a round 1 that used its whole cap, when it can run
     stop: str | None = None  # the decision ends the leaf instead (its outcome): no task
-    rounds: int = 1  # the most rounds the task can run (round 1, its fix rounds or its continuation)
+    rounds: int = 1  # the most rounds the task can run (round 1 and its fix rounds)
 
     def text(self) -> str:
         free = "-" if self.free is None else str(self.free)
@@ -192,12 +185,12 @@ class Row:
         if self.funded is None:
             return f"{self.task:<16}{free:>5}{self.ext:>5}  deferred: the reserve gives it less than a task's minimum"
         return (
-            f"{self.task:<16}{free:>5}{self.ext:>5}{self.funded:>7}{self.r1:>5}  {self.after:<38}{self.box:<10}"
-            f"{self.usable:>6}{self.idle:>5}"
+            f"{self.task:<16}{free:>5}{self.ext:>5}{self.funded:>7}{self.r1:>5}  {self.after:<38}{self.usable:>6}"
+            f"{self.idle:>5}"
         )
 
 
-HEAD = f"{'task':<16}{'free':>5}{'ext':>5}{'funded':>7}{'r1':>5}  {'after r1':<38}{'box':<10}{'usable':>6}{'idle':>5}"
+HEAD = f"{'task':<16}{'free':>5}{'ext':>5}{'funded':>7}{'r1':>5}  {'after r1':<38}{'usable':>6}{'idle':>5}"
 
 
 def _role(spec: Mapping[str, Any]) -> Role:
@@ -233,28 +226,7 @@ def row_of(sc: scaffold.Scaffold, task: Task, spec: Json, free: int | None, ext:
     rp = rounds.funded_plan(sc, caps, role, reserve)
     funded = int(reserve) if isinstance(reserve, int | float) else math.floor(B.full_cap_min(sp))
     pre = B.precheck_min(sp)
-    cont: int | None = None
-    usable: int | None = None
-    if rp.continuation:
-        full, floor_min = B.full_cap_min(sp), float(sc.reserve_min_task_min)
-
-        def cont_after(used: int) -> int:  # the continuation's minutes after round 1 used `used` (0: none)
-            cc = steps.continuation_caps(full, float(used), caps.steps, caps.minutes, floor_min)
-            return cc.minutes if cc is not None else 0
-
-        cont = cont_after(caps.minutes) or None
-        # the most the task can use: round 1 may end early with a compiling file, and the continuation gets what is
-        # left then (`steps.continuation_caps` with round 1's minutes used, not its cap)
-        best = max(range(caps.minutes + 1), key=lambda u: (u + cont_after(u), u))
-        usable = best + cont_after(best)
-        if cont is not None:
-            after = f"cont {cont} min if r1 compiles w/ sorry"
-        elif cont_after(best):
-            after = f"cont {cont_after(best)} min if r1 ends by {best} min"
-        else:
-            after = "no continuation: no room"
-        later = cont or 0
-    elif rp.fix_rounds:
+    if rp.fix_rounds:
         extra = "" if rp.base is None or rp.base >= rp.fix_rounds else f" ({rp.fix_rounds - rp.base} if falling)"
         after = f"{rp.fix_rounds} fix x {rp.fix_minutes} min{extra}"
         later = rp.fix_rounds * rp.fix_minutes
@@ -263,11 +235,7 @@ def row_of(sc: scaffold.Scaffold, task: Task, spec: Json, free: int | None, ext:
         later = 0
     if pre:
         after += f" + pre-check {pre:g}"
-    plan = session.plan(sc, role=role, slug="Budget", claim_exit=True, seed_text=None, thinking_budget=None)
-    box_min = float(steps.BOX_MIN) if plan.step.box else None
-    box = f"{steps.BOX_MIN}+{steps.EXTEND_MIN}" if box_min is not None else "-"
-    usable = (usable if usable is not None else caps.minutes + later) + math.floor(pre)
-    most = 1 + ((1 if usable > caps.minutes + math.floor(pre) else 0) if rp.continuation else rp.fix_rounds)
+    usable = caps.minutes + later + math.floor(pre)
     return Row(
         task=task,
         free=free,
@@ -275,29 +243,9 @@ def row_of(sc: scaffold.Scaffold, task: Task, spec: Json, free: int | None, ext:
         funded=funded,
         r1=caps.minutes,
         after=after,
-        box=box,
         usable=usable,
         idle=max(0, funded - usable),
-        box_min=box_min,
-        cont_min=cont,
-        rounds=most,
-    )
-
-
-def continuation_row(r: Row) -> Row | None:
-    """v24: the riskiest step's continuation as a row of its own, after round 1 used its whole cap."""
-    if r.cont_min is None or r.funded is None:
-        return None
-    return Row(
-        task="continuation",
-        free=r.free,
-        ext=r.ext,
-        funded=r.funded - r.r1,
-        r1=r.cont_min,
-        after="only if r1 compiles with sorry",
-        box="-",
-        usable=r.cont_min,
-        idle=0,
+        rounds=1 + rp.fix_rounds,
     )
 
 
@@ -483,7 +431,7 @@ class World:
 def _row(w: World, task: Task, spec: Json, t: Json, funded: Json | None, free: int | None) -> Row:
     ext = w.ext(spec) if B.task_on_extension(t) else 0.0
     if funded is None:
-        return Row(task=task, free=free, ext=math.floor(ext), funded=None, r1=0, after="", box="", usable=0, idle=0)
+        return Row(task=task, free=free, ext=math.floor(ext), funded=None, r1=0, after="", usable=0, idle=0)
     return row_of(w.sc, task, funded, free, ext)
 
 
@@ -515,9 +463,7 @@ def _riskiest(w: World, free: int | None) -> list[Row]:
         return []
     tasks = D.first_tasks(cast(T.Spec, w.spec), w.m, w.led, 1, record)
     t, f = _pick(w.fund(w.spec, tasks), "hole")
-    r = _row(w, "riskiest step", w.spec, t, f, free)
-    c = continuation_row(r)
-    return [r, c] if c else [r]
+    return [_row(w, "riskiest step", w.spec, t, f, free)]
 
 
 def _other(w: World, free: int | None) -> list[Row]:
@@ -541,7 +487,7 @@ def _stopped(task: Task, free: int | None, d: Mapping[str, Any] | None) -> list[
     """The decision ends the leaf: a row that says so (no decision at all: no row)."""
     if not d or d.get("next") != "done":
         return []
-    return [Row(task=task, free=free, ext=0, funded=None, r1=0, after="", box="", usable=0, idle=0, stop=d["outcome"])]
+    return [Row(task=task, free=free, ext=0, funded=None, r1=0, after="", usable=0, idle=0, stop=d["outcome"])]
 
 
 def _second(w: World, free: int | None) -> list[Row]:
@@ -558,7 +504,7 @@ def _second(w: World, free: int | None) -> list[Row]:
 
 def _repair(w: World, free: int | None) -> list[Row]:
     """A repair outline after the riskiest step failed with nothing proved, through the gates the leaf's decision
-    passes (v26's first-step rule, `decide.stop_loss`, the lemma budget, the case cap): the table never funds a
+    passes (v26's first-step rule, the lemma budget, the case cap): the table never funds a
     repair the runtime stops."""
     if not _spent(w, free, STEP_MIN):
         return []
@@ -567,7 +513,7 @@ def _repair(w: World, free: int | None) -> list[Row]:
     d: Json = {"next": "reskeleton", "holes": [RISKIEST], "repair": rep}
     lin = D.lineage(cast(T.Spec, sp), w.m)
     d = D.first_step_rule(lin, w.m, ST.statuses(w.led, lin, w.m), w.led, d)
-    d = D.gates(lin, w.m, w.led, LEAF, D.stop_loss(lin, w.led, d))
+    d = D.gates(lin, w.m, w.led, LEAF, d)
     if d.get("next") != "reskeleton":
         return _stopped("repair outline", free, d)
     t = TK.reskeleton_task(lin, w.m, d, w.led, 1, record)
@@ -605,7 +551,7 @@ def rows(sc: scaffold.Scaffold, rg: Regime) -> list[Row]:
         for free in levels:
             with tempfile.TemporaryDirectory() as td:
                 out += scenario(World.make(sc, rg, Path(td), shape), free)
-    out.append(Row(task="assembly", free=None, ext=0, funded=0, r1=0, after="no model", box="-", usable=0, idle=0))
+    out.append(Row(task="assembly", free=None, ext=0, funded=0, r1=0, after="no model", usable=0, idle=0))
     return out
 
 
@@ -613,9 +559,7 @@ def rows(sc: scaffold.Scaffold, rg: Regime) -> list[Row]:
 
 
 def violations(rs: list[Row]) -> list[str]:
-    """What the table breaks: minutes funded for rounds the round plan never runs (`idle`), and an in-round watch at
-    or past its round's wall cap (v24's box at round 1's minutes or more, or a box whose first extension does not fit
-    in round 1)."""
+    """What the table breaks: minutes funded for rounds the round plan never runs (`idle`)."""
     out: list[str] = []
     for r in rs:
         at = f"{r.task} at free {r.free if r.free is not None else '-'}"
@@ -623,14 +567,6 @@ def violations(rs: list[Row]) -> list[str]:
             continue
         if r.idle > 0:
             out.append(f"{at}: {r.idle} of {r.funded} funded minutes are for rounds the task never runs")
-        if r.box_min is not None and r.funded is not None:
-            if r.box_min >= r.r1:
-                out.append(f"{at}: the box ({r.box_min:g} min) is at or past round 1's wall cap ({r.r1} min)")
-            elif r.box_min + steps.EXTEND_MIN > r.r1:
-                out.append(
-                    f"{at}: the box's extension ({r.box_min:g}+{steps.EXTEND_MIN} min) ends past round 1's wall cap "
-                    f"({r.r1} min)"
-                )
     return out
 
 
@@ -663,7 +599,6 @@ def summary(rs: list[Row]) -> dict[str, Json]:
             "funded": r.funded,
             "r1": r.r1,
             "after": r.after,
-            "box": r.box,
             "usable": r.usable,
             "idle": r.idle,
             "ext": r.ext,

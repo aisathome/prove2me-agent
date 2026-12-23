@@ -2,25 +2,25 @@ budget table: scaffold v27
 settings: round 1 110 steps/110 min, fix 1 x 20 steps/20 min, case cap 2.5 GPU-h (150 min) (settings.json, lane moderate_hard)
 leaf: an outline of 4 lemma steps, step 2 riskiest; a first try takes 20 min where a row follows one
 
-task             free  ext funded   r1  after r1                              box       usable idle
-outline           150    0    140  110  1 fix x 20 min + pre-check 10         -            140    0
-riskiest step      30    0     30   30  -                                     -             30    0
-riskiest step      60    0     60   60  -                                     -             60    0
-riskiest step      90    0     90   70  1 fix x 20 min                        -             90    0
-riskiest step     110    0    110   70  2 fix x 20 min (1 if falling)         -            110    0
-riskiest step     130    0    130   70  3 fix x 20 min (2 if falling)         -            130    0
-riskiest step     140    0    140   80  3 fix x 20 min (2 if falling)         -            140    0
-other step         30   60     90   30  3 fix x 20 min (2 if falling)         -             90    0
-other step         60   60    120   60  3 fix x 20 min (2 if falling)         -            120    0
-other step         90   60    150   90  3 fix x 20 min (2 if falling)         -            150    0
-other step        110   60    170  110  3 fix x 20 min (2 if falling)         -            170    0
-other step        130   60    170  110  3 fix x 20 min (2 if falling)         -            170    0
-in-place           30    0     30   30  -                                     -             30    0
-in-place           60    0     60   60  -                                     -             60    0
-in-place           90    0     90   70  1 fix x 20 min                        -             90    0
-in-place          110    0    110   70  2 fix x 20 min (1 if falling)         -            110    0
-in-place          130    0    130   70  3 fix x 20 min (2 if falling)         -            130    0
-in-place          140    0    140   80  3 fix x 20 min (2 if falling)         -            140    0
+task             free  ext funded   r1  after r1                              usable idle
+outline           150    0    140  110  1 fix x 20 min + pre-check 10            140    0
+riskiest step      30    0     30   30  -                                         30    0
+riskiest step      60    0     60   60  -                                         60    0
+riskiest step      90    0     90   70  1 fix x 20 min                            90    0
+riskiest step     110    0    110   70  2 fix x 20 min (1 if falling)            110    0
+riskiest step     130    0    130   70  3 fix x 20 min (2 if falling)            130    0
+riskiest step     140    0    140   80  3 fix x 20 min (2 if falling)            140    0
+other step         30   60     90   30  3 fix x 20 min (2 if falling)             90    0
+other step         60   60    120   60  3 fix x 20 min (2 if falling)            120    0
+other step         90   60    150   90  3 fix x 20 min (2 if falling)            150    0
+other step        110   60    170  110  3 fix x 20 min (2 if falling)            170    0
+other step        130   60    170  110  3 fix x 20 min (2 if falling)            170    0
+in-place           30    0     30   30  -                                         30    0
+in-place           60    0     60   60  -                                         60    0
+in-place           90    0     90   70  1 fix x 20 min                            90    0
+in-place          110    0    110   70  2 fix x 20 min (1 if falling)            110    0
+in-place          130    0    130   70  3 fix x 20 min (2 if falling)            130    0
+in-place          140    0    140   80  3 fix x 20 min (2 if falling)            140    0
 in-place beside    30    0  deferred: the reserve gives it less than a task's minimum
 in-place beside    60    0  deferred: the reserve gives it less than a task's minimum
 in-place beside    90    0  deferred: the reserve gives it less than a task's minimum
@@ -37,12 +37,12 @@ repair outline     60    0  none: the leaf ends (first_step_failed)
 repair outline     90    0  none: the leaf ends (first_step_failed)
 repair outline    110    0  none: the leaf ends (first_step_failed)
 repair outline    130    0  none: the leaf ends (first_step_failed)
-assembly repair    30    0     30   30  -                                     -             30    0
-assembly repair    60    0     30   30  -                                     -             30    0
-assembly repair    90    0     30   30  -                                     -             30    0
-assembly repair   110    0     30   30  -                                     -             30    0
-assembly repair   130    0     30   30  -                                     -             30    0
-assembly repair   140    0     30   30  -                                     -             30    0
-assembly            -    0      0    0  no model                              -              0    0
+assembly repair    30    0     30   30  -                                         30    0
+assembly repair    60    0     30   30  -                                         30    0
+assembly repair    90    0     30   30  -                                         30    0
+assembly repair   110    0     30   30  -                                         30    0
+assembly repair   130    0     30   30  -                                         30    0
+assembly repair   140    0     30   30  -                                         30    0
+assembly            -    0      0    0  no model                                   0    0
 
 invariants: ok

@@ -39,12 +39,12 @@ import pytest
 import recordings
 import runtime_check_corpus as RCC
 
+from prove2me_agent.runtime import scaffold as SC
 from prove2me_agent.runtime.check import outline as O
 from prove2me_agent.runtime.check import verdict as V
 from prove2me_agent.runtime.holes import after as PA
 from prove2me_agent.runtime.holes import extract as E
 from prove2me_agent.runtime.holes import record as RC
-from prove2me_agent.runtime.holes import rules as RL
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
 from prove2me_agent.runtime.spec_types import ModelRun
@@ -59,8 +59,9 @@ RUNS_SUMMARY = "runtime-after-runs.json"
 RUNS_VERSION = 6
 RECORDED = "recorded"  # the runs part's `scaffold`: each case's own (its spec's), as it ran
 # the recorded runs' scaffold -> the package's: research's v21 and v22 differ in the prompt only; the package's own
-# runs ran its scaffolds
-SAME_AS = {"v21": "v22", "v22": "v22", "v23": "v23", "v24": "v24", "v25": "v25"}
+# runs ran its scaffolds. A case recorded under a retired scaffold (the runs part's v23 and v24 tasks) is decided again
+# only by the oracle, under the running scaffolds (`running`).
+SAME_AS = {"v21": "v22", **{n: n for n in SC.SCAFFOLDS}}
 # wall-clock stamps, not decisions (the research replay's VOLATILE)
 VOLATILE = {"s", "started_at", "run_finished_at", "build_s", "finished_at", "base_s", "at", "checked_at"}
 STAMPS = {"release"}  # an attempt's runtime commit
@@ -101,6 +102,12 @@ def load_runs() -> Json:
 def combined(*docs: Json) -> Json:
     """The cases of several holes parts as one (their case names are unique across the parts)."""
     return {"scaffold": "+".join(str(d["scaffold"]) for d in docs), "cases": [c for d in docs for c in d["cases"]]}
+
+
+def running(doc: Json) -> Json:
+    """`doc` with only the cases recorded under a scaffold that still runs (`SAME_AS`): those it can decide as they
+    ran."""
+    return {**doc, "cases": [c for c in cast(list[Json], doc["cases"]) if str(c["spec"]["scaffold"]) in SAME_AS]}
 
 
 def steady(x: Any) -> Any:
@@ -302,17 +309,6 @@ def expected_of(case: Json) -> Json:
     }
 
 
-def unshadowed(result: Json) -> Json:
-    """A result without its shadow lines (`rules.shadow`: what a rule would have done). The recorded runs predate the
-    shadow log, so they wrote none; v22 writes no rule lines at all."""
-
-    def shadow(w: Json) -> bool:
-        rec: object = w["rec"]
-        return "/rules/" in str(w["key"]) and isinstance(rec, dict) and RL.shadow(cast(Json, rec))
-
-    return {**result, "writes": [w for w in cast(list[Json], result["writes"]) if not shadow(w)]}
-
-
 def unkept(result: Json) -> Json:
     """A result without what an outline's run record keeps for a later outline (`record.OUTLINE_KEPT`: its notes and
     why it was not accepted). The recorded runs predate those fields, and no decision reads them."""
@@ -332,7 +328,7 @@ def results(doc: Json, tmp: Path) -> dict[str, str]:
     for k, case in enumerate(cast(list[Json], doc["cases"])):
         name = str(case.get("case") or case.get("task"))
         try:
-            got = unkept(unshadowed(replay(case, tmp / f"c{k}")))
+            got = unkept(replay(case, tmp / f"c{k}"))
         except Exception as e:  # noqa: BLE001 - one case's error is its result
             out[name] = f"error: {type(e).__name__}: {e}"
             continue

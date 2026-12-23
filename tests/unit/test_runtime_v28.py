@@ -5,15 +5,14 @@ siblings' tokens, the rule thresholds read in budget-minutes, the records v28 ad
 
 from __future__ import annotations
 
-import copy
 import json
 import math
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from test_runtime_v24_rules import LEAF, TRIAL, hole_id, manifest, row, spec_
-from test_runtime_v24_rules import led as led  # the fixture
+from leaf_builders import LEAF, TRIAL, hole_id, manifest, row, spec_
+from leaf_builders import led as led  # the fixture
 from test_runtime_watches import CLAIM, NEG, SLUG, Events, Host, Loop, RoundHost
 
 from prove2me_agent.runtime import budget_table as BT
@@ -65,10 +64,6 @@ def test_v28_is_v27_with_its_budget_unit() -> None:
     assert d28["active_ceiling"] == {**d27["active_ceiling"], "backstop": 4}  # 4 x the backstop: 8 x the budget
     for name in OLDER:
         assert scaffold.load(name).budget_unit is None
-    on = copy.deepcopy(d28)
-    on["step_continuation"] = scaffold.declaration("v24")["step_continuation"]
-    with pytest.raises(scaffold.ScaffoldError, match="box"):
-        scaffold.from_dict(on)
 
 
 def test_the_conversions_at_the_anchor() -> None:
@@ -437,13 +432,10 @@ def test_a_proving_in_place_task_records_its_rounds_under_v28(led: Ledger, raw: 
 
 def test_the_rule_thresholds_read_budget_minutes(led: Ledger) -> None:
     """Every threshold a rule reads in minutes is read in budget-minutes under v28: the first step's awake ceiling
-    cut, the depth gate, the extension's riskiest step, a step's proof minutes."""
+    cut and the depth gate."""
     manifest(led)
     attempt(led, 1, 40.0, 3000, outcome="proved")  # 40 model minutes, 1 budget-minute
-    key = row(1)["key"]
-    assert B.proof_min(spec28(), led, key) == 1.0 and B.proof_min(spec_(sc="v27"), led, key) == 40.0
-    # the extension's riskiest step reads `proof_min` (v28 keeps v27's riskiest_min, 0: any proof)
-    x = sc28().extension
+    x = sc28().extension  # v27's: it counts proved steps, never minutes
     assert x is not None and x == scaffold.load("v27").extension
     # the first step's ceiling cut: under `ceiling_min` budget-minutes
     a: Json = {"model_min": 40.0, "metered_tokens": 3000, "rounds": [{"model_min": 40.0, "cap": "awake ceiling"}]}

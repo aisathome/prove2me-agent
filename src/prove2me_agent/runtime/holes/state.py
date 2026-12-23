@@ -70,7 +70,7 @@ def scaffold_of(spec: Spec) -> S.Scaffold:
     for known in S.SCAFFOLDS:
         if name == known:
             return _scaffold(known)
-    raise S.ScaffoldError(f"unknown scaffold {name!r}")
+    raise S.ScaffoldError(S.unknown(name))
 
 
 def moderate_hard(spec: Spec) -> bool:

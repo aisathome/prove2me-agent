@@ -969,34 +969,6 @@ def fix_message(sc: Scaffold, fx: FixInput) -> Message:
     return _message(sc, "fix", "\n".join(out) + "\n")
 
 
-def continuation_message(sc: Scaffold, fx: FixInput) -> Message:
-    """v24 (`step_continuation`): the message that starts the continuation round after round `fx.round` ended with a
-    compiling file and `sorry`s left: the holes by line, Lean's goal at each, the instruction to state each gap as its
-    own lemma and close them one at a time, and the round's caps. A `fix` message in a scaffold's records."""
-    ck, tx = fx.check, sc.texts
-    sol = solution_path(fx.slug)
-    if ck.outcome != "refused" or ck.neg or ck.holes is None or ck.progress is None or not ck.progress.holes_left:
-        raise ValueError("a continuation starts from a solution file refused for its `sorry`s, with their goals")
-    pg = ck.progress
-    k, ln = pg.holes_left or 0, pg.hole_lines
-    at = tx.render(
-        _FIX + "progress-at",
-        s="s" if len(ln) > 1 else "",
-        lines=_lines(ln[:FIX_PROGRESS_LINES]),
-        more=" ..." if len(ln) > FIX_PROGRESS_LINES else "",
-    )
-    out = [
-        tx.render(_FIX + "continue-head", sol=sol, n=fx.round, k=k, at=at),
-        "",
-        *holes_block(tx, ck.holes, sc.check.hole_lines, sc.check.build_timeout_s),
-        "",
-        tx.render(_FIX + "todo-continue", sol=sol),
-        "",
-        tx.render(_FIX + "budget", steps=fx.steps, **budget_fields(sc, fx.minutes)),
-    ]
-    return _message(sc, "fix", "\n".join(out) + "\n")
-
-
 # ----------------------------------------------------------------------------- the nudges and notes
 
 
@@ -1064,22 +1036,6 @@ def write_again(sc: Scaffold, slug: str, steps: int) -> Message:
 def churn(sc: Scaffold, slug: str, turns: int) -> Message:
     """An outline task whose last `turns` turns each ran to the thinking limit and only read."""
     return _message(sc, "churn-nudge", sc.texts.render("churn-nudge", sol=solution_path(slug), k=turns))
-
-
-def stray_nudge(sc: Scaffold, role: Role, slug: str, action: str) -> Message:
-    """v24 (`stray_action_watch`): a step whose thinking was cut made the off-task tool call `action`; back to the
-    task's goal, by role."""
-    sol = solution_path(slug)
-    match role:
-        case "outline":
-            goal = sc.texts.render("stray-goal-outline", sol=sol)
-        case "hole":
-            goal = sc.texts.render("stray-goal-hole", sol=sol)
-        case "rest":
-            goal = sc.texts.render("stray-goal-rest", sol=sol)
-        case _:
-            assert_never(role)
-    return _message(sc, "stray-nudge", sc.texts.render("stray-nudge", action=action, goal=goal))
 
 
 def go_on(sc: Scaffold, slug: str) -> Message:
