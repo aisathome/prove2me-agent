@@ -44,20 +44,15 @@ def test_a_repair_the_runtime_stops_is_no_funded_row() -> None:
     assert row(BT.rows(scaffold.load("v22"), regime("moderate_hard")), "repair outline", 110).stop is None
 
 
-def test_the_settings_are_the_scaffolds_production_values() -> None:
-    """The table's settings file gives round 1 and the fix rounds each scaffold posts with (its `post` block), and the
-    moderate-hard lane's case cap of 2.5 GPU-h."""
+def test_the_settings_state_every_cap_a_trial_posts() -> None:
+    """The table's settings file states round 1's and the fix rounds' caps, as every trial's settings do, and the
+    moderate-hard lane's case cap of 2.5 GPU-h. A plan's caps win over a scaffold's own (`post.plan`), so the table
+    reads the caps a trial posts whatever its scaffold's `post` block says; that block is what a plan without caps
+    gets."""
     rg = regime("moderate_hard")
     assert rg.case_cap_gpu_h == 2.5 and rg.budget_min() == 150
-    for name in scaffold.SCAFFOLDS:
-        p = scaffold.load(name).post
-        assert rg.caps == {
-            "steps": p.round1.steps,
-            "minutes": p.round1.minutes,
-            "fix_rounds": p.fix.rounds,
-            "fix_steps": p.fix.steps,
-            "fix_minutes": p.fix.minutes,
-        }
+    plan = json.loads(SETTINGS.read_text(encoding="utf-8"))["plan"]
+    assert set(BT.CAP_KEYS) <= set(plan) and rg.caps == {k: plan[k] for k in BT.CAP_KEYS}
 
 
 def test_v22_funds_the_riskiest_steps_first_try_from_the_free_budget() -> None:

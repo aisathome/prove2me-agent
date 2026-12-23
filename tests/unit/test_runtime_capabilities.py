@@ -10,6 +10,7 @@ or the other: a new feature key adds its line here.
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Callable
 from pathlib import Path
 
@@ -17,13 +18,13 @@ import pytest
 from leaf_builders import spec_
 from test_runtime_retired import switches
 
-from prove2me_agent.runtime import compute, meter, scaffold
+from prove2me_agent.runtime import compute, meter, prompts, scaffold
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes import tasks as TK
 from prove2me_agent.runtime.holes.ledger import Ledger
 
 UNIT = Path(__file__).parent
-EARLIER_TEXTS = ("prompt/earlier-outlines", "prompt/earlier-outline-accepted", "prompt/earlier-outline-refused")
+PROMPTS = Path(prompts.__file__)
 
 
 def _budget_unit(sc: scaffold.Scaffold, led: Ledger) -> None:
@@ -48,7 +49,7 @@ def _try_scope(sc: scaffold.Scaffold, led: Ledger) -> None:
 
 
 def _earlier_outlines(sc: scaffold.Scaffold, led: Ledger) -> None:
-    assert all((t in sc.texts.by_name) == (sc.earlier_outlines is not None) for t in EARLIER_TEXTS)
+    assert all((t in sc.texts.by_name) == (sc.earlier_outlines is not None) for t in scaffold.EARLIER_OUTLINE_TEXTS)
 
 
 def _precheck_defs(sc: scaffold.Scaffold, led: Ledger) -> None:
@@ -97,6 +98,38 @@ def test_the_table_covers_every_switch() -> None:
     assert set(CAPABILITIES) | set(FEATURE_FILES) == keys, sorted(keys ^ (set(CAPABILITIES) | set(FEATURE_FILES)))
     for key, f in FEATURE_FILES.items():
         assert key.split(".")[-1] in (UNIT / f).read_text(encoding="utf-8"), f"{f} does not name {key}"
+
+
+def test_the_earlier_outline_texts_are_the_ones_rendered() -> None:
+    """`scaffold.EARLIER_OUTLINE_TEXTS` is every text the earlier outlines' section renders, so the load-time check
+    (a scaffold showing them pins each) covers each one a prompt may need."""
+    tree = ast.parse(PROMPTS.read_text(encoding="utf-8"))
+    section = [f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name.startswith("_earlier_")]
+    rendered = {
+        f"prompt/{n.right.value}"
+        for f in section
+        for n in ast.walk(f)
+        if isinstance(n, ast.BinOp) and isinstance(n.right, ast.Constant) and isinstance(n.right.value, str)
+    }
+    assert len(section) == 2 and rendered == {*scaffold.EARLIER_OUTLINE_TEXTS, *scaffold.EARLIER_OUTLINE_USES}
+
+
+@pytest.mark.parametrize("text", [*scaffold.EARLIER_OUTLINE_TEXTS, *scaffold.EARLIER_OUTLINE_USES])
+def test_a_scaffold_showing_earlier_outlines_pins_each_text(text: str) -> None:
+    doc = scaffold.declaration(scaffold.name("v27"))
+    del doc["texts"][text]
+    with pytest.raises(scaffold.ScaffoldError, match=f"{text} is not pinned"):
+        scaffold.from_dict(doc)
+    if text in scaffold.EARLIER_OUTLINE_USES:  # other sections render it: a scaffold without the section pins it too
+        return
+    off = scaffold.declaration(scaffold.name("v22"))
+    off["texts"][text] = doc_text(text)
+    with pytest.raises(scaffold.ScaffoldError, match=f"it is off, and pins {text}"):
+        scaffold.from_dict(off)
+
+
+def doc_text(text: str) -> object:
+    return scaffold.declaration(scaffold.name("v27"))["texts"][text]
 
 
 def test_each_capability_tells_on_from_off() -> None:

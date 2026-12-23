@@ -160,10 +160,17 @@ def scope_lines(led: Ledger) -> list[Json]:
     return [r for r in RL.lines(led, NEW, LEAF) if r["rule"] == "try_scope"]
 
 
-def _prior() -> scaffold.Scaffold:
-    d = copy.deepcopy(scaffold.declaration(scaffold.name("v27")))
+def _without_both() -> dict[str, Any]:
+    """v27's declaration with its two keys off; the earlier outlines' own texts go with that section."""
+    d = scaffold.declaration(scaffold.name("v27"))
     d.update(try_scope="env", earlier_outlines=None)
-    return scaffold.from_dict(d)
+    for t in scaffold.EARLIER_OUTLINE_TEXTS:
+        del d["texts"][t]
+    return d
+
+
+def _prior() -> scaffold.Scaffold:
+    return scaffold.from_dict(_without_both())
 
 
 PRIOR = _prior()  # v27 without its two keys: the leaf as the scaffolds before it decided
@@ -197,9 +204,10 @@ def test_v27_declares_its_keys_and_prior_neither() -> None:
 def test_each_key_is_declared_alone(key: str) -> None:
     """Each feature alone is a declaration that loads, and none moves a row of the budget table: the table's leaf
     starts from nothing, and no key funds or cuts a task."""
-    d, d27 = copy.deepcopy(scaffold.declaration(scaffold.name("v27"))), scaffold.declaration(scaffold.name("v27"))
-    d.update(try_scope="env", earlier_outlines=None)
+    d, d27 = _without_both(), scaffold.declaration(scaffold.name("v27"))
     d[key] = d27[key]
+    if key == "earlier_outlines":
+        d["texts"] = d27["texts"]
     one = scaffold.from_dict(d)
     v27 = scaffold.load("v27")
     for lane in ("moderate_hard", "default"):
