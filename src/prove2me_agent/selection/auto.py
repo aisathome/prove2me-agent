@@ -1,0 +1,879 @@
+# SPDX-License-Identifier: Apache-2.0
+"""One automatic selection (`p2m-select auto`): a whole trial from the catalog and the gateway's task list, rechecked
+live, written as a root `p2m-runtime post` reads. It refreshes nothing, reads nothing new and writes no git.
+
+The trial is `rules.size` leaves: `rules.new` new ones from the catalog and `rules.retries` leaves an earlier trial
+failed, plus the calibration leaf on its own scaffold in its own plan.
+
+1. **Taken** (`taken.py`), derived: the leaves of every task on the gateway's list, the catalog's `tried` marks, the
+   leaf register, and the old selection state's `taken` (or its frozen export). A theorem named by any of them is
+   never a new leaf.
+2. **The new half's pool** (`new_pool`): every open theorem of the catalog with a reading, out with the first reason
+   that applies: the catalog's static screen, not read, read from shortened definitions, trivial, a false-statement
+   risk, taken, in the rules' `platform_broken`, its statement declares its own definitions. Easy and moderate also
+   need a check reading; they are ordered not-uncertain first, then fewer definition modules, then the id.
+   Moderate-hard: the catalog's backlog order (`catalog.backlog`: `long_chain` the only hard signal).
+3. **The retry half's order** (`retry.rank`): the leaf register's leaves, by the chance that a retry proves them.
+4. **The live recheck** (`recheck.py`) of the candidates in order: every eligible easy and moderate one, then the
+   moderate-hard ones `recheck.new_window` at a time while the half or its reserves are short or a chosen leaf is an
+   orphan (a non-orphan may come later), up to `recheck.new_max`; the retries `recheck.retry_window` at a time as the
+   picks need them, up to `recheck.retry_max`. A candidate that fails is replaced by the next.
+5. **The picks**: the new half by the package's fill (`choose.fill`: every usable easy leaf, then moderate, then
+   moderate-hard, non-orphans first within a class, at most `per_source` easy/moderate leaves a source and one
+   moderate-hard), then its reserves; the retries in order, passing over one that failed the recheck, has an open
+   task or whose source (the name's first part) the trial already has, then their reserves.
+6. **Short**: a half the candidates cannot fill is a failure (`Short`): nothing is written but `auto.json`, which says
+   why and how much supply is left. The rules are the established ones; nothing is widened or refilled.
+7. **The root** (`write_root`): the new leaves' selections (`raw/<date>-t<N>` for easy/moderate, `raw/<date>-t<N>mh`
+   for moderate-hard, by `post/trialwrite`, which also appends them to `leaves.jsonl`), the earlier selections the
+   retries and the calibration leaf come from (copied), `trials/t<N>.json` (the settings the poster checks the plans
+   against; its `approved` is the line given, else null) and two plans: `plans/t<N>-mh.json`, every leaf but the
+   calibration leaf on the rules' scaffold at the moderate-hard cap, a tighter block cap for the classes whose cap is
+   lower, the retries in lane `continuation` (carry); `plans/t<N>.json`, the calibration leaf (campaign part
+   "calibration leaf"). And `auto.json`: the picks, the reserves, what was passed over and why, the class source of
+   each retry, the supply left, the requests, and the rules file's sha256.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, cast
+
+from prove2me_agent.runtime.post import trialwrite as TW
+from prove2me_agent.runtime.post.registry import Registry, leaf_id
+
+from . import catalog, choose, lean, rubric
+from .autorules import Rules
+from .recheck import Checker, Item, failed, is_new
+from .retry import ClassSource, Progress, Ranked, class_of, declares_definitions, rank
+from .shapes import Candidate, Readings, Row
+from .taken import Taken
+
+Json = dict[str, Any]
+SCHEMA = "p2m-auto/1"
+EM = ("easy", "moderate")
+TRIAL_OF_SELECTION = re.compile(r"-t(\d+)(?:mh)?$")
+
+
+class Short(RuntimeError):
+    """A half the candidates cannot fill: nothing to post."""
+
+
+def leaf_of(tid: str) -> str:
+    return "p2m-" + tid.replace("-", "")[:6]
+
+
+COUNTED = re.compile(r"^(?:bench-)?t(\d+)(?:-|$)")
+
+
+def counted_trials(task_leaves: Mapping[str, Iterable[str]], first: int) -> frozenset[str]:
+    """The trials whose runs the retry half reads: t<N> and bench-t<N>-..., N >= `first`."""
+    out: set[str] = set()
+    for ts in task_leaves.values():
+        for t in ts:
+            m = COUNTED.match(t)
+            if m and int(m[1]) >= first:
+                out.add(t)
+    return frozenset(out)
+
+
+def source_of(name: str) -> str:
+    """A retry's source, as the trial's one-per-source pass reads it: the name's first part."""
+    return name.split(".")[0]
+
+
+# ---------------------------------------------------------------------- inputs
+
+
+def read_entries(folder: Path) -> dict[str, Json]:
+    """A catalog folder's `readings/` as entries by theorem id, as written (not_read and shortened ones included: their
+    reason is recorded). A later line for a theorem replaces an earlier one."""
+    out: dict[str, Json] = {}
+    for p in sorted((folder / "readings").glob("*.jsonl")):
+        for line in p.read_text(encoding="utf-8").split("\n"):
+            if line.strip():
+                x: object = json.loads(line)
+                if isinstance(x, dict) and isinstance(cast(Json, x).get("theorem_id"), str):
+                    out[str(cast(Json, x)["theorem_id"])] = cast(Json, x)
+    return out
+
+
+@dataclass(kw_only=True)
+class Inputs:
+    rules: Rules
+    cat: catalog.Catalog
+    entries: dict[str, Json]  # the catalog's readings entries, by theorem id
+    attempted: dict[str, Json]  # <catalog>/attempted/readings, by theorem id ({} when there is none)
+    attempted_rows: dict[str, Row]
+    attempted_closed: frozenset[str]  # the attempted catalog's theorems no longer open
+    tasks: list[Json]
+    tasks_fetched: str | None
+    registry: Registry | None
+    selections: Path | None  # a folder of earlier selections: <name>/selection.json (+ mirror/)
+    taken: Taken
+    trial: int
+    now: str
+    open_leaves: dict[str, set[str]]  # the leaves of running trials (`tasklist.running_leaves`)
+    task_selections: dict[str, str]
+
+    @property
+    def folder_date(self) -> str:
+        return self.now[:10]
+
+    def leaf(self, tid: str) -> str:
+        """A new leaf's id, as the register will give it (`registry.leaf_id`)."""
+        if self.registry is None:
+            return leaf_of(tid)
+        return self.registry.id_of(tid) or leaf_id(tid, self.registry.taken)
+
+
+def readings_by_name(entries: Mapping[str, Json]) -> Readings:
+    """The catalog's readings by theorem name (what `checks.candidate` and `catalog.backlog` look a reading up by)."""
+    return {
+        str(e["theorem_name"]): e["reading"] for e in entries.values() if e.get("reading") and not e.get("not_read")
+    }
+
+
+# ---------------------------------------------------------------------- the new half
+
+
+@dataclass
+class NewPool:
+    easy: list[str] = field(default_factory=list[str])
+    moderate: list[str] = field(default_factory=list[str])
+    moderate_hard: list[str] = field(default_factory=list[str])
+    out: dict[str, str] = field(default_factory=dict[str, str])  # theorem id -> why it is out (an easy/moderate one)
+    reasons: Counter[str] = field(default_factory=Counter[str])  # every class: why out, counted
+    only_state: list[str] = field(default_factory=list[str])  # refused only because the old state marks them taken
+
+    def order(self) -> list[tuple[str, str]]:
+        return (
+            [(t, "easy") for t in self.easy]
+            + [(t, "moderate") for t in self.moderate]
+            + [(t, "moderate-hard") for t in self.moderate_hard]
+        )
+
+
+def _why_out(inp: Inputs, tid: str, e: Mapping[str, Any]) -> str | None:
+    st = inp.cat.status.get(tid)
+    if st is not None and st["screen"]:
+        return "static screen: " + st["screen"]
+    rd: Mapping[str, Any] | None = e.get("reading")
+    if e.get("not_read") or not rd:
+        return "not read"
+    if e.get("defs_shortened"):
+        return "read from shortened definitions"
+    if rd.get("trivial"):
+        return "trivial"
+    if rd.get("false_risk"):
+        return "false-statement risk"
+    srcs = inp.taken.sources(tid)
+    if srcs:
+        return "taken (" + ", ".join(sorted(srcs)) + ")"
+    if tid in inp.rules.platform_broken:
+        return "platform_broken"
+    r = inp.cat.rows.get(tid) or {}
+    if (r.get("created_by_username") or "") in inp.rules.own_accounts:
+        return "one of our own accounts"
+    if declares_definitions(r):
+        return "declares its own definitions"
+    return None
+
+
+def new_pool(inp: Inputs) -> NewPool:
+    pool = NewPool()
+    live = inp.cat.open_now()
+    excluded: set[str] = set()
+    for tid in sorted(live):
+        e = inp.entries.get(tid)
+        if e is None:
+            continue
+        rd: Mapping[str, Any] | None = e.get("reading")
+        w = _why_out(inp, tid, e)
+        if w is not None:
+            excluded.add(tid)
+        if w == "taken (state)":
+            pool.only_state.append(tid)
+        if not rd or not isinstance(rd.get("signals"), list):
+            continue
+        try:
+            cl = rubric.classify(cast(list[str], rd["signals"]))
+        except ValueError:
+            continue
+        if cl in EM and w is None and not rd.get("checked_by"):
+            w = "no check reading"
+        if w is not None:
+            if cl in (*EM, "moderate-hard"):
+                pool.reasons[w.split(" (")[0]] += 1
+            if cl in EM:
+                pool.out[tid] = w
+            continue
+        if cl in EM:
+            (pool.easy if cl == "easy" else pool.moderate).append(tid)
+    defs_of = {
+        t: sum(m.startswith("Definitions.") for m in lean.imports((inp.cat.rows.get(t) or {}).get("preamble") or ""))
+        for t in [*pool.easy, *pool.moderate]
+    }
+    for xs in (pool.easy, pool.moderate):
+        xs.sort(key=lambda t: (bool(cast(Json, inp.entries[t]["reading"]).get("uncertain")), defs_of[t], t))
+    bl = catalog.backlog(
+        inp.cat,
+        readings_by_name(inp.entries),
+        inp.cat.rows,
+        excluded,
+        1_000_000,
+        max_closure=inp.rules.max_closure,
+        own_accounts=inp.rules.own_accounts,
+    )
+    pool.moderate_hard = [x["theorem_id"] for x in bl if x["reading_class"] == "moderate-hard"]
+    return pool
+
+
+def candidate_row(r: Row) -> Row:
+    out = dict(r)
+    out.pop("prerank", None)
+    out.pop("window", None)
+    return out
+
+
+# ---------------------------------------------------------------------- the retry half
+
+
+def retry_candidates(inp: Inputs) -> list[Json]:
+    """{leaf, theorem_id, name} of every leaf a retry may come from: the register's (first lines), else the task
+    list's (theorem ids unknown)."""
+    if inp.registry is not None:
+        return [
+            {"leaf": lid, "theorem_id": x.get("theorem_id"), "name": x.get("theorem")}
+            for lid, x in inp.registry.first_lines().items()
+        ]
+    names: dict[str, str] = {}
+    for t in inp.tasks:
+        lb: Mapping[str, Any] = t.get("labels") or {}
+        lid = lb.get("leaf")
+        if isinstance(lid, str):
+            names.setdefault(lid, "")
+    return [{"leaf": lid, "theorem_id": None, "name": n} for lid, n in sorted(names.items())]
+
+
+def retry_classes(inp: Inputs) -> dict[str, tuple[str, ClassSource]]:
+    out: dict[str, tuple[str, ClassSource]] = {}
+    for src, entries in (("catalog", inp.entries), ("attempted", inp.attempted)):
+        for tid, e in entries.items():
+            rd = e.get("reading")
+            if not isinstance(rd, dict) or e.get("not_read"):
+                continue
+            try:
+                out[tid] = (class_of(cast(Json, rd)), cast(ClassSource, src))
+            except (ValueError, TypeError):
+                continue
+    return out
+
+
+def retry_order(inp: Inputs, runs: list[Json]) -> tuple[list[Ranked], dict[str, str]]:
+    cands = retry_candidates(inp)
+    closed = inp.cat.closed() | inp.attempted_closed  # either catalog: a theorem the main one never listed open
+    rows = {**inp.attempted_rows, **inp.cat.rows}
+    rejected = set(inp.rules.platform_broken) | {
+        str(c["theorem_id"])
+        for c in cands
+        if c["theorem_id"] and declares_definitions(rows.get(str(c["theorem_id"])) or {})
+    }
+    r = rank(
+        cands,
+        runs,
+        classes=retry_classes(inp),
+        open_leaves=inp.open_leaves,
+        closed=closed,
+        rejected=rejected,
+        calibration=inp.rules.calibration["leaf"],
+        max_trials=inp.rules.retry["max_trials"],
+        half_closed=inp.rules.retry["half_closed"],
+    )
+    return r["order"], r["out"]
+
+
+def earlier_selection(inp: Inputs, lid: str) -> str | None:
+    """The selection a retried leaf runs from: its first register line's, else its earliest task's."""
+    if inp.registry is not None:
+        x = inp.registry.first_lines().get(lid)
+        if x and x.get("selection"):
+            return str(x["selection"])
+    return inp.task_selections.get(lid)
+
+
+def earlier_record(inp: Inputs, lid: str, snap: str | None) -> Json | None:
+    """The leaf's record in its earlier selection (with its row's texts), else None."""
+    if inp.selections is None or snap is None:
+        return None
+    f = inp.selections / snap / "selection.json"
+    if not f.is_file():
+        return None
+    sel = cast(Json, json.loads(f.read_text(encoding="utf-8")))
+    first = inp.registry.first_lines().get(lid) if inp.registry is not None else None
+    tid = first.get("theorem_id") if first else None
+    for x in [*sel.get("leaves", []), *sel.get("moderate_hard", []), *sel.get("reserves", [])]:
+        if not isinstance(x, dict) or "preamble" not in x:
+            continue
+        y = cast(Json, x)
+        if y.get("leaf_id") == lid or (tid is not None and y.get("theorem_id") == tid):
+            return y
+    return None
+
+
+def retry_row(inp: Inputs, r: Ranked) -> Row | None:
+    """The row a retry is rechecked against: its earlier selection's record, else the catalog's (or the attempted
+    catalog's) row."""
+    rec = earlier_record(inp, r["leaf"], earlier_selection(inp, r["leaf"]))
+    if rec is not None:
+        return cast(
+            Row,
+            {
+                "theorem_id": rec["theorem_id"],
+                "theorem_name": rec["theorem_name"],
+                "theorem_title": rec.get("title"),
+                "created_by_username": rec.get("created_by"),
+                "created_at": rec.get("created_at"),
+                "preamble": rec["preamble"],
+                "formal_statement": rec["formal_statement"],
+                "natural_language_statement": rec.get("natural_language_statement"),
+                "mathlib_rev": rec.get("mathlib_rev"),
+                "status": "Open",
+            },
+        )
+    tid = r["theorem_id"]
+    row = (inp.cat.rows.get(tid) or inp.attempted_rows.get(tid)) if tid else None
+    return candidate_row(row) if row and row.get("preamble") else None
+
+
+# ---------------------------------------------------------------------- the choice
+
+
+@dataclass
+class Choice:
+    """What a run chose and why (the record `auto.json` writes)."""
+
+    new: list[Candidate] = field(default_factory=list[Candidate])
+    new_reserves: list[Candidate] = field(default_factory=list[Candidate])
+    retries: list[Json] = field(default_factory=list[Json])
+    retry_reserves: list[Json] = field(default_factory=list[Json])
+    skipped: dict[str, str] = field(default_factory=dict[str, str])  # retries passed over
+    recheck_out: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
+    not_rechecked: list[str] = field(default_factory=list[str])  # candidates the recheck could not check
+    items: dict[str, Item] = field(default_factory=dict[str, Item])
+    rechecked_mh: int = 0
+    rechecked_retries: int = 0
+    shortfall: dict[str, int] = field(default_factory=dict[str, int])
+
+
+def _check(ch: Choice, checker: Checker, row: Row, lid: str, half: str) -> Item | None:
+    if lid in ch.items:
+        return ch.items[lid]
+    x = checker.check(row, lid, half)
+    if x is None:
+        ch.not_rechecked.append(lid)
+        return None
+    ch.items[lid] = x
+    why = failed(x)
+    if why:
+        ch.recheck_out[lid] = why
+    return x
+
+
+def _passed(ch: Choice) -> list[Candidate]:
+    return [
+        x["candidate"] for lid, x in ch.items.items() if is_new(x) and lid not in ch.recheck_out and "candidate" in x
+    ]
+
+
+def choose_new(inp: Inputs, pool: NewPool, checker: Checker, ch: Choice) -> None:
+    r = inp.rules
+    want = r.new + r.reserves["new"]
+    rows = inp.cat.rows
+    for tid, cl in pool.order():
+        if cl != "moderate-hard":
+            _check(ch, checker, candidate_row(rows[tid]), inp.leaf(tid), f"new {cl}")
+    mh = pool.moderate_hard
+    k = 0
+    while True:
+        f = choose.fill(_passed(ch), r.new, r.reserves["new"], r.per_source)
+        chosen = f["default"] + f["moderate_hard"]
+        full = len(chosen) + len(f["reserves"]) >= want
+        if (full and not any(x["orphan"] for x in chosen)) or k >= min(len(mh), r.recheck["new_max"]):
+            break
+        stop = min(k + r.recheck["new_window"], len(mh), r.recheck["new_max"])
+        for tid in mh[k:stop]:
+            _check(ch, checker, candidate_row(rows[tid]), inp.leaf(tid), "new moderate-hard")
+        ch.rechecked_mh = stop
+        k = stop
+        if getattr(checker, "spent", False):
+            break
+    f = choose.fill(_passed(ch), r.new, r.reserves["new"], r.per_source)
+    ch.new = f["default"] + f["moderate_hard"]
+    ch.new_reserves = f["reserves"]
+    ch.shortfall["new"] = max(0, r.new - len(ch.new))
+
+
+def _selection_missing(inp: Inputs, lid: str) -> str | None:
+    """The earlier selection a retry would run from when `--selections` is given and does not hold it, else None."""
+    snap = earlier_selection(inp, lid)
+    if snap is None or inp.selections is None or (inp.selections / snap / "selection.json").is_file():
+        return None
+    return snap
+
+
+def choose_retries(
+    inp: Inputs, order: list[Ranked], prog: Mapping[str, Progress], checker: Checker, ch: Choice
+) -> None:
+    r = inp.rules
+    used = {source_of(x["theorem_name"]) for x in ch.new}
+    win, cap = r.recheck["retry_window"], r.recheck["retry_max"]
+    checked_to = 0
+    for place, o in enumerate(order, 1):
+        if len(ch.retries) >= r.retries and len(ch.retry_reserves) >= r.reserves["retries"]:
+            break
+        lid = o["leaf"]
+        if place > checked_to:
+            if checked_to >= cap:
+                ch.skipped[lid] = f"place {place}: past the recheck's {cap} retries"
+                break
+            stop = min(checked_to + win, cap, len(order))
+            for oo in order[checked_to:stop]:
+                if _selection_missing(inp, oo["leaf"]):
+                    continue  # passed over below, with no request spent
+                row = retry_row(inp, oo)
+                if row is None:
+                    ch.recheck_out[oo["leaf"]] = ["no row for the recheck (no earlier record, not in the catalog)"]
+                    continue
+                _check(ch, checker, row, oo["leaf"], f"failed {earlier_selection(inp, oo['leaf'])}")
+            ch.rechecked_retries = stop
+            checked_to = stop
+        missing = _selection_missing(inp, lid)
+        if missing:
+            ch.skipped[lid] = f"earlier selection not found ({missing} is not under --selections)"
+            continue
+        if lid in ch.recheck_out:
+            ch.skipped[lid] = "failed the live recheck: " + "; ".join(ch.recheck_out[lid])
+            continue
+        item = ch.items.get(lid)
+        if item is None:
+            ch.skipped[lid] = "not rechecked"
+            continue
+        if lid in inp.open_leaves:
+            ch.skipped[lid] = "a task is open"
+            continue
+        if source_of(o["name"]) in used:
+            ch.skipped[lid] = "its source is in the trial already"
+            continue
+        snap = earlier_selection(inp, lid)
+        if snap is None:
+            ch.skipped[lid] = "no earlier selection known (not in the register or the task labels)"
+            continue
+        used.add(source_of(o["name"]))
+        p = prog.get(lid)
+        rec: Json = {
+            "leaf": lid,
+            "place": place,
+            "theorem_id": item.get("theorem_id") or o["theorem_id"],
+            "name": o["name"],
+            "class": o["class_"],
+            "class_source": o["class_source"],
+            "selection": snap,
+            "trials": o["trials"],
+            "frac": o["frac"],
+            "orphan": bool(item.get("orphan")),
+            "orphan_parents": item.get("orphan_parents") or [],
+            "closure": item.get("closure_now") or [],
+            "best": p["best"] if p else "no run in the task list",
+            "gpu_h": p["gpu_h"] if p else 0.0,
+        }
+        (ch.retries if len(ch.retries) < r.retries else ch.retry_reserves).append(rec)
+    ch.shortfall["retries"] = max(0, r.retries - len(ch.retries))
+
+
+# ---------------------------------------------------------------------- supply
+
+
+def supply(inp: Inputs, pool: NewPool, ch: Choice, order: list[Ranked], *, rechecked: bool = True) -> Json:
+    """What is left after this trial: the new candidates not taken and not failed, by class and orphan status (the
+    status only the live recheck knows: `unknown` for one not rechecked, and for all of them in a run without a
+    recheck), and the eligible retries left (their reserves counted). The static screen is the catalog status' recorded
+    one."""
+    taken = {x["theorem_id"] for x in ch.new}
+    out: Json = {}
+    for cl, ids in (("easy", pool.easy), ("moderate", pool.moderate), ("moderate-hard", pool.moderate_hard)):
+        c: Counter[str] = Counter()
+        for tid in ids:
+            lid = inp.leaf(tid)
+            if tid in taken or lid in ch.recheck_out:
+                continue
+            x = ch.items.get(lid) if rechecked else None
+            c["unknown" if x is None else "orphan" if x.get("orphan") else "non_orphan"] += 1
+        out[cl] = {"non_orphan": c["non_orphan"], "orphan": c["orphan"], "unknown": c["unknown"]}
+    out["new_total"] = sum(
+        cast(Json, out[k])[s]
+        for k in ("easy", "moderate", "moderate-hard")
+        for s in ("non_orphan", "orphan", "unknown")
+    )
+    picked = {x["leaf"] for x in ch.retries}
+    out["retries"] = sum(1 for o in order if o["leaf"] not in picked and o["leaf"] not in ch.recheck_out)
+    return out
+
+
+# ---------------------------------------------------------------------- plans and the root
+
+
+def orphan_main(parents: Iterable[Mapping[str, Any]]) -> str | None:
+    for p in parents:
+        return cast(str | None, p.get("main_theorem_id"))
+    return None
+
+
+def folders(inp: Inputs) -> tuple[str, str]:
+    return f"{inp.folder_date}-t{inp.trial}", f"{inp.folder_date}-t{inp.trial}mh"
+
+
+def plans(inp: Inputs, ch: Choice) -> dict[str, Json]:
+    r = inp.rules
+    lane_f, mh_f = folders(inp)
+    base = dict(r.plan)
+    blocks: list[Json] = []
+    n_em = 0
+
+    def cap_of(cls: str) -> Json:
+        return {"case_cap": {"gpu_h": r.cap(cls)}} if r.cap(cls) != r.plan_cap else {}
+
+    for x in ch.new:
+        rd = x["reading"]
+        cls = rd["class"] if rd else "moderate-hard"
+        lid = inp.leaf(x["theorem_id"])
+        orph = {"orphans": {lid: orphan_main(cast(Any, x["orphan_parents"]))}} if x["orphan"] else {}
+        em = cls in EM
+        n_em += em
+        blocks.append(
+            {
+                "group": "open" if em else "open-hard",
+                "lane": "default" if em else "hard",
+                "selection": lane_f if em else mh_f,
+                "leaves": [lid],
+                "classes": {lid: cls},
+                **orph,
+                "order": 0,
+                **cap_of(cls),
+            }
+        )
+    # the easy/moderate blocks first, as the hand path wrote them
+    blocks.sort(key=lambda b: b["lane"] != "default")
+    for y in ch.retries:
+        lid = str(y["leaf"])
+        orph = {"orphans": {lid: orphan_main(y["orphan_parents"])}} if y["orphan"] else {}
+        n_em += y["class"] in EM
+        blocks.append(
+            {
+                "group": "open-hard",
+                "lane": "continuation",
+                "selection": y["selection"],
+                "leaves": [lid],
+                "classes": {lid: y["class"]},
+                **orph,
+                "order": 0,
+                **cap_of(str(y["class"])),
+            }
+        )
+    n = len(ch.new) + len(ch.retries)
+    trial = f"t{inp.trial}"
+    main: Json = {
+        "trial": trial,
+        "scaffold": r.scaffold,
+        **base,
+        "case_cap": {"gpu_h": r.plan_cap},
+        **({"per_source": r.per_source} if any(b["lane"] == "default" for b in blocks) else {}),
+        "pins": dict(r.pins),
+        "text": (
+            f"Trial {inp.trial} runs {n} leaves on scaffold {r.scaffold}: {len(ch.new)} new leaves from the theorem "
+            f"catalog, filled easy first, then moderate, then moderate-hard, and {len(ch.retries)} leaves an earlier "
+            f"trial failed, still open, retried with carry in the continuation lane. Case caps: {n_em} easy or "
+            f"moderate at {r.cap('easy')} GPU-h, the others at {r.plan_cap} GPU-h."
+        ),
+        "_notes": [
+            f"Selected by p2m-select auto under rules sha256 {r.sha256[:12]} (claim kind {r.kind}).",
+            'Campaign: this plan is the trial\'s main part; the calibration plan adds the part "calibration leaf".',
+            *(
+                f"Retry {y['leaf']} ({y['name']}): place {y['place']} of the retry order, class {y['class']} "
+                f"({y['class_source']}), {len(y['trials'])} trials, best {y['best']}, {y['gpu_h']} GPU-h so far."
+                for y in ch.retries
+            ),
+        ],
+        "blocks": blocks,
+    }
+    cal = r.calibration
+    calp: Json = {
+        "trial": trial,
+        "scaffold": cal["scaffold"],
+        **base,
+        "case_cap": {"gpu_h": cal["lane_cap_gpu_h"]},
+        "pins": dict(cal["pins"]),
+        "per_source": r.per_source,
+        "campaign_part": "calibration leaf",
+        "text": (
+            f"Trial {inp.trial} also runs the calibration leaf on scaffold {cal['scaffold']} at "
+            f"{cal['case_cap_gpu_h']} GPU-h, the control across trials."
+        ),
+        "_notes": [f"Selected by p2m-select auto under rules sha256 {r.sha256[:12]}."],
+        "blocks": [
+            {
+                "group": "calibration",
+                "lane": "calibration",
+                "selection": cal["selection"],
+                "leaves": [cal["leaf"]],
+                "order": 0,
+                "case_cap": {"gpu_h": cal["case_cap_gpu_h"]},
+            }
+        ],
+    }
+    return {f"plans/{trial}-mh.json": main, f"plans/{trial}.json": calp}
+
+
+def settings_file(inp: Inputs, ch: Choice, approved: str | None) -> Json:
+    r = inp.rules
+    cal = r.calibration
+    em = [x for x in ch.new if (rd := x["reading"]) and rd["class"] in EM]
+    mh = [x for x in ch.new if x not in em]
+    return {
+        "schema": "p2m-trial/1",
+        "trial": inp.trial,
+        "previous": inp.trial - 1,
+        "date": inp.folder_date,
+        "script": "p2m-select auto",
+        "approved": approved,
+        "selection": {
+            "per_source": r.per_source,
+            "leaves": r.size,
+            "new": r.new,
+            "retries": r.retries,
+            "in_hand": {x["theorem_id"]: x["theorem_name"] for x in em},
+            "mh_in_hand": {x["theorem_id"]: x["theorem_name"] for x in mh},
+            "submissions_out": r.rule,
+            "rules_sha256": r.sha256,
+        },
+        "lanes": {
+            "default": {
+                "scaffold": cal["scaffold"],
+                "case_cap_gpu_h": cal["lane_cap_gpu_h"],
+                "pins": dict(cal["pins"]),
+            },
+            "calibration": {"case_cap_gpu_h": cal["case_cap_gpu_h"]},
+            "moderate_hard": {
+                "scaffold": r.scaffold,
+                "case_cap_gpu_h": r.plan_cap,
+                "pins": dict(r.pins),
+                "leaves": len(ch.new) + len(ch.retries) - len(em),
+            },
+        },
+        "plan": dict(r.plan),
+        "decisions": [{"on": inp.folder_date, "by": "approval", "text": approved}] if approved else [],
+    }
+
+
+def _leaf_entry(inp: Inputs, x: Candidate, lane: str) -> Json:
+    row = {k: v for k, v in candidate_row(x["row"]).items() if v is not None}
+    rd = dict(cast(Json, x["reading"]), lane_allowed=lane, rubric=rubric.rubric_id() + " (prove2me-agent)")
+    signals = ", ".join(cast(list[str], rd.get("signals") or []))
+    note = str(rd.get("note") or "")
+    return {
+        "row": row,
+        "reading": rd,
+        "rank": x["rank"],
+        "reuse_likely": bool(x["reuse_likely"]),
+        "why": f"trial {inp.trial} {lane} lane (theorem catalog, p2m-select auto): {rd['class']} ({signals}): {note}",
+        "orphan": bool(x["orphan"]),
+        "orphan_parents": [dict(p) for p in x["orphan_parents"]] if x["orphan"] else [],
+        **({"notes": list(x["notes"])} if x["notes"] else {}),
+        "leaf_id": inp.leaf(x["theorem_id"]),
+        "closure": list(x["closure"]),
+    }
+
+
+def write_files(inp: Inputs, ch: Choice, approved: str | None, defs: Mapping[str, Any]) -> list[Json]:
+    """The trial-write files (`post/trialwrite`, in memory): the easy/moderate selection, then the moderate-hard one;
+    the last carries the trial's documents."""
+    r = inp.rules
+    lane_f, mh_f = folders(inp)
+    em = [x for x in ch.new if (rd := x["reading"]) and rd["class"] in EM]
+    mh = [x for x in ch.new if x not in em]
+    cal = r.calibration
+    mode = (
+        f"trial {inp.trial}'s new leaves from the theorem catalog (p2m-select auto, rules sha256 {r.sha256[:12]}); "
+        + ("approved" if approved else "not approved")
+    )
+    out: list[Json] = []
+    for folder, lane, xs in ((lane_f, "default", em), (mh_f, "hard", mh)):
+        if not xs:
+            continue
+        out.append(
+            {
+                "schema": TW.SCHEMA,
+                "approved": approved,
+                "selection": {
+                    "folder": folder,
+                    "asof": inp.now,
+                    "mode": mode,
+                    "rubric": rubric.rubric_id(),
+                    "rules": {
+                        "source": "catalog",
+                        "fill_order": list(choose.FILL_ORDER),
+                        "per_source": r.per_source,
+                        "max_closure": r.max_closure,
+                        "submissions_out": r.rule,
+                        "rules_sha256": r.sha256,
+                        lane: len(xs),
+                    },
+                    "lane": lane,
+                    "caps": {
+                        "default": len(xs) if lane == "default" else 0,
+                        "hard": len(xs) if lane == "hard" else 0,
+                        "continuation": 0,
+                    },
+                    "calibration": {"id": cal["alias"], "selection": cal["selection"], "leaf": cal["leaf"]},
+                    "leaves": [_leaf_entry(inp, x, lane) for x in xs],
+                },
+                "definitions": {
+                    m: {"definition": cast(Json, defs[m])["definition"]}
+                    for x in xs
+                    for m in x["closure"]
+                    if defs.get(m)
+                },
+            }
+        )
+    if not out:
+        raise Short("no new leaf: there is no selection to write")
+    return out
+
+
+def copy_selections(inp: Inputs, root: Path, names: Iterable[str]) -> None:
+    """The earlier selections the plans name (the retries', the calibration leaf's) into `root/raw/`, as they are."""
+    for snap in sorted(set(names)):
+        if inp.selections is None:
+            raise FileNotFoundError(f"selection {snap}: give the folder of earlier selections (--selections)")
+        src = inp.selections / snap
+        if not (src / "selection.json").is_file():
+            raise FileNotFoundError(f"selection {snap}: no {src / 'selection.json'}")
+        dst = root / "raw" / snap
+        if dst.exists():
+            continue
+        shutil.copytree(src, dst, symlinks=False, ignore=shutil.ignore_patterns("*.tmp", ".*"))
+
+
+def write_root(
+    inp: Inputs, ch: Choice, root: Path, approved: str | None, defs: Mapping[str, Any], registry_text: str
+) -> list[str]:
+    """The post-ready root (see the module text); the files written, relative to `root`. All or nothing: the root is
+    built in a folder beside it and renamed into place (over an empty `root`) only when every step succeeded."""
+    tmp = root.parent / f".{root.name}.partial-{os.getpid()}"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    try:
+        written = _write_root(inp, ch, tmp, approved, defs, registry_text)
+        if root.exists():
+            root.rmdir()  # empty: cmd_auto refuses a root that is not
+        tmp.rename(root)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    return written
+
+
+def _write_root(
+    inp: Inputs, ch: Choice, root: Path, approved: str | None, defs: Mapping[str, Any], registry_text: str
+) -> list[str]:
+    root.mkdir(parents=True)
+    (root / "leaves.jsonl").write_text(registry_text, encoding="utf-8")
+    copy_selections(inp, root, [inp.rules.calibration["selection"], *(str(y["selection"]) for y in ch.retries)])
+    docs = {**plans(inp, ch), f"trials/t{inp.trial}.json": settings_file(inp, ch, approved)}
+    wfs = write_files(inp, ch, approved, defs)
+    wfs[-1]["files"] = docs
+    written: list[str] = []
+    for wf in wfs:
+        prep, _ = TW.write(root, wf, inp.folder_date)
+        written.append(f"raw/{prep.folder}/selection.json")
+    return [*written, *docs]
+
+
+# ---------------------------------------------------------------------- the record
+
+
+def _cand_record(inp: Inputs, x: Candidate) -> Json:
+    rd = x["reading"]
+    return {
+        "leaf": inp.leaf(x["theorem_id"]),
+        "theorem_id": x["theorem_id"],
+        "name": x["theorem_name"],
+        "class": rd["class"] if rd else None,
+        "source": x["source"],
+        "orphan": x["orphan"],
+        "closure": list(x["closure"]),
+    }
+
+
+def report(
+    inp: Inputs,
+    pool: NewPool,
+    ch: Choice,
+    order: list[Ranked],
+    out: Mapping[str, str],
+    requests: int,
+    mode: str,
+) -> Json:
+    """`auto.json`: what was chosen, from what, and why the rest was not (see the module text)."""
+    r = inp.rules
+    considered = [*pool.easy, *pool.moderate, *pool.moderate_hard, *pool.out]
+    return {
+        "schema": SCHEMA,
+        "trial": f"t{inp.trial}",
+        "asof": inp.now,
+        "rules_sha256": r.sha256,
+        "catalog_asof": inp.cat.meta["asof"] if inp.cat.meta else None,
+        "screen": "the catalog status' recorded static screen (as of its last refresh)",
+        "tasks_fetched": inp.tasks_fetched,
+        "recheck": {
+            "mode": mode,
+            "requests": requests,
+            "request_budget": r.recheck["request_budget"],
+            "moderate_hard_rechecked": ch.rechecked_mh,
+            "retries_rechecked": ch.rechecked_retries,
+            "not_rechecked": ch.not_rechecked,
+        },
+        "new": [_cand_record(inp, x) for x in ch.new],
+        "new_reserves": [_cand_record(inp, x) for x in ch.new_reserves],
+        "retries": ch.retries,
+        "retry_reserves": ch.retry_reserves,
+        "shortfall": ch.shortfall,
+        "pool": {
+            "easy": len(pool.easy),
+            "moderate": len(pool.moderate),
+            "moderate_hard": len(pool.moderate_hard),
+            "out_by_reason": dict(sorted(pool.reasons.items())),
+            "easy_moderate_out": dict(sorted(pool.out.items())),
+        },
+        "considered": len(considered),
+        "retry_order": [
+            {k: v for k, v in o.items() if k in ("leaf", "name", "class_", "class_source", "trials", "frac")}
+            for o in order
+        ],
+        "retry_out": dict(sorted(out.items())),
+        "retry_skipped": ch.skipped,
+        "recheck_out": ch.recheck_out,
+        "class_sources": dict(sorted(Counter(o["class_source"] for o in order).items())),
+        "taken": {
+            "only_in_old_state": sorted(pool.only_state),
+            "note": "open, read theorems that only the old selection state marks taken: refused all the same",
+        },
+        "supply": supply(inp, pool, ch, order, rechecked=not mode.startswith("dry run")),
+    }

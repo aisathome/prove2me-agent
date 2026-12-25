@@ -1,0 +1,248 @@
+# SPDX-License-Identifier: Apache-2.0
+"""p2m-select's commands for an automatic selection (`auto.py` has the steps):
+
+    p2m-select auto --rules RULES.json --catalog DIR --tasks TASKS.json.gz --out ROOT
+                    [--registry leaves.jsonl] [--selections DIR] [--state DIR] [--taken-seed FILE] [--cache DIR]
+                    [--trial N] [--approved LINE] [--dry-run] [--recheck-from RECHECK.json ...]
+    p2m-select fetch-tasks OUT [--gateway URL]       the gateway's public task list (no key), to OUT (.json or .json.gz)
+    p2m-select export-taken --state DIR OUT          the old state's `taken`, as a seed file for --taken-seed
+
+`auto` writes ROOT (it must be new or empty): the posting root and `auto.json`. With `--dry-run` it writes
+`auto.json` only and asks prove2me nothing: the candidates count as rechecked unless `--recheck-from` gives recorded
+results. Without either, the live recheck needs P2M_API_KEY. `--state` is only read (its history's `taken` and its
+definitions); `--cache` holds the lookup cache and the definitions this command fetches (never the state folder).
+
+Exit status: 0 a trial written (or, dry, chosen); 1 refused (the message says why; nothing written); 2 a usage error;
+EXIT_SHORT (3) a half the candidates cannot fill: only `auto.json` is written, with the reason and the supply left.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, cast
+
+from prove2me_agent.runtime.post import trialwrite as TW
+from prove2me_agent.runtime.post.registry import Registry, RegistryError
+
+from . import api, auto, catalog, failed_pool, retry, tasklist
+from . import taken as T
+from .autorules import Rules, RulesError
+from .autorules import load as load_rules
+from .cache import Cache
+from .config import Config
+from .recheck import Checker, Live, Recorded, Unchecked
+from .shapes import Defs, Readings
+from .store import read_json, utcnow, write_json
+
+EXIT_SHORT = 3
+COMMANDS = ("auto", "fetch-tasks", "export-taken")
+Json = dict[str, Any]
+
+
+def _say(m: str) -> None:
+    print(m, file=sys.stderr, flush=True)
+
+
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="p2m-select", description="an automatic selection (see auto.py)")
+    sub = ap.add_subparsers(dest="command", required=True)
+    a = sub.add_parser("auto")
+    a.add_argument("--rules", type=Path, required=True)
+    a.add_argument("--catalog", type=Path, required=True)
+    a.add_argument("--tasks", type=Path, required=True, help="the gateway's task list (p2m-select fetch-tasks)")
+    a.add_argument("--out", type=Path, required=True, help="the root to write (new or empty)")
+    a.add_argument("--registry", type=Path, help="the leaf register, leaves.jsonl (read; the root gets a copy)")
+    a.add_argument("--selections", type=Path, help="the earlier selections: a folder of <name>/selection.json")
+    a.add_argument("--state", type=Path, help="the old selection state, read only: its taken and definitions")
+    a.add_argument("--taken-seed", type=Path, help="a frozen export of the old state's taken (export-taken)")
+    a.add_argument("--cache", type=Path, help="the lookup cache and definitions folder (read and written)")
+    a.add_argument("--trial", type=int, help="the trial's number (default: one above every trial in use)")
+    a.add_argument("--approved", help="the approval line to write into the settings file (default: none)")
+    a.add_argument("--dry-run", action="store_true", help="choose only: auto.json, no root, no prove2me request")
+    a.add_argument("--recheck-from", type=Path, action="append", default=[], help="recorded recheck results")
+    a.add_argument("--now", help=argparse.SUPPRESS)  # the run's clock (replays)
+    f = sub.add_parser("fetch-tasks")
+    f.add_argument("out", type=Path)
+    f.add_argument("--gateway", default=tasklist.GATEWAY)
+    e = sub.add_parser("export-taken")
+    e.add_argument("--state", type=Path, required=True)
+    e.add_argument("out", type=Path)
+    return ap
+
+
+def main(argv: Sequence[str]) -> int:
+    a = _parser().parse_args(list(argv))
+    cmd = str(a.command)
+    if cmd == "fetch-tasks":
+        now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            tl = tasklist.fetch(now, a.gateway)
+        except (OSError, ValueError) as err:
+            raise SystemExit(f"fetch-tasks: {err}") from None
+        write_json(a.out, tl, indent=None)
+        print(f"fetch-tasks: {len(tl['tasks'])} tasks as of {tl['fetched']} to {a.out}")
+        return 0
+    if cmd == "export-taken":
+        try:
+            n = T.export(a.state, a.out)
+        except (OSError, ValueError) as err:
+            raise SystemExit(f"export-taken: {err}") from None
+        print(f"export-taken: {n} theorem ids to {a.out}")
+        return 0
+    return cmd_auto(a)  # dispatch: ok (argparse allows only the three COMMANDS)
+
+
+def _defs(a: argparse.Namespace) -> Defs:
+    out: Defs = {}
+    for d in (a.state, a.cache):
+        if d is not None:
+            out.update(read_json(d / "definitions.json.gz", {}) or {})
+    return out
+
+
+def _trial(a: argparse.Namespace, tasks: list[Json], reg: Registry | None) -> int:
+    if a.trial is not None:
+        return int(a.trial)
+    used = tasklist.trial_numbers(tasks)
+    for x in reg.lines if reg is not None else []:
+        m = auto.TRIAL_OF_SELECTION.search(str(x.get("selection") or ""))
+        if m:
+            used.add(int(m[1]))
+    if not used:
+        raise SystemExit("auto: no trial in the task list or the register: give --trial N")
+    return max(used) + 1
+
+
+def _checker(a: argparse.Namespace, rules: Rules, defs: Defs, by_name: Readings, cache: Cache) -> Checker:
+    if a.recheck_from:
+        try:
+            return Recorded.load(a.recheck_from)
+        except (OSError, ValueError) as e:
+            raise SystemExit(f"auto: --recheck-from: {e}") from None
+    if a.dry_run:
+        return Unchecked(defs, by_name, rules.rule, rules.platform_broken, rules.max_closure)
+    cfg = Config.from_env()
+    if not cfg.api_key:
+        raise SystemExit("auto: the live recheck needs P2M_API_KEY (or --recheck-from FILE, or --dry-run)")
+    client = api.Prove2meClient(cfg.api_base, cfg.api_key, cap=rules.recheck["request_budget"])
+    rev = str(TW.environment()["mathlib_rev"])
+    return Live(client, cache, defs, by_name, rev, rules.rule, rules.platform_broken, rules.max_closure)
+
+
+def load_inputs(a: argparse.Namespace, rules: Rules) -> tuple[auto.Inputs, list[str], dict[str, set[str]]]:
+    """Everything a run reads, checked: the catalog (a finished refresh of the runners' environment), the task list,
+    the register, the old state's taken. Returns the inputs, the old state's taken ids and the task list's leaves."""
+    cat = catalog.Catalog.load(a.catalog)
+    env_rev = str(TW.environment()["mathlib_rev"])
+    if cat.meta is None or not cat.meta["complete"]:
+        raise SystemExit(f"auto: the catalog in {a.catalog} has no finished refresh")
+    if cat.meta["rev"] != env_rev:
+        raise SystemExit(f"auto: the catalog lists environment {cat.meta['rev']}, the runners {env_rev}")
+    att_dir = a.catalog / "attempted"
+    att = catalog.Catalog.load(att_dir) if att_dir.is_dir() else catalog.Catalog(att_dir)
+    try:
+        tl: object = read_json(a.tasks)
+        tasks = failed_pool.tasks_of(tl)
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"auto: the task list {a.tasks}: {e}") from None
+    fetched = cast(Json, tl).get("fetched") if isinstance(tl, dict) else None
+    try:
+        reg = Registry(a.registry) if a.registry is not None else None
+    except (OSError, RegistryError) as e:
+        raise SystemExit(f"auto: the register {a.registry}: {e}") from None
+    state_taken: list[str] = []
+    try:
+        if a.state is not None:
+            state_taken += T.from_state(a.state)
+        if a.taken_seed is not None:
+            state_taken += T.from_seed(a.taken_seed)
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"auto: {e}") from None
+    task_leaves = tasklist.leaves(tasks)
+    tk = T.derive(task_leaves, cat.tried, reg.lines if reg is not None else [], state_taken)
+    trial = _trial(a, tasks, reg)
+    if any(f"t{trial}" in ts for ts in task_leaves.values()):
+        raise SystemExit(f"auto: trial t{trial} has tasks on the gateway already")
+    inp = auto.Inputs(
+        rules=rules,
+        cat=cat,
+        entries=auto.read_entries(a.catalog),
+        attempted=auto.read_entries(att_dir) if att_dir.is_dir() else {},
+        attempted_rows=att.rows,
+        attempted_closed=att.closed(),
+        tasks=tasks,
+        tasks_fetched=None if fetched is None else str(fetched),
+        registry=reg,
+        selections=a.selections,
+        taken=tk,
+        trial=trial,
+        now=a.now or utcnow(),
+        open_leaves=tasklist.running_leaves(tasks),
+        task_selections=tasklist.selections(tasks),
+    )
+    return inp, sorted(set(state_taken)), task_leaves
+
+
+def cmd_auto(a: argparse.Namespace) -> int:
+    try:
+        rules = load_rules(a.rules)
+    except RulesError as e:
+        raise SystemExit(f"auto: {e}") from None
+    if a.out.exists() and any(a.out.iterdir()):
+        raise SystemExit(f"auto: {a.out} is not empty: a root is written once")
+    if a.cache is not None and a.state is not None and a.cache.resolve() == a.state.resolve():
+        raise SystemExit("auto: --cache is the state folder; the state is only read: give another cache folder")
+    if not a.dry_run and a.selections is None:
+        raise SystemExit("auto: give --selections (the earlier selections the retries and the calibration leaf use)")
+    if not a.dry_run and a.registry is None:
+        raise SystemExit(
+            "auto: give --registry (leaves.jsonl): the plans name the retries and the calibration leaf by it"
+        )
+    inp, _state_taken, task_leaves = load_inputs(a, rules)
+    defs = _defs(a)
+    cache = Cache.load(a.cache, rules.rule) if a.cache is not None else Cache(rules.rule)
+    checker = _checker(a, rules, defs, auto.readings_by_name(inp.entries), cache)
+    trials = auto.counted_trials(task_leaves, rules.retry["first_trial"])
+    runs = failed_pool.leaf_runs(inp.tasks, trials) if trials else []
+    pool = auto.new_pool(inp)
+    order, out = auto.retry_order(inp, runs)
+    prog = retry.progress(inp.tasks, [o["leaf"] for o in order])
+    ch = auto.Choice()
+    auto.choose_new(inp, pool, checker, ch)
+    auto.choose_retries(inp, order, prog, checker, ch)
+    mode = "recorded" if a.recheck_from else "dry run (not rechecked)" if a.dry_run else "live"
+    rep = auto.report(inp, pool, ch, order, out, checker.requests, mode)
+    rep["plans"] = auto.plans(inp, ch)
+    a.out.mkdir(parents=True, exist_ok=True)
+    short = {k: v for k, v in ch.shortfall.items() if v}
+    if short:
+        rep["decision"] = "short"
+        rep["reason"] = "; ".join(f"the {k} half is {v} short" for k, v in short.items())
+        write_json(a.out / "auto.json", rep)
+        _say(f"auto: short: {rep['reason']}; nothing to post ({a.out / 'auto.json'})")
+        return EXIT_SHORT
+    if a.dry_run:
+        rep["decision"] = "chosen (dry run)"
+        write_json(a.out / "auto.json", rep)
+        print(f"auto: trial t{inp.trial} chosen (dry run): {a.out / 'auto.json'}")
+        return 0
+    registry_text = a.registry.read_text(encoding="utf-8") if a.registry is not None else ""
+    try:
+        files = auto.write_root(inp, ch, a.out, a.approved, defs, registry_text)
+    except (TW.TrialWriteError, RegistryError, FileNotFoundError, auto.Short) as e:
+        rep["decision"] = "error"
+        rep["reason"] = str(e)
+        write_json(a.out / "auto.json", rep)
+        raise SystemExit(f"auto: the root could not be written: {e}") from None
+    if a.cache is not None and not a.recheck_from:
+        cache.save()
+        write_json(a.cache / "definitions.json.gz", {k: v for k, v in defs.items() if v}, indent=None)
+    rep["decision"] = "written"
+    rep["files"] = files
+    write_json(a.out / "auto.json", rep)
+    print(f"auto: trial t{inp.trial}: {len(ch.new)} new + {len(ch.retries)} retries; {len(files)} files in {a.out}")
+    return 0
