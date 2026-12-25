@@ -16,7 +16,7 @@ from prove2me_agent.common import pii
 from . import lean
 from .shapes import Row, or_list
 
-MAX_STMT = 400  # characters of the statement proper
+MAX_STMT = 600  # characters of the statement proper
 MAX_DIRECT_DEFS = 2  # definition modules the preamble imports directly
 MIN_AGE_DAYS = 2  # a theorem younger than this is left for the next trial's window
 
