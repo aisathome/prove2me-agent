@@ -151,7 +151,7 @@ def test_auto_chooses_what_the_hand_selection_chose(trial: int, tmp_path: Path) 
         "auto", "--rules", str(tmp_path / "rules.json"), "--catalog", str(inp / "catalog"),
         "--tasks", str(tmp_path / "tasks.json"), "--out", str(out), "--registry", str(inp / "leaves.jsonl"),
         "--selections", str(inp / "raw"), "--cache", str(tmp_path / "cache"), "--trial", str(trial),
-        "--now", str(rc["asof"]) + "Z",
+        "--now", str(rc["asof"]) + "Z", "--replay",
     ]  # fmt: skip
     for f in rechecks:
         argv += ["--recheck-from", str(tmp_path / "rc" / Path(f).name)]

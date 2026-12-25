@@ -6,11 +6,14 @@ from __future__ import annotations
 import gzip
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
+from prove2me_agent.runtime import release
 from prove2me_agent.runtime.post import approval
 from prove2me_agent.runtime.post import trialwrite as TW
 from prove2me_agent.selection import api, auto, autorules, cli, recheck, retry, tasklist
@@ -258,7 +261,7 @@ def w(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
 
 
 def test_a_run_writes_a_root_the_poster_takes(w: World) -> None:
-    assert cli.main(w.argv("--recheck-from", str(w.recorded()))) == 0
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()))) == 0
     rep = w.report()
     assert rep["decision"] == "written" and rep["trial"] == "t36"
     new = [x["leaf"] for x in rep["new"]]
@@ -297,7 +300,7 @@ def test_a_run_writes_a_root_the_poster_takes(w: World) -> None:
 
 def test_a_candidate_that_fails_the_recheck_is_replaced_by_the_next(w: World) -> None:
     gone = auto.leaf_of(tid(2))
-    assert cli.main(w.argv("--recheck-from", str(w.recorded(failed=frozenset({gone}))))) == 0
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded(failed=frozenset({gone}))))) == 0
     rep = w.report()
     assert [x["leaf"] for x in rep["new"]] == [auto.leaf_of(tid(1)), auto.leaf_of(tid(3))]
     assert rep["recheck_out"][gone] == ["status Proved"]
@@ -305,7 +308,7 @@ def test_a_candidate_that_fails_the_recheck_is_replaced_by_the_next(w: World) ->
 
 def test_a_short_new_half_writes_nothing_but_the_record(w: World) -> None:
     p = rules(w.tmp, size=12, new=10, retries=2)
-    assert cli.main(w.argv("--recheck-from", str(w.recorded()), rules_path=p)) == auto_cli_short()
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()), rules_path=p)) == auto_cli_short()
     rep = w.report()
     assert rep["decision"] == "short" and "the new half is" in rep["reason"]
     assert sorted(p.name for p in w.out.iterdir()) == ["auto.json"]
@@ -320,7 +323,7 @@ def auto_cli_short() -> int:
 def test_a_theorem_only_the_old_state_took_is_refused_and_listed(w: World) -> None:
     seed = w.tmp / "seed.json"
     seed.write_text(json.dumps([tid(1)]))
-    assert cli.main(w.argv("--recheck-from", str(w.recorded()), "--taken-seed", str(seed))) == 0
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()), "--taken-seed", str(seed))) == 0
     rep = w.report()
     assert auto.leaf_of(tid(1)) not in [x["leaf"] for x in rep["new"]]
     assert rep["taken"]["only_in_old_state"] == [tid(1)]
@@ -391,7 +394,7 @@ def test_a_trial_already_on_the_gateway_is_refused(w: World) -> None:
 
 
 def test_a_write_needs_the_register_and_the_earlier_selections(w: World) -> None:
-    argv = w.argv("--recheck-from", str(w.recorded()))
+    argv = w.argv("--replay", "--recheck-from", str(w.recorded()))
     i = argv.index("--selections")
     with pytest.raises(SystemExit, match="--selections"):
         cli.main(argv[:i] + argv[i + 2 :])
@@ -446,6 +449,7 @@ def test_the_example_rules_hold() -> None:
         ({"min_leaves": 20}, "Additional properties"),
         ({"fill_with_retries": True}, "Additional properties"),
         ({"new": 0, "retries": 30}, "new: 0 is less than the minimum of 1"),
+        ({"kind": release.CANARY_KIND}, "the written plans carry no kind"),
     ],
 )
 def test_rules_that_do_not_hold_are_refused(change: Json, match: str) -> None:
@@ -727,7 +731,7 @@ def test_a_failed_new_candidate_names_every_reason() -> None:
 
 def test_no_retry_reserves_still_picks_the_retries(w: World) -> None:
     p = rules(w.tmp, reserves={"new": 1, "retries": 0})
-    assert cli.main(w.argv("--recheck-from", str(w.recorded()), rules_path=p)) == 0
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()), rules_path=p)) == 0
     rep = w.report()
     assert len(rep["retries"]) == 2 and rep["retry_reserves"] == [] and rep["shortfall"]["retries"] == 0
 
@@ -736,7 +740,7 @@ def test_a_retry_whose_earlier_selection_is_missing_is_passed_over(w: World) -> 
     raw = w.tmp / "raw-without-t35"
     shutil.copytree(w.root / "raw", raw)
     shutil.rmtree(raw / RETRY_SEL)
-    argv = w.argv("--recheck-from", str(w.recorded()))
+    argv = w.argv("--replay", "--recheck-from", str(w.recorded()))
     argv[argv.index("--selections") + 1] = str(raw)
     assert cli.main(argv) == auto_cli_short()  # both t35 retries are passed over: the half is short
     rep = w.report()
@@ -749,9 +753,171 @@ def test_a_failed_write_leaves_no_half_root(w: World) -> None:
     raw = w.tmp / "raw-without-calibration"
     shutil.copytree(w.root / "raw", raw)
     shutil.rmtree(raw / "2000-01-01")  # the calibration leaf's selection: copied after the register is written
-    argv = w.argv("--recheck-from", str(w.recorded()))
+    argv = w.argv("--replay", "--recheck-from", str(w.recorded()))
     argv[argv.index("--selections") + 1] = str(raw)
     with pytest.raises(SystemExit, match="the root could not be written"):
         cli.main(argv)
     assert sorted(p.name for p in w.out.iterdir()) == ["auto.json"] and w.report()["decision"] == "error"
     assert not [p for p in w.tmp.iterdir() if p.name.startswith(".out.partial")]
+
+
+# ---------------------------------------------------------------------- the second review's fixes
+
+BLOCK_HARNESS = """
+import importlib.abc, sys
+
+class Block(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if name == "aisathome_harness" or name.startswith("aisathome_harness."):
+            raise ImportError("blocked: " + name)
+        return None
+
+sys.meta_path.insert(0, Block())
+from prove2me_agent.selection import cli
+code = cli.main(sys.argv[1:])
+assert "aisathome_harness" not in sys.modules, "the harness was imported"
+sys.exit(code)
+"""
+
+
+def without_harness(*argv: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-c", BLOCK_HARNESS, *argv], capture_output=True, text=True, check=False, timeout=120
+    )
+
+
+def test_choosing_needs_no_harness(w: World) -> None:
+    r = without_harness("--help")
+    assert r.returncode == 0 and "p2m-select" in r.stdout, r.stderr
+    r = without_harness(*w.argv("--dry-run"))
+    assert r.returncode == 0, r.stderr
+    assert w.report()["decision"] == "chosen (dry run)"
+
+
+def test_a_link_in_an_earlier_selection_is_refused(w: World) -> None:
+    raw = w.tmp / "raw-with-link"
+    shutil.copytree(w.root / "raw", raw)
+    (w.tmp / "outside.txt").write_text("not the selection's")
+    (raw / RETRY_SEL / "mirror").mkdir(exist_ok=True)
+    (raw / RETRY_SEL / "mirror" / "x.lean").symlink_to(w.tmp / "outside.txt")
+    argv = w.argv("--replay", "--recheck-from", str(w.recorded()))
+    argv[argv.index("--selections") + 1] = str(raw)
+    with pytest.raises(SystemExit, match=r"symbolic links are not copied: mirror/x\.lean"):
+        cli.main(argv)
+    assert sorted(p.name for p in w.out.iterdir()) == ["auto.json"] and w.report()["decision"] == "error"
+
+
+def test_an_earlier_selection_folder_may_itself_be_a_link(w: World) -> None:
+    raw = w.tmp / "raw-linked"
+    raw.mkdir()
+    for d in (w.root / "raw").iterdir():
+        (raw / d.name).symlink_to(d, target_is_directory=True)
+    argv = w.argv("--replay", "--recheck-from", str(w.recorded()))
+    argv[argv.index("--selections") + 1] = str(raw)
+    assert cli.main(argv) == 0
+    copied = w.out / "raw" / RETRY_SEL
+    assert copied.is_dir() and not copied.is_symlink() and (copied / "selection.json").is_file()
+
+
+def inputs(w: World, argv: list[str]) -> auto.Inputs:
+    from prove2me_agent.selection import auto_cli
+
+    a = auto_cli._parser().parse_args(argv)  # pyright: ignore[reportPrivateUsage]
+    return auto_cli.load_inputs(a, autorules.load(a.rules))[0]
+
+
+def ranked(inp: auto.Inputs) -> list[retry.Ranked]:
+    from prove2me_agent.selection import failed_pool
+
+    trials = auto.counted_trials(tasklist.leaves(inp.tasks), inp.rules.retry["first_trial"])
+    return auto.retry_order(inp, failed_pool.leaf_runs(inp.tasks, trials))[0]
+
+
+def test_missing_selections_do_not_spend_the_retry_recheck_places(w: World) -> None:
+    raw = w.tmp / "raw-t35-only"
+    raw.mkdir()
+    for name in (RETRY_SEL, "2000-01-01"):
+        shutil.copytree(w.root / "raw" / name, raw / name)
+    p = rules(w.tmp, recheck={"request_budget": 100, "new_window": 2, "new_max": 4, "retry_window": 2, "retry_max": 2})
+    argv = w.argv(rules_path=p)
+    argv[argv.index("--selections") + 1] = str(raw)
+    inp = inputs(w, argv)
+    reg = first_lines(w.root)
+    order = ranked(inp)
+    gone = [o for o in order if reg[o["leaf"]]["selection"] not in (RETRY_SEL, "2000-01-01")]
+    order = [*gone, *(o for o in order if o not in gone)]  # the missing ones first: they used to fill the cap
+    assert len(gone) >= 2
+    ch = auto.Choice()
+    chk = recheck.Recorded.load([w.recorded()])
+    auto.choose_retries(inp, order, retry.progress(inp.tasks, [o["leaf"] for o in order]), chk, ch)
+    assert len(ch.retries) == 2 and all(reg[x["leaf"]]["selection"] == RETRY_SEL for x in ch.retries)
+    assert all(ch.skipped[o["leaf"]].startswith("earlier selection not found") for o in gone)
+
+
+def test_a_trivial_retry_is_passed_over(w: World) -> None:
+    inp = inputs(w, w.argv())
+    order = ranked(inp)
+    first = order[0]["leaf"]
+    order[0]["class_"] = "trivial"
+    ch = auto.Choice()
+    chk = recheck.Recorded.load([w.recorded()])
+    auto.choose_retries(inp, order, retry.progress(inp.tasks, [o["leaf"] for o in order]), chk, ch)
+    assert ch.skipped[first] == "class trivial: the poster refuses it"
+    assert first not in [x["leaf"] for x in [*ch.retries, *ch.retry_reserves]] and len(ch.retries) == 2
+
+
+def test_a_taken_theorem_without_its_own_reading_is_never_new(w: World) -> None:
+    taken = row(9, "DemoG")
+    twin = {**row(10, "DemoH"), "theorem_name": taken["theorem_name"]}  # another theorem's reading, by the same name
+    shutil.rmtree(w.catalog)
+    write_catalog(
+        w.catalog, [*w.new_rows, taken, twin], [*w.entries, entry(twin, MH)], closed=frozenset({twin["theorem_id"]})
+    )
+    seed = w.tmp / "seed.json"
+    seed.write_text(json.dumps([taken["theorem_id"]]))
+    argv = w.argv("--taken-seed", str(seed))
+    pool = auto.new_pool(inputs(w, argv))
+    assert taken["theorem_id"] not in pool.moderate_hard and taken["theorem_id"] in pool.only_state
+    open_twin = auto.new_pool(inputs(w, w.argv()))  # untaken, the same row is a moderate-hard candidate
+    assert taken["theorem_id"] in open_twin.moderate_hard
+
+
+def test_recorded_rechecks_write_a_root_only_as_a_replay(w: World) -> None:
+    assert cli.main(w.argv("--recheck-from", str(w.recorded()))) == 0
+    rep = w.report()
+    assert rep["decision"].startswith("chosen (recorded rechecks, no root")
+    assert sorted(p.name for p in w.out.iterdir()) == ["auto.json"]
+    with pytest.raises(SystemExit, match="give --recheck-from"):
+        cli.main(w.argv("--replay"))
+    with pytest.raises(SystemExit, match="give one of them"):
+        cli.main(w.argv("--replay", "--dry-run", "--recheck-from", str(w.recorded())))
+
+
+def test_the_record_is_in_the_root_before_it_is_in_place(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    from prove2me_agent.selection.store import write_json as real
+
+    target = "prove2me_agent.selection.auto_cli.write_json"
+
+    def full(path: Path, doc: Any, **kw: Any) -> None:
+        if ".partial-" in str(path):
+            raise OSError("no space left")
+        real(path, doc, **kw)
+
+    monkeypatch.setattr(target, full)
+    with pytest.raises(SystemExit, match="no space left"):
+        cli.main(w.argv("--replay", "--recheck-from", str(w.recorded())))
+    assert sorted(p.name for p in w.out.iterdir()) == ["auto.json"] and w.report()["decision"] == "error"
+    assert not [p for p in w.tmp.iterdir() if p.name.startswith(".out.partial")]
+    monkeypatch.setattr(target, real)
+    shutil.rmtree(w.out)
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()))) == 0
+    rep = w.report()
+    assert rep["decision"] == "written" and "plans/t36-mh.json" in rep["files"]
+
+
+@pytest.mark.parametrize("key", ["fix_steps", "fix_minutes"])
+def test_fix_steps_and_minutes_of_zero_are_refused_before_any_recheck(key: str) -> None:
+    r = cast(Json, json.loads(EXAMPLE.read_text()))
+    r["plan"] = {**r["plan"], "fix_rounds": 0, key: 0}
+    with pytest.raises(autorules.RulesError, match="0 is less than the minimum of 1"):
+        autorules.from_bytes(json.dumps(r).encode())

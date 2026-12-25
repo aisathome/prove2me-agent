@@ -76,8 +76,8 @@
         "steps": {"type": "integer", "minimum": 1},
         "minutes": {"type": "integer", "minimum": 1},
         "fix_rounds": {"type": "integer", "minimum": 0},
-        "fix_steps": {"type": "integer", "minimum": 0},
-        "fix_minutes": {"type": "integer", "minimum": 0}
+        "fix_steps": {"description": "at least 1, as the plans require (even with fix_rounds 0)", "type": "integer", "minimum": 1},
+        "fix_minutes": {"description": "at least 1, as the plans require (even with fix_rounds 0)", "type": "integer", "minimum": 1}
       }
     },
     "calibration": {

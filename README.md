@@ -194,8 +194,10 @@ recheck's request budget. `auto` derives what is taken each time: the leaves of 
 catalog's `tried` marks, the leaf register, and the old selection state's `taken` (`--state DIR`, read only, or a frozen
 `p2m-select export-taken --state DIR taken.json`). Nothing is folded. The new half is the catalog's usable easy leaves,
 then moderate, then moderate-hard (`choose.fill`); the retry half is the register's leaves ranked by the chance of a proof. Each
-candidate is rechecked live in order (`P2M_API_KEY`), and one that fails is replaced by the next. `--recheck-from` replays
-recorded results instead; `--dry-run` asks nothing and writes only `auto.json`.
+candidate is rechecked live in order (`P2M_API_KEY`), and one that fails is replaced by the next. `--recheck-from` uses
+recorded results instead and writes only `auto.json`, unless `--replay` asks for the root too (a replay of an earlier
+selection); `--dry-run` asks nothing and writes only `auto.json`. Choosing needs no harness (`--dry-run` runs after a
+plain `uv sync`); writing the root does.
 
 A half the candidates cannot fill is a failure, not a smaller trial: `auto` exits 3 and writes only `auto.json`, with
 the reason and the supply left. `auto.json` also records the picks, the reserves, every exclusion and its reason, each

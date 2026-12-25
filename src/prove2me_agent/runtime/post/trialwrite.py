@@ -43,6 +43,7 @@ from typing import Any, cast
 from jsonschema import Draft202012Validator
 
 from prove2me_agent.common import pii
+from prove2me_agent.runtime.leanenv import environment as environment  # re-exported: TW.environment()
 from prove2me_agent.runtime.post import approval
 from prove2me_agent.runtime.post import plan as P
 from prove2me_agent.runtime.post.registry import Registry, RegistryError, leaf_id, lock, selection_meta, sync
@@ -101,15 +102,6 @@ def load(path: Path) -> Json:
         defs.update(cast(Json, more))
     defs.update(cast(Json, d.get("definitions") or {}))
     return {**d, "definitions": defs}
-
-
-@functools.cache
-def environment() -> Json:
-    """The runners' environment, from the package's own Lean project: its toolchain and Mathlib revision."""
-    env = resources.files("prove2me_agent.runtime").joinpath("data", "lean-env")
-    manifest = json.loads(env.joinpath("lake-manifest.json").read_text(encoding="utf-8"))
-    rev = next(p["rev"] for p in manifest["packages"] if p["name"] == "mathlib")
-    return {"toolchain": env.joinpath("lean-toolchain").read_text(encoding="utf-8").strip(), "mathlib_rev": rev}
 
 
 def lane_ok(lane: str, cls: object) -> bool:

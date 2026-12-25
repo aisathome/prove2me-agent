@@ -4,7 +4,8 @@
 
 Checked beyond the schema, before anything is read or asked: `new + retries == size`; the scaffold's and the
 calibration leaf's `pins` are exactly what this package's scaffold declarations pin (a stale pin would queue tasks no
-runner of the scaffold claims); `kind` is one the scaffold may be claimed as; every class's case cap is at most the
+runner of the scaffold claims); `kind` is the scaffold's claim kind (the written plans carry no kind, and the poster
+queues them as that one); `plan/fix_steps` and `plan/fix_minutes` are at least 1; every class's case cap is at most the
 moderate-hard cap (the plan's: a block may only be tighter). The file's sha256 is recorded with the selection.
 """
 
@@ -210,6 +211,16 @@ def problems(r: Rules) -> list[str]:
     kinds = release.scaffold_kinds(sc) if sc is not None else []
     if r.kind not in kinds:
         out.append(f"kind {r.kind}: scaffold {r.scaffold} is claimed as {' or '.join(kinds) or 'no kind'}")
+    elif sc is not None and r.kind != (claim := release.scaffold_kind(sc)):
+        # The written plans carry no kind: the poster queues them as the scaffold's claim kind unless it is given
+        # `--kind`, so any other kind here would silently become that one.
+        out.append(
+            f"kind {r.kind}: the written plans carry no kind and post as scaffold {r.scaffold}'s claim kind {claim}; "
+            f"give kind {claim}"
+        )
+    for k in ("fix_steps", "fix_minutes"):
+        if int(cast(Any, r.plan)[k]) < 1:
+            out.append(f"plan/{k} {cast(Any, r.plan)[k]}: the plans need at least 1 (even with fix_rounds 0)")
     for c in CLASSES:
         if r.cap(c) > r.plan_cap:
             out.append(f"case_cap_gpu_h/{c} {r.cap(c)} is over the moderate-hard (the plan's) {r.plan_cap}")
