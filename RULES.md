@@ -147,7 +147,11 @@ cached fact. The trial's leaves go into two plans, by class: the easy and modera
 (the default lane), and the moderate-hard leaves (the moderate-hard lane). The first runs the calibration leaf first,
 then its leaves, harder class first: the run order is not the fill order. Writing a proposal removes a plan file an
 earlier write left that the proposal no longer has. A saved choice that takes more from a source than the settings
-allow now is refused: the plan would state a limit its leaves do not keep.
+allow now is refused: the plan would state a limit its leaves do not keep. A trial short of its size, or a run whose
+request budget ran out before every leaf in hand was rechecked (those leaves were dropped unchecked, not found
+wanting), gets no proposal unless `--allow-short` is given: a short trial is a decision, not something a full one
+turns into quietly. A shortlist refresh that finds a chosen leaf no longer clean exits non-zero, so a script does not
+go on to `write`.
 
 The proposal states the trial's compute for the approval (`runtime/compute.py`): each part (the calibration leaf, the
 default lane, the moderate-hard leaves) with its scaffold and case cap, and the totals, about every leaf at its case
@@ -167,6 +171,7 @@ scaffold keeps its GPU-h wording; `p2m-runtime post --dry-run` prints the same c
 | the record is in the file of the creator counts, and that file is written last | the counts are the one part a repeated fold changes; a fold interrupted before that file left no record and unchanged counts, so it can be run again, and one with a record is complete |
 | a leaf the trial took from the catalog's backlog keeps, in the state, its row (in the pool) and the reading it was taken with (`backlog.json`); the run's own readings win. A run also takes from the catalog the rows of the settings' leaves in hand that the pool lacks | a later trial may hold it in hand as a previously-failed leaf, and a leaf in hand is not read again |
 | only the trial's own leaves are recorded as taken, not its reserves | a reserve was not run: "taken" means a trial ran it, and a later trial may have it in hand |
+| a run with no proposal (`proposal/selection.json` from `write` without `--dry-run`, of the settings' trial, written from the run's current result) is refused before anything is written | a fold without one would record the trial as folded with no leaf taken, and a trial is folded once |
 | one `close` at a time on a state (a file lock), reading the state again under the lock; a proposal whose trial is not the settings' is not folded | two closes started together would both pass the check and overwrite each other's counts; settings paired with another trial's run would fold the wrong trial and block the right one |
 | a state with no record (written before the record existed) takes the next fold and starts the record with it; trials folded into it earlier are not guarded | an existing state must keep working, and its earlier folds cannot be reconstructed reliably |
 

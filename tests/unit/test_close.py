@@ -48,6 +48,7 @@ def run_folder(path: Path, items: list[dict[str, Any]], trial: int = TRIAL) -> P
         json.dumps(
             {
                 "trial": trial,
+                "mode": "proposal",
                 "leaves": [{"leaf_id": "p2m-000001", "theorem_id": "t1"}],
                 "reserves": [],
                 "moderate_hard": [],

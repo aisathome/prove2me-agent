@@ -74,6 +74,7 @@ def result_record(res: Result) -> dict[str, Any]:
     out["moderate_hard"] = res["moderate_hard"]
     out["usable"] = [x["theorem_id"] for x in res["usable"]]
     out["unreadable"] = res.get("unreadable", {})
+    out["unchecked"] = res.get("unchecked", [])
     return out
 
 

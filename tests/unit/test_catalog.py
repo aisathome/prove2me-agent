@@ -539,7 +539,8 @@ def test_a_run_from_the_catalog_reads_nothing_looks_up_nothing_and_takes_an_old_
     assert set(saved["readings"]) == {rows[k]["theorem_name"] for k in (0, 1, 3)}
     # the trial's leaves keep the reading they were taken with, so a later trial can retry them
     (run / "proposal").mkdir()
-    (run / "proposal" / "selection.json").write_text((run / "dry-run" / "selection.json").read_text())
+    proposal = {**json.loads((run / "dry-run" / "selection.json").read_text()), "mode": "proposal"}
+    (run / "proposal" / "selection.json").write_text(json.dumps(proposal))
     cli.main(["close", "--settings", settings_file, "--run", str(run)])
     st = State.load(sdir)
     assert st.taken == {"t0000", "t0001"} and st.readings[rows[0]["theorem_name"]].get("checked_by") == "c"

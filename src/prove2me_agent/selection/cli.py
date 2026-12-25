@@ -8,9 +8,10 @@
     p2m-select run     --settings tN.json --out DIR     recheck, rank, look up, read, choose; a dry-run proposal
                                                         (headless and resumable: run it again to resume)
     p2m-select refresh --settings tN.json --run DIR     fetch the chosen leaves live again (the shortlist refresh)
-    p2m-select write   --settings tN.json --run DIR     selection.json, proposal.md and the plans
+    p2m-select write   --settings tN.json --run DIR     selection.json, proposal.md and the plans (a short trial, or
+                                                        leaves the budget left unchecked: exit 3, unless --allow-short)
     p2m-select write   --settings tN.json --run DIR --dry-run
-    p2m-select close   --settings tN.json --run DIR     fold the run into the state
+    p2m-select close   --settings tN.json --run DIR     fold the run's proposal into the state (none: refused)
     p2m-select migrate-state [--from DIR] [--lookup-cache FILE] --settings tN.json --state DIR
                                                         a state folder from the research files
     p2m-select failed-pool --tasks FILE --trials t21-t45[,bench-...] --run DIR
@@ -20,6 +21,10 @@ The state folder is --state or P2M_STATE_DIR; the catalog folder is --catalog or
 is P2M_API_KEY; the readers are --reader-first and --reader-check, or P2M_READER_FIRST and P2M_READER_CHECK (default:
 qwen first, claude-code check; see config.py).
 `--out` and `--run` name the same run folder. See README.md.
+
+Exit status: 0 done; 1 refused or failed (the message says why); 2 a usage error; EXIT_SHORT (3) `write` found a
+trial short or leaves in hand the request budget left unchecked, and wrote nothing; EXIT_NOT_CLEAN (4) `refresh`
+found a chosen leaf no longer clean (the refresh itself is saved).
 """
 
 from __future__ import annotations
@@ -42,6 +47,9 @@ from .settings import Settings
 from .shapes import Readings, Row, Snapshot
 from .state import AlreadyFolded, State, YieldRecord
 from .store import read_json, utcnow, write_json, write_text
+
+EXIT_SHORT = 3
+EXIT_NOT_CLEAN = 4
 
 
 def _client(cfg: Config, cap: int | None) -> api.Prove2meClient:
@@ -258,6 +266,9 @@ def cmd_refresh(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> N
     for b in bad:
         print(f"refresh: {b['theorem_name']}: {'; '.join(b['why'])}")
     print(f"refresh: {len(rows)} leaves, {len(bad)} no longer clean")
+    if bad:
+        _say("refresh: a chosen leaf is no longer clean: no plan may be written from this choice")
+        raise SystemExit(EXIT_NOT_CLEAN)
 
 
 def _existing_ids(st: State) -> dict[str, str]:
@@ -273,6 +284,13 @@ def cmd_write(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> Non
             f"write: the run's choice has more leaves than selection/per_source {s.per_source} allows from: "
             f"{', '.join(over)}. The settings changed since the run: choose again with `run`, or restore them"
         )
+    sel = proposal.selection_record(s, res | {"usable": res["usable"]}, _existing_ids(st), now, a.dry_run)
+    short = _short(res, sel)
+    if short and not a.dry_run and not a.allow_short:
+        _say("write: no proposal: " + "; ".join(short) + ". Give --allow-short to write it anyway.")
+        raise SystemExit(EXIT_SHORT)
+    for why in short:
+        _say(f"write: {why}" + (" (allowed)" if a.allow_short else " (a dry run: written)"))
     if not a.dry_run:
         snap: Snapshot = read_json(a.run / "shortlist.json.gz") or empty_snapshot()
         probs = proposal.shortlist_problems(
@@ -281,11 +299,57 @@ def cmd_write(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> Non
         if probs:
             raise SystemExit("write: no plan:\n  " + "\n  ".join(probs))
     out = a.run / ("dry-run" if a.dry_run else "proposal")
-    sel = proposal.selection_record(s, res | {"usable": res["usable"]}, _existing_ids(st), now, a.dry_run)
+    sel["result_sha256"] = _digest(a.run / "result.json.gz")  # which result this proposal was written from (`close`)
     write_json(out / "selection.json", sel)
     write_text(out / "proposal.md", proposal.markdown(sel))
     headless.write_plans(out / "plans", proposal.plans(s, sel))
     print(f"write: {out}")
+
+
+def _short(res: dict[str, Any], sel: dict[str, Any]) -> list[str]:
+    """Why a run's proposal is not the trial it was asked for: leaves short, or leaves in hand the request budget left
+    without a complete recheck (they were dropped, not found wanting). Empty when neither."""
+    out: list[str] = []
+    if sel["shortfall"]:
+        out.append(f"the trial is {sel['shortfall']} leaves short of {sel['rules']['leaves']}")
+    unchecked: list[str] = res.get("unchecked", [])
+    if unchecked:
+        out.append(
+            f"the request budget left {len(unchecked)} leaves in hand unchecked ({', '.join(unchecked[:5])}"
+            + (", ..." if len(unchecked) > 5 else "")
+            + ")"
+        )
+    return out
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _proposal(run: Path, trial: int, digest: str) -> dict[str, Any]:
+    """The run's proposal (`write` without --dry-run) for `close`: refused when there is none, it is a dry run's, it
+    is another trial's, or it was written from another result than the one being folded (a later `run` whose `write`
+    refused left the earlier proposal in place; a proposal from before the digest was recorded has none). A fold
+    without the right one would record the trial as folded with the wrong leaves taken, or none."""
+    sel: dict[str, Any] | None = read_json(run / "proposal" / "selection.json")
+    if not sel:
+        raise SystemExit(
+            f"close: no proposal in {run / 'proposal'} (run `write` without --dry-run first): nothing was written"
+        )
+    if sel.get("mode") != "proposal":
+        raise SystemExit(f"close: the proposal in {run} is a dry run's ({sel.get('mode')!r}): nothing was written")
+    if sel.get("trial") != trial:
+        raise SystemExit(
+            f"close: the proposal in {run} is trial {sel.get('trial')}'s, the settings are trial {trial}'s: "
+            "nothing was written"
+        )
+    made_from = sel.get("result_sha256")
+    if made_from is not None and made_from != digest:
+        raise SystemExit(
+            f"close: the proposal in {run} was written from another result than {run / 'result.json.gz'} (run "
+            "`write` again for this result): nothing was written"
+        )
+    return sel
 
 
 def _refuse_fold(e: AlreadyFolded, run: Path, digest: str | None) -> SystemExit:
@@ -307,6 +371,7 @@ def cmd_close(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> Non
         raise _refuse_fold(AlreadyFolded(earlier, st.folder), a.run, digest)
     if data is None or digest is None:
         raise SystemExit(f"close: no result in {a.run}: nothing to fold")
+    _proposal(a.run, s.trial, digest)
     # one close at a time on a state: the state is read again under the lock, so a close that ran meanwhile is seen
     a.state.mkdir(parents=True, exist_ok=True)
     with open(a.state / "close.lock", "w") as lk:
@@ -319,12 +384,7 @@ def cmd_close(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> Non
 
 
 def _fold(a: argparse.Namespace, s: Settings, st: State, res: dict[str, Any], digest: str) -> None:
-    sel: dict[str, Any] = read_json(a.run / "proposal" / "selection.json") or {}
-    if sel and sel.get("trial") != s.trial:
-        raise SystemExit(
-            f"close: the proposal in {a.run} is trial {sel.get('trial')}'s, the settings are trial {s.trial}'s: "
-            "nothing was written"
-        )
+    sel = _proposal(a.run, s.trial, digest)
     earlier = st.fold_of(s.trial)
     if earlier is not None:
         raise AlreadyFolded(earlier, st.folder)
@@ -445,6 +505,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--floor", help="the first scan's lower bound (later scans continue from the state)")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument(
+        "--allow-short",
+        action="store_true",
+        help="write: write the proposal of a short trial, or one whose budget left leaves in hand unchecked",
+    )
     ap.add_argument("--from", dest="source", type=Path, help="migrate-state: the research folder")
     ap.add_argument("--lookup-cache", type=Path, help="migrate-state: the lookup cache file to take over")
     ap.add_argument("--rev", help="migrate-state: the Mathlib revision the pool must match")
