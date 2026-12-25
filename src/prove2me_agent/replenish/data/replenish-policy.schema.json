@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "p2m-replenish-policy/1",
+  "title": "The replenisher's standing policy (p2m-replenish)",
+  "description": "What the replenisher may post without a per-trial approval: the approval that covers it and until when, the limits on how often and how much, and the selection rules (p2m-auto-rules/1) every posted trial is made from.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "approval", "limits", "selection"],
+  "properties": {
+    "schema": {"const": "p2m-replenish-policy/1"},
+    "_comment": {"type": "string"},
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["approved", "by", "expires"],
+      "properties": {
+        "approved": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "the approval line every trial posted under this policy carries (null: not approved; nothing is posted)"
+        },
+        "by": {"type": ["string", "null"], "description": "who gave it"},
+        "expires": {
+          "type": ["string", "null"],
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "the last day it covers (YYYY-MM-DD, UTC); an approval without one covers nothing"
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_open_trials", "max_posts_per_day"],
+      "properties": {
+        "lead_h": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "post when the open leaves would last less than this many hours (default 12)"
+        },
+        "max_open_trials": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "never post while this many trials are unfinished (a trial with an open task, or a replenisher campaign still preparing)"
+        },
+        "max_posts_per_day": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "never post more replenisher campaigns than this in 24 hours"
+        },
+        "fallback_factor": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "with no rate at all: post when fewer leaves than this times the GPU slots online are open (default 2)"
+        }
+      }
+    },
+    "selection": {
+      "type": "object",
+      "description": "the selection rules (selection/data/auto-rules.schema.json, p2m-auto-rules/1), checked as p2m-select auto checks a rules file"
+    }
+  }
+}

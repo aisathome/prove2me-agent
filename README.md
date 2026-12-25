@@ -205,6 +205,56 @@ retry's class source, the requests and the rules file's sha256. The settings fil
 `--approved` gives one. A local replay (`tests/regression/test_auto_replay.py`, `P2M_REPLAY_ROOT`) runs `auto` on
 earlier trials' inputs and compares the result with what their hand-run selections chose.
 
+### Replenisher
+
+`p2m-replenish run` posts the next trial when the queue needs one, under a standing policy instead of a per-trial
+approval line. A scheduled job runs it; one run does, in order:
+
+```sh
+p2m-replenish run --policy POLICY.json --catalog CATALOG --out DIR --registry leaves.jsonl --selections RAW \
+    [--taken-seed taken.json | --state DIR] [--cache DIR] [--hold TEXT] [--dry-run] [--trigger-only]
+```
+
+1. **Hold.** `--hold` (or `P2M_REPLENISH_HOLD`) holds with a reason and an optional `until=<ISO time>`.
+2. **Policy.** `POLICY.json` (`p2m-replenish-policy/1`, `src/prove2me_agent/replenish/data/replenish-policy.schema.json`;
+   `examples/replenish-policy.json`) is an approval (`approved`, null until given, `by`, `expires`), limits
+   (`lead_h` 12, `max_open_trials`, `max_posts_per_day`, `fallback_factor` 2) and the selection rules
+   (`p2m-auto-rules/1`). A null, unbounded or expired approval posts nothing (`unapproved`).
+3. **Resume.** A campaign the replenisher made (`posted_by=replenisher`) that is still `preparing` comes first: with no
+   task after 2 hours it is deleted; with tasks, its plans are posted again from its bundle (the tasks there answer
+   `exists`), read back and set running.
+4. **Trigger.** Open leaves (by the `trial`/`leaf` labels: a retried outline is the same leaf), the leaves finished per
+   hour over the last 6 hours, and the GPU slots online now times a per-slot rate learned over the last 72 hours
+   (`/v1/stats/pressure`; a prior of 0.2 with too little data). The rate is the larger of the two, so more nodes count
+   at once; it posts when the open leaves would last less than `lead_h`, never above `max_open_trials` unfinished
+   trials or `max_posts_per_day` posts. A queue bound by capacity is reported, not a reason to post sooner.
+5. **Select.** `p2m-select auto` in the same run, under the policy's rules; a short selection is `short`.
+6. **Post.** The campaign first, `preparing`, labelled with the run, the plans' sha256 and the bundle's key, created
+   after a GET and with `If-None-Match: *` (a number another poster took ends the run with `wait`: the next run
+   selects on fresh data); its priority below every running trial's; then the bundle (the whole root, plans included,
+   by content, under `env/replenish/`); then the tasks through `p2m-runtime post --policy`, which checks the plans
+   against the policy and writes the trial file's line as `standing approval <policy sha256[:12]>: <approved>`; then
+   the read-back; then, still `preparing`, each item labelled with its leaf's register fields
+   (`selection/campaignreg.py`: theorem id, name, alias, group, first selection, date, source, class, orphan; no
+   creator), and only then the campaign running. A failed label write is `error` and the next run's resume finishes
+   it.
+7. **Report.** One line on stdout and in `$GITHUB_STEP_SUMMARY`:
+   `decision=<post|wait|hold|unapproved|resume|short|error> trial=<tN|-> lead_h=.. unfinished=.. rate_measured=..
+   rate_projected=.. slots=.. reason="..."`, `replenish.json` in `--out`, and a heartbeat to the gateway when a key
+   is set. Exit 0 for post, wait, hold and resume; 2 for unapproved; 3 for short; 1 for error.
+
+No git file is written, so the gateway keeps the register of what the replenisher posted: `p2m-select auto
+--campaigns FILE` (a saved `p2m-select fetch-campaigns`) adds the items' register lines to `--registry` where it has no
+line for that leaf or theorem, and the replenisher passes it its campaigns, with the selections of its earlier trials
+unpacked from their bundles (a retry whose selection is in neither is passed over, with the reason).
+
+`--trigger-only` stops after step 4 and reads only the gateway's public endpoints (no key, no `--catalog`, and the
+harness is not imported; an unapproved policy is reported, exit 0). `--dry-run` does everything but the gateway's and
+the store's writes; with `--recheck-from` it writes the root and runs the poster's dry run on it. `--recheck-from` is
+refused without `--dry-run`: a run that posts rechecks live. Environment: `P2M_GATEWAY`, `P2M_QUEUE_PROJECT`, `P2M_QUEUE_KEY`
+(the key file), `P2M_S3_BUCKET`, `P2M_S3_REGION`, `P2M_API_KEY` (the live recheck), `GITHUB_RUN_ID`,
+`GITHUB_STEP_SUMMARY`.
+
 ### Requests
 
 The prove2me client waits 0.2 s before every request, backs off 60 s on a 429 or 5xx (longer when a 429's Retry-After
@@ -539,6 +589,7 @@ src/prove2me_agent/selection/
   failed_pool.py  leaf-runs from a saved task list
   tasklist.py   the gateway's public task list: fetched, and which leaves and trials are running
   taken.py      what is taken, derived from the tasks, the catalog, the register and the old state
+  campaignreg.py  register lines kept in campaign items' labels: written by the replenisher, read by auto
   retry.py      the retry half's ranking and each leaf's progress
   recheck.py    the live recheck before a leaf is chosen (live, recorded, or none in a dry run)
   autorules.py  the rules of an automatic selection (data/auto-rules.schema.json)
@@ -599,6 +650,13 @@ src/prove2me_agent/runtime/
     command.py  the steps of `p2m-runtime post`, in order
   ops/          the operator's commands: tasks (list, cancel, resubmit, order), summary, campaigns, key, evidence
   cli.py        p2m-runtime
+
+src/prove2me_agent/replenish/
+  policy.py     the standing policy (data/replenish-policy.schema.json) and the poster's --policy check
+  trigger.py    when to post: open leaves, the measured and projected rates, the lead, the limits
+  gw.py         the gateway as the replenisher reads and writes it
+  run.py        one run: hold, policy, resume, trigger, select, post, report
+  cli.py        p2m-replenish
 
 src/prove2me_agent/common/
   prove2me.py   the prove2me client the selection and the submit task share (two retry policies)

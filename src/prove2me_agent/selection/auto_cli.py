@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -32,7 +33,7 @@ from typing import Any, cast
 from prove2me_agent.runtime.leanenv import environment
 from prove2me_agent.runtime.post.registry import Registry, RegistryError
 
-from . import api, auto, catalog, failed_pool, retry, tasklist
+from . import api, auto, campaignreg, catalog, failed_pool, retry, tasklist
 from . import taken as T
 from .autorules import Rules, RulesError
 from .autorules import load as load_rules
@@ -43,7 +44,7 @@ from .shapes import Defs, Readings
 from .store import read_json, utcnow, write_json
 
 EXIT_SHORT = 3
-COMMANDS = ("auto", "fetch-tasks", "export-taken")
+COMMANDS = ("auto", "fetch-tasks", "fetch-campaigns", "export-taken")
 Json = dict[str, Any]
 
 
@@ -61,6 +62,9 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--out", type=Path, required=True, help="the root to write (new or empty)")
     a.add_argument("--registry", type=Path, help="the leaf register, leaves.jsonl (read; the root gets a copy)")
     a.add_argument("--selections", type=Path, help="the earlier selections: a folder of <name>/selection.json")
+    a.add_argument(
+        "--campaigns", type=Path, help="the gateway's campaigns (fetch-campaigns): register lines the register lacks"
+    )
     a.add_argument("--state", type=Path, help="the old selection state, read only: its taken and definitions")
     a.add_argument("--taken-seed", type=Path, help="a frozen export of the old state's taken (export-taken)")
     a.add_argument("--cache", type=Path, help="the lookup cache and definitions folder (read and written)")
@@ -73,6 +77,9 @@ def _parser() -> argparse.ArgumentParser:
     f = sub.add_parser("fetch-tasks")
     f.add_argument("out", type=Path)
     f.add_argument("--gateway", default=tasklist.GATEWAY)
+    c = sub.add_parser("fetch-campaigns")
+    c.add_argument("out", type=Path)
+    c.add_argument("--gateway", default=tasklist.GATEWAY)
     e = sub.add_parser("export-taken")
     e.add_argument("--state", type=Path, required=True)
     e.add_argument("out", type=Path)
@@ -91,6 +98,14 @@ def main(argv: Sequence[str]) -> int:
         write_json(a.out, tl, indent=None)
         print(f"fetch-tasks: {len(tl['tasks'])} tasks as of {tl['fetched']} to {a.out}")
         return 0
+    if cmd == "fetch-campaigns":
+        try:
+            camps = campaignreg.fetch(tasklist._get_json, a.gateway, tasklist.PROJECT)  # pyright: ignore[reportPrivateUsage]
+        except (OSError, ValueError) as err:
+            raise SystemExit(f"fetch-campaigns: {err}") from None
+        write_json(a.out, {"campaigns": camps}, indent=None)
+        print(f"fetch-campaigns: {len(camps)} campaigns to {a.out}")
+        return 0
     if cmd == "export-taken":
         try:
             n = T.export(a.state, a.out)
@@ -98,7 +113,7 @@ def main(argv: Sequence[str]) -> int:
             raise SystemExit(f"export-taken: {err}") from None
         print(f"export-taken: {n} theorem ids to {a.out}")
         return 0
-    return cmd_auto(a)  # dispatch: ok (argparse allows only the three COMMANDS)
+    return cmd_auto(a)  # dispatch: ok (argparse allows only the COMMANDS)
 
 
 def _defs(a: argparse.Namespace) -> Defs:
@@ -156,9 +171,21 @@ def load_inputs(a: argparse.Namespace, rules: Rules) -> tuple[auto.Inputs, list[
         raise SystemExit(f"auto: the task list {a.tasks}: {e}") from None
     fetched = cast(Json, tl).get("fetched") if isinstance(tl, dict) else None
     try:
-        reg = Registry(a.registry) if a.registry is not None else None
-    except (OSError, RegistryError) as e:
-        raise SystemExit(f"auto: the register {a.registry}: {e}") from None
+        text = a.registry.read_text(encoding="utf-8") if a.registry is not None else ""
+        from_camps: list[str] = []
+        if a.campaigns is not None:
+            camps: object = read_json(a.campaigns)
+            raw = cast(Json, camps).get("campaigns") if isinstance(camps, dict) else camps
+            if not isinstance(raw, list):
+                raise ValueError(f"{a.campaigns}: no list of campaigns")
+            text, from_camps = campaignreg.merge(text, campaignreg.lines(cast(list[Json], raw)))
+        reg: Registry | None = None
+        if a.registry is not None or from_camps:
+            tmp = Path(tempfile.mkdtemp(prefix="p2m-register-")) / "leaves.jsonl"
+            tmp.write_text(text, encoding="utf-8")
+            reg = Registry(tmp)
+    except (OSError, ValueError, RegistryError) as e:
+        raise SystemExit(f"auto: the register {a.registry or a.campaigns}: {e}") from None
     state_taken: list[str] = []
     try:
         if a.state is not None:
@@ -182,6 +209,8 @@ def load_inputs(a: argparse.Namespace, rules: Rules) -> tuple[auto.Inputs, list[
         tasks=tasks,
         tasks_fetched=None if fetched is None else str(fetched),
         registry=reg,
+        registry_text=text,
+        register_from_campaigns=from_camps,
         selections=a.selections,
         taken=tk,
         trial=trial,
@@ -243,7 +272,7 @@ def cmd_auto(a: argparse.Namespace) -> int:
         return 0
     from prove2me_agent.runtime.post import trialwrite as TW  # the harness: only writing the root needs it
 
-    registry_text = a.registry.read_text(encoding="utf-8") if a.registry is not None else ""
+    registry_text = inp.registry_text
 
     def seal(tmp: Path, files: list[str]) -> None:
         """Before the root is renamed into place: the caches, then its record (`auto.json`), inside it."""

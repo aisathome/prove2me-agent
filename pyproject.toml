@@ -17,6 +17,7 @@ anthropic = ["anthropic"]
 [project.scripts]
 p2m-select = "prove2me_agent.selection.cli:main"
 p2m-runtime = "prove2me_agent.runtime.cli:main"
+p2m-replenish = "prove2me_agent.replenish.cli:main"
 
 [dependency-groups]
 dev = [

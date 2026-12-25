@@ -174,8 +174,10 @@ def put_campaign(
     text: str | None,
     part: str | None,
     now: dt.datetime | None = None,
+    status: str = "running",
 ) -> tuple[int, Json]:
-    """PUT the running campaign onto the one the gateway has (its items, labels, text and start kept)."""
+    """PUT the campaign (running, unless `status` says otherwise) onto the one the gateway has (its items, labels,
+    text and start kept)."""
     code, body = gw.call("GET", _path(cid), auth=False)
     old: Json = {}
     if code == 200:
@@ -195,7 +197,7 @@ def put_campaign(
     label, txt = compose(main, main_text, parts)
     put: Json = {
         "title": title_of(cid),
-        "status": "running",
+        "status": status,
         "labels": {**old_labels, **labels_of(cid, label, btext)},
         "items": merge_items([stored_item(ST.obj(i)) for i in ST.items(old.get("items"))], items),
         "started_at": old.get("started_at") or now_z(now),
@@ -237,16 +239,21 @@ def set_class(gw: Gateway, cid: str, cls: str, reason: str, log: Log = _log) -> 
     return "set"
 
 
-def after_post(plan: Json, tasks: list[Json], gw: Gateway, reg: Registry, root: Path, log: Log = _log) -> bool:
-    """The plan's campaign is running and has the leaves of the tasks just made. Never raises."""
+def after_post(
+    plan: Json, tasks: list[Json], gw: Gateway, reg: Registry, root: Path, log: Log = _log, status: str = "running"
+) -> bool:
+    """The plan's campaign is running (or `status`: the replenisher keeps it preparing until its items carry their
+    register labels) and has the leaves of the tasks just made. Never raises."""
     try:
-        return _after_post(plan, tasks, gw, reg, root, log)
+        return _after_post(plan, tasks, gw, reg, root, log, status)
     except Exception as e:  # noqa: BLE001 - logged; the tasks are posted, the campaign is a record
         log(f"after post: {type(e).__name__}: {e} (the trial goes on)")
         return False
 
 
-def _after_post(plan: Json, tasks: list[Json], gw: Gateway, reg: Registry, root: Path, log: Log) -> bool:
+def _after_post(
+    plan: Json, tasks: list[Json], gw: Gateway, reg: Registry, root: Path, log: Log, status: str = "running"
+) -> bool:
     cid = str(plan.get("trial") or "")
     if not tasks:
         return False
@@ -270,6 +277,7 @@ def _after_post(plan: Json, tasks: list[Json], gw: Gateway, reg: Registry, root:
         budget_text=btext,
         text=text.strip() if isinstance(text, str) and text.strip() else None,
         part=part,
+        status=status,
     )
     if code not in (200, 201):
         log(f"PUT campaign {cid}: HTTP {code} {err_of(body)} (the trial goes on)")
