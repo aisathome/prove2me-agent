@@ -227,6 +227,9 @@ def uses_model(t: Mapping[str, Any]) -> bool:
 # ----------------------------------------------------------------------------- the slot log
 
 
+SLOT_STATES = ("queued", "leased")  # the task states a slot snapshot counts, and so the only ones it lists
+
+
 def slot_snapshot(
     client: HQ.QueueClient | None, stats: Callable[[], Json], clock: Callable[[], float] = time.time
 ) -> Json:
@@ -242,10 +245,11 @@ def slot_snapshot(
         out["error"] = f"stats: {type(e).__name__}"
     if client is not None:
         try:
-            code, body = client.list()
+            # only the two states counted below: the unfiltered list is every task the project ever had
+            code, body = client.list(state=",".join(SLOT_STATES))
             if code == 200:
                 listed: list[Json] = body.get("tasks") or []
-                tasks = [t for t in listed if uses_model(t)]
+                tasks = [t for t in listed if uses_model(t)]  # a gateway that sent more: the counts go by state
                 out["project"] = {
                     "leased_model": sum(t.get("state") == "leased" for t in tasks),
                     "queued_model": sum(t.get("state") == "queued" for t in tasks),

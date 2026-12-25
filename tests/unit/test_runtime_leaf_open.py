@@ -68,12 +68,16 @@ class Queue:
 
     def __init__(self, tasks: list[Json], list_code: int = 200) -> None:
         self.tasks, self.list_code = tasks, list_code
+        self.any_state = False  # True: a gateway that ignores the state filter
         self.lists: list[tuple[str, str]] = []
         self.cancelled: list[tuple[str, Json]] = []
 
     def list(self, state: str = "", kind: str = "", exported: str = "") -> tuple[int, Any]:
         self.lists.append((state, kind))
-        got = [t for t in self.tasks if (not state or t["state"] == state) and (not kind or t["kind"] == kind)]
+        states = state.split(",") if state else []
+        if self.any_state:
+            states = []
+        got = [t for t in self.tasks if (not states or t["state"] in states) and (not kind or t["kind"] == kind)]
         return self.list_code, {"tasks": got}
 
     def get(self, task: str) -> tuple[int, Any]:
@@ -223,9 +227,18 @@ def test_our_own_submission_closes_the_leaf(tmp_path: Path, submit: Json, verdic
     q = Queue([submit, task("t90-p2m-0a1b2c-s1-h03")])
     c, _ = checker(tmp_path, Search((200, search("Open"))), q)
     st = c.check(spec_of())
-    assert st is not None and st.verdict == verdict and q.lists == [("", "p2m-submit")]
+    assert st is not None and st.verdict == verdict and q.lists == [("queued,leased", "p2m-submit")]
     if verdict == "our_submission":
         assert st.submit == "t90-p2m-0a1b2c-submit-aa" and "submit task t90-p2m-0a1b2c-submit-aa" in st.why("Foo.bar")
+
+
+def test_our_submission_with_the_state_filter_ignored(tmp_path: Path) -> None:
+    done = {**task("t90-p2m-0a1b2c-submit-aa", "done", "p2m-submit"), "result": {"outcome": "pending"}}
+    q = Queue([done, task("t90-p2m-0a1b2c-s1-h03")])
+    q.any_state = True
+    assert LO.our_submission(q, "p2m-0a1b2c") is None  # a finished submit task that is listed all the same
+    q.tasks.append(task("t90-p2m-0a1b2c-submit-ab", "leased", "p2m-submit"))
+    assert LO.our_submission(q, "p2m-0a1b2c") == "t90-p2m-0a1b2c-submit-ab"
 
 
 def test_our_submit_tasks_unread(tmp_path: Path) -> None:
