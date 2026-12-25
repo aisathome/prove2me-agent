@@ -171,7 +171,7 @@ def test_the_static_screen_is_kept_without_the_age_rule(tmp_path: Path) -> None:
     young = row(2, created_at="2030-01-09T23:00:00")
     cat = catalog.Catalog(tmp_path)
     cat.refresh(ListClient([young, long]), REV, T0, frozenset())
-    assert cat.status["t0001"]["screen"] == "statement over 400 characters"
+    assert cat.status["t0001"]["screen"] == "statement over 600 characters"
     assert cat.status["t0002"]["screen"] is None  # an hour old: the scan's age rule is not the catalog's
 
 
@@ -217,6 +217,20 @@ def test_the_backlog_takes_read_open_untaken_theorems_best_first(tmp_path: Path)
     ]
     cat.status["t0002"]["screen"] = "created by our account"  # a screen it fails now keeps it out
     assert "t0002" not in [e["theorem_id"] for e in catalog.backlog(cat, rd, by_id, {"t0007"}, 10, max_closure=4)]
+
+
+def test_the_backlog_decides_a_length_screen_of_another_limit_again(tmp_path: Path) -> None:
+    mid = "theorem P1.lemma1 (n : ℕ) : " + " + ".join(["n"] * 110) + " = n := by sorry"  # about 470 characters
+    rows = [row(1, formal_statement=mid), row(2, formal_statement=mid)]
+    cat = catalog.Catalog(tmp_path)
+    cat.refresh(ListClient(newest_first(rows)), REV, T0, frozenset())
+    assert cat.status["t0001"]["screen"] is None  # under the current limit
+    cat.status["t0001"]["screen"] = "statement over 400 characters"  # what a refresh under the old limit recorded
+    cat.status["t0002"]["screen"] = "statement over 400 characters"
+    rows[1] = {**rows[1], "formal_statement": mid.replace(" = n", " + n" * 60 + " = n")}  # over the current limit too
+    rd: Readings = {r["theorem_name"]: reading(["long_chain", "standard"], checked_by="c") for r in rows}  # pyright: ignore[reportAssignmentType]
+    by_id = {r["theorem_id"]: r for r in rows}
+    assert [e["theorem_id"] for e in catalog.backlog(cat, rd, by_id, set(), 10, max_closure=4)] == ["t0001"]
 
 
 def test_state_eligible_leaves_out_what_the_catalog_knows_is_closed(tmp_path: Path) -> None:

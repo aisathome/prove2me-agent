@@ -80,11 +80,17 @@ def define(name: str, text: str = "def x := 1") -> dict[str, Any]:
         ),
         ({"formal_statement": "theorem t (h : sorry) : True := by sorry"}, "sorry inside the statement"),
         ({"preamble": "axiom bad : False\n"}, "statement text declares opaque/axiom"),
-        ({"formal_statement": "theorem t : " + "a = a ∧ " * 60 + "True := by sorry"}, "statement over 400 characters"),
+        ({"formal_statement": "theorem t : " + "a = a ∧ " * 90 + "True := by sorry"}, "statement over 600 characters"),
     ],
 )
 def test_list_screen(kw: dict[str, Any], why: str) -> None:
     assert screens.list_screen(row(**kw), REV, ASOF, frozenset({"us"})) == why
+
+
+def test_a_statement_up_to_600_characters_passes() -> None:
+    core = "a = a ∧ " * 60 + "True"  # about 480 characters: out under the old 400 limit, in under 600
+    assert 400 < len(core) <= screens.MAX_STMT
+    assert screens.list_screen(row(formal_statement=f"theorem t : {core} := by sorry"), REV, ASOF, frozenset()) is None
 
 
 @pytest.mark.parametrize(

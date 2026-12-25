@@ -19,7 +19,7 @@ A scanned theorem is dropped, for good, by the first rule it breaks. These need 
 | the preamble imports a platform theorem (`Theorems.*`) | the leaf would rest on another open statement |
 | the preamble imports more than 2 definition modules | a wide closure is costly to mirror and is rarely easy |
 | `sorry` inside the statement, or an `opaque`/`axiom` declaration | the statement is not a complete, honest target |
-| the statement proper is over 400 characters | long statements are seldom easy and are costly to read |
+| the statement proper is over 600 characters | longer statements are seldom easy and are costly to read; from 400 to 600 a read sample was lane-shaped as often as shorter ones |
 | chosen by an earlier trial | each theorem is tried once |
 | a research-level word (conjecture, open problem, named problems) | such statements are outside the lanes |
 | a computational certificate (verified table, computation, `decide`) | a different kind of proof than the lanes measure |

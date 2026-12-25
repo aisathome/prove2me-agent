@@ -47,6 +47,7 @@ from __future__ import annotations
 import datetime as dt
 import gzip
 import json
+import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -340,6 +341,25 @@ def reading_of(cat: Catalog, readings: Readings, r: Row) -> ReadingRecord | None
     return cat.readings.get(r["theorem_id"]) or readings.get(r["theorem_name"])
 
 
+LENGTH_SCREEN = re.compile(r"statement over \d+ characters")
+
+
+def current_screen(cat: Catalog, r: Row, own_accounts: Collection[str] = ()) -> str | None:
+    """The screen a catalog theorem fails now: the one the last refresh recorded, except a statement-length screen
+    recorded under another limit than `screens.MAX_STMT`, which is decided again from the row (a catalog-only run takes
+    a catalog of any age, and the limit has changed). A row kept without its texts keeps what the refresh recorded."""
+    saved = cat.status[r["theorem_id"]]["screen"]
+    if (
+        saved
+        and LENGTH_SCREEN.fullmatch(saved)
+        and saved != f"statement over {screens.MAX_STMT} characters"
+        and not r.get("withheld")
+        and r.get("formal_statement")
+    ):
+        return static_screen(r, cat.meta["rev"] if cat.meta else r.get("mathlib_rev") or "", frozenset(own_accounts))
+    return saved
+
+
 def backlog(
     cat: Catalog,
     readings: Readings,
@@ -364,7 +384,7 @@ def backlog(
     out: list[BacklogEntry] = []
     for tid in live:
         r = rows.get(tid)
-        if r is None or tid in excluded or tid in cat.tried or cat.status[tid]["screen"]:
+        if r is None or tid in excluded or tid in cat.tried or current_screen(cat, r, own_accounts):
             continue
         if (r.get("created_by_username") or "") in own_accounts:
             continue
