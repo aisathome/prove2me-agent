@@ -75,6 +75,8 @@ KNOWLEDGE_NAME = (
     "knowledge-v17"  # the mount's name in a task's trial.json (the research runtime's folder of these files)
 )
 CHECK_SCRIPT = "bin/p2m-check"
+# the sandbox's switch for p2m-check's direct build (the mount's bin/p2m-build); never set when it is off
+CHECK_DIRECT_ENV = {"P2M_CHECK_DIRECT": "1"}
 SCAN_SCRIPT = "bin/p2m-scan.awk"
 TRIAL_JSON = "trial.json"
 CHECK_JSON = "check.json"
@@ -352,6 +354,7 @@ class TaskRun:
     probe: Callable[[], bool] | None
     room: Callable[[], object] | None
     log: Log
+    check_direct: bool = False  # the sandbox's `p2m-check` builds without Lake's walk (CHECK_DIRECT_ENV)
 
 
 def caps_of(spec: T.ModelRun) -> Caps:
@@ -407,14 +410,16 @@ def preserve_thinking(spec: T.ModelRun) -> bool:
 
 def recipe(t: TaskRun, plan: SessionPlan) -> container.Recipe:
     """The sandbox's recipe: the image, the knowledge mount, the hosts it cannot reach, the toolchain's mounts and
-    build slots, the session's PATH entries and environment, opencode 2.4's environment, and the forwarder's hold after
-    a preemption."""
+    build slots, the session's PATH entries and environment, opencode 2.4's environment, p2m-check's direct build
+    when the host has it on, and the forwarder's hold after a preemption."""
     rp = plan.recipe
     r = container.Recipe(image=t.image, knowledge=KNOWLEDGE, sinkhole=list(rp.sinkhole)).merged(
         **t.toolchain.recipe_parts(t.tree)
     )
     r = r.merged(path=[f"{container.HOME}/{p}" for p in rp.path_in_home], env=dict(rp.env))
     r = r.merged(env=dict(loop.OPENCODE24_ENV))
+    if t.check_direct:
+        r = r.merged(env=dict(CHECK_DIRECT_ENV))
     r.hold_preempted = rp.hold_preempted
     return r
 

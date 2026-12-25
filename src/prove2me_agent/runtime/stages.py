@@ -105,6 +105,7 @@ class RunnerStages:
     ask_of: Callable[[Endpoint, T.ModelRun], PC.Ask]
     probe_of: Callable[[Endpoint], Callable[[], bool]]
     export_get: SI.Get | None = None  # the Formalpedia export's fetch (None: the public repository)
+    check_direct: bool = False  # the sandbox's `p2m-check` builds without Lake's walk (config, P2M_CHECK_DIRECT)
     log: Log = print
     _ctx: dict[str, SI.Ctx | None] = field(default_factory=dict[str, "SI.Ctx | None"])
 
@@ -156,6 +157,7 @@ class RunnerStages:
             sandbox_of=sandbox_of,
             ask_of=ask_of,
             probe_of=probe_of,
+            check_direct=lh.check_direct,
             log=log,
         )
 
@@ -402,6 +404,7 @@ class RunnerStages:
             probe=self.probe_of(ep),
             room=room,
             log=log,
+            check_direct=self.check_direct,
         )
 
     def run_rounds(

@@ -27,6 +27,9 @@
 # is still running then, or a call is cut anyway, the build goes on in the background: run p2m-check again
 # (same file, unchanged) and it waits for that build.
 # Logs are kept in .lake/p2m-check/ in the project (/tmp is read-only here).
+# With P2M_CHECK_DIRECT=1 (set by the runner) the build is bin/p2m-build: Lean on the file directly where that is
+# known to give what `lake build` gives (the same log, the same files in .lake/build), `lake build` everywhere else.
+# Nothing this script prints differs.
 set -u
 LIMIT=${P2M_CHECK_LIMIT:-870}
 WAIT=${P2M_CHECK_WAIT:-600}
@@ -117,14 +120,16 @@ fi
 # --- the build (detached, so that a cut shell call does not kill it)
 sha=$(sha256sum "$file" | cut -c1-16)
 running() { [ -f "$pidf" ] && [ ! -s "$rcf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; }
+build='timeout "$1" lake build "$2" > "$3" 2>&1; echo $? > "$4"'
+if [ "${P2M_CHECK_DIRECT:-}" = 1 ] && [ -f "$here/p2m-build" ]; then
+    build='timeout "$1" sh "$5" "$2" > "$3" 2>&1; echo $? > "$4"'
+fi
 start() {
     : > "$rcf"; : > "$log"; echo "$sha" > "$shaf"; date +%s > "$t0f"
     if command -v setsid >/dev/null 2>&1; then
-        setsid sh -c 'timeout "$1" lake build "$2" > "$3" 2>&1; echo $? > "$4"' p2m "$LIMIT" "$mod" "$log" "$rcf" \
-            < /dev/null > /dev/null 2>&1 &
+        setsid sh -c "$build" p2m "$LIMIT" "$mod" "$log" "$rcf" "$here/p2m-build" < /dev/null > /dev/null 2>&1 &
     else
-        sh -c 'timeout "$1" lake build "$2" > "$3" 2>&1; echo $? > "$4"' p2m "$LIMIT" "$mod" "$log" "$rcf" \
-            < /dev/null > /dev/null 2>&1 &
+        sh -c "$build" p2m "$LIMIT" "$mod" "$log" "$rcf" "$here/p2m-build" < /dev/null > /dev/null 2>&1 &
     fi
     echo $! > "$pidf"
 }

@@ -1,0 +1,20 @@
+#!/bin/sh
+# p2m-build MODULE: p2m-check's build of one solution module when P2M_CHECK_DIRECT=1. Run in the project; stdout is
+# the build's log, the exit code the build's.
+#
+# It asks lib/p2m_direct.py to run Lean on the file directly, as Lake would, with Lake's output: `lake build` spends
+# most of its CPU time walking Mathlib's modules before Lean starts. That build answers only for what it knows to be
+# the same as Lake's, and says so in .lake/p2m-check/<module>.how (`direct...`); for everything else, and when it does
+# not answer at all, this is `lake build`, as p2m-check runs it without the switch.
+mod=$1
+here=$(cd "$(dirname "$0")" && pwd)
+how=.lake/p2m-check/$mod.how
+rm -f "$how"
+if command -v python3 >/dev/null 2>&1; then
+    python3 -B "$here/../lib/p2m_direct.py" "$mod"; rc=$?
+    case "$(cat "$how" 2>/dev/null)" in direct*) exit "$rc" ;; esac
+    [ -s "$how" ] || echo "lake: the direct build did not answer (exit $rc)" > "$how" 2>/dev/null
+else
+    echo "lake: no python3" > "$how" 2>/dev/null
+fi
+exec lake build "$mod"

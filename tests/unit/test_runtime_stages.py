@@ -397,6 +397,9 @@ def test_from_env_builds_the_runner(tmp_path: Path) -> None:
     }
     st = STG.RunnerStages.from_env(env)
     assert st.work == tmp_path / "work" and st.index_commit() is None
+    # the sandbox's p2m-check builds directly where the check does, unless set apart
+    assert not st.check_direct and STG.RunnerStages.from_env({**env, "P2M_LEAN_DIRECT": "1"}).check_direct
+    assert not STG.RunnerStages.from_env({**env, "P2M_LEAN_DIRECT": "1", "P2M_CHECK_DIRECT": "0"}).check_direct
     assert isinstance(st.ledger_store, HL.DirStore)
     with pytest.raises(config.ConfigError):
         STG.RunnerStages.from_env({})
