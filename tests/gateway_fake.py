@@ -124,6 +124,9 @@ class _Resp(io.BytesIO):
         self.close()
 
 
+TASK_STATES = {"queued", "leased", "done", "failed", "cancelled"}  # the gateway's; another one in a list is a 400
+
+
 class FakeGateway:
     """One project's gateway. `calls`: (method, path, body, Authorization header) of every request; `tasks`: the tasks
     created; `answers`: path suffix -> a list of (status, body) answered before the default."""
@@ -132,6 +135,7 @@ class FakeGateway:
         self.project = project
         self.calls: list[tuple[str, str, Any, str | None]] = []
         self.tasks: dict[str, dict[str, Any]] = {}
+        self.list_queries: list[dict[str, str]] = []  # the query of every keyed task list
         self.results: list[dict[str, Any]] = []
         self.answers: dict[str, list[tuple[int, Any]]] = {}
 
@@ -182,7 +186,11 @@ class FakeGateway:
             self.tasks[body["id"]] = body
             return 201, {"task": body}
         if rest == "/tasks" and method == "GET":
-            return 200, {"tasks": [{"state": "queued", **t} for t in self.tasks.values()]}
+            self.list_queries.append({k: v[0] for k, v in q.items()})
+            states = q["state"][0].split(",") if "state" in q else []
+            assert set(states) <= TASK_STATES, f"unknown task states {sorted(set(states) - TASK_STATES)}"
+            listed = [{"state": "queued", **t} for t in self.tasks.values()]
+            return 200, {"tasks": [t for t in listed if not states or t["state"] in states]}
         if rest == "/tasks/claim" and method == "POST":
             assert set(body) <= CLAIM, f"unknown claim fields {sorted(set(body) - CLAIM)}"
             assert "worker" in body

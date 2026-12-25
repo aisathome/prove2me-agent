@@ -151,7 +151,7 @@ def our_submission(q: B.Queue, leaf_id: str) -> str | None:
     submission shows as Proved on prove2me, and a task's `pending` outcome stays when prove2me later rejects the
     submission, so it would close an open leaf for good. Raises OSError when the gateway cannot be reached, and
     RuntimeError when it answers anything but 200."""
-    code, body = q.list(kind=SUBMIT_KIND)
+    code, body = q.list(state=",".join(OPEN_STATES), kind=SUBMIT_KIND)  # finished ones are never read: not listed
     if code != 200:
         raise RuntimeError(f"submit tasks: list HTTP {code}")
     for t in B.tasks_of(body):

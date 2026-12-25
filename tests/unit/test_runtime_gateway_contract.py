@@ -192,7 +192,41 @@ def test_stats_and_slot_log(
     rec = G.log_slots(tmp_path, "start", queue, queue.stats)
     assert rec["start"]["nodes"] == {k: stats["nodes"][k] for k in ("online", "slots", "busy", "held", "paused")}
     assert rec["start"]["project"] == {"leased_model": 0, "queued_model": 1}
+    assert fake.list_queries == [{"state": "queued,leased"}]  # the open tasks only, never the finished ones
     rec = G.log_slots(tmp_path, "start", queue, queue.stats)
     assert len(rec["resumed"]) == 1
     rec = G.log_slots(tmp_path, "end", None, lambda: json.loads("{nope"))
     assert rec["end"]["error"] == "stats: JSONDecodeError"
+
+
+class Listed:
+    """A queue client that answers `list` with what it was given, whatever was asked."""
+
+    def __init__(self, tasks: list[dict[str, Any]], honour: bool) -> None:
+        self.tasks, self.honour = tasks, honour
+        self.asked: list[tuple[str, str, str]] = []
+
+    def list(self, state: str = "", kind: str = "", exported: str = "") -> tuple[int, Any]:
+        self.asked.append((state, kind, exported))
+        states = state.split(",") if state and self.honour else []
+        return 200, {"tasks": [t for t in self.tasks if not states or t["state"] in states]}
+
+
+@pytest.mark.parametrize("honour", [True, False])
+def test_slot_snapshot_lists_open_tasks_only(honour: bool) -> None:
+    def t(i: int, state: str, **kw: Any) -> dict[str, Any]:
+        return {"id": f"t90-{i}", "state": state, "kind": "p2m-v17", "role": "hole", **kw}
+
+    tasks = [
+        t(1, "leased"),
+        t(2, "leased"),
+        t(3, "queued"),
+        t(4, "queued", role="assembly"),  # no model slot
+        t(5, "leased", kind="p2m-submit", role=None),  # no model slot
+        *[t(10 + i, state) for i, state in enumerate(["done", "failed", "cancelled"] * 3)],
+    ]
+    client = Listed(tasks, honour)  # honour False: a gateway that ignores the state filter and lists everything
+    snap = G.slot_snapshot(cast(Any, client), lambda: {"nodes": {"online": 2, "slots": 4}, "updated": "u"}, lambda: 0.0)
+    assert client.asked == [("queued,leased", "", "")]
+    assert snap["project"] == {"leased_model": 2, "queued_model": 1}
+    assert snap["nodes"] == {"online": 2, "slots": 4} and snap["stats_updated"] == "u"
