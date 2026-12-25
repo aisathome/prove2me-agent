@@ -41,12 +41,11 @@ import os
 import re
 import shutil
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
-from prove2me_agent.runtime.post import trialwrite as TW
 from prove2me_agent.runtime.post.registry import Registry, leaf_id
 
 from . import catalog, choose, lean, rubric
@@ -174,6 +173,11 @@ def _why_out(inp: Inputs, tid: str, e: Mapping[str, Any]) -> str | None:
         return "trivial"
     if rd.get("false_risk"):
         return "false-statement risk"
+    return _why_out_row(inp, tid)
+
+
+def _why_out_row(inp: Inputs, tid: str) -> str | None:
+    """The exclusions that need no reading of the theorem's own (a row without an entry goes through them too)."""
     srcs = inp.taken.sources(tid)
     if srcs:
         return "taken (" + ", ".join(sorted(srcs)) + ")"
@@ -194,6 +198,13 @@ def new_pool(inp: Inputs) -> NewPool:
     for tid in sorted(live):
         e = inp.entries.get(tid)
         if e is None:
+            # No entry of its own: the backlog may still find it a reading by its name (another theorem's), so it
+            # goes through the exclusions that need no reading; a taken theorem is never new.
+            w = _why_out_row(inp, tid)
+            if w is not None:
+                excluded.add(tid)
+                if w == "taken (state)":
+                    pool.only_state.append(tid)
             continue
         rd: Mapping[str, Any] | None = e.get("reading")
         w = _why_out(inp, tid, e)
@@ -435,19 +446,28 @@ def choose_retries(
     r = inp.rules
     used = {source_of(x["theorem_name"]) for x in ch.new}
     win, cap = r.recheck["retry_window"], r.recheck["retry_max"]
-    checked_to = 0
+    # Passed over before the windows, so they spend no request and no place under `retry_max`: a retry whose earlier
+    # selection is not under --selections, and one of class trivial (the poster refuses that class in a plan).
+    eligible: list[tuple[int, Ranked]] = []
     for place, o in enumerate(order, 1):
+        missing = _selection_missing(inp, o["leaf"])
+        if missing:
+            ch.skipped[o["leaf"]] = f"earlier selection not found ({missing} is not under --selections)"
+        elif o["class_"] == "trivial":
+            ch.skipped[o["leaf"]] = "class trivial: the poster refuses it"
+        else:
+            eligible.append((place, o))
+    checked_to = 0
+    for i, (place, o) in enumerate(eligible, 1):
         if len(ch.retries) >= r.retries and len(ch.retry_reserves) >= r.reserves["retries"]:
             break
         lid = o["leaf"]
-        if place > checked_to:
+        if i > checked_to:
             if checked_to >= cap:
                 ch.skipped[lid] = f"place {place}: past the recheck's {cap} retries"
                 break
-            stop = min(checked_to + win, cap, len(order))
-            for oo in order[checked_to:stop]:
-                if _selection_missing(inp, oo["leaf"]):
-                    continue  # passed over below, with no request spent
+            stop = min(checked_to + win, cap, len(eligible))
+            for _, oo in eligible[checked_to:stop]:
                 row = retry_row(inp, oo)
                 if row is None:
                     ch.recheck_out[oo["leaf"]] = ["no row for the recheck (no earlier record, not in the catalog)"]
@@ -455,10 +475,6 @@ def choose_retries(
                 _check(ch, checker, row, oo["leaf"], f"failed {earlier_selection(inp, oo['leaf'])}")
             ch.rechecked_retries = stop
             checked_to = stop
-        missing = _selection_missing(inp, lid)
-        if missing:
-            ch.skipped[lid] = f"earlier selection not found ({missing} is not under --selections)"
-            continue
         if lid in ch.recheck_out:
             ch.skipped[lid] = "failed the live recheck: " + "; ".join(ch.recheck_out[lid])
             continue
@@ -523,7 +539,14 @@ def supply(inp: Inputs, pool: NewPool, ch: Choice, order: list[Ranked], *, reche
         for s in ("non_orphan", "orphan", "unknown")
     )
     picked = {x["leaf"] for x in ch.retries}
-    out["retries"] = sum(1 for o in order if o["leaf"] not in picked and o["leaf"] not in ch.recheck_out)
+    never = ("earlier selection not found", "class trivial")  # passed over before any recheck: not supply
+    out["retries"] = sum(
+        1
+        for o in order
+        if o["leaf"] not in picked
+        and o["leaf"] not in ch.recheck_out
+        and not ch.skipped.get(o["leaf"], "").startswith(never)
+    )
     return out
 
 
@@ -704,6 +727,8 @@ def _leaf_entry(inp: Inputs, x: Candidate, lane: str) -> Json:
 def write_files(inp: Inputs, ch: Choice, approved: str | None, defs: Mapping[str, Any]) -> list[Json]:
     """The trial-write files (`post/trialwrite`, in memory): the easy/moderate selection, then the moderate-hard one;
     the last carries the trial's documents."""
+    from prove2me_agent.runtime.post import trialwrite as TW  # the harness: only a root that is written needs it
+
     r = inp.rules
     lane_f, mh_f = folders(inp)
     em = [x for x in ch.new if (rd := x["reading"]) and rd["class"] in EM]
@@ -757,6 +782,10 @@ def write_files(inp: Inputs, ch: Choice, approved: str | None, defs: Mapping[str
     return out
 
 
+class SelectionLinkError(ValueError):
+    """An earlier selection holds a symbolic link (refused: see `copy_selections`)."""
+
+
 def copy_selections(inp: Inputs, root: Path, names: Iterable[str]) -> None:
     """The earlier selections the plans name (the retries', the calibration leaf's) into `root/raw/`, as they are."""
     for snap in sorted(set(names)):
@@ -768,19 +797,35 @@ def copy_selections(inp: Inputs, root: Path, names: Iterable[str]) -> None:
         dst = root / "raw" / snap
         if dst.exists():
             continue
-        shutil.copytree(src, dst, symlinks=False, ignore=shutil.ignore_patterns("*.tmp", ".*"))
+        # A link would be copied as the file it points at, outside the selection, into a bundle the runners get:
+        # the copy refuses any link under the folder rather than follow it (the folder itself may be one).
+        base = src.resolve()
+        links = sorted(str(p.relative_to(base)) for p in base.rglob("*") if p.is_symlink())
+        if links:
+            raise SelectionLinkError(f"selection {snap}: symbolic links are not copied: {', '.join(links[:5])}")
+        shutil.copytree(src, dst, symlinks=True, ignore=shutil.ignore_patterns("*.tmp", ".*"))
 
 
 def write_root(
-    inp: Inputs, ch: Choice, root: Path, approved: str | None, defs: Mapping[str, Any], registry_text: str
+    inp: Inputs,
+    ch: Choice,
+    root: Path,
+    approved: str | None,
+    defs: Mapping[str, Any],
+    registry_text: str,
+    *,
+    seal: Callable[[Path, list[str]], None] | None = None,
 ) -> list[str]:
     """The post-ready root (see the module text); the files written, relative to `root`. All or nothing: the root is
-    built in a folder beside it and renamed into place (over an empty `root`) only when every step succeeded."""
+    built in a folder beside it and renamed into place (over an empty `root`) only when every step succeeded, `seal`
+    (the record written into the built folder) included."""
     tmp = root.parent / f".{root.name}.partial-{os.getpid()}"
     if tmp.exists():
         shutil.rmtree(tmp)
     try:
         written = _write_root(inp, ch, tmp, approved, defs, registry_text)
+        if seal is not None:
+            seal(tmp, written)
         if root.exists():
             root.rmdir()  # empty: cmd_auto refuses a root that is not
         tmp.rename(root)
@@ -793,6 +838,8 @@ def write_root(
 def _write_root(
     inp: Inputs, ch: Choice, root: Path, approved: str | None, defs: Mapping[str, Any], registry_text: str
 ) -> list[str]:
+    from prove2me_agent.runtime.post import trialwrite as TW
+
     root.mkdir(parents=True)
     (root / "leaves.jsonl").write_text(registry_text, encoding="utf-8")
     copy_selections(inp, root, [inp.rules.calibration["selection"], *(str(y["selection"]) for y in ch.retries)])

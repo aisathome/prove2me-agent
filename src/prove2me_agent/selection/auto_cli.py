@@ -3,14 +3,18 @@
 
     p2m-select auto --rules RULES.json --catalog DIR --tasks TASKS.json.gz --out ROOT
                     [--registry leaves.jsonl] [--selections DIR] [--state DIR] [--taken-seed FILE] [--cache DIR]
-                    [--trial N] [--approved LINE] [--dry-run] [--recheck-from RECHECK.json ...]
+                    [--trial N] [--approved LINE] [--dry-run] [--recheck-from RECHECK.json ... [--replay]]
     p2m-select fetch-tasks OUT [--gateway URL]       the gateway's public task list (no key), to OUT (.json or .json.gz)
     p2m-select export-taken --state DIR OUT          the old state's `taken`, as a seed file for --taken-seed
 
 `auto` writes ROOT (it must be new or empty): the posting root and `auto.json`. With `--dry-run` it writes
 `auto.json` only and asks prove2me nothing: the candidates count as rechecked unless `--recheck-from` gives recorded
-results. Without either, the live recheck needs P2M_API_KEY. `--state` is only read (its history's `taken` and its
-definitions); `--cache` holds the lookup cache and the definitions this command fetches (never the state folder).
+results. `--recheck-from` alone also writes `auto.json` only (recorded results match a leaf, not its statement now):
+a root from recorded results needs `--replay` as well (a replay of an earlier selection). Without either, the live
+recheck needs P2M_API_KEY. The root is built beside ROOT and renamed into place with its `auto.json` in it, so a
+root without its record is never seen. Only writing the root needs the harness; choosing does not. `--state` is only
+read (its history's `taken` and its definitions); `--cache` holds the lookup cache and the definitions this command
+fetches (never the state folder).
 
 Exit status: 0 a trial written (or, dry, chosen); 1 refused (the message says why; nothing written); 2 a usage error;
 EXIT_SHORT (3) a half the candidates cannot fill: only `auto.json` is written, with the reason and the supply left.
@@ -25,7 +29,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
-from prove2me_agent.runtime.post import trialwrite as TW
+from prove2me_agent.runtime.leanenv import environment
 from prove2me_agent.runtime.post.registry import Registry, RegistryError
 
 from . import api, auto, catalog, failed_pool, retry, tasklist
@@ -64,6 +68,7 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--approved", help="the approval line to write into the settings file (default: none)")
     a.add_argument("--dry-run", action="store_true", help="choose only: auto.json, no root, no prove2me request")
     a.add_argument("--recheck-from", type=Path, action="append", default=[], help="recorded recheck results")
+    a.add_argument("--replay", action="store_true", help="with --recheck-from: write the root from recorded results")
     a.add_argument("--now", help=argparse.SUPPRESS)  # the run's clock (replays)
     f = sub.add_parser("fetch-tasks")
     f.add_argument("out", type=Path)
@@ -129,7 +134,7 @@ def _checker(a: argparse.Namespace, rules: Rules, defs: Defs, by_name: Readings,
     if not cfg.api_key:
         raise SystemExit("auto: the live recheck needs P2M_API_KEY (or --recheck-from FILE, or --dry-run)")
     client = api.Prove2meClient(cfg.api_base, cfg.api_key, cap=rules.recheck["request_budget"])
-    rev = str(TW.environment()["mathlib_rev"])
+    rev = str(environment()["mathlib_rev"])
     return Live(client, cache, defs, by_name, rev, rules.rule, rules.platform_broken, rules.max_closure)
 
 
@@ -137,7 +142,7 @@ def load_inputs(a: argparse.Namespace, rules: Rules) -> tuple[auto.Inputs, list[
     """Everything a run reads, checked: the catalog (a finished refresh of the runners' environment), the task list,
     the register, the old state's taken. Returns the inputs, the old state's taken ids and the task list's leaves."""
     cat = catalog.Catalog.load(a.catalog)
-    env_rev = str(TW.environment()["mathlib_rev"])
+    env_rev = str(environment()["mathlib_rev"])
     if cat.meta is None or not cat.meta["complete"]:
         raise SystemExit(f"auto: the catalog in {a.catalog} has no finished refresh")
     if cat.meta["rev"] != env_rev:
@@ -192,13 +197,18 @@ def cmd_auto(a: argparse.Namespace) -> int:
         rules = load_rules(a.rules)
     except RulesError as e:
         raise SystemExit(f"auto: {e}") from None
+    if a.replay and not a.recheck_from:
+        raise SystemExit("auto: --replay writes a root from recorded results: give --recheck-from")
+    if a.replay and a.dry_run:
+        raise SystemExit("auto: --replay writes a root; --dry-run writes none: give one of them")
     if a.out.exists() and any(a.out.iterdir()):
         raise SystemExit(f"auto: {a.out} is not empty: a root is written once")
     if a.cache is not None and a.state is not None and a.cache.resolve() == a.state.resolve():
         raise SystemExit("auto: --cache is the state folder; the state is only read: give another cache folder")
-    if not a.dry_run and a.selections is None:
+    writes = not a.dry_run and (a.replay or not a.recheck_from)
+    if writes and a.selections is None:
         raise SystemExit("auto: give --selections (the earlier selections the retries and the calibration leaf use)")
-    if not a.dry_run and a.registry is None:
+    if writes and a.registry is None:
         raise SystemExit(
             "auto: give --registry (leaves.jsonl): the plans name the retries and the calibration leaf by it"
         )
@@ -225,24 +235,29 @@ def cmd_auto(a: argparse.Namespace) -> int:
         write_json(a.out / "auto.json", rep)
         _say(f"auto: short: {rep['reason']}; nothing to post ({a.out / 'auto.json'})")
         return EXIT_SHORT
-    if a.dry_run:
-        rep["decision"] = "chosen (dry run)"
+    if not writes:
+        what = "dry run" if a.dry_run else "recorded rechecks, no root: give --replay to write one"
+        rep["decision"] = f"chosen ({what})"
         write_json(a.out / "auto.json", rep)
-        print(f"auto: trial t{inp.trial} chosen (dry run): {a.out / 'auto.json'}")
+        print(f"auto: trial t{inp.trial} chosen ({what}): {a.out / 'auto.json'}")
         return 0
+    from prove2me_agent.runtime.post import trialwrite as TW  # the harness: only writing the root needs it
+
     registry_text = a.registry.read_text(encoding="utf-8") if a.registry is not None else ""
+
+    def seal(tmp: Path, files: list[str]) -> None:
+        """Before the root is renamed into place: the caches, then its record (`auto.json`), inside it."""
+        if a.cache is not None and not a.recheck_from:
+            cache.save()
+            write_json(a.cache / "definitions.json.gz", {k: v for k, v in defs.items() if v}, indent=None)
+        write_json(tmp / "auto.json", {**rep, "decision": "written", "files": files})
+
     try:
-        files = auto.write_root(inp, ch, a.out, a.approved, defs, registry_text)
-    except (TW.TrialWriteError, RegistryError, FileNotFoundError, auto.Short) as e:
+        files = auto.write_root(inp, ch, a.out, a.approved, defs, registry_text, seal=seal)
+    except (TW.TrialWriteError, RegistryError, OSError, auto.Short, auto.SelectionLinkError) as e:
         rep["decision"] = "error"
         rep["reason"] = str(e)
         write_json(a.out / "auto.json", rep)
         raise SystemExit(f"auto: the root could not be written: {e}") from None
-    if a.cache is not None and not a.recheck_from:
-        cache.save()
-        write_json(a.cache / "definitions.json.gz", {k: v for k, v in defs.items() if v}, indent=None)
-    rep["decision"] = "written"
-    rep["files"] = files
-    write_json(a.out / "auto.json", rep)
     print(f"auto: trial t{inp.trial}: {len(ch.new)} new + {len(ch.retries)} retries; {len(files)} files in {a.out}")
     return 0
