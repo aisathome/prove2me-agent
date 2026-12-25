@@ -47,8 +47,18 @@ uv run p2m-select scan    --settings t33.json --run runs/t33
 uv run p2m-select run     --settings t33.json --out runs/t33   # read, check, choose; a dry-run proposal
 uv run p2m-select refresh --settings t33.json --run runs/t33   # the chosen leaves, live, just before the plan
 uv run p2m-select write   --settings t33.json --run runs/t33
-uv run p2m-select close   --settings t33.json --run runs/t33   # fold the run into the state
+uv run p2m-select close   --settings t33.json --run runs/t33   # fold the run's proposal into the state
 ```
+
+The steps stop loudly rather than go on with less than they were asked for. `refresh` exits with status 4 when a
+chosen leaf is no longer clean (it still saves what it fetched): choose again with `run`. `write` exits with status 3,
+and writes nothing, when the trial is short of `selection.leaves` or when the request budget ran out before every
+leaf in hand was rechecked (`unchecked` in `result.json.gz`: those leaves were dropped, not found wanting); give
+`--allow-short` to write such a proposal on purpose (a `--dry-run` writes it and says so). `close` refuses a run
+with no proposal (`proposal/selection.json`, written by `write` without `--dry-run`), and one written from another
+`result.json.gz` than the run holds now (`result_sha256` in the proposal): a fold without the right one would record
+the trial as folded with the wrong leaves taken, or none. A resumed `run` whose budget ran out in the recheck keeps the
+leaves it could not recheck out, whatever an earlier attempt saw.
 
 `run` needs no one at the keyboard once started: it rechecks the leaves in hand, ranks the pool, looks up, has every
 candidate read and every easy/moderate reading checked, parent-checks the moderate-hard candidates a short trial

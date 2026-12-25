@@ -73,6 +73,7 @@ class Result(TypedDict):
     readings: Readings
     usable: list[Candidate]
     unreadable: dict[str, dict[str, str]]
+    unchecked: list[str]  # leaves in hand the request budget left without a complete recheck (they stay out)
 
 
 def _unreadable() -> dict[str, dict[str, str]]:
@@ -116,6 +117,7 @@ class Run:
         # empty until `rank` (or a resumed run's saved ranking) fills it
         self.rank_info: ranking.RankInfo = cast(ranking.RankInfo, {})
         self.looked: list[str] = []
+        self.unchecked: list[str] = []  # the leaves in hand whose recheck the budget cut (`recheck`)
 
     # ------------------------------------------------------------------ readings
 
@@ -232,10 +234,12 @@ class Run:
         """The leaves in hand (default lane, moderate-hard, the backlog), fetched live again with their parent
         check. A backlog theorem may never have been looked up by a selection (one read for the catalog only): its
         definitions are resolved and its namespace's siblings fetched first, as a lookup would. When the budget runs
-        out, the leaves not yet rechecked stay out (their checks are incomplete) and the run goes on."""
+        out, the leaves not yet rechecked stay out (their checks are incomplete), are named in `unchecked`, and the
+        run goes on (`p2m-select write` refuses such a run unless told to allow it)."""
         ids = self.held()
         rows = [self.rows[t] for t in ids if t in self.rows]
         held = set(self.backlog)
+        done: set[str] = set()
         with self.timed("recheck"):
             try:
                 for r in rows:
@@ -245,8 +249,10 @@ class Run:
                 self.lk.refresh(rows, self.recheck_snap)
                 for r in rows:
                     self.lk.parent(r, self.recheck_snap)
+                    done.add(r["theorem_id"])
             except api.BudgetSpent:
                 self.log("recheck: the request budget is spent; the leaves in hand not rechecked yet stay out")
+        self.unchecked = [r["theorem_id"] for r in rows if r["theorem_id"] not in done]
         self._save()
 
     def rank(self) -> list[Row]:
@@ -363,7 +369,9 @@ class Run:
 
     def result(self, stopped: str = "rows") -> Result:
         its = self.items()
-        rc = self.recheck_items(self.held())
+        # a leaf in hand this attempt's budget left unchecked stays out, whatever an earlier attempt's snapshot holds
+        cut = set(self.unchecked)
+        rc = self.recheck_items([t for t in self.held() if t not in cut])
         f = choose.fill(rc + its, self.settings.size, self.settings.reserves, self.settings.per_source)
         return {
             "stopped": stopped,
@@ -378,6 +386,7 @@ class Run:
             "readings": self.readings,
             "usable": [x for x in its if checks.usable(x)],
             "unreadable": {k: dict(v) for k, v in self.unreadable.items()},
+            "unchecked": list(self.unchecked),
         }
 
 
