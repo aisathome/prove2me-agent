@@ -61,7 +61,7 @@ def research(tmp_path: Path) -> Path:
     gz(t1 / "api_t6_pages.part1.json.gz", {"asof": "2026-01-10T00:00:00", "pages": [{"theorems": [row(1), row(2)]}]})
     gz(
         t1 / "api_t6_pages.part2.json.gz",
-        {"asof": "2026-01-10T00:00:00", "pages": [{"theorems": [row(3, formal_statement="x" * 500), row(4)]}]},
+        {"asof": "2026-01-10T00:00:00", "pages": [{"theorems": [row(3, formal_statement="x" * 700), row(4)]}]},
     )
     gz(t1 / "api_t6_related.json.gz", {"subs": {tid(1): [], tid(9): []}})
     gz(t1 / "api_t6_definitions.json.gz", {"by_slug": {"Paper1_Graph": {"definition": "def g := 1"}, "Gone": None}})
