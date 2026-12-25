@@ -75,8 +75,9 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 pythonVersion = "3.11"
 include = ["src", "tests", "tools"]
 typeCheckingMode = "strict"
-# the tests import their helpers (fakes, recordings) as pytest puts tests/ on the path
-extraPaths = ["tests"]
+# the tests import their helpers (fakes, recordings) as pytest puts tests/ on the path; the sandbox's python3 runs the
+# knowledge mount's lib/ as scripts, each importing its neighbours by name
+extraPaths = ["tests", "src/prove2me_agent/runtime/data/sandbox/knowledge/lib"]
 # a `match` over an enum or a Literal must name every member (or end in `case _: assert_never(x)`)
 reportMatchNotExhaustive = "error"
 # a comparison with a value the type cannot hold (`kind == "frist"`) is a typo or a missing member

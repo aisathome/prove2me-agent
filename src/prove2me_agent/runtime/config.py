@@ -233,6 +233,7 @@ TUNING: dict[str, str] = {
     "P2M_JAIL_MEMORY_GB": "",  # the jail's memory limit; unset or 0: 3/4 of the machine's memory, at least 8
     "P2M_DEFS_CACHE": "1",  # the check workspaces' definitions cache: 1 (in P2M_WORK/defs-cache), 0 (off) or a folder
     "P2M_LEAN_DIRECT": "0",  # the check's builds without Lake's walk over Mathlib (lean_env, the direct build): 1, 0
+    "P2M_CHECK_DIRECT": "",  # the same for the model's own `p2m-check` in its sandbox: 1, 0; unset: as P2M_LEAN_DIRECT
     "P2M_S3_ENDPOINT": "",  # the S3 endpoint; unset: the region's
     "P2M_S3_DIR": "",  # a directory that stands in for the bucket (dry runs); wins over P2M_S3_BUCKET
 }
@@ -363,6 +364,7 @@ class LeanConfig:
     defs_cache: Path | None  # the definitions cache's folder; None: off
     warm: bool
     direct: bool  # the direct build
+    check_direct: bool  # the direct build in the sandbox's `p2m-check`
 
 
 def lean(env: Mapping[str, str], work: Path) -> LeanConfig:
@@ -381,6 +383,9 @@ def lean(env: Mapping[str, str], work: Path) -> LeanConfig:
     direct = tuning(env, "P2M_LEAN_DIRECT").lower()
     if direct not in ON + OFF:
         bad.append("P2M_LEAN_DIRECT must be 1 or 0")
+    check_direct = tuning(env, "P2M_CHECK_DIRECT").lower()
+    if check_direct and check_direct not in ON + OFF:
+        bad.append("P2M_CHECK_DIRECT must be 1 or 0 (unset: as P2M_LEAN_DIRECT)")
     cache = tuning(env, "P2M_DEFS_CACHE")
     if bad:
         raise ConfigError("Lean configuration: " + "; ".join(bad))
@@ -394,6 +399,7 @@ def lean(env: Mapping[str, str], work: Path) -> LeanConfig:
         defs_cache=defs_cache,
         warm=warm in ON,
         direct=direct in ON,
+        check_direct=(check_direct or direct) in ON,
     )
 
 

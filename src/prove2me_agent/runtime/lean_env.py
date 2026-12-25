@@ -26,7 +26,9 @@ Three speed-ups that change no verdict:
   module, and its `lake build` of definitions, stubs and targets that are all built already (from the definitions
   cache) runs nothing: in both, the output is Lake's, rebuilt from Lean's messages and the build logs
   (`check.lakelog`). Anything it does not know to be the same (a header it does not read plainly, an import not built
-  yet, Lean's output not where it should be) falls back to `lake build`.
+  yet, Lean's output not where it should be) falls back to `lake build`. The model's own `p2m-check` builds the same
+  way in its sandbox when `P2M_CHECK_DIRECT` (unset: this setting) is on: the knowledge mount's `lib/p2m_direct.py`,
+  with byte copies of `check.lakelog` and `lean_text` beside it.
 
 The tuning (jail image, user and memory, build slots, the cache's folder, the warm-up) is config.py's `TUNING`.
 """
@@ -153,6 +155,7 @@ class LeanHost:
     defs_cache: Path | None  # the definitions cache's folder; None: off
     warm: bool
     direct: bool  # the direct build (module docstring)
+    check_direct: bool = False  # the same build in the sandbox's `p2m-check` (runner.recipe, the knowledge mount)
     execute: Execute = run_jailed  # a test's stand-in for the jail
     say: Log = _say
 
@@ -182,6 +185,7 @@ class LeanHost:
             defs_cache=lc.defs_cache,
             warm=lc.warm,
             direct=lc.direct,
+            check_direct=lc.check_direct,
             execute=execute,
             say=say,
         )

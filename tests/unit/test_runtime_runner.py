@@ -386,16 +386,24 @@ def test_recipe(fake: Callable[..., Fake]) -> None:
     assert all(r.env[k] == v for k, v in loop.OPENCODE24_ENV.items())
     assert "prove2.me" in r.sinkhole and "github.com" in r.sinkhole
     assert "lake" in r.slot_commands
+    # p2m-check's direct build: the sandbox gets the switch only on a host that has it on
+    assert "P2M_CHECK_DIRECT" not in r.env
+    on = f.run(check_direct=True)
+    assert runner.recipe(on, runner.session_plan(on)).env["P2M_CHECK_DIRECT"] == "1"
 
 
 def test_knowledge_mount() -> None:
     k = runner.KNOWLEDGE
     files = sorted(str(p.relative_to(k)) for p in k.rglob("*") if p.is_file())
     assert files == [
+        "bin/p2m-build",
         "bin/p2m-check",
         "bin/p2m-imports.awk",
         "bin/p2m-safety.lean",
         "bin/p2m-scan.awk",
+        "lib/lakelog.py",
+        "lib/lean_text.py",
+        "lib/p2m_direct.py",
         "playbooks/prove2me-proof.md",
     ]
     assert (k / "bin" / "p2m-check").stat().st_mode & stat.S_IXUSR

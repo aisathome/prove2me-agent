@@ -416,6 +416,7 @@ never ignored):
 | `P2M_JAIL_MEMORY_GB` | 3/4 of memory, at least 8 | the jail's memory limit |
 | `P2M_DEFS_CACHE` | 1 (in `P2M_WORK/defs-cache`) | the check workspaces' definitions cache: 1, 0 (off) or a folder |
 | `P2M_LEAN_DIRECT` | 0 | the check's builds without Lake's walk over Mathlib, with Lake's output rebuilt (same verdicts); 1: on |
+| `P2M_CHECK_DIRECT` | as `P2M_LEAN_DIRECT` | the same for the model's own `p2m-check` in its sandbox (same printed lines); 1, 0 |
 | `P2M_S3_ENDPOINT`, `P2M_S3_DIR` | the region's, none | an S3 endpoint; a folder that stands in for the bucket |
 
 ### Contracts for operators
