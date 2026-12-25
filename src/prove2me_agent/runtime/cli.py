@@ -198,6 +198,14 @@ def cmd_lane_table(a: argparse.Namespace) -> int:
 def cmd_post(a: argparse.Namespace) -> int:
     from prove2me_agent.runtime.post import command as PC
 
+    kind = a.kind
+    if a.policy is not None and kind is None:
+        from prove2me_agent.replenish import policy as RP
+
+        try:
+            kind = RP.load(a.policy).rules.kind
+        except RP.PolicyError as e:
+            raise SystemExit(f"post (nothing posted): {e}") from None
     o = PC.Options(
         plan=a.plan,
         trial_file=a.trial_file,
@@ -207,8 +215,9 @@ def cmd_post(a: argparse.Namespace) -> int:
         no_bundle=a.no_bundle,
         show_spec=a.show_spec,
         json_out=a.json,
-        kind=a.kind,
+        kind=kind,
         only=tuple(x.strip() for x in (a.only or "").split(",") if x.strip()),
+        policy=a.policy,
     )
     return PC.run(o, PC.Services.from_env(os.environ))
 
@@ -531,6 +540,9 @@ def main(argv: list[str] | None = None) -> int:
         "--kind", help="queue and pin every task as this kind (a lane's claim kind, e.g. the canary kind p2m-v18)"
     )
     p.add_argument("--only", help="post these leaves' tasks only (a smoke set): leaf ids or names, comma-separated")
+    p.add_argument(
+        "--policy", type=Path, help="a standing policy (p2m-replenish-policy/1) in place of the trial file's approval"
+    )
     p.set_defaults(fn=cmd_post)
     p = sub.add_parser("trial", help="write a trial's posting files (post/trialwrite.py)")
     p.add_argument("action", choices=("write", "sync-ids"))

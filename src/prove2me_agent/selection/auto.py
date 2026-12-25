@@ -121,6 +121,8 @@ class Inputs:
     now: str
     open_leaves: dict[str, set[str]]  # the leaves of running trials (`tasklist.running_leaves`)
     task_selections: dict[str, str]
+    registry_text: str = ""  # the register as read: the file's lines and the campaigns' lines it lacked
+    register_from_campaigns: list[str] = field(default_factory=list[str])  # the leaf ids the campaigns added
 
     @property
     def folder_date(self) -> str:
@@ -916,6 +918,7 @@ def report(
         ],
         "retry_out": dict(sorted(out.items())),
         "retry_skipped": ch.skipped,
+        "register_from_campaigns": inp.register_from_campaigns,
         "recheck_out": ch.recheck_out,
         "class_sources": dict(sorted(Counter(o["class_source"] for o in order).items())),
         "taken": {

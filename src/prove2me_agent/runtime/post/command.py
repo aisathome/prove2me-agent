@@ -12,6 +12,11 @@ may be claimed as (its claim kind or the canary kind), so the lane that claims K
 it; its follow-up tasks keep the spec's pinned kind. `--only LEAF,...` posts those leaves' tasks only (a smoke set: the
 calibration leaf and the first leaves of the plan); posting the whole plan later adds the rest and answers `exists` for
 these. Neither changes what the approval covers: the approval is the plan's, the kind only where it runs.
+
+`--policy POLICY.json` (the replenisher's standing policy, `replenish/policy.py`) takes the place of the trial file's
+approval line: the plan must be what the policy's selection rules make, and the policy's approval must hold; the
+trial file's line is then written as `standing approval <policy sha256[:12]>: <approved>` (a dry run writes a copy),
+and the plan is checked against the trial file as without it. Without `--kind`, the policy's kind is used.
 """
 
 from __future__ import annotations
@@ -60,6 +65,8 @@ class Options:
     json_out: Path | None
     kind: str | None = None
     only: tuple[str, ...] = ()
+    policy: Path | None = None  # a standing policy in place of the trial file's approval line (replenish/policy.py)
+    campaign: bool = True  # False: leave the campaign to the caller (the replenisher puts it after its read-back)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -113,7 +120,15 @@ def run(o: Options, services: Services, out: Out = _print) -> int:
 def _run(o: Options, services: Services, out: Out) -> int:
     plan = P.load(o.plan)
     root = root_of(o)
-    why = A.unapproved(plan, settings_file(o, root, plan), plans_dir=o.plan.resolve().parent)
+    sf = settings_file(o, root, plan)
+    if o.policy is not None:
+        from prove2me_agent.replenish import policy as RP
+
+        try:
+            sf = RP.apply(o.policy, plan, sf, kind=o.kind, dry_run=o.dry_run, out=out)
+        except RP.PolicyError as e:
+            raise SystemExit(f"post (nothing posted): {e}") from None
+    why = A.unapproved(plan, sf, plans_dir=o.plan.resolve().parent)
     if why:
         if not o.dry_run:
             raise SystemExit(f"post (nothing posted): {why}")
@@ -189,7 +204,7 @@ def _run(o: Options, services: Services, out: Out) -> int:
         for sc, rg in BT.plan_regimes(plan):
             out(BT.render(sc, rg).rstrip("\n"))
         out(compute_text(plan, tasks))
-    if tasks and not o.dry_run:
+    if tasks and not o.dry_run and o.campaign:
         C.after_post(plan, tasks, _open(services.campaigns, "the campaigns"), Registry(root / "leaves.jsonl"), root)
     return 0
 

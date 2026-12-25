@@ -1,0 +1,884 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The replenisher (`p2m-replenish`, replenish/): the trigger over recorded queues, the hold, the policy, and whole runs
+against a fake gateway and store, with the selection (`p2m-select auto`, recorded rechecks) and the poster real.
+
+The world is test_auto's: a synthetic catalog, the fixture register and a task list where t35 ran and finished, so the
+next trial is t36."""
+
+from __future__ import annotations
+
+import datetime as dt
+import io
+import json
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from collections.abc import Mapping
+from email.message import Message
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from aisathome_harness.queue import Reply
+from test_auto import NOW, World, rules, tid
+
+from prove2me_agent.replenish import cli as rcli
+from prove2me_agent.replenish import gw
+from prove2me_agent.replenish import policy as RP
+from prove2me_agent.replenish import run as R
+from prove2me_agent.replenish import trigger as T
+from prove2me_agent.runtime import cli as runtime_cli
+from prove2me_agent.runtime.post import command as PC
+from prove2me_agent.runtime.store import DirStore
+from prove2me_agent.selection import auto
+from prove2me_agent.selection import campaignreg as CR
+from prove2me_agent.selection import cli as select_cli
+
+Json = dict[str, Any]
+T0 = dt.datetime(2000, 1, 8, 9, 0, tzinfo=dt.UTC)
+LIMITS = T.Limits(lead_h=12, max_open_trials=3, max_posts_per_day=2, fallback_factor=2)
+
+
+def z(t: dt.datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
+
+
+def tk(tid: str, trial: str, leaf: str, state: str = "done", end: dt.datetime | None = None) -> Json:
+    return {
+        "id": tid,
+        "state": state,
+        "labels": {"trial": trial, "leaf": leaf},
+        "finished_at": z(end) if end is not None and state != "queued" else None,
+        "updated_at": z(end or T0),
+    }
+
+
+def buckets(hours: int, slots: float, open_tasks: float = 5) -> list[Json]:
+    return [
+        {
+            "start": (T0 - dt.timedelta(hours=h)).strftime("%Y-%m-%dT%H:%MZ"),
+            "science_slots": {"avg": slots},
+            "open_tasks": {"avg": open_tasks},
+        }
+        for h in range(1, hours + 1)
+    ]
+
+
+def pressure(slots: int, bs: list[Json] | None = None, limit: str = "queue_empty") -> Json:
+    return {"now": {"science_slots": slots, "slots": slots, "limit": limit}, "buckets": bs or []}
+
+
+def draining(open_leaves: int, done_per_hour: int, hours: int = 72) -> list[Json]:
+    """A trial with `open_leaves` leaves running and `done_per_hour` leaves finished in each of the last hours."""
+    out = [tk(f"t9-p2m-o{i:04d}-s1", "t9", f"p2m-o{i:04d}", "leased") for i in range(open_leaves)]
+    k = 0
+    for h in range(hours):
+        for _ in range(done_per_hour):
+            end = T0 - dt.timedelta(hours=h, minutes=30)
+            out.append(tk(f"t8-p2m-d{k:05d}-s1", "t8", f"p2m-d{k:05d}", "done", end))
+            k += 1
+    return out
+
+
+# ---------------------------------------------------------------------- the trigger
+
+
+def test_an_empty_queue_posts() -> None:
+    t = T.compute([], pressure(4), now=T0, limits=LIMITS)
+    assert t.decision == "post" and t.reason == "no open leaves" and t.unfinished == 0
+
+
+def test_a_draining_trial_posts_once_its_lead_is_short() -> None:
+    bs = buckets(72, 4)
+    long = T.compute(draining(60, 1), pressure(4, bs), now=T0, limits=LIMITS)
+    assert long.per_slot_source.startswith("learned") and long.per_slot == pytest.approx(0.25)
+    assert long.rate_projected == pytest.approx(1.0) and long.rate_measured == pytest.approx(1.0)
+    assert long.decision == "wait" and long.lead_h == pytest.approx(60.0)
+    short = T.compute(draining(10, 1), pressure(4, bs), now=T0, limits=LIMITS)
+    assert short.decision == "post" and short.lead_h == pytest.approx(10.0)
+
+
+def test_doubled_nodes_raise_the_rate_at_once() -> None:
+    bs = buckets(72, 4)
+    before = T.compute(draining(20, 1), pressure(4, bs), now=T0, limits=LIMITS)
+    after = T.compute(draining(20, 1), pressure(8, bs), now=T0, limits=LIMITS)
+    assert before.decision == "wait" and before.lead_h == pytest.approx(20.0)
+    assert after.rate_projected == pytest.approx(2.0) and after.rate_measured == pytest.approx(1.0)
+    assert after.decision == "post" and after.lead_h == pytest.approx(10.0)
+
+
+def test_with_no_rate_the_slots_decide() -> None:
+    # no node online and nothing finished: post only while fewer than fallback x max(slots, 1) leaves are open
+    few = T.compute(draining(1, 0), pressure(0), now=T0, limits=LIMITS)
+    many = T.compute(draining(5, 0), pressure(0), now=T0, limits=LIMITS)
+    assert few.lead_h is None and few.decision == "post" and few.reason.startswith("no rate; 1 open leaves < 2")
+    assert many.decision == "wait"
+
+
+def test_a_capacity_collapse_is_reported_not_rushed() -> None:
+    bs = buckets(72, 4)
+    t = T.compute(draining(30, 1), pressure(1, bs, limit="pilots_busy"), now=T0, limits=LIMITS)
+    assert t.decision == "wait" and "capacity-bound (pilots_busy)" in t.reason and t.limit == "pilots_busy"
+
+
+def test_too_little_history_uses_the_prior() -> None:
+    t = T.compute(draining(3, 0), pressure(2, buckets(3, 2)), now=T0, limits=LIMITS)
+    assert t.per_slot_source.startswith("prior") and t.per_slot == T.PRIOR_PER_SLOT
+    assert t.rate_projected == pytest.approx(0.4)
+
+
+def test_a_retried_outline_is_the_same_leaf() -> None:
+    tasks = [
+        tk("t9-p2m-aaaaaa-s1", "t9", "p2m-aaaaaa", "done", T0 - dt.timedelta(hours=2)),
+        tk("t9-p2m-aaaaaa-s2", "t9", "p2m-aaaaaa", "queued"),
+        tk("t9-p2m-aaaaaa-s2-h01", "t9", "p2m-aaaaaa", "leased"),
+        tk("t9-p2m-bbbbbb-s1", "t9", "p2m-bbbbbb", "done", T0 - dt.timedelta(hours=1)),
+        tk("t9-p2m-bbbbbb-s2", "t9", "p2m-bbbbbb", "done", T0 - dt.timedelta(minutes=10)),
+    ]
+    lv = T.leaves(tasks)
+    assert len(lv) == 2 and lv[("t9", "p2m-aaaaaa")].open and not lv[("t9", "p2m-bbbbbb")].open
+    assert lv[("t9", "p2m-bbbbbb")].end == T0 - dt.timedelta(minutes=10, seconds=-0.123456)
+    t = T.compute(tasks, pressure(1), now=T0, limits=LIMITS)
+    assert t.unfinished == 1 and t.rate_measured == pytest.approx(1 / 6, abs=1e-3)
+
+
+def test_the_limits_hold_whatever_the_lead() -> None:
+    tasks = [tk(f"t{n}-p2m-a{n:05d}-s1", f"t{n}", f"p2m-a{n:05d}", "queued") for n in (7, 8)]
+    t = T.compute(tasks, pressure(4), now=T0, limits=LIMITS, preparing=["t9"])
+    assert t.decision == "wait" and t.reason.startswith("3 unfinished trials (max 3)")
+    t = T.compute([], pressure(4), now=T0, limits=LIMITS, posts_24h=2)
+    assert t.decision == "wait" and t.reason.startswith("2 replenisher posts in 24 h")
+
+
+def test_gateway_times_parse() -> None:
+    assert T.parse_time("2026-11-12T15:52:29.948047349Z") == dt.datetime(2026, 11, 12, 15, 52, 29, 948047, dt.UTC)
+    assert T.parse_time("2026-11-28T10:00Z") == dt.datetime(2026, 11, 28, 10, 0, tzinfo=dt.UTC)
+    assert T.parse_time("soon") is None and T.parse_time(None) is None
+
+
+# ---------------------------------------------------------------------- the hold and the policy
+
+
+def test_a_hold_holds_until_its_time() -> None:
+    assert R.parse_hold("", T0) is None and R.parse_hold(None, T0) is None
+    assert R.parse_hold("disk full", T0) == R.Hold("disk full", None)
+    h = R.parse_hold("upgrade until=2000-01-09T00:00:00Z", T0)
+    assert h is not None and h.reason == "upgrade" and h.until == dt.datetime(2000, 1, 9, tzinfo=dt.UTC)
+    assert R.parse_hold("upgrade until=2000-01-08", T0) is None  # past: no hold
+    bad = R.parse_hold("upgrade until=tomorrow", T0)
+    assert bad is not None and bad.until is None and "not a time" in bad.reason
+
+
+def policy_doc(
+    tmp: Path, approved: str | None = "standing OK for the test", expires: str | None = "2999-12-31", **over: Any
+) -> Json:
+    return {
+        "schema": RP.SCHEMA,
+        "approval": {"approved": approved, "by": "the maintainer", "expires": expires},
+        "limits": {"lead_h": 12, "max_open_trials": 2, "max_posts_per_day": 2},
+        "selection": json.loads(rules(tmp, **over).read_text()),
+    }
+
+
+def write_policy(tmp: Path, **kw: Any) -> Path:
+    p = tmp / "policy.json"
+    p.write_text(json.dumps(policy_doc(tmp, **kw), indent=1))
+    return p
+
+
+def test_an_approval_covers_nothing_when_null_unbounded_or_expired(tmp_path: Path) -> None:
+    day = dt.date(2000, 1, 8)
+    assert RP.load(write_policy(tmp_path)).approval_problem(day) is None
+    assert "not approved" in str(RP.load(write_policy(tmp_path, approved=None)).approval_problem(day))
+    assert "no expiry" in str(RP.load(write_policy(tmp_path, expires=None)).approval_problem(day))
+    assert "expired on 2000-01-07" in str(RP.load(write_policy(tmp_path, expires="2000-01-07")).approval_problem(day))
+
+
+def test_a_policy_that_is_not_right_is_refused(tmp_path: Path) -> None:
+    d = policy_doc(tmp_path)
+    d["limits"]["max_open_trials"] = 0
+    (tmp_path / "p.json").write_text(json.dumps(d))
+    with pytest.raises(RP.PolicyError, match="limits/max_open_trials"):
+        RP.load(tmp_path / "p.json")
+    d = policy_doc(tmp_path)
+    d["selection"]["size"] = 99
+    (tmp_path / "p.json").write_text(json.dumps(d))
+    with pytest.raises(RP.PolicyError, match="selection"):
+        RP.load(tmp_path / "p.json")
+
+
+@pytest.fixture
+def w(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    monkeypatch.delenv("P2M_API_KEY", raising=False)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    return World(tmp_path)
+
+
+def written_root(w: World) -> Path:
+    assert select_cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()), "--trial", "36")) == 0
+    return w.out
+
+
+def test_the_policy_covers_the_plans_its_rules_make_and_nothing_else(w: World, tmp_path: Path) -> None:
+    root = written_root(w)
+    pol = RP.load(write_policy(tmp_path))
+    main = cast(Json, json.loads((root / "plans" / "t36-mh.json").read_text()))
+    cal = cast(Json, json.loads((root / "plans" / "t36.json").read_text()))
+    assert RP.plan_problems(main, pol, "p2m-v17") == [] and RP.plan_problems(cal, pol, None) == []
+    assert RP.plan_problems(main, pol, "p2m-v18") == ["kind p2m-v18, the policy's is p2m-v17"]
+    loose = {**main, "blocks": [{**b, "case_cap": {"gpu_h": 9}} for b in main["blocks"]]}
+    assert any("case cap 9" in x for x in RP.plan_problems(loose, pol, None))
+    other = {**main, "scaffold": "v22", "pins": cal["pins"]}
+    assert {"scaffold v22, the policy's is v28", "the plan's pins are not the policy's"} <= set(
+        RP.plan_problems(other, pol, None)
+    )
+    big = {**main, "blocks": main["blocks"] * 3}
+    assert any("leaves, the policy's size is 4" in x for x in RP.plan_problems(big, pol, None))
+    assert any("calibration leaves" in x for x in RP.plan_problems({**cal, "blocks": cal["blocks"] * 2}, pol, None))
+
+
+def test_the_poster_writes_the_standing_line_and_refuses_another(w: World, tmp_path: Path) -> None:
+    root = written_root(w)
+    pol_file = write_policy(tmp_path)
+    pol = RP.load(pol_file)
+    plan = cast(Json, json.loads((root / "plans" / "t36-mh.json").read_text()))
+    settings = root / "trials" / "t36.json"
+    dry = RP.apply(pol_file, plan, settings, kind=None, dry_run=True, out=lambda _m: None)
+    assert dry != settings and json.loads(dry.read_text())["approved"] == pol.line()
+    assert json.loads(settings.read_text())["approved"] is None  # a dry run leaves the trial's own file
+    RP.apply(pol_file, plan, settings, kind="p2m-v17", dry_run=False, out=lambda _m: None)
+    d = cast(Json, json.loads(settings.read_text()))
+    assert d["approved"] == f"standing approval {pol.sha256[:12]}: standing OK for the test"
+    assert d["decisions"][-1]["by"] == "standing approval"
+    RP.apply(pol_file, plan, settings, kind=None, dry_run=False, out=lambda _m: None)  # the same line again: fine
+    d["approved"] = "approved by hand"
+    settings.write_text(json.dumps(d))
+    with pytest.raises(RP.PolicyError, match="already has an approval line"):
+        RP.apply(pol_file, plan, settings, kind=None, dry_run=False)
+
+
+def test_the_poster_refuses_an_expired_policy(w: World, tmp_path: Path) -> None:
+    root = written_root(w)
+    pol_file = write_policy(tmp_path, expires="2001-01-01")
+    plan = root / "plans" / "t36-mh.json"
+    with pytest.raises(SystemExit, match="expired on 2001-01-01"):
+        runtime_cli.main(["post", str(plan), "--policy", str(pol_file)])
+    notes: list[str] = []
+    o = PC.Options(
+        plan=plan,
+        trial_file=None,
+        root=None,
+        dry_run=True,
+        allow_pii=False,
+        no_bundle=True,
+        show_spec=False,
+        json_out=None,
+        kind="p2m-v17",
+        policy=pol_file,
+    )
+    assert PC.run(o, no_services(), out=notes.append) == 0
+    assert any("expired" in n and "a real post refuses" in n for n in notes)
+
+
+def no_services() -> PC.Services:
+    def fail() -> Any:
+        raise AssertionError("a dry run reaches no service")
+
+    return PC.Services(queue=fail, store=fail, campaigns=fail)
+
+
+# ---------------------------------------------------------------------- whole runs
+
+
+class FakeApi:
+    """The gateway: the public task list, campaigns and pressure; the campaign, priority and heartbeat writes."""
+
+    def __init__(self, tasks: list[Json], press: Json, keyed: bool = True) -> None:
+        self.tasks = tasks
+        self.press = press
+        self.campaigns: dict[str, Json] = {}
+        self.priority: dict[str, int] = {}
+        self.calls: list[tuple[str, str]] = []
+        self.gets: list[str] = []
+        self.taken_on_get: set[str] = set()  # another poster makes these between the list and the create
+        self.taken_on_put: set[str] = set()  # ... or between the GET and the PUT (412)
+        self.hide_tasks = False
+        self._keyed = keyed
+        self.clock = T0
+
+    @property
+    def base(self) -> str:
+        return "https://gw.example"
+
+    @property
+    def project(self) -> str:
+        return "prove2me"
+
+    @property
+    def keyed(self) -> bool:
+        return self._keyed
+
+    def get(self, path: str) -> Json:
+        self.gets.append(path)
+        if path.startswith("/v1/tasks?"):
+            return {"tasks": [] if self.hide_tasks else list(self.tasks), "next": None}
+        if path.startswith("/v1/projects/prove2me/campaigns?"):
+            return {"campaigns": sorted(self.campaigns.values(), key=lambda c: c["id"]), "next": None}
+        if path.startswith("/v1/stats/pressure?"):
+            return self.press
+        raise AssertionError(path)
+
+    def _other(self, cid: str) -> None:
+        self.campaigns[cid] = {"id": cid, "status": "running", "labels": {"kind": "trial"}, "created_at": z(T0)}
+
+    def call(
+        self,
+        method: str,
+        path: str,
+        body: Json | None = None,
+        auth: bool = True,
+        headers: Mapping[str, str] | None = None,
+    ) -> tuple[int, Json]:
+        self.calls.append((method, path))
+        if path == "/heartbeat":
+            return 404, {"error": "no such route"}
+        parts = path.split("/")
+        cid = parts[2]
+        if len(parts) == 4:
+            if method == "GET":
+                p = self.priority.get(cid)
+                return 200, {"priority": {"priority": p if p is not None else 0, "source": "p2m" if p else "none"}}
+            self.priority[cid] = int((body or {}).get("priority") or 0)
+            return 200, {"priority": {"priority": self.priority[cid], "source": "p2m"}}
+        if method == "GET":
+            if cid in self.taken_on_get:
+                self.taken_on_get.discard(cid)
+                self._other(cid)
+            return (200, {"campaign": self.campaigns[cid]}) if cid in self.campaigns else (404, {"error": "none"})
+        if method == "PUT":
+            if headers and headers.get("If-None-Match") == "*" and cid in self.taken_on_put:
+                self.taken_on_put.discard(cid)
+                self._other(cid)
+                return 412, {"error": "exists"}
+            old = self.campaigns.get(cid, {})
+            self.campaigns[cid] = {"created_at": old.get("created_at", z(self.clock)), **dict(body or {}), "id": cid}
+            return (200 if old else 201), {"campaign": self.campaigns[cid]}
+        if method == "PATCH":
+            self.campaigns[cid] = {**self.campaigns[cid], **(body or {})}
+            return 200, {"campaign": self.campaigns[cid]}
+        if method == "DELETE":
+            return (200, {"deleted": cid}) if self.campaigns.pop(cid, None) else (404, {})
+        raise AssertionError((method, path))
+
+
+class Queue:
+    def __init__(self, api: FakeApi, fail_after: int | None = None) -> None:
+        self.api, self.fail_after, self.n = api, fail_after, 0
+
+    def create(self, task: Json) -> Reply:
+        self.n += 1
+        if self.fail_after is not None and self.n > self.fail_after:
+            return Reply(503, {"error": "busy"})
+        ids = {t["id"] for t in self.api.tasks}
+        if task["id"] in ids:
+            return Reply(200, {"task": task})
+        self.api.tasks.append({**task, "state": "queued"})
+        return Reply(201, {"task": task})
+
+
+class Env:
+    def __init__(self, w: World, tmp: Path, *, keyed: bool = True) -> None:
+        self.w = w
+        self.api = FakeApi(w.tasks, pressure(4), keyed=keyed)
+        self.store = DirStore(tmp / "store")
+        self.queue = Queue(self.api)
+        self.lines: list[str] = []
+        self.policy = write_policy(tmp)
+        self.runs = 0
+        self.recorded: list[Path] = [w.recorded()]  # what the injected checker answers (a run that posts is live)
+
+    def select(self, argv: list[str]) -> int:
+        """The selection with an injected checker: a run that posts rechecks live, so the test answers its rechecks
+        from recorded results (a dry run's argv is passed as it is)."""
+        if "--dry-run" in argv or not self.recorded:
+            return select_cli.main(argv)
+        return select_cli.main([*argv, "--replay", *(x for f in self.recorded for x in ("--recheck-from", str(f)))])
+
+    def post(self, o: PC.Options) -> int:
+        return PC.run(o, PC.Services(queue=lambda: self.queue, store=lambda: self.store, campaigns=lambda: self.api))
+
+    def args(self, **kw: Any) -> R.Args:
+        self.runs += 1
+        w = self.w
+        base: Json = {
+            "policy": self.policy,
+            "catalog": w.catalog,
+            "out": w.tmp / f"run{self.runs}",
+            "registry": w.root / "leaves.jsonl",
+            "selections": w.root / "raw",
+            "run_id": f"run{self.runs}",
+        }
+        return R.Args(**{**base, **kw})
+
+    def run(self, env: Mapping[str, str] | None = None, **kw: Any) -> tuple[int, Json]:
+        a = self.args(**kw)
+        d = R.Deps(
+            api=self.api,
+            store=lambda: self.store,
+            select=self.select,
+            post=self.post,
+            now=lambda: T0,
+            say=self.lines.append,
+            env=dict(env or {}),
+        )
+        code = R.run(a, d)
+        return code, cast(Json, json.loads((a.out / "replenish.json").read_text()))
+
+
+@pytest.fixture
+def env(w: World, tmp_path: Path) -> Env:
+    return Env(w, tmp_path)
+
+
+def test_a_run_posts_the_next_trial_campaign_first(env: Env, tmp_path: Path) -> None:
+    summary = tmp_path / "summary.md"
+    code, rep = env.run({"GITHUB_STEP_SUMMARY": str(summary)})
+    assert code == 0 and rep["decision"] == "post" and rep["trial"] == "t36", rep
+    c = env.api.campaigns["t36"]
+    assert c["status"] == "running" and c["title"] == "Trial 36"
+    lb = c["labels"]
+    assert lb["posted_by"] == "replenisher" and lb["run"] == "run1" and lb["plan_sha256"] == rep["post"]["plan_sha256"]
+    key = lb["bundle"]
+    assert key.startswith("env/replenish/sha256-") and env.store.get_or_none(key) is not None
+    puts = [p for m, p in env.api.calls if m == "PUT" and p == "/campaigns/t36"]
+    assert len(puts) >= 2  # preparing first, then running with its items
+    posted = [t for t in env.api.tasks if t["labels"].get("trial") == "t36"]
+    assert len(posted) == rep["post"]["tasks"] == 5 and rep["post"]["read_back"]["missing"] == []
+    assert {it["id"] for it in c["items"]} == {t["labels"]["leaf"] for t in posted}
+    trial_file = env.w.out.parent / "run1" / "root-t36" / "trials" / "t36.json"
+    assert json.loads(trial_file.read_text())["approved"].startswith("standing approval ")
+    line = env.lines[-2] if env.lines[-1].startswith("replenish: the gateway has no heartbeat") else env.lines[-1]
+    assert line == rep["line"] and line.startswith("decision=post trial=t36 lead_h=0 unfinished=0 ")
+    assert summary.read_text() == f"`{line}`\n"
+    assert ("POST", "/heartbeat") in env.api.calls and "no heartbeat endpoint yet" in env.lines[-1]
+    # the root is in the bundle, plans included, and unpacks to the same plans
+    data = env.store.get_or_none(key)
+    assert data is not None
+    R.unpack_root(data, tmp_path / "x")
+    assert R.plan_sha256(tmp_path / "x", R.plans_of(tmp_path / "x", "t36")) == lb["plan_sha256"]
+
+
+TAKEN = "trial t36 was taken meanwhile; next run decides on fresh data"
+
+
+def test_a_trial_number_someone_else_took_waits_for_the_next_run(env: Env) -> None:
+    env.api.taken_on_get.add("t36")
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "wait" and rep["reason"] == TAKEN and rep["trial"] == "t36"
+    assert env.api.campaigns["t36"]["labels"] == {"kind": "trial"}  # the other's, untouched
+    assert list(env.api.campaigns) == ["t36"] and env.store.get_or_none(rep["post"]["bundle"]) is None
+    assert not [t for t in env.api.tasks if t["labels"].get("trial") in ("t36", "t37")]
+    assert not (env.w.tmp / "run1" / "root-t37").exists()  # no second selection in the run
+
+
+def test_a_412_on_the_create_waits_for_the_next_run(env: Env) -> None:
+    env.api.taken_on_put.add("t36")
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "wait" and rep["reason"] == TAKEN
+    assert "posted_by" not in env.api.campaigns["t36"]["labels"] and "t37" not in env.api.campaigns
+
+
+def test_a_number_taken_by_a_trial_with_the_same_leaves_posts_none_of_them_twice(env: Env) -> None:
+    """The other poster's t36 holds this run's leaves: the run posts nothing, and the next one, on fresh data, sees
+    them taken and selects others."""
+    env.api.taken_on_put.add("t36")
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "wait"
+    chosen = json.loads((env.w.tmp / "run1" / "root-t36" / "auto.json").read_text())
+    leaves = [x["leaf"] for x in chosen["new"]]
+    env.api.tasks += [tk(f"t36-{x}-s1", "t36", x, "queued") for x in leaves]  # the other's tasks: the same leaves
+    env.api.campaigns["t36"]["status"] = "running"
+    code, rep = env.run()
+    t37 = {t["labels"]["leaf"] for t in env.api.tasks if t["labels"].get("trial") == "t37"}
+    assert rep["trial"] == "t37" and not (t37 & set(leaves)), rep
+
+
+def test_a_read_back_that_misses_tasks_is_an_error_and_stays_preparing(env: Env) -> None:
+    real = env.api.get
+
+    def hiding(path: str) -> Json:
+        if path.startswith("/v1/tasks?") and any(m == "PUT" for m, _ in env.api.calls):
+            return {"tasks": [t for t in env.api.tasks if t["labels"].get("trial") != "t36"], "next": None}
+        return real(path)
+
+    env.api.get = hiding
+    code, rep = env.run()
+    assert code == 1 and rep["decision"] == "error" and "read back: 5 of 5 tasks of t36" in rep["reason"]
+    assert env.api.campaigns["t36"]["status"] == "preparing"
+
+
+def test_an_unapproved_policy_posts_nothing(env: Env, tmp_path: Path) -> None:
+    env.policy = write_policy(tmp_path, approved=None)
+    code, rep = env.run()
+    assert code == 2 and rep["decision"] == "unapproved" and env.api.gets == []
+    code, rep = env.run(dry_run=True)
+    assert code == 0 and rep["decision"] == "post" and "dry run" in rep["reason"]
+    assert env.api.campaigns == {} and [c for c in env.api.calls if c[0] != "GET"] == [("POST", "/heartbeat")]
+    env.policy = write_policy(tmp_path, expires="1999-12-31")
+    code, rep = env.run()
+    assert code == 2 and "expired on 1999-12-31" in rep["reason"]
+
+
+def test_a_hold_reads_nothing(env: Env) -> None:
+    code, rep = env.run(hold="new runner image until=2000-01-09T12:00:00Z")
+    assert code == 0 and rep["decision"] == "hold" and env.api.gets == []
+    assert (
+        rep["line"].startswith("decision=hold trial=- lead_h=- ")
+        and 'reason="new runner image (until 2000-01-09T12:00Z)"' in rep["line"]
+    )
+
+
+def test_a_short_selection_is_short_not_a_crash(env: Env, tmp_path: Path) -> None:
+    env.policy = write_policy(tmp_path, size=12, new=10, retries=2)
+    code, rep = env.run()
+    assert code == 3 and rep["decision"] == "short" and "the new half is" in rep["reason"]
+    assert env.api.campaigns == {} and "supply" in rep["selection"]
+
+
+def test_trigger_only_reads_the_public_endpoints_only(w: World, tmp_path: Path) -> None:
+    e = Env(w, tmp_path, keyed=False)
+    e.policy = write_policy(tmp_path, approved=None)
+    code, rep = e.run(trigger_only=True)
+    assert code == 0 and rep["decision"] == "post" and rep["reason"] == "no open leaves (trigger only)"
+    assert e.api.calls == [] and rep["policy"]["problem"].startswith("the policy is not approved")
+    assert not (w.tmp / "run1" / "root-t36").exists()
+
+
+def test_a_preparing_campaign_with_no_task_is_voided_when_old_and_waited_on_when_young(env: Env) -> None:
+    env.api.campaigns["t36"] = {
+        "id": "t36",
+        "status": "preparing",
+        "labels": {"posted_by": "replenisher", "run": "old"},
+        "created_at": z(T0 - dt.timedelta(minutes=30)),
+    }
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "wait" and "being posted by run old" in rep["reason"]
+    env.api.campaigns["t36"]["created_at"] = z(T0 - dt.timedelta(hours=3))
+    code, rep = env.run()
+    assert code == 0 and rep["voided"] == ["t36"] and rep["decision"] == "post" and rep["trial"] == "t36"
+    assert ("DELETE", "/campaigns/t36") in env.api.calls and env.api.campaigns["t36"]["labels"]["run"] == "run2"
+
+
+def test_a_half_posted_trial_is_finished_from_its_bundle(env: Env) -> None:
+    env.queue = Queue(env.api, fail_after=2)
+    code, rep = env.run()
+    assert code == 1 and rep["decision"] == "error" and env.api.campaigns["t36"]["status"] == "preparing"
+    assert len([t for t in env.api.tasks if t["labels"].get("trial") == "t36"]) == 2
+    env.queue = Queue(env.api)
+    code, rep = env.run()  # no selection: the plans come from the bundle
+    assert code == 0 and rep["decision"] == "resume" and rep["trial"] == "t36", rep
+    assert env.api.campaigns["t36"]["status"] == "running"
+    assert len([t for t in env.api.tasks if t["labels"].get("trial") == "t36"]) == 5
+    assert not (env.w.tmp / "run2" / "root-t37").exists()
+
+
+def test_a_preparing_trial_whose_bundle_is_gone_is_an_error(env: Env) -> None:
+    env.api.tasks.append(tk("t36-p2m-aaaaaa-s1", "t36", "p2m-aaaaaa", "queued"))
+    env.api.campaigns["t36"] = {
+        "id": "t36",
+        "status": "preparing",
+        "labels": {"posted_by": "replenisher", "bundle": "env/replenish/sha256-00/root.tar.gz"},
+        "created_at": z(T0 - dt.timedelta(hours=3)),
+    }
+    code, rep = env.run()
+    assert code == 1 and "is not in the store" in rep["reason"]
+
+
+def test_the_cli_parses_every_flag(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    seen: list[R.Args] = []
+
+    def fake(a: R.Args, d: R.Deps) -> int:
+        seen.append(a)
+        return 0
+
+    monkeypatch.setattr(R, "run", fake)
+    monkeypatch.setenv("P2M_REPLENISH_HOLD", "")
+    argv = ["run", "--policy", "p.json", "--catalog", "c", "--out", "o", "--trigger-only", "--hold", "x until=2001"]
+    assert rcli.main([*argv, "--dry-run", "--taken-seed", "s.json", "--recheck-from", "a.json", "b.json"]) == 0
+    a = seen[0]
+    assert a.trigger_only and a.hold == "x until=2001" and a.taken_seed == Path("s.json")
+    assert a.recheck_from == (Path("a.json"), Path("b.json")) and a.next_check_s == 3600
+
+
+def test_the_client_reads_its_configuration(tmp_path: Path) -> None:
+    c = gw.Client.from_env({})
+    assert c.base == "https://api.aisathome.org" and c.project == "prove2me" and not c.keyed
+    key = tmp_path / "k"
+    key.write_text("secret\n")
+    c = gw.Client.from_env({"P2M_GATEWAY": "https://gw.example/", "P2M_QUEUE_KEY": str(key)})
+    assert c.base == "https://gw.example" and c.keyed
+    with pytest.raises(OSError, match="no project key"):
+        gw.Client.from_env({}).call("PUT", "/campaigns/t1", {})
+
+
+def test_the_campaign_list_pages(tmp_path: Path) -> None:
+    pages = {
+        "/v1/projects/prove2me/campaigns?limit=200": {"campaigns": [{"id": "t2"}], "next": "t2"},
+        "/v1/projects/prove2me/campaigns?limit=200&after=t2": {"campaigns": [{"id": "t1"}], "next": None},
+    }
+    api = FakeApi([], {})
+    api.get = lambda path: pages[path]
+    assert [c["id"] for c in gw.campaigns(api)] == ["t2", "t1"]
+    assert R.next_trial([{"id": "t2"}, {"id": "bench-t9-v28"}], [{"labels": {"trial": "t5"}}]) == 6
+    assert NOW.startswith("2000-01-08")
+
+
+def test_the_example_policy_is_valid_and_not_approved() -> None:
+    example = Path(__file__).resolve().parents[2] / "examples" / "replenish-policy.json"
+    pol = RP.load(example)
+    assert pol.approved is None and pol.approval_problem(dt.date(2000, 1, 1)) is not None
+    auto_rules = json.loads((example.parent / "auto-rules.json").read_text())
+    assert pol.raw["selection"] == auto_rules  # the same rules as p2m-select auto's example
+
+
+class _Resp(io.BytesIO):
+    status = 200
+
+    def __enter__(self) -> _Resp:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+
+def test_the_client_sends_the_key_and_reads_errors(tmp_path: Path) -> None:
+    key = tmp_path / "k"
+    key.write_text("k-123\n")
+    c = gw.Client("https://gw.example", "prove2me", key)
+    sent: list[urllib.request.Request] = []
+    answers: list[Any] = [
+        _Resp(b'{"campaign": {"id": "t9"}}'),
+        urllib.error.HTTPError("u", 412, "exists", Message(), io.BytesIO(b'{"error": "exists"}')),
+        urllib.error.HTTPError("u", 502, "bad", Message(), io.BytesIO(b"<html>")),
+        _Resp(b'{"tasks": []}'),
+        urllib.error.HTTPError("u", 404, "none", Message(), io.BytesIO(b"")),
+    ]
+
+    def opener(req: urllib.request.Request, timeout: float) -> Any:
+        sent.append(req)
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    c._open = opener  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+    assert c.call("PUT", "/campaigns/t9", {"status": "preparing"}, headers={"If-None-Match": "*"}) == (
+        200,
+        {"campaign": {"id": "t9"}},
+    )
+    r = sent[0]
+    assert r.full_url == "https://gw.example/v1/projects/prove2me/campaigns/t9" and r.get_method() == "PUT"
+    assert r.unredirected_hdrs["Authorization"] == "Bearer k-123" and r.get_header("If-none-match") == "*"
+    assert c.call("PUT", "/campaigns/t9", {}) == (412, {"error": "exists"})
+    assert c.call("GET", "/campaigns/t9", auth=False) == (502, {"error": "<html>"})
+    assert "Authorization" not in sent[2].unredirected_hdrs
+    assert c.get("/v1/tasks?project=prove2me") == {"tasks": []}
+    with pytest.raises(OSError, match="HTTP 404"):
+        c.get("/v1/stats/pressure?range=7d")
+
+
+# ---------------------------------------------------------------------- the register on the gateway
+
+
+def test_the_posted_items_carry_their_register_line_and_no_creator(env: Env) -> None:
+    code, rep = env.run()
+    assert code == 0 and rep["post"]["register_labels"] == 5
+    items = {it["id"]: it for it in env.api.campaigns["t36"]["items"]}
+    first = auto.leaf_of(tid(1))
+    lb = items[first]["labels"]
+    assert lb["theorem_id"] == tid(1) and lb["selection"] == "2000-01-08-t36" and lb["class"] == "easy"
+    assert lb["source"] == "DemoA" and lb["orphan"] == "no" and lb["added"] == "2000-01-08"
+    values = [v for it in items.values() for v in it["labels"].values()]
+    assert all(len(v.encode()) <= 200 for v in values) and len(max(items.values(), key=len)["labels"]) <= 16
+    assert not any("creator" in v for v in values)  # the fixture's rows are all by "creator-x"
+
+
+def failed_t36(api: FakeApi) -> None:
+    """t36's tasks end: each leaf's outline had two holes, the first proved, the second not; no leaf was proved."""
+    holes: list[Json] = []
+    for t in api.tasks:
+        if t["labels"].get("trial") == "t36":
+            t |= {"state": "done", "outcome": "outline", "model_min": 30.0, "finished_at": "2000-01-09T00:00:00Z"}
+            t["labels"] = {**t["labels"], "hole_states": "1=open 2=open"}
+            h = {**t, "id": t["id"] + "-h01", "outcome": "proved", "model_min": 10.0}
+            holes += [h, {**h, "id": t["id"] + "-h02", "outcome": "unfinished"}]
+    api.tasks += holes
+
+
+def test_a_leaf_the_job_posted_and_that_failed_is_ranked_without_a_register_file(env: Env, tmp_path: Path) -> None:
+    assert env.run()[0] == 0
+    failed_t36(env.api)
+    w = env.w
+    camps = tmp_path / "campaigns.json"
+    camps.write_text(json.dumps({"campaigns": list(env.api.campaigns.values())}))
+    (tmp_path / "tasks2.json").write_text(json.dumps({"fetched": NOW, "tasks": env.api.tasks}))
+    out = tmp_path / "next"
+    argv = [
+        "auto",
+        "--rules",
+        str(rules(tmp_path)),
+        "--catalog",
+        str(w.catalog),
+        "--tasks",
+        str(tmp_path / "tasks2.json"),
+    ]
+    argv += ["--out", str(out), "--campaigns", str(camps), "--trial", "37", "--now", NOW, "--dry-run"]
+    assert select_cli.main(argv) in (0, 3)  # the new half may be short: the posted leaves are taken now
+    rep = cast(Json, json.loads((out / "auto.json").read_text()))
+    posted = {auto.leaf_of(tid(1)), auto.leaf_of(tid(2))}
+    assert posted <= set(rep["register_from_campaigns"])
+    ranked = {o["leaf"]: o for o in rep["retry_order"]}
+    assert posted <= set(ranked), ranked
+    assert all(ranked[x]["trials"] == ["t36"] and ranked[x]["frac"] == 0.5 for x in posted)
+
+
+def as_retries(recorded: Path, leaves: set[str], dest: Path) -> Path:
+    """The recorded recheck's items of `leaves`, as the retry half rechecks them (a later file wins)."""
+    doc = cast(Json, json.loads(recorded.read_text()))
+    doc["items"] = [{**x, "half": "failed 2000-01-08-t36"} for x in doc["items"] if x["leaf_id"] in leaves]
+    dest.write_text(json.dumps(doc))
+    return dest
+
+
+def test_the_next_run_retries_it_from_its_bundle(env: Env, tmp_path: Path) -> None:
+    assert env.run()[0] == 0
+    failed_t36(env.api)
+    posted = {auto.leaf_of(tid(1)), auto.leaf_of(tid(2))}
+    third = auto.leaf_of(tid(3))  # the third DemoA leaf, taken elsewhere: the new half has no DemoA leaf to block them
+    env.api.tasks.append({"id": f"t30-{third}-s1", "state": "done", "labels": {"trial": "t30", "leaf": third}})
+    rec = env.w.recorded()
+    env.recorded = [rec, as_retries(rec, posted, tmp_path / "retry.json")]
+    code, rep = env.run()
+    assert code == 0 and rep["trial"] == "t37", rep
+    assert rep["selections_from_bundles"] == ["2000-01-08-t36"]
+    root = env.w.tmp / "run2" / "root-t37"
+    picked = json.loads((root / "auto.json").read_text())
+    retried = [y["leaf"] for y in picked["retries"]]
+    assert set(retried) & {auto.leaf_of(tid(1)), auto.leaf_of(tid(2))}, picked["retry_skipped"]
+    assert (root / "raw" / "2000-01-08-t36" / "selection.json").is_file()
+    t37 = [t for t in env.api.tasks if t["labels"].get("trial") == "t37"]
+    assert any(t["labels"]["selection"] == "2000-01-08-t36" for t in t37)
+
+
+def test_the_register_file_wins_over_a_campaign(tmp_path: Path) -> None:
+    line = {"id": "p2m-abcdef", "theorem_id": tid(9), "theorem": "X.y", "selection": "s1", "added": "2000-01-01"}
+    camp = {
+        "id": "t9",
+        "created_at": "2000-01-02",
+        "items": [{"id": "p2m-abcdef", "labels": {**line, "selection": "s2"}}],
+    }
+    other = {"id": "p2m-123456", "labels": {"theorem_id": tid(10), "selection": "s3"}}
+    bad = {"id": "p2m-777777", "labels": {"theorem_id": "not-a-uuid", "selection": "s3"}}
+    lines = CR.lines([camp, {"id": "t10", "created_at": "2000-01-03", "items": [other, bad, {"id": "C07"}]}])
+    assert [x["id"] for x in lines] == ["p2m-abcdef", "p2m-123456"]
+    text, added = CR.merge(json.dumps(line) + "\n", lines)
+    assert added == ["p2m-123456"] and text.count("\n") == 2 and '"s2"' not in text
+    assert CR.register_labels({"theorem": "a" * 300, "theorem_id": tid(1)}, cls=None, orphan=True) == {
+        "theorem_id": tid(1),
+        "orphan": "yes",
+    }
+
+
+TRIGGER_ONLY = """
+import importlib.abc, sys
+
+class Block(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if name == "aisathome_harness" or name.startswith("aisathome_harness."):
+            raise ImportError("blocked: " + name)
+        return None
+
+sys.meta_path.insert(0, Block())
+from prove2me_agent.replenish import cli, gw
+
+class Api:
+    base, project, keyed = "https://gw.example", "prove2me", False
+
+    def get(self, path):
+        if path.startswith("/v1/tasks?"):
+            return {"tasks": [], "next": None}
+        if "/campaigns?" in path:
+            return {"campaigns": [], "next": None}
+        return {"now": {"science_slots": 2}, "buckets": []}
+
+    def call(self, *a, **k):
+        raise AssertionError("a trigger-only run writes nothing")
+
+gw.Client.from_env = staticmethod(lambda env=None: Api())
+code = cli.main(["run", "--trigger-only", "--policy", sys.argv[1], "--out", sys.argv[2]])
+assert "aisathome_harness" not in sys.modules, "the harness was imported"
+sys.exit(code)
+"""
+
+
+def test_trigger_only_needs_neither_the_harness_nor_a_catalog(tmp_path: Path) -> None:
+    pol = write_policy(tmp_path, approved=None)
+    r = subprocess.run(
+        [sys.executable, "-c", TRIGGER_ONLY, str(pol), str(tmp_path / "out")],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    assert r.returncode == 0, r.stderr
+    assert "decision=post trial=- lead_h=0 unfinished=0" in r.stdout and "(trigger only)" in r.stdout
+
+
+def test_a_run_that_selects_needs_the_catalog(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as e:
+        rcli.main(["run", "--policy", str(write_policy(tmp_path)), "--out", str(tmp_path / "o")])
+    assert e.value.code == 2
+
+
+def test_recorded_rechecks_are_for_dry_runs_only(env: Env, tmp_path: Path) -> None:
+    rec = env.w.recorded()
+    code, rep = env.run(recheck_from=(rec,))
+    assert code == 1 and rep["decision"] == "error" and "only with --dry-run" in rep["reason"]
+    t36 = lambda: [t for t in env.api.tasks if t["labels"].get("trial") == "t36"]  # noqa: E731
+    assert env.api.campaigns == {} and t36() == []
+    code, rep = env.run(recheck_from=(rec,), dry_run=True)
+    assert code == 0 and rep["decision"] == "post" and "would be posted (dry run)" in rep["reason"]
+    assert env.api.campaigns == {} and t36() == []
+    argv = ["run", "--policy", str(env.policy), "--catalog", "c", "--out", str(tmp_path / "o"), "--recheck-from", "a"]
+    with pytest.raises(SystemExit) as e:
+        rcli.main(argv)
+    assert e.value.code == 2
+
+
+def test_a_failed_register_label_write_stays_preparing_and_the_next_run_finishes_it(env: Env) -> None:
+    real = env.api.call
+    failed: list[str] = []
+
+    def refusing(
+        method: str, path: str, body: Json | None = None, auth: bool = True, headers: Mapping[str, str] | None = None
+    ) -> tuple[int, Json]:
+        items = cast(list[Json], (body or {}).get("items") or [])
+        if method == "PUT" and not failed and any("theorem_id" in it.get("labels", {}) for it in items):
+            failed.append(path)
+            env.api.calls.append((method, path))
+            return 503, {"error": "busy"}
+        return real(method, path, body, auth, headers)
+
+    env.api.call = refusing
+    code, rep = env.run()
+    assert failed == ["/campaigns/t36"]
+    assert code == 1 and rep["decision"] == "error" and "register labels were not written" in rep["reason"], rep
+    c = env.api.campaigns["t36"]
+    assert c["status"] == "preparing" and not any("theorem_id" in it["labels"] for it in c["items"])
+    assert len([t for t in env.api.tasks if t["labels"].get("trial") == "t36"]) == 5
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "resume" and rep["trial"] == "t36", rep
+    c = env.api.campaigns["t36"]
+    assert c["status"] == "running" and rep["post"]["register_labels"] == 5
+    assert all("theorem_id" in it["labels"] for it in c["items"])
