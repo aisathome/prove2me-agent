@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/aisathome/prove2me-agent/selection/auto-rules.schema.json",
+  "title": "p2m-select auto: the rules of an automatic selection",
+  "description": "Every number and setting `p2m-select auto` reads (selection/autorules.py). Every key is required and an unknown key is refused: nothing has a default.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "size",
+    "new",
+    "retries",
+    "reserves",
+    "per_source",
+    "retry",
+    "scaffold",
+    "kind",
+    "pins",
+    "case_cap_gpu_h",
+    "plan",
+    "calibration",
+    "recheck",
+    "max_closure",
+    "submissions_out",
+    "own_accounts",
+    "platform_broken"
+  ],
+  "properties": {
+    "schema": {"const": "p2m-auto-rules/1"},
+    "_comment": {"type": "string"},
+    "size": {"description": "the trial's leaves, the calibration leaf not counted: new + retries", "type": "integer", "minimum": 1},
+    "new": {"description": "new leaves from the catalog (at least 1: a trial has its own selection)", "type": "integer", "minimum": 1},
+    "retries": {"description": "leaves an earlier trial failed", "type": "integer", "minimum": 0},
+    "reserves": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["new", "retries"],
+      "properties": {"new": {"type": "integer", "minimum": 0}, "retries": {"type": "integer", "minimum": 0}}
+    },
+    "per_source": {"description": "the most easy and moderate new leaves one source gives (a moderate-hard leaf is always its source's only one)", "type": "integer", "minimum": 1},
+    "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["first_trial", "max_trials", "half_closed"],
+      "properties": {
+        "first_trial": {"description": "the runs counted: trials t<N> and their benches bench-t<N>-... from this N on", "type": "integer", "minimum": 1},
+        "max_trials": {"description": "a leaf run in this many trials is not retried", "type": "integer", "minimum": 1},
+        "half_closed": {"description": "a leaf whose earlier best outline closed at least this share of its steps ranks first", "type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "scaffold": {"description": "every leaf's scaffold but the calibration leaf's", "type": "string", "pattern": "^v[0-9]+$"},
+    "kind": {"description": "the claim kind the poster queues the tasks as (one of the scaffold's kinds)", "type": "string", "minLength": 1},
+    "pins": {"$ref": "#/$defs/pins"},
+    "case_cap_gpu_h": {
+      "description": "the case cap per class, in GPU-h (a token scaffold reads it in its budget-minutes); the moderate-hard cap is the plan's, every other may only be tighter",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["easy", "moderate", "moderate-hard", "hard"],
+      "properties": {
+        "easy": {"type": "number", "exclusiveMinimum": 0},
+        "moderate": {"type": "number", "exclusiveMinimum": 0},
+        "moderate-hard": {"type": "number", "exclusiveMinimum": 0},
+        "hard": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "plan": {
+      "description": "the plans' settings (the trial settings file's `plan`)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["submit", "index", "outline_min_holes", "max_tries", "steps", "minutes", "fix_rounds", "fix_steps", "fix_minutes"],
+      "properties": {
+        "submit": {"enum": ["auto", "off"]},
+        "index": {"type": "boolean"},
+        "outline_min_holes": {"type": "integer", "minimum": 1},
+        "max_tries": {"type": "integer", "minimum": 1},
+        "steps": {"type": "integer", "minimum": 1},
+        "minutes": {"type": "integer", "minimum": 1},
+        "fix_rounds": {"type": "integer", "minimum": 0},
+        "fix_steps": {"type": "integer", "minimum": 0},
+        "fix_minutes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["leaf", "alias", "selection", "scaffold", "pins", "case_cap_gpu_h", "lane_cap_gpu_h"],
+      "properties": {
+        "leaf": {"type": "string", "pattern": "^p2m-[0-9a-f]{6}(?:[0-9a-f]{2})?$"},
+        "alias": {"type": "string", "minLength": 1},
+        "selection": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}[a-z0-9-]*$"},
+        "scaffold": {"type": "string", "pattern": "^v[0-9]+$"},
+        "pins": {"$ref": "#/$defs/pins"},
+        "case_cap_gpu_h": {"description": "the calibration leaf's own cap (its block's)", "type": "number", "exclusiveMinimum": 0},
+        "lane_cap_gpu_h": {"description": "its plan's cap (the settings file's default lane)", "type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "recheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_budget", "new_window", "new_max", "retry_window", "retry_max"],
+      "properties": {
+        "request_budget": {"description": "the most prove2me requests the live recheck sends", "type": "integer", "minimum": 1},
+        "new_window": {"description": "moderate-hard candidates rechecked at a time (every eligible easy and moderate one is rechecked)", "type": "integer", "minimum": 1},
+        "new_max": {"description": "the most moderate-hard candidates rechecked", "type": "integer", "minimum": 1},
+        "retry_window": {"description": "retry candidates rechecked at a time, in the retry order", "type": "integer", "minimum": 1},
+        "retry_max": {"description": "the most retry candidates rechecked", "type": "integer", "minimum": 1}
+      }
+    },
+    "max_closure": {"description": "the most definition modules a leaf's closure may have", "type": "integer", "minimum": 1},
+    "submissions_out": {"enum": ["any", "accepted_or_pending"]},
+    "own_accounts": {"type": "array", "items": {"type": "string"}},
+    "platform_broken": {"description": "theorem id -> name: prove2me's check refuses proofs of it", "type": "object", "additionalProperties": {"type": "string"}}
+  },
+  "$defs": {
+    "pins": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scaffold", "harness_min", "statement_index"],
+      "properties": {
+        "scaffold": {"type": "string"},
+        "harness_min": {"type": "string"},
+        "statement_index": {"type": "string"}
+      }
+    }
+  }
+}

@@ -16,6 +16,10 @@
                                                         a state folder from the research files
     p2m-select failed-pool --tasks FILE --trials t21-t45[,bench-...] --run DIR
                                                         DIR/leaf-runs.json from a saved task list, offline
+    p2m-select auto --rules RULES.json --catalog DIR --tasks FILE --out ROOT [...]
+                                                        a whole trial from the catalog, in one step (auto_cli.py)
+    p2m-select fetch-tasks OUT                          the gateway's public task list, saved (no key)
+    p2m-select export-taken --state DIR OUT             the state's taken, frozen for `auto --taken-seed`
 
 The state folder is --state or P2M_STATE_DIR; the catalog folder is --catalog or P2M_CATALOG_DIR; the prove2me key
 is P2M_API_KEY; the readers are --reader-first and --reader-check, or P2M_READER_FIRST and P2M_READER_CHECK (default:
@@ -39,7 +43,7 @@ import sys
 from pathlib import Path
 from typing import Any, cast
 
-from . import api, catalog, choose, failed_pool, headless, migrate, proposal, readers, scan, screens
+from . import api, auto_cli, catalog, choose, failed_pool, headless, migrate, proposal, readers, scan, screens
 from .cache import Cache
 from .config import READERS, RESEARCH_LOOKUP_CACHE, Config
 from .lookups import empty_snapshot
@@ -480,6 +484,9 @@ COMMANDS = {
 
 
 def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args and args[0] in auto_cli.COMMANDS:
+        return auto_cli.main(args)  # their own options (auto_cli.py)
     ap = argparse.ArgumentParser(prog="p2m-select", description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("command", choices=(*COMMANDS, "migrate-state", "failed-pool"))
     ap.add_argument("--settings", type=Path)

@@ -43,6 +43,22 @@ statement length and hypotheses (lower first). The pre-rank is a weak signal; it
 | a reading in the catalog's `readings/` comes before the state's reading of the same theorem; an entry with no reading, marked `not_read`, or read from cut definitions (`defs_shortened`) gives none; an entry marked `tried` is never a new leaf | the catalog's readings are the later ones (check-read with the whole closure); a reading from cut definitions or of a closure too wide to read is not a class; a tried theorem belongs to the previously-failed half |
 | the catalog never makes a leaf: every chosen leaf is fetched live before a plan is written (below) | the catalog is a list, not a check |
 
+## Automatic selection (`auto.py`, `retry.py`, `recheck.py`, `taken.py`)
+
+| rule | reason |
+|---|---|
+| the rules file holds every number, and a pin, kind or cap that the scaffold's declaration does not allow is refused before anything is read | the scheduled run has no person to notice a stale pin; a task no runner claims would sit in the queue |
+| taken is derived each run: the gateway's task leaves, the catalog's `tried`, the leaf register, the old state's `taken`; a theorem only the old state names is refused all the same and listed in `auto.json` | the folds recorded leaves no other record holds (a leaf taken and never run); a derived set needs no fold, and nothing is written back |
+| the new half: the catalog only; out: the recorded static screen, not read, read from shortened definitions, trivial, false-statement risk, taken, `platform_broken`, a statement that declares its own definitions, one of our accounts; easy and moderate also need a check reading | the same exclusions as the hand-run catalog selections; the screen is the one the catalog recorded, so a run does not depend on the screens' current limits |
+| the retry half: the register's leaves; out: proved by a trial (a bench submits nothing), every leaf of a trial with an open task (a submission task not counted), not Open in either catalog, `platform_broken` or own definitions, research-level, run in `max_trials` trials from `first_trial` on, an earlier selection that is not under `--selections`; ranked: best closed fraction at least `half_closed` first, then the class, the fraction, fewer trials, the id | a running trial's failures are not final; the ranking follows the trials' record ( retries proved 38% after half the steps closed, 8% otherwise, none after a fourth attempt) |
+| a retry's class: the attempted catalog's re-reading, else the catalog's reading, else moderate-hard; `auto.json` records which | the re-reading saw the full definitions after a run; a leaf with neither is ranked as the common class rather than dropped |
+| every candidate is rechecked live in order before it is chosen: easy and moderate all, moderate-hard and retries by windows until the half and its reserves are full (and, for moderate-hard, a non-orphan may still come), within the request budget; a failure (not Open, a flag, a changed statement, an incomplete parent check, a likely reuse) is replaced by the next; a changed preamble is recorded (`preamble_same`) but is not a failure | a leaf that closed or changed since the catalog's refresh would waste its GPU time; the hand-run recheck failed a row only on a changed statement, and this keeps its rule |
+| a retry whose source (the name's first part) the trial already has is passed over | one source should not fill the trial |
+| a half that cannot be filled ends the run with exit 3 and writes only `auto.json`; nothing is widened, lowered or filled from the other half | a smaller or different trial than the rules say needs a person's decision |
+| the root is written all or nothing: built beside `--out` and renamed into place when every step succeeded | a failed write leaves no half root for a poster to take, and the run can be started again |
+| a trial has at least one new leaf (`new` >= 1) | the trial's own selection holds its new leaves; a retries-only trial has none to write |
+| `auto` does not fold: `close` and the state's fold are not used in this mode | the gateway's tasks and the register are the record of what ran |
+
 ## Who may be looked up (`state.py`)
 
 | rule | reason |

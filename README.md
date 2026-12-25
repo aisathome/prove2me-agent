@@ -175,6 +175,34 @@ and whether it proved the leaf. A run proved its leaf when its outline, an in-pl
 `proved` (`proved_by`, `proved_role`); a proved hole is one step only. `--trials` takes names and `tA-tB` ranges,
 comma-separated.
 
+### Automatic selection
+
+One command selects a whole trial from the catalog, with no refresh, no new readings and no git writes, and writes a
+root that `p2m-runtime post` reads:
+
+```sh
+p2m-select fetch-tasks tasks.json.gz            # the gateway's public task list (no key)
+p2m-select auto --rules examples/auto-rules.json --catalog CATALOG --tasks tasks.json.gz --out ROOT \
+    --registry leaves.jsonl --selections RAW [--cache DIR] [--taken-seed taken.json] [--trial N]
+p2m-runtime post ROOT/plans/tN-mh.json --root ROOT --dry-run
+```
+
+The rules file (`p2m-auto-rules/1`, `src/prove2me_agent/selection/data/auto-rules.schema.json`) holds every number:
+the size and its new/retry split, reserves, the per-source limit, the retry cap, the scaffold, claim kind and pins (checked
+against the scaffold's own declaration: a stale pin is refused), the case caps per class, the calibration leaf, and the
+recheck's request budget. `auto` derives what is taken each time: the leaves of every task on the gateway, the
+catalog's `tried` marks, the leaf register, and the old selection state's `taken` (`--state DIR`, read only, or a frozen
+`p2m-select export-taken --state DIR taken.json`). Nothing is folded. The new half is the catalog's usable easy leaves,
+then moderate, then moderate-hard (`choose.fill`); the retry half is the register's leaves ranked by the chance of a proof. Each
+candidate is rechecked live in order (`P2M_API_KEY`), and one that fails is replaced by the next. `--recheck-from` replays
+recorded results instead; `--dry-run` asks nothing and writes only `auto.json`.
+
+A half the candidates cannot fill is a failure, not a smaller trial: `auto` exits 3 and writes only `auto.json`, with
+the reason and the supply left. `auto.json` also records the picks, the reserves, every exclusion and its reason, each
+retry's class source, the requests and the rules file's sha256. The settings file it writes has no approval line unless
+`--approved` gives one. A local replay (`tests/regression/test_auto_replay.py`, `P2M_REPLAY_ROOT`) runs `auto` on
+earlier trials' inputs and compares the result with what their hand-run selections chose.
+
 ### Requests
 
 The prove2me client waits 0.2 s before every request, backs off 60 s on a 429 or 5xx (longer when a 429's Retry-After
@@ -506,6 +534,14 @@ src/prove2me_agent/selection/
   proposal.py   selection.json, proposal.md, plan files (the poster's format, runtime/data/plan.schema.json)
   scan.py       the window scan
   state.py      what carries from one trial to the next
+  failed_pool.py  leaf-runs from a saved task list
+  tasklist.py   the gateway's public task list: fetched, and which leaves and trials are running
+  taken.py      what is taken, derived from the tasks, the catalog, the register and the old state
+  retry.py      the retry half's ranking and each leaf's progress
+  recheck.py    the live recheck before a leaf is chosen (live, recorded, or none in a dry run)
+  autorules.py  the rules of an automatic selection (data/auto-rules.schema.json)
+  auto.py       one automatic selection: pools, picks, the post-ready root, auto.json
+  auto_cli.py   p2m-select auto, fetch-tasks, export-taken
   cli.py        p2m-select
 
 src/prove2me_agent/runtime/

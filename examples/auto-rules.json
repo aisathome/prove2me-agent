@@ -1,0 +1,45 @@
+{
+  "schema": "p2m-auto-rules/1",
+  "_comment": "The rules of an automatic selection (p2m-select auto). These are the values the trials have run under: 30 leaves, 15 new from the catalog and 15 retries, every leaf on v28 but the calibration leaf on v22.",
+  "size": 30,
+  "new": 15,
+  "retries": 15,
+  "reserves": {"new": 8, "retries": 6},
+  "per_source": 2,
+  "retry": {"first_trial": 21, "max_trials": 5, "half_closed": 0.5},
+  "scaffold": "v28",
+  "kind": "p2m-v17",
+  "pins": {"scaffold": "v28", "harness_min": "0.4.1", "statement_index": "627eb1723e31"},
+  "case_cap_gpu_h": {"easy": 2.0, "moderate": 2.0, "moderate-hard": 2.5, "hard": 2.5},
+  "plan": {
+    "submit": "auto",
+    "index": true,
+    "outline_min_holes": 1,
+    "max_tries": 2,
+    "steps": 110,
+    "minutes": 110,
+    "fix_rounds": 1,
+    "fix_steps": 20,
+    "fix_minutes": 20
+  },
+  "calibration": {
+    "leaf": "p2m-3ad60f",
+    "alias": "C07",
+    "selection": "2026-11-09",
+    "scaffold": "v22",
+    "pins": {"scaffold": "v22", "harness_min": "0.4.1", "statement_index": "627eb1723e31"},
+    "case_cap_gpu_h": 1.5,
+    "lane_cap_gpu_h": 2.0
+  },
+  "recheck": {"request_budget": 1500, "new_window": 40, "new_max": 80, "retry_window": 30, "retry_max": 60},
+  "max_closure": 4,
+  "submissions_out": "accepted_or_pending",
+  "own_accounts": [],
+  "platform_broken": {
+    "ae1f4e6a-543a-4637-8ebe-c73d133eea1d": "burau_cfPair_tail_of_div_zero",
+    "cecf23cd-2040-40a8-8fc0-8aaf877837cf": "burau_cfList_Lm_mul",
+    "e2d39785-ecfe-4bf1-9abe-07f403026cab": "burau_cfList_eq_cfPair",
+    "5f85d2bd-0b40-5120-b5f2-1faf97c5257e": "MindUpload.LagLeakInverse.exactInverseUncertaintyUnderOneLagLeak",
+    "6f77e6dd-3bf2-572a-b015-c15380c5794e": "MindUpload.Engram.recallReversalRobust_iff"
+  }
+}
