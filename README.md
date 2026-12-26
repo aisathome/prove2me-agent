@@ -5,9 +5,8 @@ An agent that proves open Lean 4 theorems from [prove2me](https://prove2.me) wit
 [AIs@home](https://aisathome.org) volunteer GPUs.
 **This project is not affiliated with or endorsed by prove2me.**
 
-This repository holds the selection and the first part of the proving runtime: its contract, its scaffold and every
-message it sends a model.
-The runtime's task loop follows.
+This repository holds the selection, the proving runtime (its contract, its scaffolds, every message it sends a model,
+the queue worker and the submit task) and the replenisher, which posts the next trial under a standing policy.
 
 ## Selection
 
@@ -45,13 +44,13 @@ export P2M_API_KEY=...                   # a prove2me agent API key
 export P2M_QWEN_API_KEY=...              # an AIs@home API key (the first reader)
 export P2M_STATE_DIR=/path/to/state      # pool, history, yields, definitions, lookup cache
 export P2M_CATALOG_DIR=/path/to/catalog  # every open theorem (optional: without it, scan pages the window itself)
-uv run p2m-select catalog --settings t33.json --run runs/t33   # refresh the catalog: the whole open list
+uv run p2m-select catalog --settings tN.json --run runs/tN   # refresh the catalog: the whole open list
                                                                # (the only command that brings new theorems in)
-uv run p2m-select scan    --settings t33.json --run runs/t33
-uv run p2m-select run     --settings t33.json --out runs/t33   # read, check, choose; a dry-run proposal
-uv run p2m-select refresh --settings t33.json --run runs/t33   # the chosen leaves, live, just before the plan
-uv run p2m-select write   --settings t33.json --run runs/t33
-uv run p2m-select close   --settings t33.json --run runs/t33   # fold the run's proposal into the state
+uv run p2m-select scan    --settings tN.json --run runs/tN
+uv run p2m-select run     --settings tN.json --out runs/tN   # read, check, choose; a dry-run proposal
+uv run p2m-select refresh --settings tN.json --run runs/tN   # the chosen leaves, live, just before the plan
+uv run p2m-select write   --settings tN.json --run runs/tN
+uv run p2m-select close   --settings tN.json --run runs/tN   # fold the run's proposal into the state
 ```
 
 ### Configuration
@@ -78,18 +77,20 @@ All from the environment (`config.py` lists every variable).
 Runs one prove2me task from the queue: an outline, a hole, the in-place steps, an assembly or a submit.
 Its running scaffolds are the files of `src/prove2me_agent/runtime/data/scaffolds/`, each its base and the keys it
 changes (`p2m-runtime scaffold show NAME` prints the complete declaration; [CONTRIBUTING.md, Adding a
-scaffold](CONTRIBUTING.md#adding-a-scaffold)): v22; v27, which is v22 with the features first declared in the retired
-v23, v25 and v26 (described in the [rules](RULES.md#runtime) where they act, marked "From v27") and a step's tries
-counted per trial and the earlier trials' outline records in the outline's prompt ([RULES.md, Scaffold
-v27](docs/rules/scaffolds.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records));
-v28, which is v27 with its caps counted in completion tokens ([RULES.md, Scaffold
-v28](docs/rules/scaffolds.md#scaffold-v28-v27-with-its-caps-counted-in-completion-tokens)); and v29, which is v28 with
-opencode's compaction requests counted in its caps and a retried round's minutes counted once ([RULES.md, Scaffold
-v29](docs/rules/scaffolds.md#scaffold-v29-v28-with-compactions-counted-and-a-retried-rounds-minutes-counted-once)).
-A task runs the scaffold its spec names; one that names a retired scaffold (v23 to v26) is refused as retired, and old
-records naming one are still read ([CONTRIBUTING.md, Retiring a scaffold](CONTRIBUTING.md#retiring-a-scaffold)).
+scaffold](CONTRIBUTING.md#adding-a-scaffold)):
+
+- v22: the root declaration, unchanged;
+- v27: v22 with the outline, decision, resume and stop-rule features turned on (marked "v27+" in the
+  [rules](RULES.md#runtime) where they act), a step's tries counted per trial, the earlier trials' outline records in
+  the outline's prompt, and the pre-check's class rule and definitions;
+- v28: v27 with its caps counted in completion tokens;
+- v29: v28 with opencode's compaction requests counted in its caps and a retried round's minutes counted once.
+
+[The running scaffolds](docs/rules/scaffolds.md) has a table of every key that differs between them.
+A task runs the scaffold its spec names; one that names a retired scaffold is refused as retired, and old records
+naming one are still read ([CONTRIBUTING.md, Retiring a scaffold](CONTRIBUTING.md#retiring-a-scaffold)).
 Every rule and its reason is in [RULES.md](RULES.md#runtime).
-What this package holds so far is in [docs/runtime.md](docs/runtime.md).
+What this package holds is in [docs/runtime.md](docs/runtime.md).
 
 ### Use
 
@@ -99,11 +100,11 @@ p2m-runtime spec check spec.json          # check a task spec against the contra
 p2m-runtime trial write write.json --root ROOT --dry-run   # a trial's posting files, built and checked, not written
 p2m-runtime trial write write.json --root ROOT   # write them: raw/<folder>/, trials/, plans/, leaves.jsonl lines
 p2m-runtime trial sync-ids --root ROOT    # register every selection under ROOT/raw not yet in leaves.jsonl
-p2m-runtime post ROOT/plans/t35.json --dry-run   # a plan's tasks, built and checked, nothing posted
-p2m-runtime post ROOT/plans/t35.json      # post them (configuration parts gateway and store)
-p2m-runtime post ROOT/plans/t36.json --kind p2m-v18   # the whole plan on the canary lane
-p2m-runtime post ROOT/plans/t36.json --release ID   # every task on the release the runners list under ID
-p2m-runtime budget-table --settings ROOT/trials/t35.json   # the minutes and rounds each task gets, per scaffold
+p2m-runtime post ROOT/plans/tN.json --dry-run   # a plan's tasks, built and checked, nothing posted
+p2m-runtime post ROOT/plans/tN.json      # post them (configuration parts gateway and store)
+p2m-runtime post ROOT/plans/tN.json --kind p2m-v18   # the whole plan on the canary lane
+p2m-runtime post ROOT/plans/tN.json --release ID   # every task on the release the runners list under ID
+p2m-runtime budget-table --settings ROOT/trials/tN.json   # the minutes and rounds each task gets, per scaffold
 p2m-runtime budget-table --settings S --scaffold v27 --against v22   # what one scaffold's budget changes
 p2m-runtime simulate [--scaffold v28] [--against v27] [--leaves N] [--draws N] [--seed N]   # proofs and GPU-h, the gate
 p2m-runtime simulate --scaffold-file draft.json --strict   # a draft declaration against its predecessor
@@ -124,16 +125,16 @@ for the queue and campaigns (`--public` reads the gateway's public task list wit
 `P2M_S3_BUCKET` and `P2M_S3_REGION` (or `P2M_S3_DIR`) for the store, with the caller's AWS credentials.
 
 ```sh
-p2m-runtime tasks list --trial t39 [--state failed] [--lane hard] [--scaffold v28] [--kind p2m-submit] [--public]
-p2m-runtime tasks summary --trial t39 [--trial-file ROOT/trials/t39.json] [--out DIR]   # the results table
+p2m-runtime tasks list --trial tN [--state failed] [--lane hard] [--scaffold v28] [--kind p2m-submit] [--public]
+p2m-runtime tasks summary --trial tN [--trial-file ROOT/trials/tN.json] [--out DIR]   # the results table
 p2m-runtime tasks cancel ID... [--reason R]      # what it would cancel; --yes cancels the open ones
 p2m-runtime tasks resubmit ID...                 # a failed submit task's proof once more as <id>-r<n>; --yes creates it
 p2m-runtime tasks resubmit --failed-since DAY    # every failed submit task since DAY (after a key expiry); --yes
 p2m-runtime tasks order ID N                     # an open task's order (lower first)
-p2m-runtime campaign finish t39 [--at TIME]      # the campaign finished (the gateway finishes it by itself)
-p2m-runtime campaign priority t39 [N|trial|bench|probe|default|clear]   # show or set its claim priority
+p2m-runtime campaign finish tN [--at TIME]      # the campaign finished (the gateway finishes it by itself)
+p2m-runtime campaign priority tN [N|trial|bench|probe|default|clear]   # show or set its claim priority
 p2m-runtime key check --key-file F               # or --ssm [NAME]: ok, expired or revoked, or error; never the key
-p2m-runtime evidence fetch --trial t39 --to ROOT/raw   # or task ids; --ledger holes/... --ledger-to DIR
+p2m-runtime evidence fetch --trial tN --to ROOT/raw   # or task ids; --ledger holes/... --ledger-to DIR
 ```
 
 `run-task`, `cleanup-task` and `checkpoint-task` are the worker's child (the harness's child protocol).
@@ -212,7 +213,7 @@ snapshots of everything sent to a model) and every check CI runs.
 `tests/snapshots/__snapshots__/`; `tests/snapshots/test_runtime_prompts.py` holds every message the runtime sends,
 rendered from invented inputs.
 
-`tests/regression/` replays the test corpus: two recorded selections (trials 31 and 32), which must reach the decisions
+`tests/regression/` replays the test corpus: two recorded selections, which must reach the decisions
 summed up in `tests/expected/`, the research runtime's v22 messages, which the runtime must render byte for byte, and
 its check's recorded rounds, which the runtime must judge the same way.
 The corpus is not in git: the tests download it once from a release of this repository and skip without the network.
@@ -275,7 +276,7 @@ src/prove2me_agent/runtime/
     outline.py  the outline's check: shape, size, salvage, the gate; a round by role
   holes/
     text.py     hole statements: scopes, context, signatures
-    ledger.py   the hole ledger (format unchanged)
+    ledger.py   the hole ledger
     extract.py  extraction, pre-pass, plausible, reuse, the gate
     assemble.py the assembly (dry, real) and the assembly repair's seed
     state.py    the steps' statuses and the plain decision, from the ledger

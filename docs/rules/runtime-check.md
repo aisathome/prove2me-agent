@@ -70,7 +70,7 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
   Why: the steps must fit together before their tasks run
 
-- From v27 (off in v22): a step whose printed statement does not compile alone, or whose lemma application fails in the
+- v27+ (off in v22): a step whose printed statement does not compile alone, or whose lemma application fails in the
   dry assembly, is cut out by its source text: the outline's own binders (with the `variable`s it uses) and type,
   `private` dropped from the copied context (`source_extract`)
 

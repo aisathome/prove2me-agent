@@ -5,7 +5,7 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
 ## Resuming a retried leaf (`resume`, `holes/resume.py`)
 
-From v27: v22 declares `resume` null, so none of this section runs there.
+v27+ only: v22 declares `resume` null, so none of this section runs there.
 
 - resume from the ledger (`resume`, `holes/resume.py`): a leaf's first outline starts from the earlier trial's outline
   with the most steps a model proved.
@@ -16,8 +16,8 @@ From v27: v22 declares `resume` null, so none of this section runs there.
   Else a **fresh** outline, told which steps failed and why (each one's notes and Lean's first errors, or why it is
   false).
   Every outline carries what earlier trials found (`carry`).
-  The leaf (`v24_resume`, a field name kept from the scaffold that first had it), its manifest (`resume`,
-  `statement_sha256`) and the rule line `resume` record what was adopted
+  The leaf's record (`v24_resume`), its manifest (`resume`, `statement_sha256`) and the rule line `resume` record what
+  was adopted
 
   Why: a retried leaf that starts from nothing pays again for the steps it proved; one told nothing repeats the step
   that failed
@@ -32,7 +32,7 @@ From v27: v22 declares `resume` null, so none of this section runs there.
 
 ## Stop rules for moderate-hard leaves (`first_step_stop`, `step_floors`, `first_outline_stop`)
 
-From v27: v22 declares the three keys of this section off.
+v27+ only: v22 declares the three keys of this section off.
 Each rule acts on a moderate-hard leaf only (the spec's `rubric_class`; never a probe); an easy or moderate leaf runs as
 without them.
 On the recorded tasks they keep every recorded proof and end only leaves that failed

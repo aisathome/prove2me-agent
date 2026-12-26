@@ -43,7 +43,7 @@ Part of the [rules](../../RULES.md), which list every area's file.
   Why: the platform, a leaf's text and a runner's workspace name modules flat, while the sharded export rewrites the
   imports in its files: without one canonical name a leaf would never meet its own export file by exact key, and a
   workspace would hold one definition under two module names.
-  Flat text and modules pass through unchanged, so an index of a flat export and its keys are what they were
+  Flat text and modules pass through unchanged, so a flat export gives the same index and keys either way
 
 - a file of the export is fetched only from a path of one of the two layouts (at most the two `hex_XX` folders above the
   file), at the index's commit

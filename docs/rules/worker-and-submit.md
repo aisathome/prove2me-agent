@@ -6,7 +6,7 @@ Part of the [rules](../../RULES.md), which list every area's file.
 ## The worker, the store and the submit task (`worker.py`, `task.py`, `store.py`, `submit.py`, `results.py`)
 
 - a model worker claims only the kinds its lane table claims (`p2m-v17` and the canary kind `p2m-v18` are opt-in, each a
-  kind of both scaffolds), and runs each task's child under that lane's image and statement index; a task's follow-up
+  kind of every scaffold), and runs each task's child under that lane's image and statement index; a task's follow-up
   tasks are queued under its pinned kind
 
   Why: a task runs with the environment it was posted for, and one lane never reads another's index; a leaf queued for
@@ -25,7 +25,8 @@ Part of the [rules](../../RULES.md), which list every area's file.
   Why: the submit worker has no lanes, and its recheck reads no index
 
 - a claimed task whose pins, selection or trial bundle this release cannot meet is given back with the reason, and
-  skipped here for a while (an hour; 12 h for a missing selection; 10 min for a bundle)
+  skipped here for a while (an hour; 12 h for a missing selection; 10 min for a bundle, or for a
+  release not yet in this runner's list)
 
   Why: another runner may meet it; asking again at once only spins
 
@@ -36,8 +37,8 @@ Part of the [rules](../../RULES.md), which list every area's file.
 - at its start a model task (an assembly too) asks prove2me's public search whether its theorem is still Open, and the
   gateway whether a submit task of ours on the leaf is queued or running; a leaf no longer open ends the task
   `closed_elsewhere` without the model and cancels the leaf's other queued tasks.
-  One answer per leaf is kept 30 min on the host; a lookup that fails lets the task run; calibration leaves, probes,
-  benches and resumed tasks are not checked
+  One answer per leaf is kept on the host (`P2M_OPEN_CHECK_S`, 30 min; 0 turns the check off); a lookup that fails
+  lets the task run; calibration leaves, probes, benches and resumed tasks (their model ran already) are not checked
 
   Why: other provers close leaves while ours wait in the queue, and a queued task's GPU time on a proved leaf buys
   nothing; the check is a saving, never a reason to stop work, and the submit task's own check before its POST stays the
@@ -84,7 +85,8 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
 - a disproved leaf stays a failure for the scaffold's own decisions (the outcome model's `disproved`, the leaf's stop
   rules); its submit task's verdict is what counts as the contribution, and the summary counts disproof submissions
-  apart from proofs (not in "leaves accepted"; from the public task list, by the `-submit-neg-` id)
+  apart from proofs (not in "leaves accepted"; a submit task whose proof reference or score says `proof_type:
+  "disprove"`)
 
   Why: the scaffold was asked to prove the statement and did not; a disproof of the statement as written (often a
   formalisation slip) is a real result on prove2me, but not evidence that the scaffold proves better

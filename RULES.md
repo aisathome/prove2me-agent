@@ -6,6 +6,8 @@ The code names the rule; the files listed here are where the reason lives, one f
 A *leaf* is an open prove2me theorem with no accepted reduction: the unit a trial tries to prove.
 The rules of the proving runtime, which runs the tasks a selection's plan creates, are the second part of this list,
 [Runtime](#runtime).
+The runtime's running scaffolds are v22, v27, v28 and v29; a runtime rule with no scaffold named holds for all four,
+and "v27+" marks one that v27, v28 and v29 turn on and v22 declares off.
 
 ## Selection
 
@@ -36,7 +38,8 @@ The rules of the proving runtime, which runs the tasks a selection's plan create
 - [The rule log (`rule_log`, `holes/rules.py`)](docs/rules/runtime-decisions.md#the-rule-log-rule_log-holesrulespy)
 - [Resuming a retried leaf (`resume`, `holes/resume.py`)](docs/rules/runtime-resume-and-stops.md#resuming-a-retried-leaf-resume-holesresumepy)
 - [Stop rules for moderate-hard leaves (`first_step_stop`, `step_floors`, `first_outline_stop`)](docs/rules/runtime-resume-and-stops.md#stop-rules-for-moderate-hard-leaves-first_step_stop-step_floors-first_outline_stop)
-- [Scaffold v27 (v26 with a step's tries scoped to the trial, and the earlier trials' outline records)](docs/rules/scaffolds.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records)
+- [The running scaffolds: what v22, v27, v28 and v29 each declare](docs/rules/scaffolds.md)
+- [Scaffold v27 (a step's tries scoped to the trial, the earlier trials' outline records, the pre-check's class rule)](docs/rules/scaffolds.md#scaffold-v27-a-steps-tries-scoped-to-the-trial-the-earlier-trials-outline-records-the-pre-checks-class-rule)
 - [Scaffold v28 (v27 with its caps counted in completion tokens)](docs/rules/scaffolds.md#scaffold-v28-v27-with-its-caps-counted-in-completion-tokens)
 - [Scaffold v29 (v28 with compactions counted, and a retried round's minutes counted once)](docs/rules/scaffolds.md#scaffold-v29-v28-with-compactions-counted-and-a-retried-rounds-minutes-counted-once)
 - [Release safety (`budget_table.py`, `tests/snapshots/test_budget_table.py`, `tests/runtime_scaffold_oracle.py`)](docs/rules/release-safety.md#release-safety-budget_tablepy-testssnapshotstest_budget_tablepy-testsruntime_scaffold_oraclepy)

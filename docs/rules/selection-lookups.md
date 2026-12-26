@@ -26,10 +26,11 @@ Part of the [rules](../../RULES.md), which list every area's file.
   A recheck whose budget runs out leaves the leaves not yet rechecked out and the run goes on
 
   Why: readings are kept; only the live facts are fetched again.
-  Before the catalog, a read theorem not taken by the next trial was never offered again, and hundreds of open
-  moderate-hard ones were left behind
+  Without the backlog a read theorem the next trial did not take would never be offered again, and many open
+  moderate-hard ones would be left behind
 
-- at most 3 candidates per namespace, counting earlier lookups; 8 in a namespace with a confirmed easy/moderate reading
+- at most `selection.per_ns` candidates per namespace (3 in the example), counting earlier lookups;
+  `selection.per_ns_proven` (8) in a namespace with a confirmed easy/moderate reading
 
   Why: one paper must not take the budget; a paper that gave a good leaf is worth more tries
 

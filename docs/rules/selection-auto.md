@@ -15,8 +15,8 @@ Part of the [rules](../../RULES.md), which list every area's file.
 - taken is derived each run: the gateway's task leaves, the catalog's `tried`, the leaf register, the old state's
   `taken`; a theorem only the old state names is refused all the same and listed in `auto.json`
 
-  Why: the folds recorded leaves no other record holds (a leaf taken and never run); a derived set needs no fold, and
-  nothing is written back
+  Why: the old state's folds hold leaves no other record has (a leaf taken and never run); a derived set needs no fold,
+  and nothing is written back
 
 - the new half: the catalog only; out: the recorded static screen, not read, read from shortened definitions, trivial,
   false-statement risk, taken, `platform_broken`, a statement that declares its own definitions, one of our accounts (a
@@ -33,7 +33,7 @@ Part of the [rules](../../RULES.md), which list every area's file.
   take no place under `retry_max`); ranked: best closed fraction at least `half_closed` first, then the class, the
   fraction, fewer trials, the id
 
-  Why: a running trial's failures are not final; the ranking follows the trials' record ( retries proved 38% after half
+  Why: a running trial's failures are not final; the ranking follows the trials' record (retries proved 38% after half
   the steps closed, 8% otherwise, none after a fourth attempt)
 
 - a retry's class: the attempted catalog's re-reading, else the catalog's reading, else moderate-hard; `auto.json`
@@ -79,8 +79,8 @@ Part of the [rules](../../RULES.md), which list every area's file.
   Why: the gateway's tasks and the register are the record of what ran
 
 - `plan.submit_disproofs` true (only with `plan.submit` "auto", else the rules are refused) goes into every plan written
-  and the settings file's `plan`; false or absent, neither names it; absent, the output is what it was (a written
-  `false` still changes the rules digest the outputs carry, so leave the key out to keep a run's bytes)
+  and the settings file's `plan`; false or absent, neither names it (a written `false` still changes the rules digest
+  the outputs carry, so leave the key out to keep a run's bytes)
 
   Why: the poster submits a disproof only when the plan and its approved settings both say so; a run without the key
   must not change a byte

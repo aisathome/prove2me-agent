@@ -16,8 +16,8 @@ The overview, the commands and the configuration are in the [README](../README.m
   file and sha256, so a text cannot change under a shipped scaffold;
 - every **message** a model reads (first prompts, fix rounds, nudges, the resume text), as templates under
   `data/prompts/`, rendered by `prompts.py`.
-  Each has a snapshot (`tests/snapshots/test_runtime_prompts.py`), and they are byte-identical to the research runtime's
-  v22 texts for every recorded task in the test corpus (`tests/regression/test_runtime_v22.py`);
+  Each has a snapshot (`tests/snapshots/test_runtime_prompts.py`), and v22's are byte-identical to the texts every
+  recorded task in the test corpus read (`tests/regression/test_runtime_v22.py`);
 - the **worker** on a runner: it claims tasks from the AIs@home gateway (the kinds its lane table claims, `p2m-submit`
   for the submit worker), skips what this release cannot run (pins, selection, trial bundle), runs each task in a child
   (`run-task`, under the lane's image and index, and the lane's own release when the table names one, or the task's own
@@ -32,7 +32,7 @@ The overview, the commands and the configuration are in the [README](../README.m
 - the **poster** (`post/`, `p2m-runtime post`): a trial's plan (`data/plan.schema.json`) made into each leaf's first
   task, only under the trial's approved settings file, from the scaffold's declaration (its `post` block), every spec
   checked against the contract before anything is sent, the selections published as trial bundles; the tasks and the
-  bundles are byte for byte the research poster's (`tests/unit/test_runtime_post.py`).
+  bundles are held byte for byte to committed expected output (`tests/unit/test_runtime_post.py`).
   The plan, the settings file, the selections and the leaf registry are read from the folder given (`--root`), never
   from this repository.
   A leaf that another open trial holds refuses the whole post before anything is written (no bundle, task or
@@ -47,10 +47,9 @@ The overview, the commands and the configuration are in the [README](../README.m
   folder from a write file (`data/trial-write.schema.json`): the selection of its new leaves (`raw/<folder>/
   selection.json` and the `mirror/` of their statements and definition closures), its settings file and plans as given,
   and the new leaves' lines in the leaf registry (`leaves.jsonl`, under its lock), after every check (closure, personal
-  data, leaf ids and aliases, the preregistration, the plans and settings against their schemas); the files are byte for
-  byte what the research runtime's selection helpers and `p2m_ids.py sync` wrote
-  (`tests/unit/test_runtime_trialwrite.py`; `tests/regression/test_trialwrite_records.py` checks a real trial's records
-  locally).
+  data, leaf ids and aliases, the preregistration, the plans and settings against their schemas); the files are held
+  byte for byte to committed expected output (`tests/unit/test_runtime_trialwrite.py`;
+  `tests/regression/test_trialwrite_records.py` checks a real trial's records locally).
   `p2m-runtime trial sync-ids` is the registry step alone;
 - the **budget table** (`budget_table.py`, `p2m-runtime budget-table`, printed by `post --dry-run` too): the minutes and
   rounds each kind of task gets under a scaffold at a trial's settings, made by the runtime's own code, with an
@@ -69,8 +68,7 @@ The overview, the commands and the configuration are in the [README](../README.m
   holes and disproof, and for an outline the extraction, pre-pass, `plausible`, ledger reuse, the gate, salvage and the
   dry assembly.
   Lean is behind one interface (`check.lean.Lean`); the tests answer it from rules (`tests/lean_fake.py`) or from the
-  recorded runs, and the recorded rounds are judged as research v22 judged them
-  (`tests/regression/test_runtime_check.py`, from corpus-v4).
+  recorded runs, and every recorded v22 round gets its recorded verdict (`tests/regression/test_runtime_check.py`).
 - the **holes** (`holes/`): what follows each task, from the hole ledger alone: the step pre-check of an accepted
   outline, the decision per step (try, hold back behind the riskiest, retry, almost done, repair the outline, start
   over), the assembly and its glue repair, the lemma budget, the case cap and the reserve, and the tasks each decision
@@ -84,9 +82,9 @@ The overview, the commands and the configuration are in the [README](../README.m
   `tests/unit/test_runtime_stages.py` runs one leaf from its outline through its holes and assembly to its submit task,
   with a scripted model, the Lean fake and the gateway fake.
 
-Behaviour matches the research runtime's v22 for claims, uploads, submit decisions and releases: its answers to a set of
-synthetic cases are in `tests/expected/research-v22/`, and `tests/unit/test_runtime_research_v22.py` holds the package
-to them (with the few intended differences named there).
+Claims, uploads, submit decisions and releases are held to fixed answers for a set of synthetic cases
+(`tests/expected/research-v22/`, `tests/unit/test_runtime_research_v22.py`, with the intended differences named
+there).
 `tests/unit/test_runtime_gateway_contract.py` holds every request to the gateway's request structs and public answers.
 
 ## Prompt texts
@@ -96,46 +94,43 @@ to them (with the few intended differences named there).
 A scaffold's `texts` pin each one by file and sha256, and loading the scaffold fails when a file is missing or changed.
 A text is never edited under a scaffold that shipped with it: a later scaffold that changes a text adds a sibling file
 (`precheck.v27.md`) and its own declaration pointing at it.
-When a scaffold retires, the files no shipped scaffold pins are deleted (a test fails on such a file); history is in git
-and in the research runtime's records.
+A file no shipped scaffold pins is deleted (a test fails on such a file).
 [data/prompts/README.md](../src/prove2me_agent/runtime/data/prompts/README.md) has the steps.
 
-## Scaffold v27
+## The running scaffolds
 
-v27 is v22 with the features of the retired v23, v25 and v26 (the step extraction and pre-check patch, the extension,
-the second try's coin, resume, the depth-first order, the first-step and first-outline stops and the step floors), and
-two keys of its own, each for every leaf.
-`try_scope: trial`: a leaf's decisions count this trial's tries of a step, so a step an earlier trial failed is open
-again on a full first try; proofs, steps shown or claimed false and the free retry stay shared by every trial, and a
-resume still reads what the earlier trial's steps did.
+The running scaffolds are v22, v27, v28 and v29, each a file of `data/scaffolds/` that names its base and the keys it
+changes (`p2m-runtime scaffold show <name>` prints the resolved declaration).
+All are claimed as `p2m-v17`; a plan posts one alone or another as its A/B arm.
+
+| scaffold | base | what it adds |
+|---|---|---|
+| v22 | the root | the root declaration, unchanged |
+| v27 | v22 | the step extraction's source cut and hypothesis carry, the pre-check's patch round (not for moderate leaves) and its definitions, the awake ceiling as a hang guard, the extension, the second try's A/B, the rule log, resume, the depth-first order, the first-step and first-outline stops and the step floors; a step's tries scoped to the trial (`try_scope: trial`) and the earlier trials' outline records (`earlier_outlines`) |
+| v28 | v27 | caps counted in completion tokens (`budget_unit`), the texts that state a budget in tokens, the awake backstop halved |
+| v29 | v28 | compactions counted in the token cap, a retried round's minutes counted once |
+
+v27's `try_scope: trial`: a leaf's decisions count this trial's tries of a step, so a step an earlier trial failed is
+open again on a full first try; proofs, steps shown or claimed false and the free retry stay shared by every trial, and
+a resume still reads what the earlier trial's steps did.
 Each step with tries set aside writes a `try_scope` rule line.
 `earlier_outlines`: an outline's first prompt says what the earlier trials' outline tasks of the leaf recorded (accepted
 or not, our check's reasons, the task's notes), newest first, at most 4 tasks and 2,500 characters.
-It is claimed as `p2m-v17`, and a plan posts it alone or as the A/B arm of a v22 plan.
-The rules are in [RULES.md, Scaffold
-v27](rules/scaffolds.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records).
 
-## Scaffold v28
-
-v28 is v27 with its caps counted in completion tokens (`budget_unit`): every cap keeps its number, read as
-budget-minutes of 3,000 completion tokens (round 1 of 110 minutes: 330,000 tokens; a 2.5 GPU-h case cap: 450,000).
+v28's caps keep their numbers, read as budget-minutes of 3,000 completion tokens (round 1 of 110 minutes: 330,000
+tokens; a 2.5 GPU-h case cap: 450,000).
 A round ends at the end of the step that reaches its token cap; the model's own time still ends a round at 2 x its
 budget-minutes and a leaf at 2 x its case cap.
-The texts state the budget in tokens.
+Its model tasks carry the public label `budget_tokens`, their funded cap in tokens.
 Its budget table is v27's with a unit line (`p2m-runtime budget-table --settings S --scaffold v28 --against v27` prints
 no delta), and it simulates as v27.
-Its status records carry token fields that a gateway accepts from aisathome/aisathome#295 on.
-The rules are in [RULES.md, Scaffold
-v28](rules/scaffolds.md#scaffold-v28-v27-with-its-caps-counted-in-completion-tokens).
 
-## Scaffold v29
-
-v29 is v28 with every completion token counted: the summary request opencode sends at a compaction, which no step event
-reports, counts in the token watch (read live from opencode's session database in the sandbox HOME) and in a round's
-`metered_tokens` (from the session export).
+v29 counts the summary request opencode sends at a compaction, which no step event reports, in the token watch (read
+live from opencode's session database in the sandbox HOME) and in a round's `metered_tokens` (from the session export).
 A round the endpoint consumed and the harness ran again records the minutes of its retry only.
-Its budget table is v28's. The rules are in [RULES.md, Scaffold
-v29](rules/scaffolds.md#scaffold-v29-v28-with-compactions-counted-and-a-retried-rounds-minutes-counted-once).
+Its budget table is v28's.
+
+The rules are in [RULES.md](../RULES.md#runtime), per scaffold in [scaffolds](rules/scaffolds.md).
 
 ## After a prove2me key expiry
 
@@ -201,9 +196,8 @@ p2m-runtime release eligible OUT/RELEASE.json --tasks tasks.json --claim-kinds p
   `--claim-kinds` is a lane's `P2M_CLAIM_KINDS`; `--no-model-workers` and `--no-submit-worker` describe a runner without
   them.
   Without a RELEASE.json it uses the installed code's own eligibility.
-  It reads only the file's `eligibility`, so it also answers for an older release.
-- The worker reads a lane table with its own checks, not the schema, so a runner treats a given table as it did before
-  the schema existed.
+  It reads only the file's `eligibility`, so it answers for any release that has one.
+- The worker reads a lane table with its own checks, not the schema.
   The tests hold the two together over a list of tables: one the worker refuses breaks the schema, and one it reads
   keeps it, except a `format` of `true`, which the worker reads as 1.
 - Both schemas allow keys they do not name.
@@ -273,14 +267,15 @@ already up, without a new lane or a restart:
 - **The submit task** runs on the release of whichever runner's submit worker claims it.
   Its spec stays version 2, and the submit path reads the proof's files and the leaf, never the scaffold's declaration,
   so a proof made under a scaffold the submit worker's release does not know is still submitted.
-- **Older workers.** A worker from before version 3 gives a version 3 task back at its pin check ("spec version 3
-  unknown to this release") and passes it over for an hour; it never runs it on its lane's release.
+- **Workers that do not read version 3.** A worker whose release does not read spec version 3 gives such a task back
+  at its pin check ("spec version 3 unknown to this release") and passes it over for an hour; it never runs it on its
+  lane's release.
   When such a worker has a lane on a release that does read version 3, that release's child refuses the task as above,
   and it is given back.
-  So tasks that name a release should be posted once the runners' workers read version 3: a release says so with the
-  feature `task_release` and `3` in `spec_versions` of its `RELEASE.json`.
+  So tasks that name a release are posted once the runners' workers read version 3: a release says so with the feature
+  `task_release` and `3` in `spec_versions` of its `RELEASE.json`.
   A release without them cannot be named by a task either.
-  Tasks that name no release run on every worker as before.
+  Tasks that name no release run on every worker.
 
 What a task's release can change is the package's own code and data: scaffolds, prompts, the rounds, the checks' logic.
 These still need a new runner: another Lean environment, another sandbox image or statement index (they are the lane's),
