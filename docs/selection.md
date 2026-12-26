@@ -115,14 +115,10 @@ A first reading and a check can use different backends (`--reader-first`, `--rea
 
 A reader is any object with `read(kind, batch_text, names) -> {name: reading}` (`readers.ReaderBackend`).
 
-## Moving from the research code
+## Where the state lives
 
-`p2m-select migrate-state --settings t33.json --state DIR [--from RESEARCH] [--lookup-cache FILE]` builds a state folder
-from the research files that ran the earlier selections (read-only there): the pool from every saved scan through this
-package's screens, the lookups, the leaves taken, the readings, the creator counts, the definitions and the lookup
-cache.
-`migration.json` in the state folder records the counts.
-`work/` is git-ignored: keep the state there or anywhere outside the repository.
+`work/` is git-ignored: keep the state there or anywhere outside the repository. An empty state folder is a valid
+start: the first run builds it.
 
 ## Earlier runs, for the previously-failed half
 
