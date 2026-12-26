@@ -47,7 +47,7 @@ LABEL_MAX = 200  # the gateway's longest label value
 LABELS_MAX = 16  # the gateway's most labels
 _ARG_OK = re.compile(r"^[A-Za-z0-9_.'?!]{1,80}$")
 # what the gateway refuses in a public label (a secret-like or an e-mail-like value), kept wide
-_ARG_BAD = re.compile(r"(?i)\b(?:ak|sk|ghp|gho|ghs|ghu|github_pat|xox[abp])[-_]|\bnt-|pc-[0-9a-f]|AKIA|bearer|BEGIN|@")
+LABEL_BAD = re.compile(r"(?i)\b(?:ak|sk|ghp|gho|ghs|ghu|github_pat|xox[abp])[-_]|\bnt-|pc-[0-9a-f]|AKIA|bearer|BEGIN|@")
 
 
 class TaskRecord(Protocol):
@@ -424,7 +424,7 @@ def asm_repair_task(
 
 def _arg(s: object) -> str | None:
     t = str(s or "")
-    return t if _ARG_OK.match(t) and not _ARG_BAD.search(t) else None
+    return t if _ARG_OK.match(t) and not LABEL_BAD.search(t) else None
 
 
 def hole_states(m: Mapping[str, Any], beside: bool = False) -> str | None:

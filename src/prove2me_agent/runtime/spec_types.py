@@ -20,7 +20,7 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 from prove2me_agent.runtime.scaffold import ScaffoldName
 
-SpecVersion = Literal[2]
+SpecVersion = Literal[2, 3]  # 3: a model task's spec that names its release (`release`)
 SpecRole = Literal["skeleton", "hole", "rest", "asm"]  # a holes task's role (`v5.role`)
 ClaimKind = Literal["p2m-v17", "p2m-v18"]
 Lane = Literal["default", "hard", "continuation", "calibration"]
@@ -181,6 +181,7 @@ class _ModelFields(TypedDict):
     reserve_min: NotRequired[int]
     worker: NotRequired[str]
     task_fields: NotRequired[AnyJson]
+    release: NotRequired[str]  # the release that runs the leaf's tasks: an opaque id (spec version 3)
 
 
 class ModelSpec(_ModelFields):
@@ -215,7 +216,7 @@ class ProofRef(TypedDict):
 
 
 class _SubmitFields(TypedDict):
-    v: SpecVersion
+    v: Literal[2]  # a submit task's spec is version 2 whatever its proof's task's was
     role: Literal["submit"]
     trial: str
     leaf: str
@@ -227,6 +228,7 @@ class _SubmitFields(TypedDict):
     bundle: str
     proof: ProofRef
     worker: NotRequired[str]
+    release: NotRequired[str]  # the release the proof's task named (a record)
 
 
 class SubmitSpec(_SubmitFields):

@@ -489,6 +489,41 @@ def test_a_run_posts_the_next_trial_campaign_first(env: Env, tmp_path: Path) -> 
     assert R.plan_sha256(tmp_path / "x", R.plans_of(tmp_path / "x", "t36")) == lb["plan_sha256"]
 
 
+def test_a_run_with_a_release_stamps_every_task_it_posts(env: Env) -> None:
+    key = "code-prove2me-agent-0123456789ab"
+    code, rep = env.run(release=key)
+    assert code == 0 and rep["decision"] == "post", rep
+    posted = [t for t in env.api.tasks if t["labels"].get("trial") == "t36"]
+    assert len(posted) == 5 and rep["post"]["read_back"]["missing"] == []
+    assert {(t["spec"]["release"], t["spec"]["v"], t["spec"]["pins"]["spec"]) for t in posted} == {(key, 3, 3)}
+
+
+@pytest.mark.parametrize(("first", "later"), [("code-prove2me-agent-0123456789ab", None), (None, "other-release")])
+def test_a_resumed_trial_keeps_the_release_its_first_tasks_were_posted_with(
+    env: Env, first: str | None, later: str | None
+) -> None:
+    """The run that finishes a partly posted trial was started with another release (or none): the tasks that are
+    there cannot change, so the rest is posted as they were, and the log says so."""
+    env.queue = Queue(env.api, fail_after=2)
+    assert env.run(release=first)[0] == 1 and env.api.campaigns["t36"]["status"] == "preparing"
+    env.queue = Queue(env.api)
+    code, rep = env.run(release=later)
+    assert code == 0 and rep["decision"] == "resume", rep
+    posted = [t for t in env.api.tasks if t["labels"].get("trial") == "t36"]
+    assert len(posted) == 5 and env.api.campaigns["t36"]["status"] == "running"
+    assert {(t["spec"].get("release"), t["labels"].get("release"), t["spec"]["v"]) for t in posted} == {
+        (first, first, 3 if first else 2)
+    }
+    was = f"release {first}" if first else "no release"
+    now = f"release {later}" if later else "none"
+    assert f"replenish: t36 was posted with {was}; it is finished with that, not this run's {now}" in env.lines
+    # tasks that name two releases: nothing is guessed
+    env.api.campaigns["t36"]["status"] = "preparing"
+    posted[0]["labels"] = {**posted[0]["labels"], "release": "a-third"}
+    code, rep = env.run(release=later)
+    assert code == 1 and "its tasks do not name one release (2 values)" in rep["reason"]
+
+
 TAKEN = "trial t36 was taken meanwhile; next run decides on fresh data"
 
 
@@ -697,6 +732,11 @@ def test_the_cli_parses_every_flag(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     a = seen[0]
     assert a.trigger_only and a.hold == "x until=2001" and a.taken_seed == Path("s.json")
     assert a.recheck_from == (Path("a.json"), Path("b.json")) and a.next_check_s == 3600
+    assert a.release is None
+    monkeypatch.setenv("P2M_REPLENISH_RELEASE", "code-prove2me-agent-0123456789ab")
+    assert rcli.main(argv) == 0 and seen[1].release == "code-prove2me-agent-0123456789ab"
+    assert rcli.main([*argv, "--release", "code-prove2me-agent-ba9876543210"]) == 0
+    assert seen[2].release == "code-prove2me-agent-ba9876543210"
 
 
 def test_the_client_reads_its_configuration(tmp_path: Path) -> None:

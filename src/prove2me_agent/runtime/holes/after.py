@@ -72,7 +72,7 @@ FALSE_SAID = re.compile(
 )
 CLOSED_BY = re.compile(r"^[\w][\w.:'!?/₀-₉-]{0,199}$")  # the gateway's closed_by
 KEY = re.compile(r"^[0-9a-f]{12,64}$")
-SPEC_V2 = 2  # the task spec's version
+SPEC_VERSIONS = (2, 3)  # the task spec's versions (3: version 2 with the release that runs the task)
 # the waits between the tries of a create the gateway could not take (unreachable, 429, 5xx): about 6.5 minutes in all,
 # inside the lease the worker keeps renewing; the created tasks may be the leaf's only ones, so no later decision
 # would make them again
@@ -985,7 +985,7 @@ def _hole_end(
     proof = sol.read_text() if outcome == "proved" and sol.exists() else None
     claim = next((ST.obj(r["false_exit"]) for r in reversed(rounds) if r.get("false_exit")), None)
     notes = notes_head(raw) if outcome == "refused" or claim else None
-    extra: Json = {"release": w.release} if spec.get("v") == SPEC_V2 else {}
+    extra: Json = {"release": w.release} if spec.get("v") in SPEC_VERSIONS else {}
     if ST.scaffold_of(spec).second_try.mode == "ab":  # v23: a try keeps its file and notes for arm B
         extra.update(RC.hole_keep(spec, outcome, sol.read_text() if sol.exists() else None, notes_head(raw)))
     extra.update(first_step_fields(spec))

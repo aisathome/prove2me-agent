@@ -133,9 +133,10 @@ def bundle_label(bid: object) -> str | None:
 
 def labels(spec: T.Spec, gen: int | None = None, hole_index: int | None = None) -> dict[str, str]:
     """A task's public labels (strings; the gateway's checkLabels): trial, leaf id, alias, group, scaffold, lane,
-    rubric class and id, the selection (a spec made with `selection_label`), the bundle's 12 hex, the outline and hole
-    numbers, `repair: assembly` for an assembly repair, and under a token scaffold the task's funded cap in completion
-    tokens (`budget_tokens`, `budget_label`)."""
+    rubric class and id, the selection (a spec made with `selection_label`), the bundle's 12 hex, the release a spec
+    names (`release`: a worker without that release passes the task over from the label, without a claim), the outline
+    and hole numbers, `repair: assembly` for an assembly repair, and under a token scaffold the task's funded cap in
+    completion tokens (`budget_tokens`, `budget_label`)."""
     lab: dict[str, object] = {
         "trial": spec["trial"],
         "leaf": spec["leaf_id"],
@@ -147,6 +148,7 @@ def labels(spec: T.Spec, gen: int | None = None, hole_index: int | None = None) 
         "rubric": spec.get("rubric"),
         "selection": spec.get("selection") if spec.get("selection_label") else None,
         "bundle": bundle_label(spec.get("bundle")),
+        "release": spec.get("release"),
         BL.LABEL: BL.value(spec),
     }
     if gen is not None:

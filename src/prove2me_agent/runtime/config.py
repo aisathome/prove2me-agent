@@ -213,6 +213,7 @@ TUNING: dict[str, str] = {
     "P2M_MIN_FREE_GB": "8",  # no new claim below this much free disk under P2M_WORK
     "P2M_HOLD_S": "",  # how long the gateway holds a given-back task for this worker; unset: the gateway's
     "P2M_BUSY_FILE": "",  # a file holding the task id while a child runs (the scale-in reads it)
+    "P2M_RELEASES": "",  # the runner's list of unpacked releases, for tasks that name their release; unset: none
     "P2M_WORKERS_PER_SLOT": "",  # model tasks per model slot online; unset: no slot gate limit
     "P2M_SLOT_IDLE_S": "",  # idle release: seconds after its last model request that a task still holds a slot
     "P2M_SLOT_STARTUP_S": "300",  # idle release: how long a task without a model request holds its slot at its start

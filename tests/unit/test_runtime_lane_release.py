@@ -80,10 +80,10 @@ def two_lanes(tmp: Path, log: W.Log = NOLOG, harness: str = "0.4.2") -> W.LaneTa
 def test_runs_reads_a_trees_release_as_this_release_has_it(tmp_path: Path) -> None:
     own = R.runs()
     assert own.scaffolds == {name: tuple(R.scaffold_kinds(name)) for name in R.SCAFFOLDS}
-    assert (own.model_kinds, own.spec_versions, own.harness_min) == (tuple(R.model_kinds()), (2,), R.harness_min())
+    assert (own.model_kinds, own.spec_versions, own.harness_min) == (tuple(R.model_kinds()), (2, 3), R.harness_min())
     got = R.runs_at(lane_tree(tmp_path / "a", extra=None))
     assert (got.scaffolds, got.model_kinds, got.opt_in_kinds) == (own.scaffolds, own.model_kinds, own.opt_in_kinds)
-    assert (got.commit, got.harness_min, got.spec_versions) == ("b" * 40, R.harness_min(), (2,))
+    assert (got.commit, got.harness_min, got.spec_versions) == ("b" * 40, R.harness_min(), (2, 3))
     assert "lane_code" in R.make("0" * 40)["features"]
     # a release from before the scaffolds listed their kinds: the claim kind, then the kinds no scaffold owns
     old: Json = {**R.make("c" * 40), "layout": "package"}

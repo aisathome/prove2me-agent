@@ -10,7 +10,12 @@ compute (`compute`: each leaf's case cap, in completion tokens under a token sca
 Routing (runners with a lane per release): `--kind K` queues and pins every task as K, one of the kinds its scaffold
 may be claimed as (its claim kind or the canary kind), so the lane that claims K, and the release that lane runs, takes
 it; its follow-up tasks keep the spec's pinned kind. A post is always the whole plan. The kind does not change what the
-approval covers: the approval is the plan's, the kind only where it runs.
+approval covers: the approval is the plan's, the kind only where it runs. `--release ID` (an opaque id: the runner's
+set-up decides what it names, today a runner package) names the release that runs every task: each spec gets `release`
+and spec version 3 (`v` and its pin) and each task the public label `release`; its follow-up tasks copy all three,
+and the leaf's submit task records the id. A runner that has that
+package unpacked runs the task from it, on the lane of the task's kind; one that has not gives it back, and a worker
+that does not read version 3 gives it back too. Like the kind, it does not change what the approval covers.
 
 `--policy POLICY.json` (the replenisher's standing policy, `replenish/policy.py`) takes the place of the trial file's
 approval line: the plan must be what the policy's selection rules make, and the policy's approval must hold; the
@@ -28,6 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 from prove2me_agent.runtime import config, gateway, release, spec
+from prove2me_agent.runtime.holes.tasks import LABEL_BAD
 from prove2me_agent.runtime.post import approval as A
 from prove2me_agent.runtime.post import bundle as B
 from prove2me_agent.runtime.post import campaign as C
@@ -63,6 +69,7 @@ class Options:
     show_spec: bool
     json_out: Path | None
     kind: str | None = None
+    release: str | None = None  # the runner package (its key) that runs every task, in place of its lane's release
     policy: Path | None = None  # a standing policy in place of the trial file's approval line (replenish/policy.py)
     approval: Path | None = None  # the policy whose approval posts, when not `policy` (a resumed trial: the current)
     campaign: bool = True  # False: leave the campaign to the caller (the replenisher puts it after its read-back)
@@ -138,6 +145,8 @@ def _run(o: Options, services: Services, out: Out) -> int:
     tasks = built.tasks
     if o.kind is not None:
         tasks = pin_kind(tasks, o.kind)
+    if o.release is not None:
+        tasks = pin_release(tasks, o.release)
     bundles: dict[str, B.Built] = {}
     if not o.no_bundle:
         # the trial's data travel as bundles (by content hash), not in the runner's release; a bundle holds its whole
@@ -191,6 +200,7 @@ def _run(o: Options, services: Services, out: Out) -> int:
         RP.write_line(sf, own_sf, out)  # every check passed: the standing line, before the first task
     for t in tasks:
         line = P.line(t) + (f"  kind {t['kind']}" if o.kind is not None else "")
+        line += f"  release {o.release}" if o.release is not None else ""
         if q is None:
             out("would add " + line)
             continue
@@ -232,6 +242,26 @@ def pin_kind(tasks: list[Json], kind: str) -> list[Json]:
             raise P.PlanError(f"--kind {kind}: a task of scaffold {sp.get('scaffold')} is claimed as {may}")
         out.append({**t, "kind": kind, "spec": {**sp, "pins": {**sp["pins"], "kind": kind}}})
     return out
+
+
+def pin_release(tasks: list[Json], key: str) -> list[Json]:
+    """Each task naming the release `key` that runs it: in its spec (with spec version 3, in `v` and in the pins) and
+    as its public label; PlanError for a key that is not a release id."""
+    if not release.RELEASE_ID_RE.fullmatch(key):
+        raise P.PlanError(f"--release {key[:70]!r}: a release id is 3-63 of a-z, 0-9 and '-', not '-' first")
+    if LABEL_BAD.search(key):  # the id is a public label: the gateway refuses a task whose label looks like a key
+        raise P.PlanError(
+            f"--release {key[:70]!r}: it reads like a key (a prefix such as sk- or nt-); name it otherwise"
+        )
+    v = release.RELEASE_SPEC_VERSION
+    return [
+        {
+            **t,
+            "labels": {**t["labels"], "release": key},
+            "spec": {**t["spec"], "v": v, "pins": {**t["spec"]["pins"], "spec": v}, "release": key},
+        }
+        for t in tasks
+    ]
 
 
 def _open(make: Callable[[], T], what: str) -> T:

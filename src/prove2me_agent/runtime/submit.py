@@ -93,6 +93,17 @@ from prove2me_agent.runtime.check.lean import Kind
 
 SUBMIT_KIND = "p2m-submit"
 ROLE = "submit"
+# A submit task's spec is version 2 whatever its proof's task's was (3: a task that named its release): a submit task
+# runs on the release of whichever runner's submit worker claims it, and every one reads version 2.
+SUBMIT_SPEC_VERSION = 2
+
+
+def release_label(spec: Mapping[str, Any]) -> dict[str, str]:
+    """A submit task's `release` label, as its spec's `release`: the release its proof's task named, a record."""
+    return {"release": str(spec["release"])} if spec.get("release") else {}
+
+
+PROOF_SPEC_VERSIONS = (2, 3)  # the model task specs whose proof gets a submit task
 ENV = "0df444a360eaa60ab8c11dca51a86af692955474"  # prove2me's Mathlib revision our checks run against
 USER_AGENT = "prove2me-agent-submit/0.1"
 TRANSIENT_WAIT_S = (300.0, 900.0, 1800.0)
@@ -153,7 +164,7 @@ def skip_reason(spec: Mapping[str, Any], agent: str = "") -> str | None:
     """Why this proof task adds no submit task, or None. `agent`: the coding agent this child runs."""
     if spec.get("submit") != "auto":
         return "the plan's submit is not auto"
-    if spec.get("v") != 2 or not spec.get("leaf_id"):
+    if spec.get("v") not in PROOF_SPEC_VERSIONS or not spec.get("leaf_id"):
         return "not a v7+ task (spec v2 with a leaf id)"
     if spec.get("bench") or str(spec.get("trial") or "").startswith("bench") or spec.get("ledger_isolate"):
         return "a bench task"  # a bench's trial is bench-<...> (post/approval.py); an isolated ledger is a bench's
@@ -291,7 +302,7 @@ def task_record(spec: Mapping[str, Any], proof_dir: Path, raw: Path, proof_type:
         raise ValueError(f"no {src} beside the proof")
     rel = "" if proof_dir == raw else str(proof_dir.relative_to(raw))
     sp: Json = {
-        "v": spec["v"],
+        "v": SUBMIT_SPEC_VERSION,
         "role": ROLE,
         "trial": spec["trial"],
         "leaf": spec["leaf"],
@@ -301,6 +312,7 @@ def task_record(spec: Mapping[str, Any], proof_dir: Path, raw: Path, proof_type:
         "scaffold": spec["scaffold"],
         "group": spec.get("group"),
         **({"bundle": spec["bundle"]} if spec.get("bundle") else {}),
+        **({"release": spec["release"]} if spec.get("release") else {}),  # a record: where the proof's task ran
         "proof": {
             "task": spec["task"],
             "date": spec["date"],
@@ -315,7 +327,7 @@ def task_record(spec: Mapping[str, Any], proof_dir: Path, raw: Path, proof_type:
         "kind": SUBMIT_KIND,
         "role": ROLE,
         "title": task_title(spec["trial"], spec["leaf_id"], spec["leaf"], proof_type),
-        "labels": {"leaf": spec["leaf_id"], "campaign": spec["trial"]},
+        "labels": {"leaf": spec["leaf_id"], "campaign": spec["trial"], **release_label(spec)},
         "parent": spec["task"],
         "spec": sp,
         "created_by": "prove2me-auto",
@@ -1344,7 +1356,7 @@ def retry_record(spec: Mapping[str, Any], why: str, clock: Callable[[], float] =
         "kind": SUBMIT_KIND,
         "role": ROLE,
         "title": task_title(spec["trial"], spec["leaf_id"], spec["leaf"], proof_type_of(spec["proof"]) or "prove"),
-        "labels": {"leaf": spec["leaf_id"], "campaign": spec["trial"]},
+        "labels": {"leaf": spec["leaf_id"], "campaign": spec["trial"], **release_label(spec)},
         "parent": spec["proof"]["task"],
         "retry_of": spec["task"],
         "spec": sp,
