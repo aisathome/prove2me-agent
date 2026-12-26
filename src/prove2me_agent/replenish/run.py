@@ -12,7 +12,9 @@
    (`resume`; the poster answers `exists` for the tasks already there; nothing is rechecked).
 4. Trigger (trigger.py): `post` or `wait`. `--trigger-only` stops here and needs no key.
 5. Select: `p2m-select auto` in the run, under the policy's selection rules, into a root of the run's own
-   (`root-tN-<run id>`); a short selection is `short`.
+   (`root-tN-<run id>`); a short selection is `short`. With `--catalog-from-store` the catalog is the store's current
+   snapshot (selection/catalog_store.py), fetched and checked first: a missing pointer, a mismatch or an unsafe
+   archive is `error`, and so is a snapshot older than the policy's `catalog_max_age_h` when it sets one.
 6. Post: first the whole root through the personal-data screen and the poster's dry run (its own screen and the
    policy's checks), and the campaigns read again for the post limits; nothing is written before. Then the campaign,
    `preparing`, labelled `posted_by`, `run`, `plan_sha256` and `bundle`, created with
@@ -24,7 +26,9 @@
    their register labels (a failed write is `error`: the campaign stays preparing and the next run's resume finishes
    it), and only then the campaign goes running.
 7. Report: one decision line on stdout (and in $GITHUB_STEP_SUMMARY), replenish.json in `--out`, and, with a key, a
-   heartbeat to the gateway (a 404 is logged; never from a dry run or a trigger-only run).
+   heartbeat to the gateway (a 404 is logged; never from a dry run or a trigger-only run). A run that fetched the
+   catalog records the snapshot (`catalog_store` in replenish.json, `catalog=<sha12> catalog_age_h=<n>` in the line;
+   `-` when it fetched none).
 
 A bundle under BUNDLE_PREFIX that the store gives but that does not unpack (not gzip, cut short, not a tar) ends the
 run with `error`, naming its key: a content-addressed bundle that is damaged needs a look, it is not a gap to skip.
@@ -47,6 +51,7 @@ import re
 import shutil
 import sys
 import tarfile
+import tempfile
 import time
 import uuid
 import zlib
@@ -61,6 +66,7 @@ from prove2me_agent.replenish import policy as RP
 from prove2me_agent.runtime.post import campaign as C
 from prove2me_agent.runtime.post.registry import Registry
 from prove2me_agent.selection import campaignreg as CR
+from prove2me_agent.selection import catalog_store as CS
 from prove2me_agent.selection.store import write_json
 
 if TYPE_CHECKING:  # the poster and the store need the harness; a trigger-only run imports neither
@@ -145,6 +151,7 @@ class Args:
     recheck_from: tuple[Path, ...] = ()
     run_id: str | None = None
     next_check_s: int = 3600
+    catalog_from_store: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -265,6 +272,7 @@ class Run:
         self.pol: RP.Policy | None = None
         self.tasks: list[Json] = []
         self.camps: list[Json] = []
+        self.cat: CS.Fetched | None = None
 
     # 1-4 -----------------------------------------------------------------------------------------------------------
     def steps(self) -> tuple[Decision, str, str | None]:
@@ -390,14 +398,57 @@ class Run:
     def select(self, n: int) -> Path:
         a, pol = self.a, self.pol
         assert pol is not None
-        if a.catalog is None:
+        if a.catalog is None and not a.catalog_from_store:
             raise Stop("error", "--catalog: the selection needs the theorem catalog", f"t{n}")
         if a.recheck_from and not a.dry_run:
             raise Stop("error", "--recheck-from replays recorded rechecks: only with --dry-run", f"t{n}")
         rules = a.out / "rules.json"
         rules.write_bytes(pol.rules_bytes)
         root = a.out / f"root-t{n}-{self.run_id}"  # per run: a short run's leftovers never block the next
-        argv = ["auto", "--rules", str(rules), "--catalog", str(a.catalog), "--tasks", str(a.out / "tasks.json.gz")]
+        fetched = self.fetch_catalog(n) if a.catalog_from_store else None
+        try:
+            return self._select(n, rules, root, fetched)
+        finally:
+            if fetched is not None:  # auto has read it all; the next run fetches the snapshot current then
+                shutil.rmtree(fetched.folder.parent, ignore_errors=True)
+
+    def fetch_catalog(self, n: int) -> CS.Fetched:
+        """The store's current catalog snapshot, in a new folder under --out, recorded in the report and the line;
+        Stop `error` when there is none, it does not check out, or it is older than `catalog_max_age_h`."""
+        from prove2me_agent.runtime.config import ConfigError
+        from prove2me_agent.runtime.store import StoreError
+
+        a, pol = self.a, self.pol
+        assert pol is not None
+        dest = Path(tempfile.mkdtemp(prefix="catalog-", dir=a.out)) / "catalog"
+        try:
+            got = CS.fetch(self.d.store(), dest, self.now)
+        except (OSError, ValueError, ConfigError, StoreError, CS.CatalogStoreError) as e:
+            shutil.rmtree(dest.parent, ignore_errors=True)
+            raise Stop("error", f"the catalog from the store: {e}", f"t{n}") from None
+        self.cat = got
+        self.rep["catalog_store"] = got.record()
+        (a.out / "catalog-pointer.json").write_text(json.dumps(got.pointer, indent=1, sort_keys=True) + "\n")
+        limit = pol.catalog_max_age_h
+        if limit is not None and got.age_h > limit:
+            shutil.rmtree(dest.parent, ignore_errors=True)
+            raise Stop(
+                "error",
+                f"the catalog in the store is {got.age_h:g} h old (published {got.pointer['published_at']}), "
+                f"over catalog_max_age_h {limit:g}",
+                f"t{n}",
+            )
+        self.d.say(f"replenish: catalog sha256-{got.label} from the store ({got.age_h:g} h old)")
+        return got
+
+    def _select(self, n: int, rules: Path, root: Path, fetched: CS.Fetched | None) -> Path:
+        a = self.a
+        if fetched is not None:
+            cat = ["--catalog", str(fetched.folder), "--catalog-pointer", str(a.out / "catalog-pointer.json")]
+        else:
+            assert a.catalog is not None
+            cat = ["--catalog", str(a.catalog)]
+        argv = ["auto", "--rules", str(rules), *cat, "--tasks", str(a.out / "tasks.json.gz")]
         argv += ["--out", str(root), "--trial", str(n), "--now", self.now.strftime("%Y-%m-%dT%H:%M:%SZ")]
         camps = a.out / "campaigns.json"
         write_json(camps, {"campaigns": self.camps}, indent=None)
@@ -768,7 +819,7 @@ class Run:
         t = self.trig
         exit_code = (EXIT_SOFT if self.a.dry_run or self.a.trigger_only else EXIT)[decision]
         self.rep.update({"decision": decision, "reason": reason, "trial": trial, "exit": exit_code})
-        line = decision_line(decision, trial, t, reason)
+        line = decision_line(decision, trial, t, reason, self.cat)
         self.rep["line"] = line
         try:
             self.a.out.mkdir(parents=True, exist_ok=True)
@@ -818,12 +869,15 @@ def _fmt(x: float | int | None) -> str:
     return "-" if x is None else f"{x:g}"
 
 
-def decision_line(decision: Decision, trial: str | None, t: trigger.Trigger | None, reason: str) -> str:
+def decision_line(
+    decision: Decision, trial: str | None, t: trigger.Trigger | None, reason: str, cat: CS.Fetched | None = None
+) -> str:
     r = " ".join(reason.replace('"', "'").split())
     return (
         f"decision={decision} trial={trial or '-'} lead_h={_fmt(t.lead_h if t else None)} "
         f"unfinished={_fmt(t.unfinished if t else None)} rate_measured={_fmt(t.rate_measured if t else None)} "
         f"rate_projected={_fmt(t.rate_projected if t else None)} slots={_fmt(t.slots if t else None)} "
+        f"catalog={cat.label if cat else '-'} catalog_age_h={_fmt(cat.age_h if cat else None)} "
         f'reason="{r}"'
     )
 

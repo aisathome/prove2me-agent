@@ -249,7 +249,8 @@ src/prove2me_agent/selection/
   recheck.py    the live recheck before a leaf is chosen (live, recorded, or none in a dry run)
   autorules.py  the rules of an automatic selection (data/auto-rules.schema.json)
   auto.py       one automatic selection: pools, picks, the post-ready root, auto.json
-  auto_cli.py   p2m-select auto, fetch-tasks, export-taken
+  auto_cli.py   p2m-select auto, fetch-tasks, export-taken, catalog-publish
+  catalog_store.py  the catalog as a content-addressed snapshot in the store: packed, published, fetched, checked
   cli.py        p2m-select
 
 src/prove2me_agent/runtime/

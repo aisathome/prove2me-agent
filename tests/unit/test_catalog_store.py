@@ -1,0 +1,499 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The catalog as a snapshot in the store (selection/catalog_store.py): `p2m-select catalog-publish`, and
+`--catalog-from-store` in `p2m-select auto` and `p2m-replenish run`, against a fake S3 and the folder store.
+
+The catalog is test_auto's synthetic one; the replenisher's world is test_replenish's (the next trial is t36, and
+its clock, T0, is 2000-01-08 09:00 UTC)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import gzip
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from test_auto import NOW, World
+from test_replenish import T0, TRIGGER_ONLY, Env, policy_doc, write_policy
+
+from prove2me_agent.replenish import cli as rcli
+from prove2me_agent.replenish import policy as RP
+from prove2me_agent.replenish import run as R
+from prove2me_agent.runtime import store as S
+from prove2me_agent.runtime.store import DirStore, StoreError
+from prove2me_agent.selection import auto_cli
+from prove2me_agent.selection import catalog_store as CS
+from prove2me_agent.selection import cli as select_cli
+
+Json = dict[str, Any]
+PUBLISHED = "2000-01-08T06:00:00Z"  # three hours before the runs' clock
+EXAMPLE_POLICY = Path(__file__).resolve().parents[2] / "examples" / "replenish-policy.json"
+
+
+class FakeS3(S.S3Store):
+    """The runtime's S3 store over a dict: a conditional PUT is refused with 412 when the key is there, a missing key
+    is 404 NoSuchKey. Every request is logged with its headers."""
+
+    def __init__(self) -> None:
+        super().__init__("example-bucket", "xx-north-1")
+        self.objects: dict[str, bytes] = {}
+        self.log: list[tuple[str, str, dict[str, str]]] = []
+
+    def _request(
+        self,
+        method: str,
+        key: str = "",
+        query: dict[str, str] | None = None,
+        body: bytes = b"",
+        headers: dict[str, str] | None = None,
+        out: Path | None = None,
+    ) -> bytes:
+        h = dict(headers or {})
+        self.log.append((method, key, h))
+        if method == "PUT":
+            if h.get("If-None-Match") == "*" and key in self.objects:
+                raise StoreError(f"PUT {key}: HTTP 412 PreconditionFailed")
+            self.objects[key] = body
+            return b""
+        if method == "GET":
+            if key not in self.objects:
+                raise StoreError(f"GET {key}: HTTP 404 NoSuchKey")
+            return self.objects[key]
+        raise AssertionError((method, key))
+
+
+@pytest.fixture
+def w(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    monkeypatch.delenv("P2M_API_KEY", raising=False)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    return World(tmp_path)
+
+
+def publish_to(st: CS.Writer, folder: Path, at: str = PUBLISHED, source: str | None = None) -> Json:
+    p = CS.packed(folder)
+    return CS.publish(st, p, json.loads((folder / "meta.json").read_text()), at, source, lambda _m: None)
+
+
+def use_store(monkeypatch: pytest.MonkeyPatch, st: CS.Writer) -> None:
+    monkeypatch.setattr(auto_cli, "_open_store", lambda: st)
+
+
+# ---------------------------------------------------------------------- packing
+
+
+def test_the_same_catalog_packs_to_the_same_bytes(w: World, tmp_path: Path) -> None:
+    a = CS.packed(w.catalog)
+    assert CS.packed(w.catalog).sha256 == a.sha256
+    copy = tmp_path / "copy"
+    shutil.copytree(w.catalog, copy)
+    for p in copy.rglob("*"):
+        os.utime(p, (1_000_000_000, 1_000_000_000))
+        p.chmod(0o700 if p.is_dir() else 0o600)
+    b = CS.packed(copy)
+    assert b.data == a.data and b.key == f"catalog/sha256-{a.sha256}/catalog.tar.gz"
+    assert gzip.decompress(a.data)  # one gzip stream, no time stamp in its header
+    assert a.data[4:8] == b"\0\0\0\0"
+    with tarfile.open(fileobj=io.BytesIO(a.data), mode="r:gz") as tf:
+        ms = tf.getmembers()
+    assert [m.name for m in ms if m.isfile()] == sorted(n for n, _ in a.files)
+    assert {(m.mtime, m.uid, m.gid, m.uname, m.gname) for m in ms} == {(0, 0, 0, "", "")}
+    assert {m.mode for m in ms if m.isfile()} == {0o644} and {m.mode for m in ms if m.isdir()} == {0o755}
+    (copy / "meta.json").write_text((copy / "meta.json").read_text() + " ")
+    assert CS.packed(copy).sha256 != a.sha256
+
+
+def test_a_link_in_the_catalog_is_not_packed(w: World) -> None:
+    (w.catalog / "rows" / "link.jsonl.gz").symlink_to(w.catalog / "rows" / "2000-01-01-1.jsonl.gz")
+    with pytest.raises(CS.CatalogStoreError, match="links are not packed"):
+        CS.packed(w.catalog)
+
+
+# ---------------------------------------------------------------------- publish
+
+
+def test_publish_writes_the_tarball_then_the_manifest_then_the_pointer_last(
+    w: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    s3 = FakeS3()
+    use_store(monkeypatch, s3)
+    assert select_cli.main(["catalog-publish", "--catalog", str(w.catalog), "--source", "commit 0123abc"]) == 0
+    ptr = cast(Json, json.loads(capsys.readouterr().out))
+    sha = CS.packed(w.catalog).sha256
+    puts = [(k, h) for m, k, h in s3.log if m == "PUT"]
+    assert puts == [
+        (f"catalog/sha256-{sha}/catalog.tar.gz", {"If-None-Match": "*"}),
+        (f"catalog/sha256-{sha}/manifest.json", {"If-None-Match": "*"}),
+        ("catalog/latest.json", {}),
+    ]
+    assert json.loads(s3.objects["catalog/latest.json"]) == ptr
+    assert ptr["schema"] == "p2m-catalog-pointer/1" and ptr["sha256"] == sha and ptr["source"] == "commit 0123abc"
+    assert ptr["bytes"] == len(s3.objects[ptr["key"]]) and ptr["files"] == 4
+    assert CS.parse_time(ptr["published_at"]) is not None and ptr["published_at"].endswith("Z")
+    man = cast(Json, json.loads(s3.objects[f"catalog/sha256-{sha}/manifest.json"]))
+    assert man["sha256"] == sha and man["catalog"]["complete"] is True and len(man["list"]) == 4
+    assert {x["path"] for x in man["list"]} == {"meta.json", "readings/2000-01-1.jsonl", "rows/2000-01-01-1.jsonl.gz",
+                                                "status/2000-01-1.jsonl"}  # fmt: skip
+
+
+def test_a_snapshot_already_there_is_kept_and_the_pointer_moves(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    s3 = FakeS3()
+    use_store(monkeypatch, s3)
+    first = publish_to(s3, w.catalog, at="2000-01-01T00:00:00Z")
+    tar = s3.objects[first["key"]]
+    s3.log.clear()
+    second = publish_to(s3, w.catalog, at="2000-01-02T00:00:00Z")
+    assert second["sha256"] == first["sha256"] and s3.objects[first["key"]] is tar
+    assert [(m, k) for m, k, _h in s3.log] == [  # both write-once puts met their object (412): fine
+        ("PUT", first["key"]),
+        ("PUT", CS.manifest_key(first["sha256"])),
+        ("PUT", "catalog/latest.json"),
+    ]
+    assert json.loads(s3.objects["catalog/latest.json"])["published_at"] == "2000-01-02T00:00:00Z"
+
+
+def test_a_failed_tarball_write_leaves_the_pointer_alone(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    s3 = FakeS3()
+    s3.objects["catalog/latest.json"] = b"old"
+    real = s3._request  # pyright: ignore[reportPrivateUsage]
+
+    def refuse(method: str, key: str = "", *a: Any, **k: Any) -> bytes:
+        if method == "PUT" and key.endswith(".tar.gz"):
+            raise StoreError(f"PUT {key}: HTTP 403 AccessDenied")
+        return real(method, key, *a, **k)
+
+    monkeypatch.setattr(s3, "_request", refuse)
+    use_store(monkeypatch, s3)
+    with pytest.raises(SystemExit, match=r"catalog-publish: StoreError: .*403"):
+        select_cli.main(["catalog-publish", "--catalog", str(w.catalog)])
+    assert s3.objects == {"catalog/latest.json": b"old"}
+
+
+def test_a_dry_run_packs_and_writes_nothing(
+    w: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def no_store() -> CS.Writer:
+        raise AssertionError("a dry run opens no store")
+
+    monkeypatch.setattr(auto_cli, "_open_store", no_store)
+    assert select_cli.main(["catalog-publish", "--catalog", str(w.catalog), "--dry-run"]) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out)["sha256"] == CS.packed(w.catalog).sha256 and "nothing written" in out.err
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        ({"complete": False}, "has no finished refresh"),
+        ({"rev": "0" * 40}, "lists environment 0000"),
+        (None, "has no finished refresh"),
+    ],
+)
+def test_publish_refuses_a_catalog_auto_cannot_read(
+    w: World, monkeypatch: pytest.MonkeyPatch, change: Json | None, said: str
+) -> None:
+    use_store(monkeypatch, FakeS3())
+    meta = w.catalog / "meta.json"
+    if change is None:
+        meta.unlink()
+    else:
+        meta.write_text(json.dumps({**json.loads(meta.read_text()), **change}))
+    with pytest.raises(SystemExit, match=f"catalog-publish: .*{said}"):
+        select_cli.main(["catalog-publish", "--catalog", str(w.catalog)])
+
+
+def test_publish_refuses_unreadable_readings_and_a_missing_folder(w: World, tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="at most 200"):
+        select_cli.main(["catalog-publish", "--catalog", str(w.catalog), "--source", "x" * 201, "--dry-run"])
+    with pytest.raises(SystemExit, match="is not a folder"):
+        select_cli.main(["catalog-publish", "--catalog", str(tmp_path / "none"), "--dry-run"])
+    (w.catalog / "readings" / "2000-02-1.jsonl").write_text("{not json\n")
+    with pytest.raises(SystemExit, match=r"catalog-publish: .*not a readings file"):
+        select_cli.main(["catalog-publish", "--catalog", str(w.catalog), "--dry-run"])
+
+
+# ---------------------------------------------------------------------- reading
+
+
+def test_a_published_catalog_reads_back_the_same(w: World, tmp_path: Path) -> None:
+    for st in (FakeS3(), DirStore(tmp_path / "store")):
+        ptr = publish_to(st, w.catalog, source="abc")
+        dest = tmp_path / f"got-{type(st).__name__}"
+        got = CS.fetch(st, dest, dt.datetime(2000, 1, 8, 9, 30, tzinfo=dt.UTC))
+        assert got.folder == dest and got.pointer == ptr and got.age_h == 3.5 and got.label == ptr["sha256"][:12]
+        assert CS.files_of(dest) == CS.files_of(w.catalog)
+        assert got.record() == {
+            "sha256": ptr["sha256"],
+            "key": ptr["key"],
+            "published_at": PUBLISHED,
+            "age_h": 3.5,
+            "files": 4,
+            "source": "abc",
+        }
+
+
+def test_a_missing_pointer_or_tarball_is_a_loud_failure(w: World, tmp_path: Path) -> None:
+    st = DirStore(tmp_path / "store")
+    with pytest.raises(CS.CatalogStoreError, match=r"no catalog/latest\.json in the store"):
+        CS.fetch(st, tmp_path / "a", T0)
+    ptr = publish_to(st, w.catalog)
+    (st.root / ptr["key"]).unlink()
+    with pytest.raises(CS.CatalogStoreError, match=r"named by catalog/latest\.json but not in the store"):
+        CS.fetch(st, tmp_path / "b", T0)
+    assert not (tmp_path / "a").exists() and not (tmp_path / "b").exists()
+
+
+def test_a_tarball_that_is_not_the_pointers_is_refused(w: World, tmp_path: Path) -> None:
+    st = DirStore(tmp_path / "store")
+    ptr = publish_to(st, w.catalog)
+    tar = st.root / ptr["key"]
+    good = tar.read_bytes()
+    tar.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
+    with pytest.raises(CS.CatalogStoreError, match="its sha256 is not the pointer's"):
+        CS.fetch(st, tmp_path / "a", T0)
+    tar.write_bytes(good + b"\0")
+    with pytest.raises(CS.CatalogStoreError, match="bytes, the pointer says"):
+        CS.fetch(st, tmp_path / "b", T0)
+    tar.write_bytes(good)
+    for bad, said in (
+        ({**ptr, "key": "elsewhere/catalog.tar.gz"}, "is not catalog/sha256-"),
+        ({**ptr, "sha256": "x" * 64}, "is not a sha256"),
+        ({**ptr, "schema": "other/1"}, "schema 'other/1'"),
+        ({**ptr, "published_at": "soon"}, "is not a time"),
+        ({**ptr, "files": 0}, "files 0 is not a positive count"),
+        ({**ptr, "files": ptr["files"] + 1}, "files, the pointer says"),
+    ):
+        st.put("catalog/latest.json", json.dumps(bad).encode())
+        with pytest.raises(CS.CatalogStoreError, match=said):
+            CS.fetch(st, tmp_path / "c" / said[:4], T0)
+    st.put("catalog/latest.json", b"[1]")
+    with pytest.raises(CS.CatalogStoreError, match="not an object"):
+        CS.fetch(st, tmp_path / "d", T0)
+
+
+Member = tuple[str, bytes, str, bytes]  # name, type, link target, data
+
+
+def tar_of(members: list[Member]) -> bytes:
+    """A gzip'd tar of the members as given (made by hand: `pack` never writes an unsafe one)."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        for name, kind, target, data in members:
+            ti = tarfile.TarInfo(name)
+            ti.type, ti.linkname, ti.size = kind, target, len(data) if kind == tarfile.REGTYPE else 0
+            tf.addfile(ti, io.BytesIO(data) if kind == tarfile.REGTYPE else None)
+    return gzip.compress(buf.getvalue(), mtime=0)
+
+
+def reg(name: str, data: bytes = b"x") -> Member:
+    return (name, tarfile.REGTYPE, "", data)
+
+
+@pytest.mark.parametrize(
+    ("members", "said"),
+    [
+        ([reg("/etc/x")], "unsafe path"),
+        ([reg("rows/../../x")], "unsafe path"),
+        ([reg("./meta.json")], "unsafe path"),
+        ([reg("a\\b")], "unsafe path"),
+        ([("rows/link", tarfile.SYMTYPE, "/etc/passwd", b"")], "not a regular file"),
+        ([reg("meta.json"), ("rows/hard", tarfile.LNKTYPE, "meta.json", b"")], "not a regular file"),
+        ([("dev", tarfile.CHRTYPE, "", b"")], "not a regular file"),
+        ([("fifo", tarfile.FIFOTYPE, "", b"")], "not a regular file"),
+        ([reg("meta.json"), reg("meta.json")], "in the archive twice"),
+    ],
+)
+def test_an_unsafe_archive_is_refused_before_anything_is_written(
+    members: list[Member], said: str, tmp_path: Path
+) -> None:
+    with pytest.raises(CS.CatalogStoreError, match=said):
+        CS.unpack(tar_of(members), tmp_path / "x")
+    assert not (tmp_path / "x").exists()
+
+
+def test_an_oversized_archive_is_refused(tmp_path: Path) -> None:
+    big = tar_of([reg("rows/big", b"\0" * 100_000)])
+    with pytest.raises(CS.CatalogStoreError, match="unpacks to more than 50000 bytes"):
+        CS.unpack(big, tmp_path / "x", max_bytes=50_000)
+    many = tar_of([reg(f"f{i}") for i in range(5)])
+    with pytest.raises(CS.CatalogStoreError, match="holds 5 files, over 4"):
+        CS.unpack(many, tmp_path / "y", max_files=4)
+    with pytest.raises(CS.CatalogStoreError, match="not a gzip archive"):
+        CS.unpack(b"plain bytes", tmp_path / "z")
+    assert not any((tmp_path / n).exists() for n in "xyz")
+    assert CS.unpack(big, tmp_path / "ok") == ["rows/big"]
+
+
+# ---------------------------------------------------------------------- p2m-select auto
+
+
+def from_store_argv(w: World, *extra: str) -> list[str]:
+    argv = w.argv(*extra)
+    i = argv.index("--catalog")
+    return [*argv[:i], "--catalog-from-store", *argv[i + 2 :]]
+
+
+def test_auto_reads_the_catalog_from_the_store_and_records_it(
+    w: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    st = DirStore(tmp_path / "store")
+    ptr = publish_to(st, w.catalog, source="abc")
+    use_store(monkeypatch, st)
+    assert select_cli.main(w.argv("--dry-run")) == 0
+    by_folder = w.report()
+    shutil.rmtree(w.out)
+    assert select_cli.main(from_store_argv(w, "--dry-run")) == 0
+    rep = w.report()
+    assert rep["catalog_store"] == {
+        "sha256": ptr["sha256"],
+        "key": ptr["key"],
+        "published_at": PUBLISHED,
+        "age_h": 3.0,  # NOW, 09:00, against 06:00
+        "files": 4,
+        "source": "abc",
+    }
+    assert "catalog_store" not in by_folder
+    assert {k: v for k, v in rep.items() if k != "catalog_store"} == by_folder  # the same selection
+    assert NOW.startswith("2000-01-08T09:00")
+
+
+def test_auto_from_the_store_fails_loudly_and_takes_one_source(
+    w: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    st = DirStore(tmp_path / "store")
+    use_store(monkeypatch, st)
+    with pytest.raises(SystemExit, match=r"auto: the catalog from the store: CatalogStoreError: no catalog/latest"):
+        select_cli.main(from_store_argv(w, "--dry-run"))
+    assert not w.out.exists()
+    with pytest.raises(SystemExit) as e:  # argparse: one source
+        select_cli.main([*w.argv("--dry-run"), "--catalog-from-store"])
+    assert e.value.code == 2
+    with pytest.raises(SystemExit, match="--catalog-pointer records"):
+        select_cli.main(from_store_argv(w, "--dry-run", "--catalog-pointer", str(tmp_path / "p.json")))
+
+
+def test_auto_records_the_pointer_a_folder_came_by(w: World, tmp_path: Path) -> None:
+    ptr = CS.pointer(CS.packed(w.catalog), PUBLISHED, None)
+    (tmp_path / "p.json").write_text(json.dumps(ptr))
+    assert select_cli.main(w.argv("--dry-run", "--catalog-pointer", str(tmp_path / "p.json"))) == 0
+    assert w.report()["catalog_store"]["age_h"] == 3.0 and "source" not in w.report()["catalog_store"]
+    shutil.rmtree(w.out)
+    (tmp_path / "p.json").write_text("{}")
+    with pytest.raises(SystemExit, match=r"--catalog-pointer: .*schema"):
+        select_cli.main(w.argv("--dry-run", "--catalog-pointer", str(tmp_path / "p.json")))
+
+
+# ---------------------------------------------------------------------- p2m-replenish run
+
+
+@pytest.fixture
+def env(w: World, tmp_path: Path) -> Env:
+    return Env(w, tmp_path)
+
+
+def test_a_run_selects_from_the_stores_catalog_and_records_it(env: Env) -> None:
+    ptr = publish_to(env.store, env.w.catalog)
+    code, rep = env.run(catalog=None, catalog_from_store=True)
+    assert code == 0 and rep["decision"] == "post" and rep["trial"] == "t36", rep
+    assert rep["catalog_store"]["sha256"] == ptr["sha256"] and rep["catalog_store"]["age_h"] == 3.0
+    assert f" catalog={ptr['sha256'][:12]} catalog_age_h=3 reason=" in rep["line"]
+    run = env.w.tmp / "run1"
+    auto_json = cast(Json, json.loads((run / "root-t36-run1" / "auto.json").read_text()))
+    assert auto_json["catalog_store"] == rep["catalog_store"]  # the selection records the same snapshot
+    assert not [d for d in run.glob("catalog-*") if d.is_dir()]  # the fetched folder is gone once auto read it
+    assert json.loads((run / "catalog-pointer.json").read_text()) == ptr
+
+
+def test_a_run_with_no_snapshot_or_a_bad_one_is_an_error(env: Env) -> None:
+    code, rep = env.run(catalog=None, catalog_from_store=True)
+    assert code == 1 and rep["decision"] == "error" and "no catalog/latest.json in the store" in rep["reason"]
+    assert rep["trial"] == "t36" and env.api.campaigns == {} and " catalog=- catalog_age_h=- " in rep["line"]
+    ptr = publish_to(env.store, env.w.catalog)
+    (env.store.root / ptr["key"]).write_bytes(b"\x1f\x8b not the snapshot")
+    code, rep = env.run(catalog=None, catalog_from_store=True)
+    assert code == 1 and rep["decision"] == "error" and "bytes, the pointer says" in rep["reason"]
+    assert env.api.campaigns == {} and not [d for d in (env.w.tmp / "run2").glob("catalog-*") if d.is_dir()]
+
+
+def test_a_catalog_older_than_the_policy_allows_stops_the_run(env: Env, tmp_path: Path) -> None:
+    publish_to(env.store, env.w.catalog)
+    doc = policy_doc(tmp_path)
+    doc["limits"]["catalog_max_age_h"] = 2
+    env.policy.write_text(json.dumps(doc))
+    assert RP.load(env.policy).catalog_max_age_h == 2.0
+    code, rep = env.run(catalog=None, catalog_from_store=True)
+    assert code == 1 and rep["decision"] == "error", rep
+    assert rep["reason"] == f"the catalog in the store is 3 h old (published {PUBLISHED}), over catalog_max_age_h 2"
+    assert rep["catalog_store"]["age_h"] == 3.0 and "catalog_age_h=3 " in rep["line"] and env.api.campaigns == {}
+    assert not (env.w.tmp / "run1" / "root-t36-run1").exists()  # stopped before the selection
+    doc["limits"]["catalog_max_age_h"] = 4
+    env.policy.write_text(json.dumps(doc))
+    code, rep = env.run(catalog=None, catalog_from_store=True)
+    assert code == 0 and rep["decision"] == "post", rep
+
+
+def test_catalog_max_age_h_is_optional_and_unset_in_the_example(tmp_path: Path) -> None:
+    assert RP.load(write_policy(tmp_path)).catalog_max_age_h is None
+    limits = RP.schema()["properties"]["limits"]
+    assert "catalog_max_age_h" in limits["properties"] and "catalog_max_age_h" not in limits["required"]
+    assert "catalog_max_age_h" not in json.loads(EXAMPLE_POLICY.read_text())["limits"]
+    doc = policy_doc(tmp_path)
+    doc["limits"]["catalog_max_age_h"] = 0
+    (tmp_path / "p.json").write_text(json.dumps(doc))
+    with pytest.raises(RP.PolicyError, match="limits/catalog_max_age_h"):
+        RP.load(tmp_path / "p.json")
+
+
+def test_a_run_that_does_not_select_reads_no_catalog(env: Env) -> None:
+    code, rep = env.run(catalog=None, catalog_from_store=True, hold="maintenance")
+    assert code == 0 and rep["decision"] == "hold" and "catalog_store" not in rep
+    assert " catalog=- catalog_age_h=- " in rep["line"]
+
+
+def test_the_cli_takes_one_catalog_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    seen: list[R.Args] = []
+
+    def fake(a: R.Args, d: R.Deps) -> int:
+        seen.append(a)
+        return 0
+
+    monkeypatch.setattr(R, "run", fake)
+    pol = str(write_policy(tmp_path))
+    assert rcli.main(["run", "--policy", pol, "--out", "o", "--catalog-from-store"]) == 0
+    assert seen[-1].catalog_from_store and seen[-1].catalog is None
+    assert rcli.main(["run", "--policy", pol, "--out", "o", "--catalog", "c"]) == 0
+    assert not seen[-1].catalog_from_store
+    with pytest.raises(SystemExit) as e:
+        rcli.main(["run", "--policy", pol, "--out", "o", "--catalog", "c", "--catalog-from-store"])
+    assert e.value.code == 2
+
+
+def test_trigger_only_with_the_store_flag_needs_no_store_and_no_harness(tmp_path: Path) -> None:
+    script = TRIGGER_ONLY.replace('["run", "--trigger-only",', '["run", "--trigger-only", "--catalog-from-store",')
+    assert script != TRIGGER_ONLY
+    pol = write_policy(tmp_path, approved=None)
+    r = subprocess.run(
+        [sys.executable, "-c", script, str(pol), str(tmp_path / "out")],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+        env={k: v for k, v in os.environ.items() if not k.startswith("P2M_S3_")},
+    )
+    assert r.returncode == 0, r.stderr
+    assert "decision=post trial=- " in r.stdout and "catalog=- catalog_age_h=- " in r.stdout
+    assert "(trigger only)" in r.stdout
+
+
+def test_the_manifest_hashes_every_file(w: World) -> None:
+    p = CS.packed(w.catalog)
+    man = CS.manifest(p, {"asof": "x", "rev": "y", "complete": True, "rows": 8})
+    assert man["catalog"] == {"asof": "x", "rev": "y", "complete": True}
+    assert all(x["sha256"] == hashlib.sha256((w.catalog / x["path"]).read_bytes()).hexdigest() for x in man["list"])
