@@ -8,6 +8,7 @@ next trial is t36."""
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import io
 import json
 import subprocess
@@ -1164,3 +1165,40 @@ def test_submit_tasks_are_not_trial_leaves() -> None:
     # beside a trial's own tasks, they add nothing: one open leaf, whose submission of another leaf is queued
     mixed = [tk("t9-p2m-aaaaaa-s1", "t9", "p2m-aaaaaa", "leased"), *tasks]
     assert T.compute(mixed, pressure(1), now=T0, limits=LIMITS).unfinished == 1
+
+
+def test_a_bundles_policy_copy_without_a_by_still_resumes_under_the_current_approval(env: Env, tmp_path: Path) -> None:
+    """The copy a bundle holds may predate the `approval.by` rule: its approval is never used (the current policy's
+    is), so a resume checks its plans and rules, not its approval block."""
+    env.queue = Queue(env.api, fail_after=2)
+    assert env.run()[0] == 1
+    env.queue = Queue(env.api)
+    key = env.api.campaigns["t36"]["labels"]["bundle"]
+    stored = env.store.root / key
+    old = tmp_path / "old-bundle"
+    R.unpack_root(stored.read_bytes(), old)
+    copy = cast(Json, json.loads((old / R.POLICY_COPY).read_text()))
+    copy["approval"]["by"] = None  # as written before the rule
+    (old / R.POLICY_COPY).write_text(json.dumps(copy, indent=1))
+    with pytest.raises(RP.PolicyError, match="approval/by"):
+        RP.load(old / R.POLICY_COPY)  # as a current policy it is refused
+    stored.write_bytes(R.pack_root(old)[1])
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "resume" and env.api.campaigns["t36"]["status"] == "running", rep
+    trial_file = env.w.tmp / "run2" / "resume-t36-run2" / "trials" / "t36.json"
+    assert json.loads(trial_file.read_text())["approved"] == RP.load(env.policy).line()
+
+
+def test_a_reused_out_still_checks_every_bundle(env: Env, tmp_path: Path) -> None:
+    out = tmp_path / "same-out"
+    assert env.run(out=out)[0] == 0
+    failed_t36(env.api)
+    key = env.api.campaigns["t36"]["labels"]["bundle"]
+    stored = env.store.root / key
+    good = stored.read_bytes()
+    cached = out / "bundles" / hashlib.sha256(key.encode()).hexdigest()[:16]
+    R.unpack_root(good, cached)  # an earlier run's extraction of the same key
+    stored.write_bytes(good[: len(good) // 2])  # the object is damaged since
+    code, rep = env.run(out=out)
+    assert code == 1 and rep["decision"] == "error" and f"bundle {key} does not unpack" in rep["reason"], rep
+    assert not cached.exists() and "t37" not in env.api.campaigns
