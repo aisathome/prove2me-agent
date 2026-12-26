@@ -190,12 +190,16 @@ It holds `leaves.jsonl`, `selections/<name>/selection.json` and `selections/<nam
 `--selections` that has a selection.json (only what `auto` reads and copies into a root, the files a trial bundle
 holds: a selection's other files stay out), and `taken-seed.json` (`--taken-seed`, or `--state DIR`, whose `taken` is
 packed as `export-taken` writes it).
-The register must parse, the seed must be a list of theorem ids and each selection.json an object.
+The register must parse, the seed must be a list of theorem ids and each selection.json UTF-8 text holding an object;
+every packed input passes the personal-data screen (`common/pii.py`, as the replenisher screens a root), and a hit
+refuses the publish, naming the file.
+A tarball over what a reader takes (1 GiB unpacked, 20,000 files) is refused before anything is written.
 The catalog and the inputs are separate objects, so a new register alone stores only the small tarball again.
 It prints the pointer; `--dry-run` packs and prints it and writes nothing.
 `--catalog-from-store` (instead of `--catalog`) reads the pointer, fetches the tarball it names, checks its size and
 sha256, and unpacks it into a temporary folder: regular files and folders only, no absolute path, no `..`, no link or
-device, at most 1 GiB; the inputs tarball the same way into a folder of its own, at the paths above only.
+device, at most 1 GiB; the inputs tarball the same way into a folder of its own, at the paths above only, each
+`selections/<name>/` with its selection.json.
 Each input the run was not given comes from the snapshot: `--registry`, `--selections`, and the seed unless
 `--taken-seed` or `--state` is given (given flags win).
 A missing pointer or tarball, a mismatch or an unsafe archive fails the run.

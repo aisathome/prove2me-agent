@@ -148,8 +148,18 @@ def packed(folder: Path) -> Packed:
 
 
 def packed_entries(entries: list[tuple[str, bytes]], name: str = TAR) -> Packed:
+    """The entries packed, once they are within what `fetch` takes (CatalogStoreError otherwise): a snapshot every
+    reader would refuse is never published."""
     fs = sorted(entries)
+    if len(fs) > MAX_FILES:
+        raise CatalogStoreError(f"{name}: {len(fs)} files, over the {MAX_FILES} a reader takes")
+    if sum(len(b) for _, b in fs) > MAX_UNPACKED_BYTES:
+        raise CatalogStoreError(f"{name}: its files hold more than the {MAX_UNPACKED_BYTES} bytes a reader takes")
     data = pack(fs)
+    if len(gzip.decompress(data)) > MAX_UNPACKED_BYTES:
+        raise CatalogStoreError(f"{name}: unpacks to more than the {MAX_UNPACKED_BYTES} bytes a reader takes")
+    if len(data) > MAX_TAR_BYTES:
+        raise CatalogStoreError(f"{name}: {len(data)} bytes, over the {MAX_TAR_BYTES} a snapshot may have")
     return Packed(hashlib.sha256(data).hexdigest(), data, fs, name)
 
 
@@ -206,7 +216,11 @@ def input_entries(registry: bytes | None, selections: Path | None, taken: list[s
 
 
 def packed_inputs(registry: bytes | None, selections: Path | None, taken: list[str] | None) -> Packed:
-    return packed_entries(input_entries(registry, selections, taken), INPUTS_TAR)
+    entries = input_entries(registry, selections, taken)
+    files = [n for n, _ in entries]
+    dirs = {"/".join(n.split("/")[:i]) for n in files for i in range(1, n.count("/") + 1)}
+    check_input_layout(sorted({*files, *dirs}), files)
+    return packed_entries(entries, INPUTS_TAR)
 
 
 def input_path_ok(name: str) -> bool:
@@ -217,6 +231,19 @@ def input_path_ok(name: str) -> bool:
     if parts[0] != SELECTIONS or not NAME.fullmatch(parts[1] if len(parts) > 1 else ""):
         return False
     return len(parts) == 2 or parts[2:] == ["selection.json"] or parts[2] == "mirror"
+
+
+def check_input_layout(names: list[str], files: list[str]) -> None:
+    """The inputs tarball's members (`names`, folders included; `files`, its files) at the module text's paths only,
+    and each `selections/<name>/` with its selection.json; CatalogStoreError otherwise."""
+    bad = [n for n in names if not input_path_ok(n)]
+    if bad:
+        raise CatalogStoreError(f"a path the inputs may not hold: {bad[0][:120]!r}")
+    has = set(files)
+    for n in names:
+        parts = n.split("/")
+        if parts[0] == SELECTIONS and len(parts) > 1 and f"{SELECTIONS}/{parts[1]}/selection.json" not in has:
+            raise CatalogStoreError(f"{SELECTIONS}/{parts[1]}: no selection.json")
 
 
 def parts_of(names: list[str]) -> list[str]:
@@ -382,10 +409,10 @@ def unpack(
     dest: Path,
     max_bytes: int = MAX_UNPACKED_BYTES,
     max_files: int = MAX_FILES,
-    allow: Callable[[str], bool] | None = None,
+    layout: Callable[[list[str], list[str]], None] | None = None,
 ) -> list[str]:
     """A snapshot into the new folder `dest`: regular files and directories only, relative paths without `.`, `..`
-    or backslashes, no name twice, at most `max_bytes` unpacked and `max_files` files, and only paths `allow` takes
+    or backslashes, no name twice, at most `max_bytes` unpacked and `max_files` files, and a layout `layout` takes
     when it is given. Every member is checked before anything is written. Returns the files' paths."""
     try:
         with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
@@ -400,10 +427,8 @@ def unpack(
     except tarfile.TarError as e:
         raise CatalogStoreError(f"not a tar archive ({e})") from None
     files = _checked(members, max_bytes, max_files)
-    if allow is not None:
-        bad = [m.name for m in members if not allow(m.name)]
-        if bad:
-            raise CatalogStoreError(f"a path the archive may not hold: {bad[0][:120]!r}")
+    if layout is not None:
+        layout([m.name for m in members], [m.name for m in files])
     try:
         dest.mkdir(parents=True)
         with tarfile.open(fileobj=io.BytesIO(tar), mode="r:") as tf:
@@ -517,7 +542,7 @@ def fetch(st: Reader, dest: Path, now: dt.datetime, inputs_dest: Path | None = N
     inp = cast(Json | None, ptr.get("inputs"))
     if inp is None or inputs_dest is None:
         return Fetched(dest, ptr, age_hours(ptr, now))
-    names = unpack(_object(st, inp), inputs_dest, allow=input_path_ok)
+    names = unpack(_object(st, inp), inputs_dest, layout=check_input_layout)
     if len(names) != inp["files"]:
         raise CatalogStoreError(f"{inp['key']}: {len(names)} files, the pointer says {inp['files']}")
     if parts_of(names) != inp["parts"]:
