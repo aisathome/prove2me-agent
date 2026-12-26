@@ -7,10 +7,15 @@ A policy is an approval (`approved`, the line, null until given; `by`; `expires`
 without an expiry, or one past its expiry covers nothing.
 
 The poster takes a policy in place of the trial file's approval line (`p2m-runtime post --policy`): `apply` checks the
-plan against the policy (the scaffold, the pins, the kind, the plan settings, the size, each leaf's case cap; the
-calibration plan against the calibration leaf's) and, when it passes and the approval holds, writes the trial file's
-approval line as `standing approval <policy sha256[:12]>: <approved>`. The poster then checks the plan against the
-trial file as it always does.
+plan against the policy, as `p2m-select auto` writes plans under the policy's selection rules: the root's `auto.json`
+and the settings file record the rules' sha256, and it must be the policy's; the plan's own keys, its scaffold, pins,
+kind and plan settings; and every block (its group, lane, selection, one leaf with its class, the case cap the rules
+give that class, and no key the rules never write, such as `probe`); the calibration plan against the calibration
+leaf's. When it passes and the approval holds, it returns a copy of the trial file with the approval line
+`standing approval <policy sha256[:12]>: <approved>`; the poster checks the plan against that copy and writes the
+line into the trial file itself only once every check passed (`write_line`). The approval may come from another
+policy than the plans' (`approval_file`: a resumed trial is checked against the policy it was posted under, and
+posted under the current approval).
 """
 
 from __future__ import annotations
@@ -38,6 +43,14 @@ FALLBACK_FACTOR = 2.0
 STANDING = "standing approval"
 LANES = frozenset({"default", "hard", "continuation"})
 EPS = 1e-9
+EM = ("easy", "moderate")
+# what `selection.auto.plans` writes, and nothing else (a key it never writes, such as `probe`, changes what runs)
+PLAN_KEYS = frozenset(
+    {"trial", "scaffold", "case_cap", "per_source", "pins", "text", "_notes", "blocks", "campaign_part"}
+)
+BLOCK_KEYS = frozenset({"group", "lane", "selection", "leaves", "classes", "orphans", "order", "case_cap"})
+CALIBRATION_BLOCK_KEYS = frozenset({"group", "lane", "selection", "leaves", "order", "case_cap"})
+CALIBRATION_PART = "calibration leaf"
 
 
 class PolicyError(ValueError):
@@ -150,60 +163,135 @@ def is_calibration(plan: Json) -> bool:
     return bool(bs) and all(b.get("group") == "calibration" for b in bs)
 
 
+def _same(a: float | None, b: float) -> bool:
+    return a is not None and abs(a - b) <= EPS
+
+
+def _folders(trial: str) -> tuple[str | None, str | None]:
+    """The trial's own selection folders (`<date>-tN`, `<date>-tNmh`) as patterns: None when not a trial."""
+    return (rf"^\d{{4}}-\d{{2}}-\d{{2}}-{trial}$", rf"^\d{{4}}-\d{{2}}-\d{{2}}-{trial}mh$") if trial else (None, None)
+
+
 def plan_problems(plan: Json, pol: Policy, kind: str | None) -> list[str]:
     """Where `plan` is not what the policy's selection rules make (empty: it is covered)."""
+    import re
+
     r = pol.rules
     bad: list[str] = []
     if kind is not None and kind != r.kind:
         bad.append(f"kind {kind}, the policy's is {r.kind}")
+    for k in sorted(set(plan) - PLAN_KEYS - set(r.plan)):
+        bad.append(f"plan key {k!r}: the policy's rules never write it")
     for k, v in r.plan.items():
         if plan.get(k) != v:
             bad.append(f"{k} {plan.get(k)!r}, the policy's is {v!r}")
     plan_cap = _cap(plan.get("case_cap"))
+    trial = str(plan.get("trial") or "")
     if is_calibration(plan):
         cal = r.calibration
         if plan.get("scaffold") != cal["scaffold"]:
             bad.append(f"calibration scaffold {plan.get('scaffold')}, the policy's is {cal['scaffold']}")
         if plan.get("pins") != dict(cal["pins"]):
             bad.append("the calibration plan's pins are not the policy's")
+        if plan.get("campaign_part") != CALIBRATION_PART:
+            bad.append(f"calibration campaign_part {plan.get('campaign_part')!r}, the rules' is {CALIBRATION_PART!r}")
+        if plan.get("per_source") != r.per_source:
+            bad.append(f"per_source {plan.get('per_source')!r}, the policy's is {r.per_source}")
         got = [x for b in blocks(plan) for x in leaves(b)]
         if got != [cal["leaf"]]:
             bad.append(f"calibration leaves {got}, the policy's is [{cal['leaf']}]")
-        if plan_cap is None or plan_cap > cal["lane_cap_gpu_h"] + EPS:
+        if not _same(plan_cap, cal["lane_cap_gpu_h"]):
             bad.append(f"calibration plan case cap {plan_cap}, the policy's is {cal['lane_cap_gpu_h']}")
         for b in blocks(plan):
+            for k in sorted(set(b) - CALIBRATION_BLOCK_KEYS):
+                bad.append(f"calibration block key {k!r}: the policy's rules never write it")
+            if b.get("lane") != "calibration" or b.get("selection") != cal["selection"] or b.get("order") != 0:
+                bad.append(
+                    f"calibration block lane {b.get('lane')!r}, selection {b.get('selection')!r}, order "
+                    f"{b.get('order')!r}: the rules' are 'calibration', {cal['selection']!r}, 0"
+                )
             c = _cap(b.get("case_cap"))
-            if c is None or c > cal["case_cap_gpu_h"] + EPS:
+            if not _same(c, cal["case_cap_gpu_h"]):
                 bad.append(f"calibration case cap {c}, the policy's is {cal['case_cap_gpu_h']}")
         return bad
+    if plan.get("campaign_part") is not None:
+        bad.append(f"campaign_part {plan.get('campaign_part')!r}: the main plan is the trial's own part")
     if plan.get("scaffold") != r.scaffold:
         bad.append(f"scaffold {plan.get('scaffold')}, the policy's is {r.scaffold}")
     if plan.get("pins") != dict(r.pins):
         bad.append("the plan's pins are not the policy's")
-    if plan_cap is None or abs(plan_cap - r.plan_cap) > EPS:
+    if not _same(plan_cap, r.plan_cap):
         bad.append(f"plan case cap {plan_cap}, the policy's is {r.plan_cap}")
-    n = 0
+    if "per_source" in plan and plan["per_source"] != r.per_source:
+        bad.append(f"per_source {plan['per_source']!r}, the policy's is {r.per_source}")
+    lane_f, mh_f = _folders(trial)
+    new = retries = 0
     for b in blocks(plan):
         if b.get("group") == "calibration":
             bad.append("a calibration block in the main plan (the calibration leaf has its own plan)")
             continue
-        if b.get("lane") not in LANES:
-            bad.append(f"lane {b.get('lane')!r} (the policy's plans use {', '.join(sorted(LANES))})")
-        cap = _cap(b.get("case_cap"))
-        cap = plan_cap if cap is None else cap
+        for k in sorted(set(b) - BLOCK_KEYS):
+            bad.append(f"block key {k!r}: the policy's rules never write it")
+        lane, group, sel = b.get("lane"), b.get("group"), str(b.get("selection") or "")
+        if lane not in LANES:
+            bad.append(f"lane {lane!r} (the policy's plans use {', '.join(sorted(LANES))})")
+        if b.get("order") != 0:
+            bad.append(f"block order {b.get('order')!r}: the rules write 0")
+        lv = leaves(b)
+        if len(lv) != 1:
+            bad.append(f"a block of {len(lv)} leaves: the rules write one leaf a block")
         raw_classes = b.get("classes")
         classes = cast(Mapping[str, Any], raw_classes if isinstance(raw_classes, Mapping) else {})
-        for leaf in leaves(b):
-            n += 1
-            cls = str(classes.get(leaf, "moderate-hard"))
+        cap = _cap(b.get("case_cap"))
+        cap = plan_cap if cap is None else cap
+        for leaf in lv:
+            cls = str(classes.get(leaf) or "")
+            where = f"{leaf} ({lane}, {cls or 'no class'})"
             if cls not in autorules.CLASSES:
-                bad.append(f"{leaf}: class {cls!r}")
-            elif cap is None or cap > r.cap(cls) + EPS:
-                bad.append(f"{leaf}: case cap {cap} GPU-h, the policy's for {cls} is {r.cap(cls)}")
+                bad.append(f"{where}: class {cls!r}")
+                continue
+            if lane == "default":  # dispatch: ok (any other lane was flagged above, against LANES)
+                new += 1
+                if cls not in EM or group != "open" or not (lane_f and re.match(lane_f, sel)):
+                    bad.append(f"{where}: group {group!r}, selection {sel!r} are not the rules' default lane")
+            elif lane == "hard":
+                new += 1
+                if cls in EM or group != "open-hard" or not (mh_f and re.match(mh_f, sel)):
+                    bad.append(f"{where}: group {group!r}, selection {sel!r} are not the rules' hard lane")
+            elif lane == "continuation":
+                retries += 1
+                if group != "open-hard" or (lane_f and re.match(lane_f, sel)) or (mh_f and re.match(mh_f, sel)):
+                    bad.append(f"{where}: group {group!r}, selection {sel!r} are not the rules' retry lane")
+            if not _same(cap, r.cap(cls)):
+                bad.append(f"{where}: case cap {cap} GPU-h, the policy's for {cls} is {r.cap(cls)}")
+    n = new + retries
     if n == 0:
         bad.append("the plan has no leaves")
     if n > r.size:
         bad.append(f"{n} leaves, the policy's size is {r.size}")
+    if new > r.new or retries > r.retries:
+        bad.append(f"{new} new and {retries} retries, the policy's are {r.new} and {r.retries}")
+    return bad
+
+
+def provenance_problems(pol: Policy, settings: Json, root: Path | None) -> list[str]:
+    """Where the root was not written by `p2m-select auto` under the policy's own selection rules: the rules' sha256
+    in the settings file and in the root's `auto.json` must both be the policy's."""
+    want = pol.rules.sha256
+    bad: list[str] = []
+    sel = settings.get("selection")
+    got = cast(Json, sel).get("rules_sha256") if isinstance(sel, dict) else None
+    if settings.get("script") != "p2m-select auto" or got != want:
+        bad.append(f"the settings file was not written by p2m-select auto under the policy's rules ({got!r})")
+    rep: Any = None
+    if root is not None:
+        try:
+            rep = json.loads((root / "auto.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            rep = None
+    got = cast(Json, rep).get("rules_sha256") if isinstance(rep, dict) else None
+    if got != want:
+        bad.append(f"the root's auto.json does not record the policy's rules ({got!r})")
     return bad
 
 
@@ -214,27 +302,31 @@ def apply(
     *,
     kind: str | None,
     dry_run: bool,
+    root: Path | None = None,
+    approval_file: Path | None = None,
     today: dt.date | None = None,
     out: Callable[[str], None] = print,
 ) -> Path:
-    """The poster's `--policy`: the settings file to check the plan against, with the standing approval line written
-    (a dry run writes a copy, the trial's own is not changed). Raises PolicyError when the policy does not cover the
-    plan; a dry run notes an approval that does not hold and returns the file unchanged."""
+    """The poster's `--policy`: a copy of the settings file with the standing approval line (the trial's own is not
+    changed: `write_line` writes it once the post passed every check). Raises PolicyError when the policy does not
+    cover the plan, or the root was not written under its rules; a dry run notes an approval that does not hold and
+    returns the file unchanged. `approval_file`: the policy whose approval posts (default `policy_file`)."""
     pol = load(policy_file)
-    bad = plan_problems(plan, pol, kind)
+    ok = load(approval_file) if approval_file is not None else pol
+    try:
+        d = cast(Json, json.loads(settings_file.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as e:
+        raise PolicyError(f"{settings_file.name}: {e}") from None
+    bad = plan_problems(plan, pol, kind) + provenance_problems(pol, d, root or settings_file.parent.parent)
     if bad:
         raise PolicyError(f"the plan is not covered by {policy_file.name}: " + "; ".join(bad))
-    why = pol.approval_problem(today or dt.datetime.now(dt.UTC).date())
+    why = ok.approval_problem(today or dt.datetime.now(dt.UTC).date())
     if why:
         if not dry_run:
             raise PolicyError(why)
         out(f"note: {why}; a real post refuses")
         return settings_file
-    try:
-        d = cast(Json, json.loads(settings_file.read_text(encoding="utf-8")))
-    except (OSError, ValueError) as e:
-        raise PolicyError(f"{settings_file.name}: {e}") from None
-    line = pol.line()
+    line = ok.line()
     old = d.get("approved")
     if old not in (None, line):
         raise PolicyError(
@@ -249,7 +341,16 @@ def apply(
             {"on": (today or dt.datetime.now(dt.UTC).date()).isoformat(), "by": STANDING, "text": line}
         )
     text = json.dumps(d, ensure_ascii=False, indent=2) + "\n"
-    dest = Path(tempfile.mkdtemp(prefix="p2m-policy-")) / settings_file.name if dry_run else settings_file
+    dest = Path(tempfile.mkdtemp(prefix="p2m-policy-")) / settings_file.name
     dest.write_text(text, encoding="utf-8")
-    out(f"approval: {line} ({'a copy, dry run' if dry_run else settings_file.name})")
+    out(f"approval: {line} (checked on a copy{', dry run' if dry_run else ''})")
     return dest
+
+
+def write_line(copy: Path, settings_file: Path, out: Callable[[str], None] = print) -> None:
+    """The approval line into the trial's own settings file: the checked copy `apply` returned, once the post passed
+    every check (a refused post leaves the file as it was)."""
+    if copy == settings_file:
+        return
+    settings_file.write_text(copy.read_text(encoding="utf-8"), encoding="utf-8")
+    out(f"approval written: {settings_file.name}")

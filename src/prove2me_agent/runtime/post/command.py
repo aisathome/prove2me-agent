@@ -66,6 +66,7 @@ class Options:
     kind: str | None = None
     only: tuple[str, ...] = ()
     policy: Path | None = None  # a standing policy in place of the trial file's approval line (replenish/policy.py)
+    approval: Path | None = None  # the policy whose approval posts, when not `policy` (a resumed trial: the current)
     campaign: bool = True  # False: leave the campaign to the caller (the replenisher puts it after its read-back)
 
 
@@ -120,12 +121,14 @@ def run(o: Options, services: Services, out: Out = _print) -> int:
 def _run(o: Options, services: Services, out: Out) -> int:
     plan = P.load(o.plan)
     root = root_of(o)
-    sf = settings_file(o, root, plan)
+    sf = own_sf = settings_file(o, root, plan)
     if o.policy is not None:
         from prove2me_agent.replenish import policy as RP
 
-        try:
-            sf = RP.apply(o.policy, plan, sf, kind=o.kind, dry_run=o.dry_run, out=out)
+        try:  # checked on a copy: the line goes into the trial's own file only once every check below passed
+            sf = RP.apply(
+                o.policy, plan, sf, kind=o.kind, dry_run=o.dry_run, root=root, approval_file=o.approval, out=out
+            )
         except RP.PolicyError as e:
             raise SystemExit(f"post (nothing posted): {e}") from None
     why = A.unapproved(plan, sf, plans_dir=o.plan.resolve().parent)
@@ -186,6 +189,10 @@ def _run(o: Options, services: Services, out: Out) -> int:
     if o.json_out is not None:
         o.json_out.write_text(json.dumps(tasks, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     q = None if o.dry_run or not tasks else _open(services.queue, "the queue")
+    if o.policy is not None and q is not None:
+        from prove2me_agent.replenish import policy as RP
+
+        RP.write_line(sf, own_sf, out)  # every check passed: the standing line, before the first task
     for t in tasks:
         line = P.line(t) + (f"  kind {t['kind']}" if o.kind is not None else "")
         if q is None:

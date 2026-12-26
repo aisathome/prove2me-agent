@@ -14,7 +14,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from email.message import Message
 from pathlib import Path
 from typing import Any, cast
@@ -216,7 +216,12 @@ def w(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
 
 
 def written_root(w: World) -> Path:
-    assert select_cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()), "--trial", "36")) == 0
+    """A root `auto` wrote under the test policy's own rules (its rules file is the policy's selection, as a run
+    writes it), so the policy's provenance check holds."""
+    rules_file = w.tmp / "policy-rules.json"
+    rules_file.write_bytes(RP.load(write_policy(w.tmp)).rules_bytes)
+    argv = w.argv("--replay", "--recheck-from", str(w.recorded()), "--trial", "36", rules_path=rules_file)
+    assert select_cli.main(argv) == 0
     return w.out
 
 
@@ -247,7 +252,9 @@ def test_the_poster_writes_the_standing_line_and_refuses_another(w: World, tmp_p
     dry = RP.apply(pol_file, plan, settings, kind=None, dry_run=True, out=lambda _m: None)
     assert dry != settings and json.loads(dry.read_text())["approved"] == pol.line()
     assert json.loads(settings.read_text())["approved"] is None  # a dry run leaves the trial's own file
-    RP.apply(pol_file, plan, settings, kind="p2m-v17", dry_run=False, out=lambda _m: None)
+    copy = RP.apply(pol_file, plan, settings, kind="p2m-v17", dry_run=False, out=lambda _m: None)
+    assert json.loads(settings.read_text())["approved"] is None  # checked on a copy: written once the post passed
+    RP.write_line(copy, settings, out=lambda _m: None)
     d = cast(Json, json.loads(settings.read_text()))
     assert d["approved"] == f"standing approval {pol.sha256[:12]}: standing OK for the test"
     assert d["decisions"][-1]["by"] == "standing approval"
@@ -343,6 +350,9 @@ class FakeApi:
         self.calls.append((method, path))
         if path == "/heartbeat":
             return 404, {"error": "no such route"}
+        if path.startswith("/tasks/"):  # the project's own task GET (with the key, not cached)
+            t = next((t for t in self.tasks if t["id"] == path[len("/tasks/") :]), None)
+            return (200, {"task": t}) if t is not None else (404, {"error": "no such task"})
         parts = path.split("/")
         cid = parts[2]
         if len(parts) == 4:
@@ -421,7 +431,9 @@ class Env:
         }
         return R.Args(**{**base, **kw})
 
-    def run(self, env: Mapping[str, str] | None = None, **kw: Any) -> tuple[int, Json]:
+    def run(
+        self, env: Mapping[str, str] | None = None, sleep: Callable[[float], None] | None = None, **kw: Any
+    ) -> tuple[int, Json]:
         a = self.args(**kw)
         d = R.Deps(
             api=self.api,
@@ -431,6 +443,7 @@ class Env:
             now=lambda: T0,
             say=self.lines.append,
             env=dict(env or {}),
+            sleep=sleep or (lambda _s: None),
         )
         code = R.run(a, d)
         return code, cast(Json, json.loads((a.out / "replenish.json").read_text()))
@@ -456,7 +469,7 @@ def test_a_run_posts_the_next_trial_campaign_first(env: Env, tmp_path: Path) -> 
     posted = [t for t in env.api.tasks if t["labels"].get("trial") == "t36"]
     assert len(posted) == rep["post"]["tasks"] == 5 and rep["post"]["read_back"]["missing"] == []
     assert {it["id"] for it in c["items"]} == {t["labels"]["leaf"] for t in posted}
-    trial_file = env.w.out.parent / "run1" / "root-t36" / "trials" / "t36.json"
+    trial_file = env.w.out.parent / "run1" / "root-t36-run1" / "trials" / "t36.json"
     assert json.loads(trial_file.read_text())["approved"].startswith("standing approval ")
     line = env.lines[-2] if env.lines[-1].startswith("replenish: the gateway has no heartbeat") else env.lines[-1]
     assert line == rep["line"] and line.startswith("decision=post trial=t36 lead_h=0 unfinished=0 ")
@@ -479,7 +492,7 @@ def test_a_trial_number_someone_else_took_waits_for_the_next_run(env: Env) -> No
     assert env.api.campaigns["t36"]["labels"] == {"kind": "trial"}  # the other's, untouched
     assert list(env.api.campaigns) == ["t36"] and env.store.get_or_none(rep["post"]["bundle"]) is None
     assert not [t for t in env.api.tasks if t["labels"].get("trial") in ("t36", "t37")]
-    assert not (env.w.tmp / "run1" / "root-t37").exists()  # no second selection in the run
+    assert not (env.w.tmp / "run1" / "root-t37-run1").exists()  # no second selection in the run
 
 
 def test_a_412_on_the_create_waits_for_the_next_run(env: Env) -> None:
@@ -495,7 +508,7 @@ def test_a_number_taken_by_a_trial_with_the_same_leaves_posts_none_of_them_twice
     env.api.taken_on_put.add("t36")
     code, rep = env.run()
     assert code == 0 and rep["decision"] == "wait"
-    chosen = json.loads((env.w.tmp / "run1" / "root-t36" / "auto.json").read_text())
+    chosen = json.loads((env.w.tmp / "run1" / "root-t36-run1" / "auto.json").read_text())
     leaves = [x["leaf"] for x in chosen["new"]]
     env.api.tasks += [tk(f"t36-{x}-s1", "t36", x, "queued") for x in leaves]  # the other's tasks: the same leaves
     env.api.campaigns["t36"]["status"] = "running"
@@ -505,17 +518,50 @@ def test_a_number_taken_by_a_trial_with_the_same_leaves_posts_none_of_them_twice
 
 
 def test_a_read_back_that_misses_tasks_is_an_error_and_stays_preparing(env: Env) -> None:
+    real = env.api.call
+
+    def hiding(method: str, path: str, *a: Any, **k: Any) -> tuple[int, Json]:
+        if method == "GET" and path.startswith("/tasks/t36-"):
+            env.api.calls.append((method, path))
+            return 404, {"error": "no such task"}
+        return real(method, path, *a, **k)
+
+    env.api.call = hiding
+    code, rep = env.run()
+    assert code == 1 and rep["decision"] == "error" and "read back: 5 of 5 tasks of t36" in rep["reason"]
+    assert env.api.campaigns["t36"]["status"] == "preparing" and rep["post"]["read_back"]["by"] == "task GET"
+
+
+def test_with_a_key_the_read_back_does_not_trust_the_cached_list(env: Env) -> None:
     real = env.api.get
 
-    def hiding(path: str) -> Json:
+    def stale(path: str) -> Json:  # the public list is a snapshot from before the post
         if path.startswith("/v1/tasks?") and any(m == "PUT" for m, _ in env.api.calls):
             return {"tasks": [t for t in env.api.tasks if t["labels"].get("trial") != "t36"], "next": None}
         return real(path)
 
-    env.api.get = hiding
+    env.api.get = stale
     code, rep = env.run()
-    assert code == 1 and rep["decision"] == "error" and "read back: 5 of 5 tasks of t36" in rep["reason"]
-    assert env.api.campaigns["t36"]["status"] == "preparing"
+    assert code == 0 and rep["decision"] == "post" and rep["post"]["read_back"]["missing"] == [], rep
+    assert len([p for m, p in env.api.calls if m == "GET" and p.startswith("/tasks/t36-")]) == 5
+
+
+def test_without_a_key_the_read_back_reads_the_list_again(env: Env) -> None:
+    env.api._keyed = False  # pyright: ignore[reportPrivateUsage]
+    real = env.api.get
+    stale_reads = [2]
+
+    def cached(path: str) -> Json:  # two reads of the old snapshot after the post, then the fresh one
+        if path.startswith("/v1/tasks?") and any(m == "PUT" for m, _ in env.api.calls) and stale_reads[0] > 0:
+            stale_reads[0] -= 1
+            return {"tasks": [t for t in env.api.tasks if t["labels"].get("trial") != "t36"], "next": None}
+        return real(path)
+
+    env.api.get = cached
+    slept: list[float] = []
+    code, rep = env.run(sleep=slept.append)
+    assert code == 0 and rep["decision"] == "post", rep
+    assert slept == [R.READBACK_STEP_S] * 2 and rep["post"]["read_back"]["by"] == "public list (20 s)"
 
 
 def test_an_unapproved_policy_posts_nothing(env: Env, tmp_path: Path) -> None:
@@ -552,7 +598,7 @@ def test_trigger_only_reads_the_public_endpoints_only(w: World, tmp_path: Path) 
     code, rep = e.run(trigger_only=True)
     assert code == 0 and rep["decision"] == "post" and rep["reason"] == "no open leaves (trigger only)"
     assert e.api.calls == [] and rep["policy"]["problem"].startswith("the policy is not approved")
-    assert not (w.tmp / "run1" / "root-t36").exists()
+    assert not (w.tmp / "run1" / "root-t36-run1").exists()
 
 
 def test_a_preparing_campaign_with_no_task_is_voided_when_old_and_waited_on_when_young(env: Env) -> None:
@@ -566,8 +612,43 @@ def test_a_preparing_campaign_with_no_task_is_voided_when_old_and_waited_on_when
     assert code == 0 and rep["decision"] == "wait" and "being posted by run old" in rep["reason"]
     env.api.campaigns["t36"]["created_at"] = z(T0 - dt.timedelta(hours=3))
     code, rep = env.run()
-    assert code == 0 and rep["voided"] == ["t36"] and rep["decision"] == "post" and rep["trial"] == "t36"
-    assert ("DELETE", "/campaigns/t36") in env.api.calls and env.api.campaigns["t36"]["labels"]["run"] == "run2"
+    assert code == 0 and rep["voided"] == ["t36"] and rep["decision"] == "post" and rep["trial"] == "t37", rep
+    old = env.api.campaigns["t36"]  # never deleted: finished, labelled, its number burned
+    assert old["status"] == "finished" and old["labels"] == {"posted_by": "replenisher", "run": "old", "voided": "run2"}
+    assert not [c for c in env.api.calls if c[0] == "DELETE"] and env.api.campaigns["t37"]["labels"]["run"] == "run2"
+    code, rep = env.run()  # a voided campaign is neither resumed nor a post of the day
+    assert "voided" not in rep and rep["preparing"] == []
+
+
+@pytest.mark.parametrize("meanwhile", ["replaced", "voided by the other job"])
+def test_two_jobs_voiding_the_same_campaign_never_touch_a_replacement(env: Env, meanwhile: str) -> None:
+    labels = {"posted_by": "replenisher", "run": "old"}
+    stale: Json = {
+        "id": "t36",
+        "status": "preparing",
+        "labels": labels,
+        "created_at": z(T0 - dt.timedelta(hours=3)),
+    }
+    env.api.campaigns["t36"] = dict(stale)
+    after: Json = (
+        {**stale, "labels": {"posted_by": "replenisher", "run": "other"}, "created_at": z(T0)}
+        if meanwhile == "replaced"
+        else {**stale, "status": "finished", "labels": {**labels, "voided": "other"}}
+    )
+    real = env.api.call
+    swapped: list[bool] = []
+
+    def racing(method: str, path: str, *a: Any, **k: Any) -> tuple[int, Json]:
+        if method == "GET" and path == "/campaigns/t36" and not swapped:  # the other job acts between list and GET
+            swapped.append(True)
+            env.api.campaigns["t36"] = dict(after)
+        return real(method, path, *a, **k)
+
+    env.api.call = racing
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "wait" and "changed since it was read" in rep["reason"], rep
+    assert env.api.campaigns["t36"] == after  # untouched
+    assert not [c for c in env.api.calls if c[0] in ("DELETE", "PATCH")]
 
 
 def test_a_half_posted_trial_is_finished_from_its_bundle(env: Env) -> None:
@@ -580,7 +661,7 @@ def test_a_half_posted_trial_is_finished_from_its_bundle(env: Env) -> None:
     assert code == 0 and rep["decision"] == "resume" and rep["trial"] == "t36", rep
     assert env.api.campaigns["t36"]["status"] == "running"
     assert len([t for t in env.api.tasks if t["labels"].get("trial") == "t36"]) == 5
-    assert not (env.w.tmp / "run2" / "root-t37").exists()
+    assert not (env.w.tmp / "run2" / "root-t37-run2").exists()
 
 
 def test_a_preparing_trial_whose_bundle_is_gone_is_an_error(env: Env) -> None:
@@ -762,7 +843,7 @@ def test_the_next_run_retries_it_from_its_bundle(env: Env, tmp_path: Path) -> No
     code, rep = env.run()
     assert code == 0 and rep["trial"] == "t37", rep
     assert rep["selections_from_bundles"] == ["2000-01-08-t36"]
-    root = env.w.tmp / "run2" / "root-t37"
+    root = env.w.tmp / "run2" / "root-t37-run2"
     picked = json.loads((root / "auto.json").read_text())
     retried = [y["leaf"] for y in picked["retries"]]
     assert set(retried) & {auto.leaf_of(tid(1)), auto.leaf_of(tid(2))}, picked["retry_skipped"]
@@ -882,3 +963,128 @@ def test_a_failed_register_label_write_stays_preparing_and_the_next_run_finishes
     c = env.api.campaigns["t36"]
     assert c["status"] == "running" and rep["post"]["register_labels"] == 5
     assert all("theorem_id" in it["labels"] for it in c["items"])
+
+
+# ---------------------------------------------------------------------- the review's fixes
+
+
+def subdir(tmp: Path, name: str) -> Path:
+    (tmp / name).mkdir(exist_ok=True)
+    return tmp / name
+
+
+def test_nothing_reaches_the_store_before_the_root_passed_the_personal_data_screen(env: Env) -> None:
+    sel = env.w.root / "raw" / "2000-01-05-t35mh" / "selection.json"  # an earlier selection the root copies
+    doc = cast(Json, json.loads(sel.read_text()))
+    doc["leaves"][-1]["row"] = {**doc["leaves"][-1].get("row", {}), "note": "write to someone@example.org"}
+    sel.write_text(json.dumps(doc))
+    code, rep = env.run()
+    assert code == 1 and rep["decision"] == "error" and "looks like personal data" in rep["reason"], rep
+    assert any("raw/2000-01-05-t35mh/selection.json" in h for h in rep["post"]["personal_data"])
+    assert env.api.campaigns == {} and [c for c in env.store.calls if c[0] != "get"] == []
+    assert not [t for t in env.api.tasks if t["labels"].get("trial") == "t36"]
+
+
+def test_the_standing_approval_checks_every_block_and_who_wrote_the_plans(w: World, tmp_path: Path) -> None:
+    root = written_root(w)
+    pol = RP.load(write_policy(tmp_path))
+    main = cast(Json, json.loads((root / "plans" / "t36-mh.json").read_text()))
+    retry = next(b for b in main["blocks"] if b["lane"] == "continuation")
+    probe = {**retry, "leaves": ["p2m-c88438"], "classes": {"p2m-c88438": "moderate-hard"}, "probe": True}
+    bad = RP.plan_problems({**main, "blocks": [*main["blocks"], probe]}, pol, None)
+    assert "block key 'probe': the policy's rules never write it" in bad
+    assert any("retries, the policy's are" in x for x in bad)
+    moved = [{**b, "lane": "hard"} if b["lane"] == "default" else b for b in main["blocks"]]
+    assert any("not the rules' hard lane" in x for x in RP.plan_problems({**main, "blocks": moved}, pol, None))
+    assert any("plan key 'probe'" in x for x in RP.plan_problems({**main, "probe": True}, pol, None))
+    settings = cast(Json, json.loads((root / "trials" / "t36.json").read_text()))
+    assert RP.provenance_problems(pol, settings, root) == []
+    other_file = write_policy(subdir(tmp_path, "x"), size=5, new=3)
+    assert len(RP.provenance_problems(RP.load(other_file), settings, root)) == 2  # other rules: both records say so
+    with pytest.raises(RP.PolicyError, match="not written by p2m-select auto"):
+        RP.apply(other_file, main, root / "trials" / "t36.json", kind=None, dry_run=True)
+
+
+def test_a_refused_post_leaves_no_approval_line(w: World, tmp_path: Path) -> None:
+    root = written_root(w)
+    settings = root / "trials" / "t36.json"
+    d = cast(Json, json.loads(settings.read_text()))
+    d["plan"] = {**d["plan"], "steps": d["plan"]["steps"] + 1}  # the settings no longer make the plan
+    settings.write_text(json.dumps(d))
+    o = PC.Options(
+        plan=root / "plans" / "t36-mh.json",
+        trial_file=None,
+        root=root,
+        dry_run=False,
+        allow_pii=False,
+        no_bundle=True,
+        show_spec=False,
+        json_out=None,
+        kind="p2m-v17",
+        policy=write_policy(tmp_path),
+    )
+    with pytest.raises(SystemExit, match="the plan differs"):
+        PC.run(o, no_services(), out=lambda _m: None)
+    assert json.loads(settings.read_text())["approved"] is None
+
+
+def test_the_post_limits_are_read_again_right_before_the_create(env: Env, tmp_path: Path) -> None:
+    doc = policy_doc(tmp_path)
+    doc["limits"]["max_posts_per_day"] = 1
+    env.policy.write_text(json.dumps(doc))
+    real = env.api.get
+    reads = [0]
+
+    def another_run_posts(path: str) -> Json:
+        if "/campaigns?" in path:
+            reads[0] += 1
+            if reads[0] == 2:  # between this run's first read and its create
+                env.api.campaigns["t36"] = {
+                    "id": "t36",
+                    "status": "preparing",
+                    "labels": {"posted_by": "replenisher", "run": "other"},
+                    "created_at": z(T0),
+                }
+        return real(path)
+
+    env.api.get = another_run_posts
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "wait", rep
+    assert rep["reason"].startswith("1 replenisher posts in 24 h (max 1) on a fresh read")
+    assert env.api.campaigns["t36"]["labels"]["run"] == "other" and list(env.api.campaigns) == ["t36"]
+
+
+def test_a_resumed_trial_is_checked_against_the_policy_it_was_posted_under(env: Env, tmp_path: Path) -> None:
+    env.queue = Queue(env.api, fail_after=2)
+    assert env.run()[0] == 1
+    env.queue = Queue(env.api)
+    v22 = {"scaffold": "v22", "harness_min": "0.4.1", "statement_index": "627eb1723e31"}
+    changed = write_policy(subdir(tmp_path, "new"), scaffold="v22", pins=v22)
+    assert RP.load(changed).rules.scaffold == "v22"
+    env.policy = write_policy(subdir(tmp_path, "revoked"), approved=None, scaffold="v22", pins=v22)
+    code, rep = env.run()  # a revoked approval resumes nothing
+    assert code == 2 and rep["decision"] == "unapproved" and env.api.campaigns["t36"]["status"] == "preparing"
+    env.policy = changed
+    code, rep = env.run()  # another scaffold now: the old trial is still finished under its own policy
+    assert code == 0 and rep["decision"] == "resume" and env.api.campaigns["t36"]["status"] == "running", rep
+    trial_file = env.w.tmp / "run3" / "resume-t36-run3" / "trials" / "t36.json"
+    assert json.loads(trial_file.read_text())["approved"] == RP.load(changed).line()
+
+
+def test_a_short_run_leaves_nothing_that_blocks_the_next(env: Env, tmp_path: Path) -> None:
+    out = tmp_path / "same-out"
+    good = env.policy
+    env.policy = write_policy(subdir(tmp_path, "s"), size=12, new=10)
+    code, rep = env.run(out=out)
+    assert code == 3 and rep["decision"] == "short" and (out / "root-t36-run1" / "auto.json").is_file()
+    env.policy = good
+    code, rep = env.run(out=out)
+    assert code == 0 and rep["decision"] == "post" and (out / "root-t36-run2" / "plans").is_dir(), rep
+
+
+def test_an_explicit_zero_of_science_slots_is_zero() -> None:
+    assert T.slots_of({"science_slots": 0, "slots": 10}) == 0
+    assert T.slots_of({"science_slots": {"avg": 0}, "slots": {"avg": 10}}) == 0
+    assert T.slots_of({"slots": 10}) == 10
+    t = T.compute(draining(10, 1), {"now": {"science_slots": 0, "slots": 10}, "buckets": []}, now=T0, limits=LIMITS)
+    assert t.slots == 0 and t.rate_projected == 0

@@ -110,9 +110,10 @@ def _num(x: object, key: str = "avg") -> float:
 
 
 def slots_of(m: Mapping[str, Any]) -> float:
-    """A sample's or a bucket's science slots (else its slots)."""
-    v = _num(m.get("science_slots"))
-    return v if v > 0 else _num(m.get("slots"))
+    """A sample's or a bucket's science slots; its slots only when it has no `science_slots` field (an explicit 0 is
+    no science capacity, not a reason to count the general slots)."""
+    v = m.get("science_slots")
+    return _num(v) if v is not None else _num(m.get("slots"))
 
 
 @dataclass(frozen=True)
