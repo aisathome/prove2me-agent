@@ -528,7 +528,12 @@ class Run:
         if not extra:
             return base
         merged = a.out / "selections"
-        merged.mkdir(parents=True, exist_ok=True)
+        if merged.is_symlink() or merged.is_file():
+            merged.unlink()
+        # Made anew each run: an earlier run's links may point into its own fetched folders, removed since (rmtree
+        # removes the links, never what they point at).
+        shutil.rmtree(merged, ignore_errors=True)
+        merged.mkdir(parents=True)
         for d in [*given, *extra.values()]:
             link = merged / d.name
             if not link.exists():

@@ -23,7 +23,7 @@ from typing import Any, cast
 
 import pytest
 from test_auto import NOW, World, tid
-from test_replenish import T0, TRIGGER_ONLY, Env, policy_doc, write_policy
+from test_replenish import T0, TRIGGER_ONLY, Env, failed_t36, policy_doc, write_policy
 
 from prove2me_agent.replenish import cli as rcli
 from prove2me_agent.replenish import policy as RP
@@ -703,7 +703,7 @@ def test_a_pointer_whose_inputs_do_not_check_out_is_refused(w: World, tmp_path: 
     st.put(CS.inputs_key(sha), odd)
     odd_ptr = {**inp, "sha256": sha, "key": CS.inputs_key(sha), "bytes": len(odd), "files": 2}
     st.put("catalog/latest.json", json.dumps({**ptr, "inputs": odd_ptr}).encode())
-    with pytest.raises(CS.CatalogStoreError, match="a path the archive may not hold: 'selections/2000-01-01/notes"):
+    with pytest.raises(CS.CatalogStoreError, match="a path the inputs may not hold: 'selections/2000-01-01/notes"):
         CS.fetch(st, tmp_path / "e" / "cat", T0, tmp_path / "e" / "inp")
     assert not (tmp_path / "e" / "inp").exists()
 
@@ -739,3 +739,77 @@ def test_a_run_selects_with_only_the_store_and_records_what_it_took(env: Env) ->
     assert not [d for d in run.glob("catalog-*") if d.is_dir()]  # the fetched folders are gone once auto read them
     code, rep = env.run(catalog=None, catalog_from_store=True)  # given flags win
     assert code == 0 and rep["catalog_store"]["inputs"]["used"] == [], rep
+
+
+def test_a_selection_folder_without_its_selection_json_is_refused_both_ways(w: World, tmp_path: Path) -> None:
+    with pytest.raises(CS.CatalogStoreError, match=r"selections/2000-01-09: no selection\.json"):
+        CS.check_input_layout(
+            ["selections", "selections/2000-01-09", "selections/2000-01-09/mirror", "selections/2000-01-09/mirror/a"],
+            ["selections/2000-01-09/mirror/a"],
+        )
+    st = DirStore(tmp_path / "store")
+    ptr = publish_all(st, w)
+    odd = tar_of([reg("leaves.jsonl"), reg("selections/2000-01-09/mirror/a.lean")])
+    sha = hashlib.sha256(odd).hexdigest()
+    st.put(CS.inputs_key(sha), odd)
+    inp = {**ptr["inputs"], "sha256": sha, "key": CS.inputs_key(sha), "bytes": len(odd), "files": 2}
+    st.put("catalog/latest.json", json.dumps({**ptr, "inputs": inp}).encode())
+    with pytest.raises(CS.CatalogStoreError, match=r"selections/2000-01-09: no selection\.json"):
+        CS.fetch(st, tmp_path / "a" / "cat", T0, tmp_path / "a" / "inp")
+    assert not (tmp_path / "a" / "inp").exists()
+
+
+def test_inputs_over_the_readers_limits_are_refused_before_anything_is_written(
+    w: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s3 = FakeS3()
+    use_store(monkeypatch, s3)
+    n = len(CS.input_entries((w.root / "leaves.jsonl").read_bytes(), w.root / "raw", None))
+    args = ["catalog-publish", "--catalog", str(w.catalog), "--registry", str(w.root / "leaves.jsonl")]
+    args += ["--selections", str(w.root / "raw")]
+    monkeypatch.setattr(CS, "MAX_FILES", n - 1)
+    with pytest.raises(SystemExit, match=f"inputs.tar.gz: {n} files, over the {n - 1} a reader takes"):
+        select_cli.main(args)
+    monkeypatch.setattr(CS, "MAX_FILES", n)
+    monkeypatch.setattr(CS, "MAX_UNPACKED_BYTES", 1000)
+    with pytest.raises(SystemExit, match="more than the 1000 bytes a reader takes"):
+        select_cli.main(args)
+    assert s3.objects == {}
+    monkeypatch.undo()
+    use_store(monkeypatch, s3)
+    assert select_cli.main(args) == 0  # within the limits: published, and every reader takes it
+    assert CS.fetch(s3, w.tmp / "got" / "cat", T0, w.tmp / "got" / "inp").inputs is not None
+
+
+def test_publish_refuses_inputs_with_personal_data_or_a_selection_that_is_not_utf8(w: World) -> None:
+    sel = w.root / "raw" / "2000-01-01" / "selection.json"
+    good = sel.read_bytes()
+    base = ["catalog-publish", "--catalog", str(w.catalog), "--selections", str(w.root / "raw"), "--dry-run"]
+    doc = json.loads(good)
+    doc["note"] = "ask someone@example.org"
+    sel.write_text(json.dumps(doc))
+    with pytest.raises(SystemExit, match=r"personal data: selections/2000-01-01/selection\.json: email"):
+        select_cli.main(base)
+    sel.write_bytes(b"\xef\xbb\xbf" + good)  # a BOM: not what the selection's readers take
+    with pytest.raises(SystemExit, match=r"the inputs: .*BOM"):
+        select_cli.main(base)
+    sel.write_bytes(json.dumps(json.loads(good)).encode("utf-16"))
+    with pytest.raises(SystemExit, match="the inputs: 'utf-8' codec can't decode"):
+        select_cli.main(base)
+
+
+def test_runs_that_reuse_their_out_folder_rebuild_the_merged_selections(env: Env, tmp_path: Path) -> None:
+    publish_all(env.store, env.w)
+    assert env.run(catalog=None, catalog_from_store=True, registry=None, selections=None)[0] == 0  # posts t36
+    failed_t36(env.api)
+    out = tmp_path / "same-out"
+    for _ in range(2):  # the second run meets the first's links, into a fetched folder removed since
+        code, rep = env.run(
+            out=out, dry_run=True, catalog=None, catalog_from_store=True, registry=None, selections=None
+        )
+        assert code == 0 and rep["decision"] == "post", rep
+        assert rep["selections_from_bundles"] == ["2000-01-08-t36"]
+        assert rep["catalog_store"]["inputs"]["used"] == ["registry", "selections"]
+    links = sorted(p.name for p in (out / "selections").iterdir())
+    assert "2000-01-08-t36" in links and "2000-01-05-t35mh" in links
+    assert all(p.is_symlink() for p in (out / "selections").iterdir())

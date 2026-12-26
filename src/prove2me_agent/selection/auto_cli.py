@@ -286,21 +286,38 @@ def _store_errors() -> tuple[type[BaseException], ...]:
 
 
 def packed_inputs(a: argparse.Namespace) -> CS.Packed | None:
-    """`catalog-publish`: the other inputs given, checked as `auto` reads them and packed; None when none is given."""
+    """`catalog-publish`: the other inputs given, checked as `auto` reads them (the register's bytes read once: the
+    ones checked are the ones packed; each selection.json UTF-8 text holding an object), screened for personal data
+    (`common.pii`, as the replenisher screens a root: the snapshot goes into the store), and packed; None when none
+    is given."""
+    from prove2me_agent.common import pii
+
     if a.registry is None and a.selections is None and a.taken_seed is None and a.state is None:
         return None
     registry: bytes | None = None
     try:
         if a.registry is not None:
-            registry = a.registry.read_bytes()
-            Registry(a.registry)
+            registry = raw = a.registry.read_bytes()
+            with tempfile.TemporaryDirectory(prefix="p2m-register-") as t:
+                (Path(t) / "leaves.jsonl").write_bytes(raw)
+                Registry(Path(t) / "leaves.jsonl")
         taken = T.from_seed(a.taken_seed) if a.taken_seed else T.from_state(a.state) if a.state else None
         p = CS.packed_inputs(registry, a.selections, taken)
         for name, data in p.files:
-            if name.endswith("/selection.json") and not isinstance(json.loads(data), dict):
+            if name.endswith("/selection.json") and not isinstance(json.loads(data.decode("utf-8")), dict):
                 raise ValueError(f"{name}: not an object")
     except (OSError, ValueError, RegistryError, CS.CatalogStoreError) as e:
         raise SystemExit(f"catalog-publish: the inputs: {e}") from None
+    found = [
+        f"{name}: {' '.join(str(v) for v in h.values())}"
+        for name, data in p.files
+        for h in pii.hits(data.decode("utf-8", errors="replace"))
+    ]
+    if found:
+        more = f" (and {len(found) - 3} more)" if len(found) > 3 else ""
+        raise SystemExit(
+            f"catalog-publish: the inputs hold what looks like personal data: {'; '.join(found[:3])}{more}"
+        )
     return p
 
 
