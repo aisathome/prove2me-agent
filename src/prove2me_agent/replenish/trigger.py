@@ -3,7 +3,8 @@
 
 A leaf is a (campaign, leaf) pair by the tasks' labels (`trial`, else `campaign`; and `leaf`), not by task id: an
 outline that is tried again (`-s2`) is the same leaf. A leaf is open while any of its tasks is (queued or leased); it
-finished when its last task ended (the latest `finished_at`, else `updated_at`).
+finished when its last task ended (the latest `finished_at`, else `updated_at`). A submit task (`p2m-submit`) is no
+leaf's: it waits on prove2me, not on a GPU.
 
 - unfinished: the open leaves.
 - measured rate: the leaves that finished in the last MEASURE_H hours, per hour.
@@ -38,6 +39,8 @@ MIN_SLOT_HOURS = 12.0
 MIN_LEAVES = 3
 QUEUE_EMPTY = "queue_empty"
 TRIAL = re.compile(r"^t(\d+)$")
+SUBMIT_KIND = "p2m-submit"  # runtime.submit's (that module needs the harness; a trigger-only run imports none)
+SUBMIT_ROLE = "submit"
 _FRAC = re.compile(r"(\.\d{1,6})\d*")
 Key = tuple[str, str]
 
@@ -75,11 +78,17 @@ class Leaf:
     end: dt.datetime | None = None
 
 
+def is_submit(t: Mapping[str, Any]) -> bool:
+    """A submit task (`p2m-submit`, role `submit`, id `<trial>-<leaf>-submit-<hex>`): it waits on prove2me's verdict
+    and runs on no GPU, so it is no trial leaf, open or finished."""
+    return t.get("kind") == SUBMIT_KIND or t.get("role") == SUBMIT_ROLE or "-submit-" in str(t.get("id") or "")
+
+
 def leaves(tasks: Iterable[Mapping[str, Any]]) -> dict[Key, Leaf]:
     out: dict[Key, Leaf] = {}
     for t in tasks:
         k = leaf_key(t)
-        if k is None:
+        if k is None or is_submit(t):
             continue
         lf = out.setdefault(k, Leaf())
         if is_open(t):
