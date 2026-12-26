@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The catalog as a snapshot in the store (selection/catalog_store.py): `p2m-select catalog-publish`, and
-`--catalog-from-store` in `p2m-select auto` and `p2m-replenish run`, against a fake S3 and the folder store.
+"""The catalog as a snapshot in the store (selection/catalog_store.py), with the selection's other inputs (the
+register, the earlier selections, the taken seed): `p2m-select catalog-publish`, and `--catalog-from-store` in
+`p2m-select auto` and `p2m-replenish run`, against a fake S3 and the folder store.
 
 The catalog is test_auto's synthetic one; the replenisher's world is test_replenish's (the next trial is t36, and
 its clock, T0, is 2000-01-08 09:00 UTC)."""
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from test_auto import NOW, World
+from test_auto import NOW, World, tid
 from test_replenish import T0, TRIGGER_ONLY, Env, policy_doc, write_policy
 
 from prove2me_agent.replenish import cli as rcli
@@ -499,3 +500,242 @@ def test_the_manifest_hashes_every_file(w: World) -> None:
     man = CS.manifest(p, {"asof": "x", "rev": "y", "complete": True, "rows": 8})
     assert man["catalog"] == {"asof": "x", "rev": "y", "complete": True}
     assert all(x["sha256"] == hashlib.sha256((w.catalog / x["path"]).read_bytes()).hexdigest() for x in man["list"])
+
+
+# ---------------------------------------------------------------------- the selection's other inputs
+
+
+def seed_file(w: World, ids: list[str]) -> Path:
+    p = w.tmp / "seed.json"
+    p.write_text(json.dumps(ids))
+    return p
+
+
+def publish_all(st: CS.Writer, w: World, taken: list[str] | None = None, at: str = PUBLISHED) -> Json:
+    reg = (w.root / "leaves.jsonl").read_bytes()
+    inputs = CS.packed_inputs(reg, w.root / "raw", taken)
+    p = CS.packed(w.catalog)
+    meta = json.loads((w.catalog / "meta.json").read_text())
+    return CS.publish(st, p, meta, at, None, lambda _m: None, inputs)
+
+
+def bare_store_argv(w: World, *extra: str) -> list[str]:
+    """`auto --catalog-from-store` with no --registry and no --selections: the snapshot gives them."""
+    argv = from_store_argv(w, *extra)
+    for flag in ("--registry", "--selections"):
+        i = argv.index(flag)
+        argv = [*argv[:i], *argv[i + 2 :]]
+    return argv
+
+
+def test_the_inputs_hold_only_what_auto_reads_and_pack_the_same_way(w: World, tmp_path: Path) -> None:
+    raw = w.root / "raw"
+    (raw / "2000-01-01" / "api_pages.json.gz").write_bytes(b"a trial's other files")
+    (raw / "2000-01-09").mkdir()  # a folder without a selection.json: not a selection
+    (raw / "2000-01-09" / "summary.json").write_text("{}")
+    (raw / "notes.md").write_text("x")
+    names = [n for n, _ in CS.selection_files(raw)]
+    want = sorted(
+        f"selections/{p.relative_to(raw).as_posix()}"
+        for p in raw.rglob("*")
+        if p.is_file() and (p.name == "selection.json" or "mirror" in p.relative_to(raw).parts)
+    )
+    assert sorted(names) == want and len({n.split("/")[1] for n in names}) == 5
+    a = CS.packed_inputs(b"{}\n", raw, ["b", "a", "a"])
+    assert a.key == f"catalog/sha256-{a.sha256}/inputs.tar.gz" and a.data[4:8] == b"\0\0\0\0"
+    assert dict(a.files)["taken-seed.json"] == b'[\n"a",\n"b"\n]\n'  # export-taken's format
+    copy = tmp_path / "copy"
+    shutil.copytree(raw, copy)
+    for p in copy.rglob("*"):
+        os.utime(p, (1_000_000_000, 1_000_000_000))
+    assert CS.packed_inputs(b"{}\n", copy, ["a", "b"]).data == a.data
+    assert CS.parts_of([n for n, _ in a.files]) == ["registry", "selections", "taken_seed"]
+    (copy / "2000-01-01" / "mirror" / "link.lean").symlink_to(copy / "2000-01-01" / "selection.json")
+    with pytest.raises(CS.CatalogStoreError, match="links are not packed"):
+        CS.selection_files(copy)
+    with pytest.raises(CS.CatalogStoreError, match=r"no <name>/selection\.json"):
+        CS.selection_files(tmp_path / "copy" / "2000-01-09")
+    with pytest.raises(CS.CatalogStoreError, match="no input to pack"):
+        CS.packed_inputs(None, None, None)
+
+
+def test_publish_writes_the_inputs_after_the_catalog_and_before_the_pointer(
+    w: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    s3 = FakeS3()
+    use_store(monkeypatch, s3)
+    seed = seed_file(w, [tid(1)])
+    args = ["catalog-publish", "--catalog", str(w.catalog), "--registry", str(w.root / "leaves.jsonl")]
+    args += ["--selections", str(w.root / "raw"), "--taken-seed", str(seed)]
+    assert select_cli.main(args) == 0
+    ptr = cast(Json, json.loads(capsys.readouterr().out))
+    sha = CS.packed(w.catalog).sha256
+    inp = CS.packed_inputs((w.root / "leaves.jsonl").read_bytes(), w.root / "raw", [tid(1)])
+    assert [k for m, k, _h in s3.log if m == "PUT"] == [
+        f"catalog/sha256-{sha}/catalog.tar.gz",
+        f"catalog/sha256-{sha}/manifest.json",
+        f"catalog/sha256-{inp.sha256}/inputs.tar.gz",
+        f"catalog/sha256-{inp.sha256}/manifest.json",
+        "catalog/latest.json",
+    ]
+    assert ptr["schema"] == "p2m-catalog-pointer/1" and ptr["sha256"] == sha
+    assert ptr["inputs"] == {
+        "sha256": inp.sha256,
+        "key": inp.key,
+        "bytes": len(inp.data),
+        "files": len(inp.files),
+        "parts": ["registry", "selections", "taken_seed"],
+    }
+    man = cast(Json, json.loads(s3.objects[f"catalog/sha256-{inp.sha256}/manifest.json"]))
+    assert man["schema"] == "p2m-selection-inputs-manifest/1" and len(man["list"]) == len(inp.files)
+    assert select_cli.main([*args, "--dry-run"]) == 0  # the same bytes again: the same snapshot
+    out = capsys.readouterr()
+    assert json.loads(out.out)["inputs"] == ptr["inputs"] and "inputs (registry, selections, taken_seed)" in out.err
+
+
+def test_publish_packs_the_states_taken_and_refuses_inputs_auto_cannot_read(
+    w: World, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "history.json.gz").write_bytes(gzip.compress(json.dumps({"taken": [tid(2), tid(1)]}).encode()))
+    base = ["catalog-publish", "--catalog", str(w.catalog), "--dry-run"]
+    assert select_cli.main([*base, "--state", str(state)]) == 0
+    assert json.loads(capsys.readouterr().out)["inputs"]["parts"] == ["taken_seed"]
+    with pytest.raises(SystemExit) as e:  # argparse: one seed
+        select_cli.main([*base, "--state", str(state), "--taken-seed", str(seed_file(w, []))])
+    assert e.value.code == 2
+    bad_reg = tmp_path / "leaves.jsonl"
+    bad_reg.write_text("{not json\n")
+    bad_seed = seed_file(w, [])
+    bad_seed.write_text('{"taken": []}')
+    bad_sel = tmp_path / "raw" / "2000-01-01"
+    bad_sel.mkdir(parents=True)
+    (bad_sel / "selection.json").write_text("[1]")
+    for flag, path, said in (
+        ("--registry", bad_reg, "the inputs: "),
+        ("--registry", tmp_path / "none.jsonl", "the inputs: .*No such file"),
+        ("--taken-seed", bad_seed, "not a JSON list of theorem ids"),
+        ("--selections", tmp_path / "raw", "selection.json: not an object"),
+        ("--selections", tmp_path / "none", "not a folder"),
+        ("--state", tmp_path, "no history.json.gz"),
+    ):
+        with pytest.raises(SystemExit, match=f"catalog-publish: .*{said}"):
+            select_cli.main([*base, flag, str(path)])
+
+
+def test_auto_takes_the_inputs_it_was_not_given_from_the_snapshot(
+    w: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    st = DirStore(tmp_path / "store")
+    ptr = publish_all(st, w, taken=[tid(1)])
+    use_store(monkeypatch, st)
+    seed = seed_file(w, [tid(1)])
+    assert select_cli.main(w.argv("--dry-run", "--taken-seed", str(seed))) == 0
+    by_folder = w.report()
+    shutil.rmtree(w.out)
+    assert select_cli.main(bare_store_argv(w, "--dry-run")) == 0
+    rep = w.report()
+    assert rep["catalog_store"]["inputs"] == {
+        **{k: ptr["inputs"][k] for k in ("sha256", "key", "files", "parts")},
+        "used": ["registry", "selections", "taken_seed"],
+    }
+    assert {k: v for k, v in rep.items() if k != "catalog_store"} == by_folder  # the same selection
+    assert rep["taken"]["only_in_old_state"] == [tid(1)]
+    shutil.rmtree(w.out)
+    # Given flags win: the register and the seed given here, the selections from the snapshot.
+    other = seed_file(w, [])
+    argv = bare_store_argv(w, "--dry-run", "--registry", str(w.root / "leaves.jsonl"), "--taken-seed", str(other))
+    assert select_cli.main(argv) == 0
+    rep = w.report()
+    assert rep["catalog_store"]["inputs"]["used"] == ["selections"] and rep["taken"]["only_in_old_state"] == []
+
+
+def test_a_root_written_from_the_snapshots_inputs_is_the_folders(
+    w: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    st = DirStore(tmp_path / "store")
+    publish_all(st, w)
+    use_store(monkeypatch, st)
+    replay = ("--replay", "--recheck-from", str(w.recorded()))
+
+    def tree() -> dict[str, bytes]:
+        return {p.relative_to(w.out).as_posix(): p.read_bytes() for p in w.out.rglob("*") if p.is_file()}
+
+    assert select_cli.main(w.argv(*replay)) == 0
+    by_folder = tree()
+    shutil.rmtree(w.out)
+    assert select_cli.main(bare_store_argv(w, *replay)) == 0
+    by_store = tree()
+    assert by_store.keys() == by_folder.keys() and any(k.startswith("raw/2000-01-05-t35mh/mirror/") for k in by_store)
+    assert {k: v for k, v in by_store.items() if k != "auto.json"} == {
+        k: v for k, v in by_folder.items() if k != "auto.json"
+    }
+
+
+def test_a_pointer_whose_inputs_do_not_check_out_is_refused(w: World, tmp_path: Path) -> None:
+    st = DirStore(tmp_path / "store")
+    ptr = publish_all(st, w)
+    inp = cast(Json, ptr["inputs"])
+    got = CS.fetch(st, tmp_path / "plain", T0)  # inputs not asked for: the catalog alone
+    assert got.inputs is None and got.take(registry=None, selections=None, taken=False) == {}
+    cases: list[tuple[object, str]] = [
+        ({**inp, "key": "catalog/elsewhere.tar.gz"}, "inputs: key"),
+        ({**inp, "sha256": "x"}, "inputs: sha256 'x' is not a sha256"),
+        ({**inp, "files": 0}, "inputs: files 0 is not a positive count"),
+        ({**inp, "parts": ["selections", "registry"]}, "inputs: parts"),
+        ({**inp, "parts": []}, "inputs: parts"),
+        ({**inp, "parts": ["registry", "selections", "taken_seed"]}, "it holds .*, the pointer says"),
+        ({**inp, "files": inp["files"] + 1}, "files, the pointer says"),
+        ("x", "inputs: not an object"),
+    ]
+    for bad, said in cases:
+        st.put("catalog/latest.json", json.dumps({**ptr, "inputs": bad}).encode())
+        with pytest.raises(CS.CatalogStoreError, match=said):
+            CS.fetch(st, tmp_path / "c" / said[:6] / "cat", T0, tmp_path / "c" / said[:6] / "inp")
+    st.put("catalog/latest.json", json.dumps(ptr).encode())
+    (st.root / inp["key"]).unlink()
+    with pytest.raises(CS.CatalogStoreError, match=r"inputs\.tar\.gz: named by catalog/latest\.json but not"):
+        CS.fetch(st, tmp_path / "d" / "cat", T0, tmp_path / "d" / "inp")
+    # A tarball of the inputs that holds a path the layout has no place for is refused before it is unpacked.
+    odd = tar_of([reg("leaves.jsonl"), reg("selections/2000-01-01/notes.md")])
+    sha = hashlib.sha256(odd).hexdigest()
+    st.put(CS.inputs_key(sha), odd)
+    odd_ptr = {**inp, "sha256": sha, "key": CS.inputs_key(sha), "bytes": len(odd), "files": 2}
+    st.put("catalog/latest.json", json.dumps({**ptr, "inputs": odd_ptr}).encode())
+    with pytest.raises(CS.CatalogStoreError, match="a path the archive may not hold: 'selections/2000-01-01/notes"):
+        CS.fetch(st, tmp_path / "e" / "cat", T0, tmp_path / "e" / "inp")
+    assert not (tmp_path / "e" / "inp").exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "ok"),
+    [
+        ("leaves.jsonl", True),
+        ("taken-seed.json", True),
+        ("selections", True),
+        ("selections/2000-01-01", True),
+        ("selections/2000-01-01/selection.json", True),
+        ("selections/2000-01-01/mirror/Definitions/Def_X.lean", True),
+        ("selections/2000-01-01/notes.md", False),
+        ("selections/.hidden/selection.json", False),
+        ("meta.json", False),
+        ("other/leaves.jsonl", False),
+    ],
+)
+def test_the_inputs_layout(name: str, ok: bool) -> None:
+    assert CS.input_path_ok(name) is ok
+
+
+def test_a_run_selects_with_only_the_store_and_records_what_it_took(env: Env) -> None:
+    ptr = publish_all(env.store, env.w)
+    code, rep = env.run(catalog=None, catalog_from_store=True, registry=None, selections=None)
+    assert code == 0 and rep["decision"] == "post" and rep["trial"] == "t36", rep
+    assert rep["catalog_store"]["inputs"]["used"] == ["registry", "selections"]
+    assert rep["catalog_store"]["inputs"]["sha256"] == ptr["inputs"]["sha256"]
+    run = env.w.tmp / "run1"
+    auto_json = cast(Json, json.loads((run / "root-t36-run1" / "auto.json").read_text()))
+    assert auto_json["catalog_store"]["inputs"]["sha256"] == ptr["inputs"]["sha256"]
+    assert not [d for d in run.glob("catalog-*") if d.is_dir()]  # the fetched folders are gone once auto read them
+    code, rep = env.run(catalog=None, catalog_from_store=True)  # given flags win
+    assert code == 0 and rep["catalog_store"]["inputs"]["used"] == [], rep

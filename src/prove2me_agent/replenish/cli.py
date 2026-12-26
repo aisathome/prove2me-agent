@@ -39,7 +39,8 @@ def _parser() -> argparse.ArgumentParser:
     src.add_argument(
         "--catalog-from-store",
         action="store_true",
-        help="the catalog's current snapshot in the store (p2m-select catalog-publish), fetched when a run selects",
+        help="the catalog's current snapshot in the store (p2m-select catalog-publish), fetched when a run selects; "
+        "the register, selections and taken seed it holds are used when not given",
     )
     p.add_argument("--out", type=Path, required=True, help="the run's folder: replenish.json, the task list, the root")
     p.add_argument("--cache", type=Path, help="p2m-select auto --cache (the lookup cache and definitions)")
