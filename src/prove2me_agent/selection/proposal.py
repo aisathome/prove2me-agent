@@ -12,6 +12,15 @@ A plan is written only for leaves whose status, submissions and decompositions w
 refresh within the last SHORTLIST_MAX_AGE_MIN minutes and show them still open, unsubmitted and unreduced. A dry run
 writes everything marked as a dry run and needs no refresh.
 
+A disproof selection (`selection.disproof_lane`) records `rules.disproof_lane` true and its fill order as the
+shortlist's (`["shortlist"]`), counts every class it can take in `filled`, keeps each leaf's check with its reading
+(`reading.false_risk_check`), lists the counterexamples in proposal.md and says in its plans' texts that the leaves'
+statements were judged false. Its leaves go into the same two plans by class (easy and moderate: the default lane;
+moderate-hard and hard: the hard lane). Every other selection's record, text and plans are as they were.
+
+A trial with no default-lane leaf (any selection) gets a main plan with only the calibration block: no default-lane
+selection is written for it, and the poster reads the selection file of every block, an empty one included.
+
 The record's `compute` is the trial's leaves by part (the calibration leaf, the default lane, the moderate-hard
 leaves), each with its scaffolds and case cap; proposal.md states it in the unit each scaffold counts
 (`runtime/compute.py`): GPU-h for a minute scaffold, completion tokens (and the time backstop) for a token scaffold,
@@ -124,7 +133,7 @@ def leaf_record(x: Candidate, lane: str, existing: dict[str, str]) -> LeafRecord
 
 def reserve_lane(x: Candidate) -> str:
     """A reserve's lane: the one its class would run in."""
-    return "hard-reserve" if choose.is_mh(x) else "default-reserve"
+    return "hard-reserve" if choose.runs_hard(x) else "default-reserve"
 
 
 def selection_record(s: Settings, result: Result, existing: dict[str, str], asof: str, dry_run: bool) -> dict[str, Any]:
@@ -132,7 +141,9 @@ def selection_record(s: Settings, result: Result, existing: dict[str, str], asof
     a = result["assign"]
     chosen = a["default"] + result["moderate_hard"]
     by_class = Counter(rd["class"] for x in chosen if (rd := x["reading"]))
-    return {
+    disproof = s.disproof_lane
+    classes = rubric.DISPROOF_CLASSES if disproof else choose.FILL_ORDER
+    rec: dict[str, Any] = {
         "schema": "p2m-proposal/1",
         "trial": s.trial,
         "date": s.date,
@@ -144,7 +155,7 @@ def selection_record(s: Settings, result: Result, existing: dict[str, str], asof
             "submissions_out": s.rule,
             "leaves": s.size,
             "per_source": s.per_source,
-            "fill_order": list(choose.FILL_ORDER),
+            "fill_order": ["shortlist"] if disproof else list(choose.FILL_ORDER),
             "reserves": s.reserves,
             "per_ns": s.per_ns,
             "per_ns_proven": s.per_ns_proven,
@@ -165,11 +176,14 @@ def selection_record(s: Settings, result: Result, existing: dict[str, str], asof
         },
         "leaves": [leaf_record(x, "default", existing) for x in a["default"]],
         "reserves": [leaf_record(x, reserve_lane(x), existing) for x in a["reserves"]],
-        "filled": {c: by_class[c] for c in choose.FILL_ORDER},
+        "filled": {c: by_class[c] for c in classes},
         "shortfall": max(0, s.size - len(chosen)),
         "moderate_hard": [leaf_record(x, "hard", existing) for x in result["moderate_hard"]],
         "compute": compute_parts(s, len(a["default"]), len(result["moderate_hard"])),
     }
+    if disproof:
+        rec["rules"]["disproof_lane"] = True
+    return rec
 
 
 def compute_parts(s: Settings, lane_leaves: int, mh_leaves: int) -> list[dict[str, Any]]:
@@ -241,6 +255,7 @@ def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
     before orphans), and the moderate-hard leaves, in the poster's plan format (runtime/data/plan.schema.json): each
     under its own lane's scaffold, pins and case cap, the calibration leaf's cap on its block."""
     folder = f"{s.date}-t{s.trial}"
+    disproof = bool(sel["rules"].get("disproof_lane"))
     xs: list[Any] = sorted(sel["leaves"], key=lambda x: (-CLASS_RANK[x["reading"]["class"]], x["orphan"]))
     lanes = s.raw["lanes"]
     cal = s.raw["calibration"]
@@ -249,8 +264,10 @@ def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
             **_plan_head(s, lanes["default"]),
             "case_cap": {"gpu_h": lanes["default"]["case_cap_gpu_h"]},
             "per_source": s.per_source,
-            "text": f"Trial {s.trial} runs scaffold {lanes['default']['scaffold']} on {len(xs)} easy or moderate open "
-            "leaves (the default lane) and the calibration leaf." + _token_caps(lanes["default"], "the default lane's"),
+            "text": f"Trial {s.trial} runs scaffold {lanes['default']['scaffold']} on {len(xs)} "
+            + (DISPROOF_WHAT if disproof else "easy or moderate open leaves (the default lane)")
+            + " and the calibration leaf."
+            + _token_caps(lanes["default"], "the default lane's"),
             "blocks": [
                 {
                     "group": "calibration",
@@ -273,6 +290,11 @@ def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
             ],
         }
     }
+    if not xs:
+        # no default-lane leaf: no block for one. A trial with no such leaf writes no default-lane selection, and the
+        # poster reads a block's selection file even when the block names no leaf
+        blocks: list[Any] = out[f"t{s.trial}.json"]["blocks"]
+        del blocks[1:]
     mh: list[Any] = sel["moderate_hard"]
     # The campaign's label names the main plan's scaffold first and a part's in parentheses, whichever is posted
     # first. With no default-lane leaf, the moderate-hard leaves are the trial and the calibration leaf is the part.
@@ -287,14 +309,15 @@ def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
         )
     if mh:
         mh_scaffold = lanes["moderate_hard"]["scaffold"]
+        mh_what = DISPROOF_HARD_WHAT if disproof else "moderate-hard leaves"
         out[f"t{s.trial}-mh.json"] = {
             **_plan_head(s, lanes["moderate_hard"]),
             "case_cap": {"gpu_h": lanes["moderate_hard"]["case_cap_gpu_h"]},
             **({} if mh_main else {"campaign_part": lanes["moderate_hard"]["campaign_part"]}),
             "text": (
-                f"Trial {s.trial} runs scaffold {mh_scaffold} on {len(mh)} moderate-hard leaves (the main lane)."
+                f"Trial {s.trial} runs scaffold {mh_scaffold} on {len(mh)} {mh_what} (the main lane)."
                 if mh_main
-                else f"Trial {s.trial}'s moderate-hard leaves ({len(mh)}) on scaffold {mh_scaffold}."
+                else f"Trial {s.trial}'s {mh_what} ({len(mh)}) on scaffold {mh_scaffold}."
             )
             + _token_caps(lanes["moderate_hard"], "a leaf's"),
             "blocks": [
@@ -313,6 +336,10 @@ def plans(s: Settings, sel: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
+DISPROOF_WHAT = "open leaves whose statements, as written, a check judged false (the disproof lane)"
+DISPROOF_HARD_WHAT = "disproof-lane leaves with a moderate-hard or hard reading"
+
+
 def per_source_text(n: int) -> str:
     return "one leaf per source" if n == 1 else f"at most {n} easy or moderate leaves per source"
 
@@ -320,6 +347,8 @@ def per_source_text(n: int) -> str:
 def markdown(sel: dict[str, Any]) -> str:
     """proposal.md: what was searched, what was chosen and why, for the person who approves it."""
     s = sel["search"]
+    disproof = bool(sel["rules"].get("disproof_lane"))
+    per = sel["rules"]["per_source"]
     chosen: list[dict[str, Any]] = sel["leaves"] + sel["moderate_hard"]
     lines = [
         f"# Trial {sel['trial']} selection ({sel['mode']})",
@@ -337,7 +366,12 @@ def markdown(sel: dict[str, Any]) -> str:
         "",
         f"## Leaves ({len(chosen)} of {sel['rules']['leaves']}, shortfall {sel['shortfall']})",
         "",
-        f"Filled easy first, then moderate, then moderate-hard, {per_source_text(sel['rules']['per_source'])}: "
+        (
+            "Disproof lane: only the catalog's shortlist of statements a check judged false with a counterexample, "
+            f"the shortest disproof first, then not uncertain first, at most {per} per source: "
+            if disproof
+            else f"Filled easy first, then moderate, then moderate-hard, {per_source_text(per)}: "
+        )
         + ", ".join(f"{n} {c}" for c, n in sel["filled"].items())
         + ".",
         "",
@@ -352,6 +386,18 @@ def markdown(sel: dict[str, Any]) -> str:
             f"| {x['leaf_id']} | {x['theorem_name']} | {x['reading']['class']} | {x['created_by']} | "
             f"{x['source']} | {note} |"
         )
+    if disproof:
+        lines += [
+            "",
+            "## Counterexamples",
+            "",
+            "| leaf | effort | uncertain | slip | counterexample |",
+            "|---|---|---|---|---|",
+        ]
+        for x in chosen + sel["reserves"]:
+            c: dict[str, Any] = x["reading"].get("false_risk_check") or {}
+            ce = " ".join(str(c.get("counterexample", "")).split()).replace("|", "\\|")
+            lines.append(f"| {x['leaf_id']} | {c.get('effort')} | {c.get('uncertain')} | {c.get('slip')} | {ce} |")
     if sel.get("compute"):  # a record written before it has none
         lines += [
             "",

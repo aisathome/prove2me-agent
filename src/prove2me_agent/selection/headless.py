@@ -33,7 +33,7 @@ from . import api, proposal, readers
 from .cache import Cache
 from .pipeline import Result, Run
 from .settings import Settings
-from .shapes import Candidate, ReadingRecord, Row, Snapshot
+from .shapes import Candidate, FalseRiskCheck, ReadingRecord, Row, Snapshot
 from .state import State
 from .store import read_json, utcnow, write_json, write_text
 
@@ -75,6 +75,8 @@ def result_record(res: Result) -> dict[str, Any]:
     out["usable"] = [x["theorem_id"] for x in res["usable"]]
     out["unreadable"] = res.get("unreadable", {})
     out["unchecked"] = res.get("unchecked", [])
+    if res.get("disproof_lane"):
+        out["disproof_lane"] = True  # which rule chose it: `write` refuses settings of the other
     return out
 
 
@@ -104,6 +106,7 @@ def run(
     backlog: list[str] | None = None,
     extra_rows: Mapping[str, Row] | None = None,
     extra_readings: Mapping[str, ReadingRecord] | None = None,
+    false_checks: Mapping[str, FalseRiskCheck] | None = None,
 ) -> dict[str, Any]:
     """One attempt at the run in `out` (a new one, or the resumption of an earlier one). Returns the dry-run
     selection record. `budget` is what this attempt may spend (the earlier attempts' requests already taken off)."""
@@ -130,6 +133,7 @@ def run(
         backlog=list(backlog or []),
         extra_rows=dict(extra_rows or {}),
         extra_readings=dict(extra_readings or {}),
+        false_checks=dict(false_checks or {}),
     )
     r.defs.update(read_json(out / "definitions.json.gz", {}) or {})
     resumed = {"readings": len(r.readings), "snapshot": len(r.snap.get("subs", {}))}

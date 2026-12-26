@@ -11,6 +11,13 @@ from measuring one paper. A moderate-hard leaf is so chosen only for a place the
 Moderate-hard leaves: readings whose only hard signal is `long_chain` (no analysis, no structure), with no flag, no
 false-statement risk, not trivial, no likely proof by reuse, and a complete parent check. Their order within the
 class: check-read, not uncertain, a small closure, few definitions, lookup order.
+
+The disproof lane (`selection.disproof_lane`) is a choice of its own, never mixed with the fill above, which leaves
+out every reading with false-statement risk: `disproof_fill` takes only candidates whose reading has that risk and
+carries a check that judged the statement false with a counterexample (`disproof_usable`), by the check's effort
+(short first), then not uncertain first, then in candidate order, at most `per_source` of a source whatever the
+class. Its easy and moderate leaves run in the default lane, its moderate-hard and hard ones in the hard lane
+(`runs_hard`).
 """
 
 from __future__ import annotations
@@ -20,7 +27,7 @@ from typing import TypedDict
 
 from . import rubric
 from .checks import usable
-from .shapes import Candidate, Reading, ReadingClass
+from .shapes import Candidate, Reading, ReadingClass, effort_rank
 
 FILL_ORDER: tuple[ReadingClass, ...] = (*rubric.DEFAULT_CLASSES, "moderate-hard")  # the classes a trial takes
 
@@ -95,16 +102,76 @@ def fill(cands: list[Candidate], size: int, reserves: int, per_source: int) -> F
     }
 
 
-def over_limit(leaves: list[Candidate], per_source: int) -> list[str]:
-    """The sources that give `leaves` more than the limit allows ([] for a choice `fill` makes at `per_source`)."""
+def disproof_usable(x: Candidate) -> bool:
+    """A disproof-lane leaf: no flag, a complete parent check, a reading with false-statement risk and a class a plan
+    has a lane for (`rubric.DISPROOF_CLASSES`), and the catalog's check beside it that judged the statement false with
+    a counterexample. The class, the check reading, triviality and a likely proof by reuse do not decide: they are
+    about proving the statement, and this lane is for disproving it."""
+    rd = x["reading"]
+    if rd is None or x["flags"] or not x["parent_checked"] or not rd["false_risk"]:
+        return False
+    check = rd.get("false_risk_check")
+    return (
+        rd["class"] in rubric.DISPROOF_CLASSES
+        and check is not None
+        and check["false"]
+        and bool(check["counterexample"].strip())
+    )
+
+
+def disproof_fill(cands: list[Candidate], size: int, reserves: int, per_source: int) -> Fill:
+    """The disproof lane's leaves and reserves (`disproof_usable` candidates only): by the check's effort (short,
+    medium, long, none), then a check that is not uncertain before an uncertain one, then in candidate order; `size`
+    leaves, then `reserves` more, at most `per_source` of a source, a theorem once. The easy and moderate leaves are
+    `default`, the moderate-hard and hard ones `moderate_hard` (the hard lane's plan)."""
+    xs = [x for x in cands if disproof_usable(x)]
+    xs.sort(key=_check_rank)  # stable: candidate order within each
+    chosen: list[Candidate] = []
+    res: list[Candidate] = []
+    given: Counter[str] = Counter()
+    seen: set[str] = set()
+    for x in xs:
+        if x["theorem_id"] in seen or given[x["source"]] >= per_source:
+            continue
+        if len(chosen) < size:
+            chosen.append(x)
+        elif len(res) < reserves:
+            res.append(x)
+        else:
+            break
+        given[x["source"]] += 1
+        seen.add(x["theorem_id"])
+    return {
+        "default": [x for x in chosen if not runs_hard(x)],
+        "moderate_hard": [x for x in chosen if runs_hard(x)],
+        "reserves": res,
+        "shortfall": max(0, size - len(chosen)),
+    }
+
+
+def _check_rank(x: Candidate) -> tuple[int, bool]:
+    rd = x["reading"]
+    check = rd.get("false_risk_check") if rd else None
+    return effort_rank(check), bool(check and check["uncertain"])
+
+
+def over_limit(leaves: list[Candidate], per_source: int, *, disproof: bool = False) -> list[str]:
+    """The sources that give `leaves` more than the limit allows ([] for a choice `fill` makes at `per_source`, or,
+    with `disproof`, one `disproof_fill` makes: there every class counts against `per_source`)."""
     n = Counter(x["source"] for x in leaves)
-    mh = {x["source"] for x in leaves if is_mh(x)}
+    mh = set[str]() if disproof else {x["source"] for x in leaves if is_mh(x)}
     return sorted(s for s, k in n.items() if k > (1 if s in mh else per_source))
 
 
 def is_mh(x: Candidate) -> bool:
     rd = x["reading"]
     return rd is not None and rd["class"] == "moderate-hard"
+
+
+def runs_hard(x: Candidate) -> bool:
+    """A leaf the hard lane runs: a moderate-hard or hard reading (`fill` takes no hard one)."""
+    rd = x["reading"]
+    return rd is not None and rd["class"] in rubric.HARD_LANE_CLASSES
 
 
 def yield_usable(x: Candidate, broken: frozenset[str] = frozenset()) -> bool:
