@@ -113,6 +113,7 @@
   "max": 2
  },
  "post": {
+  "cut_keeps_plan_caps": false,
   "fix": {
    "minutes": 20,
    "rounds": 1,

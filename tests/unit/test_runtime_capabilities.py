@@ -74,6 +74,7 @@ FEATURE_FILES: dict[str, str] = {
     "first_step_stop": "test_runtime_moderate_hard_stops.py",
     "hyp_carry": "test_runtime_leaf_rules.py",
     "lemmas_beside_inplace": "test_runtime_leaf_rules.py",
+    "post.cut_keeps_plan_caps": "test_runtime_post.py",
     "post.index": "test_runtime_post.py",
     "precheck_patch": "test_runtime_precheck_by_class.py",
     "resume": "test_runtime_resume.py",

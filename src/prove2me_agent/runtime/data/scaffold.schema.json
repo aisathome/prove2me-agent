@@ -1050,7 +1050,8 @@
         "statement_index",
         "index",
         "round1",
-        "fix"
+        "fix",
+        "cut_keeps_plan_caps"
       ],
       "description": "what a poster reads to make a leaf's first (outline) task: `p2m-runtime post`",
       "properties": {
@@ -1105,6 +1106,10 @@
               "minimum": 1
             }
           }
+        },
+        "cut_keeps_plan_caps": {
+          "type": "boolean",
+          "description": "when a leaf's case cap cuts its first outline's caps: true, the cut keeps the plan's caps in `leaf_caps` (as the runtime's cut of any later task does, `holes.budget.clamp`), so the outline's children start from the plan's caps; false, the cut writes no `leaf_caps` and its children start from the outline's cut caps. The cut caps themselves are the same either way"
         }
       }
     }

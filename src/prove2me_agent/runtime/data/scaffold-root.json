@@ -203,6 +203,7 @@
     "statement_index": "627eb1723e31",
     "index": true,
     "round1": {"steps": 110, "minutes": 110},
-    "fix": {"rounds": 1, "steps": 20, "minutes": 20}
+    "fix": {"rounds": 1, "steps": 20, "minutes": 20},
+    "cut_keeps_plan_caps": false
   }
 }

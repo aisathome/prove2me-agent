@@ -351,13 +351,15 @@ class Resume:
 @dataclass(frozen=True, kw_only=True)
 class Post:
     """What a poster reads to make a leaf's first (outline) task (`post/`): the statement index export the scaffold
-    runs on, whether a leaf is looked up in it when the plan does not say, and round 1's and the fix rounds' caps
-    when the plan gives none."""
+    runs on, whether a leaf is looked up in it when the plan does not say, round 1's and the fix rounds' caps
+    when the plan gives none, and whether a first outline the leaf's case cap cuts keeps the plan's caps in
+    `leaf_caps` for its children (`post.plan.within_case_cap`)."""
 
     statement_index: str
     index: bool
     round1: StepsMinutes
     fix: FixRounds
+    cut_keeps_plan_caps: bool
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -629,6 +631,7 @@ def from_dict(doc: dict[str, Any]) -> Scaffold:
             index=doc["post"]["index"],
             round1=StepsMinutes(**doc["post"]["round1"]),
             fix=FixRounds(**doc["post"]["fix"]),
+            cut_keeps_plan_caps=doc["post"]["cut_keeps_plan_caps"],
         ),
     )
 

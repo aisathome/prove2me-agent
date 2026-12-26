@@ -18,7 +18,6 @@ import dataclasses
 import functools
 import hashlib
 import json
-import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -30,6 +29,8 @@ from jsonschema import Draft202012Validator
 
 from prove2me_agent.runtime import gateway, prompts, scaffold
 from prove2me_agent.runtime import leaf as LF
+from prove2me_agent.runtime import spec_types as T
+from prove2me_agent.runtime.holes import budget as B
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.post.registry import LEAF_ID_RE, Registry
 from prove2me_agent.runtime.spec import SPEC_VERSION
@@ -151,32 +152,22 @@ def pii_hits(sc: scaffold.Scaffold, lf: Json, mirror: Path) -> list[Json]:
 # ------------------------------------------------------------------------ the reserve: a case-capped first outline
 
 
-def precheck_min(sc: scaffold.Scaffold) -> float:
-    """An outline task's step pre-check, at most: its timeout."""
-    return sc.step_precheck.timeout_s / 60
-
-
-def full_cap_min(spec: Json, sc: scaffold.Scaffold) -> float:
-    """An outline task's model minutes at most: round 1, every fix round, the step pre-check; its `reserve_min` when
-    lower."""
-    c = cast(Json, spec["caps"])
-    full = float(c["minutes"] or 0) + int(c["fix_rounds"] or 0) * float(c["fix_minutes"] or 0) + precheck_min(sc)
-    r = spec.get("reserve_min")
-    return min(full, float(r)) if isinstance(r, int | float) and not isinstance(r, bool) else full
-
-
-def clamp(spec: Json, cap_min: float, floor_min: float, sc: scaffold.Scaffold) -> Json:
-    """The spec with its caps cut to `cap_min` model minutes in all: the fix rounds kept when round 1 still gets
-    `floor_min`, else none and round 1 the whole cap; `reserve_min` records the cap."""
-    c = dict(cast(Json, spec["caps"]))
-    if cap_min < full_cap_min({**spec, "reserve_min": None}, sc):
-        fixes = int(c["fix_rounds"] or 0) * float(c["fix_minutes"] or 0)
-        room = cap_min - precheck_min(sc)  # the outline's pre-check stays reserved
-        if room - fixes >= floor_min:
-            c["minutes"] = math.floor(room - fixes)
-        else:
-            c.update(minutes=max(1, math.floor(room)), fix_rounds=0)
-    return {**spec, "caps": c, "reserve_min": math.floor(cap_min)}
+def within_case_cap(spec: Json, cap: Json, sc: scaffold.Scaffold) -> Json:
+    """The spec with the leaf's case cap, and its first outline cut to the cap's budget when it has one: the
+    runtime's cut (`holes.budget.clamp`, round 1 kept at least `reserve_caps.min_task_min`). The cut keeps the plan's
+    caps in `leaf_caps` for the outline's children only when the scaffold says so (`post.cut_keeps_plan_caps`); else
+    they start from its cut caps."""
+    spec["case_cap"] = {**cap, "from_gen": 1}
+    gpu_h = cap.get("gpu_h")
+    if gpu_h:
+        budget = float(gpu_h) * 60  # the first outline within the leaf's budget
+        sp = cast(T.Spec, spec)
+        if budget < B.full_cap_min(sp):
+            cut = B.clamp(sp, budget, sc.reserve_min_task_min)
+            if not sc.post.cut_keeps_plan_caps:
+                del cut["leaf_caps"]
+            return cut
+    return spec
 
 
 # ----------------------------------------------------------------------------- the plan's tasks
@@ -386,17 +377,6 @@ def pii_note(lf: Json, hits: list[Json]) -> str:
     )
 
 
-def _within_case_cap(spec: Json, cap: Json, sc: scaffold.Scaffold) -> Json:
-    """The spec with the leaf's case cap, and its first outline cut to the cap's budget when it has one."""
-    spec["case_cap"] = {**cap, "from_gen": 1}
-    gpu_h = cap.get("gpu_h")
-    if gpu_h:
-        budget = float(gpu_h) * 60  # the first outline within the leaf's budget
-        if budget < full_cap_min(spec, sc):
-            return clamp(spec, budget, sc.reserve_min_task_min, sc)
-    return spec
-
-
 # ----------------------------------------------------------------------------- a plan's A/B
 
 ArmName = Literal["main", "ab"]
@@ -473,7 +453,7 @@ def leaf_spec(
     if blk.outline_min_holes is not None:
         spec["outline_min_holes"] = blk.outline_min_holes
     if blk.case_cap is not None:
-        spec = _within_case_cap(spec, blk.case_cap, ps.sc)
+        spec = within_case_cap(spec, blk.case_cap, ps.sc)
     if isolate:
         spec["ledger_isolate"] = True
     if blk.probe:
