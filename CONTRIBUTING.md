@@ -243,7 +243,7 @@ What stays readable: old records. A spec, plan or claimed task naming a retired 
 that says it is retired (`scaffold.unknown`), but the summary, the task list, reconcile and the hole ledger still read
 its tasks: a scaffold name there is a label, and a rule line it wrote (the `first_step` shadow lines of v23 and v25,
 `holes/rules.shadow`) is still read as it was written. The reason is in
-[RULES.md, The contract](RULES.md#the-contract-specpy-scaffoldpy-templatespy).
+[RULES.md, The contract](docs/rules/runtime-contract.md#the-contract-specpy-scaffoldpy-templatespy).
 
 ## Pull requests
 

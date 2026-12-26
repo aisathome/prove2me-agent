@@ -1,0 +1,281 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# The runtime
+
+What the runtime package holds, its prompt texts, the running scaffolds, the statement index and the files it shares
+with operators.
+The overview, the commands and the configuration are in the [README](../README.md); every rule and its reason is in
+[RULES.md](../RULES.md).
+
+## What the package holds
+
+- the **task spec** contract, `data/task-spec.schema.json` (version 2, and version 3 for a task that names the release
+  that runs it) with the running scaffolds' names filled in from the registry (`p2m-runtime spec schema` prints it,
+  `p2m-runtime spec check` checks a spec): a poster checks a spec with it before posting, and the runtime refuses one
+  that does not validate;
+- the **scaffold declaration**, validated at load: every key required, no defaults, and every text it sends pinned by
+  file and sha256, so a text cannot change under a shipped scaffold;
+- every **message** a model reads (first prompts, fix rounds, nudges, the resume text), as templates under
+  `data/prompts/`, rendered by `prompts.py`.
+  Each has a snapshot (`tests/snapshots/test_runtime_prompts.py`), and they are byte-identical to the research runtime's
+  v22 texts for every recorded task in the test corpus (`tests/regression/test_runtime_v22.py`);
+- the **worker** on a runner: it claims tasks from the AIs@home gateway (the kinds its lane table claims, `p2m-submit`
+  for the submit worker), skips what this release cannot run (pins, selection, trial bundle), runs each task in a child
+  (`run-task`, under the lane's image and index, and the lane's own release when the table names one, or the task's own
+  when its spec names one: "A task on a release of its own" below), checkpoints it and gives it back on a stop;
+- the **store**: checkpoints (`ckpt/<trial>/<task>/latest|previous`), evidence (`evidence/<task>/`) and trial bundles
+  (`env/trial/sha256-<hex>/bundle.tar`) in an S3 bucket, or a folder for dry runs;
+- the **submit task**: our checks, the POST to prove2me, the verdict, the result on the gateway, a retry of a transient
+  verdict; and the hourly reconcile of the gateway's results against the submit tasks' records.
+  A leaf our check disproves is submitted as a disproof (`proof_type=disprove`) only when the plan and its approved
+  settings say `"submit_disproofs": true` (off by default);
+- the **release**: `RELEASE.json` (the claim rule, the eligibility) and the runner package;
+- the **poster** (`post/`, `p2m-runtime post`): a trial's plan (`data/plan.schema.json`) made into each leaf's first
+  task, only under the trial's approved settings file, from the scaffold's declaration (its `post` block), every spec
+  checked against the contract before anything is sent, the selections published as trial bundles; the tasks and the
+  bundles are byte for byte the research poster's (`tests/unit/test_runtime_post.py`).
+  The plan, the settings file, the selections and the leaf registry are read from the folder given (`--root`), never
+  from this repository;
+- the **trial writer** (`post/trialwrite.py`, `p2m-runtime trial write`): a trial's posting files written into that
+  folder from a write file (`data/trial-write.schema.json`): the selection of its new leaves (`raw/<folder>/
+  selection.json` and the `mirror/` of their statements and definition closures), its settings file and plans as given,
+  and the new leaves' lines in the leaf registry (`leaves.jsonl`, under its lock), after every check (closure, personal
+  data, leaf ids and aliases, the preregistration, the plans and settings against their schemas); the files are byte for
+  byte what the research runtime's selection helpers and `p2m_ids.py sync` wrote
+  (`tests/unit/test_runtime_trialwrite.py`; `tests/regression/test_trialwrite_records.py` checks a real trial's records
+  locally).
+  `p2m-runtime trial sync-ids` is the registry step alone;
+- the **budget table** (`budget_table.py`, `p2m-runtime budget-table`, printed by `post --dry-run` too): the minutes and
+  rounds each kind of task gets under a scaffold at a trial's settings, made by the runtime's own code, with an
+  invariant (no minutes funded for rounds that never run); every running scaffold's table is a committed snapshot
+  ([RULES.md, Release
+  safety](rules/release-safety.md#release-safety-budget_tablepy-testssnapshotstest_budget_tablepy-testsruntime_scaffold_oraclepy));
+- the **outcome simulator** (`simulate.py`, `outcome.py`, `p2m-runtime simulate`): a scaffold's expected proofs and
+  GPU-h per 20 moderate-hard leaves at the production caps, with their posterior intervals.
+  Each leaf runs through the holes' own stage and each task's own rounds (no model, no Lean, no GPU); only what a model
+  would do is drawn from an outcome model fitted on the recorded trials (`data/outcome-model.json`, counts only;
+  `tools/fit_outcome_model.py` refits it from the gateway's task list, the round records and the test corpus).
+  CI fails a scaffold that is clearly worse than its predecessor (`data/simulate.json`; the rule is in RULES.md, Release
+  safety).
+  It sees budgets, rounds and stops, not texts, models or queue order;
+- the **check** (`check/`, the outline's part of `holes/`): the file scan, the compile and kernel replay, the verdict,
+  holes and disproof, and for an outline the extraction, pre-pass, `plausible`, ledger reuse, the gate, salvage and the
+  dry assembly.
+  Lean is behind one interface (`check.lean.Lean`); the tests answer it from rules (`tests/lean_fake.py`) or from the
+  recorded runs, and the recorded rounds are judged as research v22 judged them
+  (`tests/regression/test_runtime_check.py`, from corpus-v4).
+- the **holes** (`holes/`): what follows each task, from the hole ledger alone: the step pre-check of an accepted
+  outline, the decision per step (try, hold back behind the riskiest, retry, almost done, repair the outline, start
+  over), the assembly and its glue repair, the lemma budget, the case cap and the reserve, and the tasks each decision
+  creates.
+  The gateway, the gateway's task record and Lean are injected (`holes/after.py`, `World`).
+
+- the **stages** (`stages.py`): one task joined end to end (`task.Stages`): the leaf (`leaf.py`), the statement index
+  (`statement_index.py`), the Lean environment and its jail (`lean_env.py`, `data/lean-env/`), prepare and the harness's
+  session and rounds in the sandbox (`prepare.py`, `runner.py`, the knowledge mount in `data/sandbox/`), our check as
+  each round's verdict, the holes after the run, and the records (`leafrow.py`).
+  `tests/unit/test_runtime_stages.py` runs one leaf from its outline through its holes and assembly to its submit task,
+  with a scripted model, the Lean fake and the gateway fake.
+
+Behaviour matches the research runtime's v22 for claims, uploads, submit decisions and releases: its answers to a set of
+synthetic cases are in `tests/expected/research-v22/`, and `tests/unit/test_runtime_research_v22.py` holds the package
+to them (with the few intended differences named there).
+`tests/unit/test_runtime_gateway_contract.py` holds every request to the gateway's request structs and public answers.
+
+## Prompt texts
+
+`data/prompts/` holds exactly the texts the shipped scaffolds send, under plain names: `first-edit.md`,
+`prompt/<part>.md` for the parts of the first prompt, `fix/<part>.md` for the fix message's.
+A scaffold's `texts` pin each one by file and sha256, and loading the scaffold fails when a file is missing or changed.
+A text is never edited under a scaffold that shipped with it: a later scaffold that changes a text adds a sibling file
+(`precheck.v27.md`) and its own declaration pointing at it.
+When a scaffold retires, the files no shipped scaffold pins are deleted (a test fails on such a file); history is in git
+and in the research runtime's records.
+[data/prompts/README.md](../src/prove2me_agent/runtime/data/prompts/README.md) has the steps.
+
+## Scaffold v27
+
+v27 is v22 with the features of the retired v23, v25 and v26 (the step extraction and pre-check patch, the extension,
+the second try's coin, resume, the depth-first order, the first-step and first-outline stops and the step floors), and
+two keys of its own, each for every leaf.
+`try_scope: trial`: a leaf's decisions count this trial's tries of a step, so a step an earlier trial failed is open
+again on a full first try; proofs, steps shown or claimed false and the free retry stay shared by every trial, and a
+resume still reads what the earlier trial's steps did.
+Each step with tries set aside writes a `try_scope` rule line.
+`earlier_outlines`: an outline's first prompt says what the earlier trials' outline tasks of the leaf recorded (accepted
+or not, our check's reasons, the task's notes), newest first, at most 4 tasks and 2,500 characters.
+It is claimed as `p2m-v17`, and a plan posts it alone or as the A/B arm of a v22 plan.
+The rules are in [RULES.md, Scaffold
+v27](rules/scaffolds.md#scaffold-v27-v26-with-a-steps-tries-scoped-to-the-trial-and-the-earlier-trials-outline-records).
+
+## Scaffold v28
+
+v28 is v27 with its caps counted in completion tokens (`budget_unit`): every cap keeps its number, read as
+budget-minutes of 3,000 completion tokens (round 1 of 110 minutes: 330,000 tokens; a 2.5 GPU-h case cap: 450,000).
+A round ends at the end of the step that reaches its token cap; the model's own time still ends a round at 2 x its
+budget-minutes and a leaf at 2 x its case cap.
+The texts state the budget in tokens.
+Its budget table is v27's with a unit line (`p2m-runtime budget-table --settings S --scaffold v28 --against v27` prints
+no delta), and it simulates as v27.
+Its status records carry token fields that a gateway accepts from aisathome/aisathome#295 on.
+The rules are in [RULES.md, Scaffold
+v28](rules/scaffolds.md#scaffold-v28-v27-with-its-caps-counted-in-completion-tokens).
+
+## Scaffold v29
+
+v29 is v28 with every completion token counted: the summary request opencode sends at a compaction, which no step event
+reports, counts in the token watch (read live from opencode's session database in the sandbox HOME) and in a round's
+`metered_tokens` (from the session export).
+A round the endpoint consumed and the harness ran again records the minutes of its retry only.
+Its budget table is v28's. The rules are in [RULES.md, Scaffold
+v29](rules/scaffolds.md#scaffold-v29-v28-with-compactions-counted-and-a-retried-rounds-minutes-counted-once).
+
+## After a prove2me key expiry
+
+After a prove2me key expiry: put the new key in place, `key check` both copies (the file and `--ssm`), then `tasks
+resubmit --failed-since <the day it expired>` shows the submit tasks it would resubmit and why any is refused; add
+`--yes` to create them.
+Resubmit reads every attempt of the proof on the queue and the failed ones' evidence in the store (so it needs the
+store's configuration too), and refuses while an attempt is queued or running, or reached prove2me or may have; so
+running it twice creates nothing the second time.
+
+## The statement index
+
+A task asks the statement index whether its statement is already stated or proved on prove2me, and what it may import
+(`runtime/statement_index.py`).
+The index is one SQLite file per commit of Formalpedia, prove2me's public Apache-2.0 export, and this package builds it
+(`runtime/statement_index_build.py`):
+
+```sh
+p2m-runtime statement-index inputs        # the export's repository, branch, environment folder and sparse paths
+p2m-runtime statement-index build --src CHECKOUT/envs/0df444a --commit SHA --date YYYY-MM-DD --out DIR
+p2m-runtime statement-index digest DIR/index.sqlite   # a content digest: equal for two builds of one export
+```
+
+`build` reads a checkout of the export (statements and definitions, no proofs: `inputs` lists the paths), takes about an
+hour on one core per half million theorems, needs no Lean, model or harness, and writes `DIR/index.sqlite` and
+`DIR/build.json`.
+Cloning the export, the schedule and publishing the file to the runners are the operator's.
+The builder and the reader compute a statement's keys with the same functions (`runtime/statement_keys.py`), a test
+builds an index and looks it up with the reader, and another pins the keys of known statements: a change that would make
+a published index stop matching fails there.
+The export's two layouts are both read, by the builder and by a task: the flat one (`Theorems/Thm_<slug>.lean`) and the
+sharded one (`Theorems/hex_XX/hex_YY/Thm_<slug>.lean`, with module names to match).
+A leaf's text and a workspace keep the platform's flat module names, so a statement has the same keys under either
+layout and a file fetched from a sharded export is written with flat imports.
+The rules are in [RULES.md, The statement index's
+builder](rules/statement-index.md#the-statement-indexs-builder-statement_index_buildpy-statement_keyspy).
+
+## Contracts for operators
+
+Two files pass between this package and whoever runs its runners.
+Each has a JSON Schema in the package (`runtime/data/`) and commands that read and check it, so an operator's tooling
+does not import the package's code or copy its key lists:
+
+| file | written by | read by | schema |
+|---|---|---|---|
+| `RELEASE.json` of a runner package | `p2m-runtime release package` | the operator (publishing, which runners to keep), a worker whose lane names the package | `release.schema.json` |
+| the lane table (`P2M_LANE_TABLE`) | the runner's set-up | the model worker | `lane-table.schema.json` |
+
+```sh
+p2m-runtime release schema                # the schema, as JSON (also: lane-table schema)
+p2m-runtime release check OUT/RELEASE.json     # exit 0, or 1 with every broken rule on standard error
+p2m-runtime lane-table check lane-table.json   # the same for a lane table, before a worker is started on it
+p2m-runtime release eligible OUT/RELEASE.json --tasks tasks.json --claim-kinds p2m-v17   # which tasks a runner takes
+```
+
+- `release package` checks the RELEASE.json it is about to write and writes none that breaks the schema.
+  `release check` adds the rules between the keys (the kinds the eligibility and the scaffolds name are kinds the
+  release claims).
+  It does not open the package's files: comparing `RELEASE-FILES` with what was shipped stays the publisher's check.
+- `release eligible` answers, for each task of a gateway task list (`--tasks FILE`, or `-` for standard input; the list
+  or the object that holds it under `tasks`), why a runner of the release would not take it, with the release's own
+  rule: `{"eligible": N, "tasks": [{"id", "kind", "why"}]}`, `why` null for a task it takes.
+  `--claim-kinds` is a lane's `P2M_CLAIM_KINDS`; `--no-model-workers` and `--no-submit-worker` describe a runner without
+  them.
+  Without a RELEASE.json it uses the installed code's own eligibility.
+  It reads only the file's `eligibility`, so it also answers for an older release.
+- The worker reads a lane table with its own checks, not the schema, so a runner treats a given table as it did before
+  the schema existed.
+  The tests hold the two together over a list of tables: one the worker refuses breaks the schema, and one it reads
+  keeps it, except a `format` of `true`, which the worker reads as 1.
+- Both schemas allow keys they do not name.
+  A new key is added to the schema with the code that writes it (a test compares the two); a key that changes meaning
+  gets a new `manifest` or `format` number.
+  Check a RELEASE.json with the commands of the release that wrote it: a later release's schema requires the keys added
+  since.
+
+## A task on a release of its own
+
+A lane runs one release for every task of its kinds.
+A task may instead name the release that runs it, so a new release can be tried, or put to use, on runners that are
+already up, without a new lane or a restart:
+
+- **The id.** A release id is opaque: 3 to 63 of `a-z`, `0-9` and `-`.
+  This package never parses it; the runners' set-up decides what an id names (today a runner package) and gives each id
+  a tree on the host.
+  Another kind of artifact needs no new spec version.
+- **The poster.** `p2m-runtime post PLAN --release ID` (`p2m-replenish run --release ID`, or `P2M_REPLENISH_RELEASE`,
+  passes it on) writes `"release": ID` into every task's spec, makes the spec version 3 (`v`, and `spec` in its pins)
+  and gives the task the public label `release`.
+  Every later task of the leaf copies all three, and the leaf's submit task records the id (spec and label).
+  It changes where a task runs, not what the approval covers.
+  Without the option a task is what it was: spec version 2, no label.
+  The id is public, so the poster refuses one the gateway would take for a key (a prefix such as `sk-` or `nt-`), in a
+  dry run too.
+  A replenisher run that finishes a partly posted trial posts the rest with the release the trial's tasks already name
+  (or none), whatever it was started with, and says so.
+- **The runner.** The set-up unpacks the releases it wants to offer and lists them in a JSON file, `P2M_RELEASES`, which
+  it replaces as a whole (a new file moved into place): `{"v": 1, "releases": {"<id>": {"dir": "<the unpacked tree>",
+  "commit": "<40 hex>", "sha256": "<64 hex of the archive>"}}}`.
+  An entry may instead be `{"refused": "<why>"}`, for a release the set-up could not accept.
+  The worker only reads the file, again whenever it changed, so a release can be added while it runs; it fetches and
+  verifies nothing itself, and an entry it cannot read is left out.
+- **Before the claim.** A worker with a slot gate reads the public task list, and a task's `release` label tells it
+  which release the task needs.
+  Such a task is runnable only while that release is in the list and usable; its scaffold and kind are then checked
+  against that release's `RELEASE.json`, not the lane's.
+  A task whose release is not here is passed over without a claim: a claim that is given back counts against the task at
+  the gateway.
+  With a list configured the worker claims only what the gate picked, by id: when the gate saw nothing queued it does
+  not claim by kind, and looks again at its next poll.
+- **Usable.** The tree's `RELEASE.json` must load as a lane's `code` does, name the commit the list names, read spec
+  version 3, need no newer harness than the runner's, use the Lean environment of the task's lane and the bundle format
+  the worker fetches, and its own libraries (`deploy/site`) must be built for the running interpreter: each library's
+  own record (`*.dist-info/WHEEL`) is matched by Python version, ABI, machine and, for `manylinux` tags, the C library's
+  version; a library without the record is not judged.
+  An entry that points at the worker's own tree must name that tree's commit like any other.
+- **Not listed yet, or needs a new runner.**
+  A release that is not in the list heals when the set-up lists it; its tasks are looked at again at every pass.
+  A release that is listed but fails the check above, or that the list marks `refused`, will not become usable on this
+  runner: the worker says so once (`RELEASE UNUSABLE: ...`, with the id and the reason), remembers it until it restarts
+  and never checks it again.
+- **The claim.** The release is resolved again, before the pins are checked.
+  The task then runs as on a lane of that release (its children import that tree and its libraries first) with the
+  image, statement index and name of the lane of its kind, for as long as the worker has it: its checkpoint, its cleanup
+  and a resume after a give-back or a restart included.
+  The lane's release never stands in.
+  The claim's log line names the id, the commit and the archive's sha256, and the run's record (`provenance.json`, the
+  result's provenance) has that release's commit with `release_id` and `archive_sha256`.
+  The worker tells each child which release it resolved the task to (`P2M_RELEASE_ID`), and a child gives a task that
+  names another release, or one started by a worker that says nothing, back before it reads or starts anything.
+  Only a list that changed between the gate's look and the claim gives a claimed task back for its release (passed over
+  for ten minutes).
+  A claimed task whose label and spec name different releases, or only one of them names one, is a bad task: not run,
+  logged, passed over for 12 hours.
+- **The submit task** runs on the release of whichever runner's submit worker claims it.
+  Its spec stays version 2, and the submit path reads the proof's files and the leaf, never the scaffold's declaration,
+  so a proof made under a scaffold the submit worker's release does not know is still submitted.
+- **Older workers.** A worker from before version 3 gives a version 3 task back at its pin check ("spec version 3
+  unknown to this release") and passes it over for an hour; it never runs it on its lane's release.
+  When such a worker has a lane on a release that does read version 3, that release's child refuses the task as above,
+  and it is given back.
+  So tasks that name a release should be posted once the runners' workers read version 3: a release says so with the
+  feature `task_release` and `3` in `spec_versions` of its `RELEASE.json`.
+  A release without them cannot be named by a task either.
+  Tasks that name no release run on every worker as before.
+
+What a task's release can change is the package's own code and data: scaffolds, prompts, the rounds, the checks' logic.
+These still need a new runner: another Lean environment, another sandbox image or statement index (they are the lane's),
+a newer harness, another interpreter version or platform than the release's libraries were built for, the worker loop
+itself (claims, gates, checkpoints and give-backs are the running worker's), the submit step, a kind no lane of the
+runner claims, and spec fields or versions the worker's own release cannot read.
