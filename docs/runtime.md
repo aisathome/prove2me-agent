@@ -279,3 +279,24 @@ These still need a new runner: another Lean environment, another sandbox image o
 a newer harness, another interpreter version or platform than the release's libraries were built for, the worker loop
 itself (claims, gates, checkpoints and give-backs are the running worker's), the submit step, a kind no lane of the
 runner claims, and spec fields or versions the worker's own release cannot read.
+
+## Switching the boot release
+
+A runner's workers start from one release, the boot release.
+The runner's set-up may switch it while they run and tell them so in a file, `P2M_BOOT_RELEASE`, which it replaces as a
+whole: `{"v": 1, "desired": "<release id>", "commit": "<40 hex of the release now current>", "dir": "<its tree>",
+"state": "current" | "refused", "reason": "<why, when refused>", "at": "<UTC time>"}`.
+A release says its workers read the file with the feature `boot_switch` in its `RELEASE.json`.
+
+- **When.** A worker looks at the file in its loop, before it would resume or claim anything, and only when it holds no
+  task (its `held/` folder is empty) and no child of its own runs (the submit worker's reconcile included).
+  A held task is resumed first, on the tree that claimed it, so a worker never leaves one behind for another release.
+  The look is one small read; the file is parsed, and a refusal logged, only when its bytes changed.
+- **What.** When the file says `current` with a commit other than the worker's own release's, the worker logs one line
+  (`BOOT RELEASE CHANGED`), claims nothing more and exits with status 75.
+  The runner's unit restarts it on that status, from the release now current.
+  A missing or unreadable file, `refused`, an unknown format, the same commit, or a worker whose own commit is not known
+  (a checkout rather than a package): it carries on.
+  The submit worker does the same.
+- **Status.** At start each worker writes `queue/<name>/release.json` under `P2M_WORK`, moved into place whole:
+  `{"v": 1, "commit": "<its release's commit>", "pid": <its process>, "started": "<UTC time>", "submit": <bool>}`.
