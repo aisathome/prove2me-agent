@@ -26,8 +26,14 @@ one JSON object a line, one line a theorem,
 
 `reading` is a reading record as the selection keeps one (`shapes.ReadingRecord`). An entry without a `reading`, with
 `not_read` (the theorem counts as not read) or with `defs_shortened` (read from cut definitions: never a leaf) gives
-no reading. `tried` marks a theorem some trial already took: it is a retry, never a new leaf. Other keys are the
-tool's own records and are not read. A later line for the same theorem replaces an earlier one.
+no reading. `tried` marks a theorem some trial already took: it is a retry, never a new leaf. An entry may also hold
+a check of a `false_risk` reading,
+
+    "false_risk_check": {"reader": str, "at": str, "false": bool, "uncertain": bool, "counterexample": str,
+                         "slip": bool, "note": str, "effort"?: "short" | "medium" | "long", "effort_note"?: str}
+
+which leaves the reading as it is; only the disproof lane reads it (`disproof_backlog`). Other keys are the tool's own
+records and are not read. A later line for the same theorem replaces an earlier one, its check included.
 
 prove2me answers an offset past the end of the list with HTTP 500, not an empty page, so a refresh ends at the
 page that reaches the total the list gives. A refresh that stops early (prove2me busy, the request cap spent)
@@ -53,10 +59,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
+from prove2me_agent.common import pii
+
 from . import api, lean, rubric, screens
 from .lean import imports
 from .scan import Scan, pool_row
-from .shapes import Definition, ReadingRecord, Readings, Row, is_obj
+from .shapes import EFFORT_ORDER, Definition, FalseRiskCheck, ReadingRecord, Readings, Row, effort_rank, is_obj
 
 PAGE = api.PAGE
 OVERLAP = 20
@@ -100,6 +108,7 @@ class Catalog:
     meta: Meta | None = None
     readings: dict[str, ReadingRecord] = field(default_factory=dict[str, ReadingRecord])  # by theorem id
     tried: frozenset[str] = frozenset()  # theorem ids a trial already took (`tried` in `readings/`)
+    false_checks: dict[str, FalseRiskCheck] = field(default_factory=dict[str, FalseRiskCheck])  # by theorem id
     _new_days: set[str] = field(default_factory=set[str])
 
     # ------------------------------------------------------------------ files
@@ -116,7 +125,7 @@ class Catalog:
                 cat.status[s["theorem_id"]] = s  # pyright: ignore[reportArgumentType]
         m = f / "meta.json"
         cat.meta = json.loads(m.read_text()) if m.exists() else None
-        cat.readings, cat.tried = load_readings(f)
+        cat.readings, cat.tried, cat.false_checks = read_readings(f)
         return cat
 
     def save(self) -> None:
@@ -287,8 +296,51 @@ def static_screen(r: Row, rev: str, own_accounts: frozenset[str]) -> str | None:
 def load_readings(folder: str | Path) -> tuple[dict[str, ReadingRecord], frozenset[str]]:
     """The readings in `folder/readings/` (the format is in the module text): ({theorem id: reading}, the theorem ids
     marked `tried`). An entry with no reading, with `not_read` or with `defs_shortened` gives none."""
+    out, tried, _ = read_readings(folder)
+    return out, tried
+
+
+def false_check(v: object) -> FalseRiskCheck | None:
+    """An entry's `false_risk_check` as the selection keeps it, or None when it lacks the fields the disproof lane
+    reads (`false`, `uncertain`, `counterexample`) with their types. Only the fields of `shapes.FalseRiskCheck` are
+    kept, each with its type (an `effort` only when it is one of `shapes.EFFORT_ORDER`), and a text that fails the
+    personal-data screen (`pii.hits`) is dropped: a counterexample so dropped is "", which makes no disproof-lane leaf.
+    The check goes into the proposal and the selection, which every runner gets."""
+    if not is_obj(v):
+        return None
+    false, uncertain, ce = v.get("false"), v.get("uncertain"), v.get("counterexample")
+    if not (isinstance(false, bool) and isinstance(uncertain, bool) and isinstance(ce, str)):
+        return None
+    out: FalseRiskCheck = {"false": false, "uncertain": uncertain, "counterexample": _clean(ce) or ""}
+    if (reader := _clean(v.get("reader"))) is not None:
+        out["reader"] = reader
+    if (at := _clean(v.get("at"))) is not None:
+        out["at"] = at
+    if isinstance(slip := v.get("slip"), bool):
+        out["slip"] = slip
+    if (note := _clean(v.get("note"))) is not None:
+        out["note"] = note
+    effort = v.get("effort")
+    if effort in EFFORT_ORDER:
+        out["effort"] = effort
+    if (effort_note := _clean(v.get("effort_note"))) is not None:
+        out["effort_note"] = effort_note
+    return out
+
+
+def _clean(v: object) -> str | None:
+    """`v` when it is a text with no personal data, else None."""
+    return v if isinstance(v, str) and not pii.hits(v) else None
+
+
+def read_readings(
+    folder: str | Path,
+) -> tuple[dict[str, ReadingRecord], frozenset[str], dict[str, FalseRiskCheck]]:
+    """`load_readings`, and the checks of `false_risk` readings by theorem id (an entry's `false_risk_check`, kept
+    only beside a reading the entry gives)."""
     out: dict[str, ReadingRecord] = {}
     tried: set[str] = set()
+    checks: dict[str, FalseRiskCheck] = {}
     for p in sorted(Path(folder, "readings").glob("*.jsonl")):
         try:
             entries = list(_read_lines(p))
@@ -308,9 +360,15 @@ def load_readings(folder: str | Path) -> tuple[dict[str, ReadingRecord], frozens
                 or not isinstance(rd.get("signals"), list)
             ):
                 out.pop(tid, None)
+                checks.pop(tid, None)
                 continue
             out[tid] = rd  # pyright: ignore[reportArgumentType]  a reading record, as the format says
-    return out, frozenset(tried)
+            check = false_check(x.get("false_risk_check"))
+            if check is None:
+                checks.pop(tid, None)
+            else:
+                checks[tid] = check
+    return out, frozenset(tried), checks
 
 
 # ---------------------------------------------------------------------- the read backlog
@@ -321,19 +379,22 @@ class BacklogEntry(TypedDict):
     theorem_name: str
     reading_class: str
     checked: bool
-    uncertain: bool
+    uncertain: bool  # the reading's; a disproof-lane entry's: its check's
     defs: int
+    false_risk_check: NotRequired[FalseRiskCheck]  # a disproof-lane entry's check
 
 
 class SavedBacklog(TypedDict):
     """A run's backlog as `backlog.json` keeps it: the catalog refresh it came from, the entries in order, the rows
     of those not in the pool, and the readings the entries were taken with, by name (a backlog saved before the
-    catalog had readings has none: its readings are the state's)."""
+    catalog had readings has none: its readings are the state's). `disproof_lane` (true only) marks a backlog taken
+    from the disproof shortlist (`disproof_backlog`)."""
 
     catalog_asof: str | None
     entries: list[BacklogEntry]
     rows: dict[str, Row]
     readings: NotRequired[Readings]
+    disproof_lane: NotRequired[bool]
 
 
 def reading_of(cat: Catalog, readings: Readings, r: Row) -> ReadingRecord | None:
@@ -384,9 +445,7 @@ def backlog(
     out: list[BacklogEntry] = []
     for tid in live:
         r = rows.get(tid)
-        if r is None or tid in excluded or tid in cat.tried or current_screen(cat, r, own_accounts):
-            continue
-        if (r.get("created_by_username") or "") in own_accounts:
+        if r is None or not _may_hold(cat, tid, r, excluded, own_accounts):
             continue
         x = reading_of(cat, readings, r)
         if not x or "signals" not in x or x.get("trivial") or x.get("false_risk"):
@@ -400,10 +459,7 @@ def backlog(
                 continue
         elif cl not in rubric.DEFAULT_CLASSES or not x.get("checked_by"):
             continue  # an easy or moderate leaf needs a check reading, and a leaf in hand is not read again
-        imps = imports(r.get("preamble") or "")
-        if sum(m.startswith(lean.DEF_PREFIX) for m in imps) > max_closure or lean.closure_out(
-            r, known, max_closure=max_closure
-        ):
+        if _closure_over(r, known, max_closure):
             continue  # its recheck would flag the closure: the place goes to a theorem that can be a leaf
         out.append(
             {
@@ -412,12 +468,93 @@ def backlog(
                 "reading_class": cl,
                 "checked": bool(x.get("checked_by")),
                 "uncertain": bool(x.get("uncertain")),
-                "defs": sum(m.startswith("Definitions.") for m in imps),
+                "defs": _def_modules(r),
             }
         )
     order = {c: k for k, c in enumerate((*rubric.DEFAULT_CLASSES, "moderate-hard"))}
     out.sort(key=lambda e: (not e["checked"], e["uncertain"], order[e["reading_class"]], e["defs"], e["theorem_id"]))
     return out[:limit]
+
+
+def disproof_ready(check: FalseRiskCheck | None) -> bool:
+    """A check that makes a `false_risk` theorem a disproof-lane leaf: it judged the statement false and wrote out a
+    counterexample (an uncertain one too: it is ranked last)."""
+    return check is not None and check["false"] and bool(check["counterexample"].strip())
+
+
+def disproof_backlog(
+    cat: Catalog,
+    rows: Mapping[str, Row],
+    excluded: Collection[str],
+    limit: int,
+    *,
+    max_closure: int,
+    defs: Mapping[str, Definition | None] | None = None,
+    own_accounts: Collection[str] = (),
+) -> list[BacklogEntry]:
+    """The disproof lane's shortlist: the theorems `backlog` would hold but for their reading, whose catalog reading
+    has false-statement risk and whose check (`false_risk_check`) judged the statement false with a counterexample
+    (`disproof_ready`), with a class a plan has a lane for (`rubric.DISPROOF_CLASSES`: research-level has none). The
+    reading is the catalog's, the one the check is beside; the state's is not read. Best first: the check's effort
+    (short, medium, long, then none: `shapes.effort_rank`), a check that is not uncertain, then as the backlog orders
+    (the class, few definition modules, the id). At most `limit`."""
+    live = cat.open_now()
+    known = defs or {}
+    out: list[BacklogEntry] = []
+    for tid in live:
+        r = rows.get(tid)
+        if r is None or not _may_hold(cat, tid, r, excluded, own_accounts):
+            continue
+        x, check = cat.readings.get(tid), cat.false_checks.get(tid)
+        if not x or "signals" not in x or not x.get("false_risk") or check is None or not disproof_ready(check):
+            continue
+        try:
+            cl = rubric.classify(x["signals"])
+        except ValueError:
+            continue
+        if cl not in rubric.DISPROOF_CLASSES or _closure_over(r, known, max_closure):
+            continue
+        out.append(
+            {
+                "theorem_id": tid,
+                "theorem_name": r["theorem_name"],
+                "reading_class": cl,
+                "checked": bool(x.get("checked_by")),
+                "uncertain": check["uncertain"],
+                "defs": _def_modules(r),
+                "false_risk_check": check,
+            }
+        )
+    order = {c: k for k, c in enumerate(rubric.DISPROOF_CLASSES)}
+    out.sort(
+        key=lambda e: (
+            effort_rank(e.get("false_risk_check")),
+            e["uncertain"],
+            order[e["reading_class"]],
+            e["defs"],
+            e["theorem_id"],
+        )
+    )
+    return out[:limit]
+
+
+def _may_hold(cat: Catalog, tid: str, r: Row, excluded: Collection[str], own_accounts: Collection[str]) -> bool:
+    """Whether a backlog may hold the theorem, whatever its reading: not taken or in hand (`excluded`), not `tried`,
+    passing the static screens now, not one of `own_accounts`."""
+    if tid in excluded or tid in cat.tried or current_screen(cat, r, own_accounts):
+        return False
+    return (r.get("created_by_username") or "") not in own_accounts
+
+
+def _closure_over(r: Row, known: Mapping[str, Definition | None], max_closure: int) -> bool:
+    """Its direct definition imports, or its closure as far as `known` resolves it, are over `max_closure`."""
+    imps = imports(r.get("preamble") or "")
+    over = sum(m.startswith(lean.DEF_PREFIX) for m in imps) > max_closure
+    return over or bool(lean.closure_out(r, known, max_closure=max_closure))
+
+
+def _def_modules(r: Row) -> int:
+    return sum(m.startswith("Definitions.") for m in imports(r.get("preamble") or ""))
 
 
 # ---------------------------------------------------------------------- helpers

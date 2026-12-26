@@ -19,6 +19,9 @@ RESEARCH = "research"  # a paper's main theorem or a named deep result: no lane
 SIGNALS = HARD_SIGNALS + EASY_MARKERS + (RESEARCH,)
 CLASSES: tuple[ReadingClass, ...] = get_args(ReadingClass)
 DEFAULT_CLASSES: tuple[ReadingClass, ...] = ("easy", "moderate")
+HARD_LANE_CLASSES: tuple[ReadingClass, ...] = ("moderate-hard", "hard")  # the classes the hard lane's plan runs
+# the classes a disproof-lane leaf may have: those a plan has a lane for (research-level has none)
+DISPROOF_CLASSES: tuple[ReadingClass, ...] = (*DEFAULT_CLASSES, *HARD_LANE_CLASSES)
 REUSE_SIBLINGS = 70  # this many Proved siblings in the namespace: a proof by reuse is likely
 
 

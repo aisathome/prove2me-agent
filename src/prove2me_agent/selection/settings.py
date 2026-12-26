@@ -50,6 +50,7 @@ class SelectionSettings(TypedDict):
     backlog: NotRequired[int]
     source: NotRequired[Literal["pool", "catalog"]]
     max_closure: NotRequired[int]
+    disproof_lane: NotRequired[bool]
     own_accounts: list[str]
     platform_broken: dict[str, str]
 
@@ -165,6 +166,18 @@ class Settings:
                 "selection/source: a selection from the catalog takes its new leaves from the catalog's backlog: "
                 "give selection/backlog, the most of them the run rechecks (at least 1)"
             )
+        if d["selection"].get("disproof_lane"):
+            sel = d["selection"]
+            if sel.get("source") != "catalog":
+                raise SettingsError(
+                    "selection/disproof_lane: the disproof lane takes its leaves from the catalog's shortlist only: "
+                    'give selection/source "catalog"'
+                )
+            if sel["in_hand"] or sel["mh_in_hand"]:
+                raise SettingsError(
+                    "selection/disproof_lane: the disproof lane takes its leaves from the catalog's shortlist only: "
+                    "selection/in_hand and selection/mh_in_hand must be {}"
+                )
         return cls(cast(SettingsDoc, d))  # the schema check above is what makes it one
 
     # the parts the code reads
@@ -233,6 +246,13 @@ class Settings:
         with the catalog's backlog when one is given) or "catalog" (only the catalog's backlog: no scan, no lookups,
         no readings, the catalog at any age)."""
         return self.sel.get("source", "pool")
+
+    @property
+    def disproof_lane(self) -> bool:
+        """A disproof selection: its leaves are only the catalog's shortlist of statements a check judged false with a
+        counterexample (`catalog.disproof_backlog`, `choose.disproof_fill`). False (the default): every reading with
+        false-statement risk stays out, as in every other selection."""
+        return bool(self.sel.get("disproof_lane", False))
 
     @property
     def max_closure(self) -> int:

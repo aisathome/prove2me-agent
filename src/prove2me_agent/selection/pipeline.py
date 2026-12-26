@@ -11,7 +11,8 @@ candidates that would fill it get their parent check (`mh_fill`).
 
 A selection from the catalog (`selection.source` "catalog") takes its new leaves only from the backlog it holds as
 leaves in hand: the run ranks nothing and looks up and reads nothing (it stops on "catalog"); the recheck, the
-parent checks of the leaves in hand and the choice are as above.
+parent checks of the leaves in hand and the choice are as above. A disproof selection (`selection.disproof_lane`,
+always from the catalog) holds the disproof shortlist as its backlog and chooses with `choose.disproof_fill`.
 
 A reader may leave a candidate unread when its output could not be read (`readers`): the run records it in
 `unreadable` and does not ask again. `stats` holds the seconds spent per stage and the reader calls per stage;
@@ -26,13 +27,13 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, TypedDict, assert_never, cast
+from typing import Any, NotRequired, TypedDict, assert_never, cast
 
 from . import api, checks, choose, lean, ranking, readers, rubric
 from .cache import Cache
 from .lookups import Lookups, empty_snapshot
 from .settings import Settings
-from .shapes import Candidate, Definition, Defs, Reading, ReadingRecord, Readings, Row, Snapshot
+from .shapes import Candidate, Definition, Defs, FalseRiskCheck, Reading, ReadingRecord, Readings, Row, Snapshot
 from .state import State
 from .store import utcnow
 
@@ -74,6 +75,7 @@ class Result(TypedDict):
     usable: list[Candidate]
     unreadable: dict[str, dict[str, str]]
     unchecked: list[str]  # leaves in hand the request budget left without a complete recheck (they stay out)
+    disproof_lane: NotRequired[bool]  # true only: chosen by the disproof lane (`choose.disproof_fill`)
 
 
 def _unreadable() -> dict[str, dict[str, str]]:
@@ -101,6 +103,8 @@ class Run:
     extra_rows: Mapping[str, Row] = field(default_factory=lambda: dict[str, Row]())  # their rows, when not in the pool
     # the backlog's readings (the catalog's, by name): they take precedence over the state's
     extra_readings: Mapping[str, ReadingRecord] = field(default_factory=lambda: dict[str, ReadingRecord]())
+    # a disproof backlog's checks, by theorem id: each joins its own theorem's reading (`_item`), whatever its name
+    false_checks: Mapping[str, FalseRiskCheck] = field(default_factory=lambda: dict[str, FalseRiskCheck]())
 
     def __post_init__(self) -> None:
         self._at: str = self.now or utcnow()  # the run's clock and its cap, as the fields give them or their defaults
@@ -180,7 +184,7 @@ class Run:
     # ------------------------------------------------------------------ candidates
 
     def _item(self, r: Row, snap: Snapshot, rank: int | None) -> Candidate:
-        return checks.candidate(
+        x = checks.candidate(
             r,
             snap,
             self.defs,
@@ -191,6 +195,10 @@ class Run:
             broken=self.settings.platform_broken,
             max_closure=self.settings.max_closure,
         )
+        check = self.false_checks.get(r["theorem_id"])
+        if check is not None and x["reading"] is not None:
+            x["reading"] = {**x["reading"], "false_risk_check": check}
+        return x
 
     def items(self) -> list[Candidate]:
         """The candidate records of every row this run looked up, in lookup order. A row stopped at its closure is
@@ -321,6 +329,8 @@ class Run:
         as leaves are missing, get theirs; then the fill is made again (a check may find a proved parent or an
         orphan). It ends when nothing is missing, no such candidate is left, or the budget is spent: a parent check
         may take as few as two requests, so it goes on to the last request, not to the lookups' margin."""
+        if self.settings.disproof_lane:
+            return  # its leaves are the shortlist's, rechecked with their parent check: no lookups to fill from
         tried: set[str] = set()
         while True:
             cands = self.candidates()
@@ -372,8 +382,9 @@ class Run:
         # a leaf in hand this attempt's budget left unchecked stays out, whatever an earlier attempt's snapshot holds
         cut = set(self.unchecked)
         rc = self.recheck_items([t for t in self.held() if t not in cut])
-        f = choose.fill(rc + its, self.settings.size, self.settings.reserves, self.settings.per_source)
-        return {
+        pick = choose.disproof_fill if self.settings.disproof_lane else choose.fill
+        f = pick(rc + its, self.settings.size, self.settings.reserves, self.settings.per_source)
+        out: Result = {
             "stopped": stopped,
             "ranking": self.rank_info,
             "ranked": [r["theorem_id"] for r in self.ranked],
@@ -388,6 +399,9 @@ class Run:
             "unreadable": {k: dict(v) for k, v in self.unreadable.items()},
             "unchecked": list(self.unchecked),
         }
+        if self.settings.disproof_lane:
+            out["disproof_lane"] = True
+        return out
 
 
 def _em(x: Candidate) -> Reading | None:

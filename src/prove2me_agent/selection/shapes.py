@@ -32,6 +32,29 @@ class FirstReading(TypedDict):
     reader: NotRequired[str]
 
 
+Effort = Literal["short", "medium", "long"]  # how big a Lean disproof with Mathlib as it is would be
+EFFORT_ORDER: tuple[Effort, ...] = ("short", "medium", "long")
+
+
+class FalseRiskCheck(TypedDict):
+    """A check of a `false_risk` reading, as the catalog's readings store keeps it beside the reading
+    (`false_risk_check`): whether the statement as written is false, with a counterexample, and whether the falsity is
+    a formalisation slip (a missing hypothesis, say) rather than false mathematics, and how big the disproof would be
+    (`effort`). The disproof lane reads `false`, `uncertain`, `counterexample` and `effort`; the rest is carried into
+    the records. Only these fields are kept, and a text that fails the personal-data screen is dropped
+    (`catalog.false_check`): a check goes into a selection, which goes to every runner."""
+
+    false: bool
+    uncertain: bool
+    counterexample: str  # "" when the store's text failed the personal-data screen
+    reader: NotRequired[str]
+    at: NotRequired[str]
+    slip: NotRequired[bool]
+    note: NotRequired[str]
+    effort: NotRequired[Effort]
+    effort_note: NotRequired[str]
+
+
 class ReadingRecord(TypedDict):
     """A reading as a reader gives it and as readings.json and the state keep it. A record in a state made from older
     files may lack `signals`; the code that reads the state checks for it."""
@@ -63,6 +86,7 @@ Reading = TypedDict(
         "reader": str | None,
         "checked_by": str | None,
         "first_reading": NotRequired[FirstReading],
+        "false_risk_check": NotRequired[FalseRiskCheck],
     },
 )
 """A reading as the selection uses it (`rubric.reading`): the class its signals give, every flag present."""
@@ -155,3 +179,9 @@ def or_empty(v: dict[str, Any] | None) -> dict[str, Any]:
 def or_list(v: list[Any] | None) -> list[Any]:
     """`v or []` for a JSON array that may be missing or null."""
     return v or []
+
+
+def effort_rank(check: FalseRiskCheck | None) -> int:
+    """A check's place by its `effort`: short, medium, long, then a missing or unknown one. Effort only ranks."""
+    e = check.get("effort") if check else None
+    return EFFORT_ORDER.index(e) if e in EFFORT_ORDER else len(EFFORT_ORDER)

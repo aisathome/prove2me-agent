@@ -41,6 +41,7 @@ statement length and hypotheses (lower first). The pre-rank is a weak signal; it
 | a scan or run reads a catalog only when its last refresh finished, is of the settings' environment and is at most 3 hours old; a selection from the catalog (`selection.source` "catalog") takes it at any age | a stale catalog would hold theorems proved since, and a pool run would rank them; a selection from the catalog fetches every leaf live before it counts it |
 | a selection from the catalog takes its new leaves only from the backlog (below): no window scan, no ranking, no lookup or reading of any other theorem, no reader at all. New theorems come in only through a catalog refresh (`p2m-select catalog`) and its readings | the catalog is read and checked once, outside any trial; a selection that fetched or read new theorems itself would draw from a supply no one reviewed |
 | a reading in the catalog's `readings/` comes before the state's reading of the same theorem; an entry with no reading, marked `not_read`, or read from cut definitions (`defs_shortened`) gives none; an entry marked `tried` is never a new leaf | the catalog's readings are the later ones (check-read with the whole closure); a reading from cut definitions or of a closure too wide to read is not a class; a tried theorem belongs to the previously-failed half |
+| an entry's check of a `false_risk` reading (`false_risk_check`) is read only by the disproof lane (below), and only beside a reading the entry gives; a later line without one removes it. Only its known fields are kept, and a text in it that fails the personal-data screen is dropped (a counterexample so dropped makes no leaf) | it is the shortlist's record, not a reading; a theorem read again is judged by its latest entry; the check goes into the selection every runner gets |
 | the catalog never makes a leaf: every chosen leaf is fetched live before a plan is written (below) | the catalog is a list, not a check |
 
 ## Automatic selection (`auto.py`, `retry.py`, `recheck.py`, `taken.py`)
@@ -156,13 +157,34 @@ is not one of them.
 - A leaf's lane follows its class, not its place in the list: easy and moderate leaves run under the default lane's
   scaffold, pins and case cap, moderate-hard leaves under the moderate-hard lane's (`lanes` in the settings).
 
+## The disproof lane (`selection.disproof_lane`; `catalog.py`, `choose.py`)
+
+Every rule above leaves out a reading with false-statement risk: the backlog, the candidate checks, the moderate-hard
+fill and the creator-yield count. A disproof selection is the one exception, and it is a trial of its own: it never
+mixes its leaves into the fill above.
+
+| rule | reason |
+|---|---|
+| off unless `selection.disproof_lane` is true; off, every selection is as it was, a checked `false_risk` reading in the catalog included | a statement believed false has no proof to find; only a selection made to disprove it may take it |
+| it needs `selection.source` "catalog" and no leaves in hand (`in_hand`, `mh_in_hand` empty) | the shortlist is the catalog's; a lookup or a leaf in hand would bring in theorems no check judged false |
+| its backlog is the shortlist: open at the catalog's last refresh, never taken or `tried`, passing the static screens now, closure not known to be over the limit (as the backlog), whose catalog reading has false-statement risk and whose check (`false_risk_check`, beside the reading in the readings store) judged the statement false and wrote out a counterexample. Best first: the check's effort (`effort`: short, medium, long, then none), a check that is not uncertain, then the class, few definition modules, the id. Effort only ranks, it never keeps a theorem out | the check is a second, stronger reading made for this question; a short disproof is the cheapest result, and an uncertain check is still worth a try, after the others |
+| a leaf needs a class a plan has a lane for: easy or moderate (the default lane) or moderate-hard or hard (the hard lane); a research-level reading is left out | the posting check allows a leaf only in a lane its class fits, and no lane takes a research-level one |
+| the class, the check reading, triviality and a likely proof by reuse do not decide; every flag does (a closed or no longer public theorem at the live recheck, a submission, a closure problem, a proved parent) and the parent check must be complete | the first four are about proving the statement; the flags are about whether a result on it can be accepted at all |
+| the choice: by effort, then not uncertain first, then the candidates' order, at most `selection.per_source` leaves of a source whatever their class; the reserves follow in the same order | one paper must not take the trial; a source's limit is about measuring one paper, not about the class |
+| the calibration leaf runs first in the default lane's plan, as in every trial; the leaves' prompts are unchanged | the control across trials stays the same; whether the model finds a disproof unaided is what such a trial measures |
+| the record says so (`rules.disproof_lane`, `rules.fill_order` `["shortlist"]`), each leaf keeps its check with its reading (`reading.false_risk_check`; the check is carried by theorem id, never by name, which two theorems may share), proposal.md lists the counterexamples, and the plans' texts say the leaves' statements were judged false | the approval reads what was chosen and why; the counterexample is what a disproof will need |
+| a run folder's backlog taken for the lane is not resumed without it, nor one taken without it under it, and a run chosen under one is not written under the other | the saved backlog and the saved choice were made under the other rule |
+| a resumed run (either lane) drops from its saved backlog what a trial took since, a theorem prove2me cannot check, and what the catalog, when given, marks `tried` now; `write` (either lane) refuses a choice with a leaf, other than the settings' leaves in hand, that the state now records as taken or the catalog marks `tried` | the live recheck does not know what our own trials took |
+
 ## Writing the plan (`proposal.py`)
 
 A plan is written only when every chosen leaf's status, submissions and decompositions were fetched live by one
 shortlist refresh in the last 120 minutes and still show it open, unsubmitted and unreduced: the plan never rests on a
 cached fact. The trial's leaves go into two plans, by class: the easy and moderate leaves with the calibration leaf
 (the default lane), and the moderate-hard leaves (the moderate-hard lane). The first runs the calibration leaf first,
-then its leaves, harder class first: the run order is not the fill order. Writing a proposal removes a plan file an
+then its leaves, harder class first: the run order is not the fill order. A trial with no default-lane leaf gets only
+the calibration block in the first plan: no default-lane selection is written for it, and the poster reads the
+selection of every block, an empty one too. Writing a proposal removes a plan file an
 earlier write left that the proposal no longer has. A saved choice that takes more from a source than the settings
 allow now is refused: the plan would state a limit its leaves do not keep. A trial short of its size, or a run whose
 request budget ran out before every leaf in hand was rechecked (those leaves were dropped unchecked, not found

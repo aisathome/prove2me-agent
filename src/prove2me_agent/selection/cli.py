@@ -48,7 +48,7 @@ from .cache import Cache
 from .config import READERS, RESEARCH_LOOKUP_CACHE, Config
 from .lookups import empty_snapshot
 from .settings import Settings
-from .shapes import Readings, Row, Snapshot
+from .shapes import FalseRiskCheck, Readings, Row, Snapshot
 from .state import AlreadyFolded, State, YieldRecord
 from .store import read_json, utcnow, write_json, write_text
 
@@ -188,6 +188,7 @@ def cmd_run(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
             backlog=held,
             extra_rows=extra,
             extra_readings=extra_readings,
+            false_checks=_saved_checks(a.run),
         )
     except readers.ReaderUnavailable as e:
         raise SystemExit(
@@ -204,8 +205,14 @@ def _from_catalog(
     run folder, so a resumed run holds the same leaves), the rows of the backlog and of the leaves in hand that are
     not in the pool, and the readings the backlog was taken with (the catalog's before the state's). A run folder
     that holds a backlog keeps it even without the catalog, and a resumed run reads the catalog at any age (its
-    backlog is already chosen; the closed theorems only grow). A selection from the catalog needs one."""
+    backlog is already chosen; the closed theorems only grow), less what a trial took since or the catalog, when
+    given, marks tried now. A selection from the catalog needs one."""
     saved: catalog.SavedBacklog | None = cast("catalog.SavedBacklog | None", read_json(a.run / "backlog.json"))
+    if saved is not None and bool(saved.get("disproof_lane")) != s.disproof_lane:
+        raise SystemExit(
+            f"run: the backlog in {a.run} was taken {'for' if saved.get('disproof_lane') else 'without'} the disproof "
+            f"lane, the settings say selection/disproof_lane {str(s.disproof_lane).lower()}: use a new run folder"
+        )
     cat = _catalog(a, s, "run", fresh=saved is None)
     if saved is None:
         if cat is None:
@@ -215,8 +222,12 @@ def _from_catalog(
         pool = {r["theorem_id"]: r for r in st.pool}
         rows = {**cat.rows, **pool}
         out = set(st.taken) | set(s.in_hand) | set(s.mh_in_hand) | set(s.platform_broken)
-        entries = (
-            catalog.backlog(
+        if s.disproof_lane:
+            entries = catalog.disproof_backlog(
+                cat, rows, out, s.backlog, max_closure=s.max_closure, defs=st.definitions, own_accounts=s.own_accounts
+            )
+        elif s.backlog:
+            entries = catalog.backlog(
                 cat,
                 st.readings,
                 rows,
@@ -226,9 +237,8 @@ def _from_catalog(
                 defs=st.definitions,
                 own_accounts=s.own_accounts,
             )
-            if s.backlog
-            else []
-        )
+        else:
+            entries = []
         took: Readings = {}
         for e in entries:
             rd = catalog.reading_of(cat, st.readings, rows[e["theorem_id"]])
@@ -246,10 +256,23 @@ def _from_catalog(
             },
             "readings": took,
         }
+        if s.disproof_lane:
+            saved["disproof_lane"] = True
         write_json(a.run / "backlog.json", saved)
     # never ranked: what the catalog knows is closed, and what it marks tried (a trial took it)
     closed = cat.closed() | cat.tried if cat is not None else frozenset[str]()
-    return closed, [e["theorem_id"] for e in saved["entries"]], dict(saved["rows"]), dict(saved.get("readings", {}))
+    # a resumed run's saved backlog loses what a trial took since, or the catalog (when given) marks tried now
+    gone = set(st.taken) | set(s.platform_broken) | (cat.tried if cat is not None else set[str]())
+    held = [e["theorem_id"] for e in saved["entries"] if e["theorem_id"] not in gone]
+    return closed, held, dict(saved["rows"]), dict(saved.get("readings", {}))
+
+
+def _saved_checks(run: Path) -> dict[str, FalseRiskCheck]:
+    """The checks of the run's disproof backlog (`backlog.json`), by theorem id: a check never travels by name, which
+    two theorems may share."""
+    saved = cast("catalog.SavedBacklog | None", read_json(run / "backlog.json"))
+    entries = saved["entries"] if saved else []
+    return {e["theorem_id"]: c for e in entries if (c := e.get("false_risk_check")) is not None}
 
 
 def _chosen_rows(res: dict[str, Any]) -> list[Row]:
@@ -281,8 +304,23 @@ def _existing_ids(st: State) -> dict[str, str]:
 
 def cmd_write(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
     res = read_json(a.run / "result.json.gz")
+    if bool(res.get("disproof_lane")) != s.disproof_lane:
+        raise SystemExit(
+            f"write: the run chose {'with' if res.get('disproof_lane') else 'without'} the disproof lane, the settings "
+            f"say selection/disproof_lane {str(s.disproof_lane).lower()}: write it with the settings it was run with"
+        )
+    late = _taken_since(a, s, st, [x["theorem_id"] for x in res["assign"]["default"] + res["moderate_hard"]])
+    if late:
+        raise SystemExit(
+            f"write: {len(late)} chosen leaves were taken by a trial or marked tried in the catalog since the run "
+            f"({', '.join(late[:5])}{', ...' if len(late) > 5 else ''}): choose again with `run` in a new run folder"
+        )
     now = utcnow()
-    over = choose.over_limit(res["assign"]["default"] + res["moderate_hard"] + res["assign"]["reserves"], s.per_source)
+    over = choose.over_limit(
+        res["assign"]["default"] + res["moderate_hard"] + res["assign"]["reserves"],
+        s.per_source,
+        disproof=s.disproof_lane,
+    )
     if over:
         raise SystemExit(
             f"write: the run's choice has more leaves than selection/per_source {s.per_source} allows from: "
@@ -308,6 +346,15 @@ def cmd_write(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> Non
     write_text(out / "proposal.md", proposal.markdown(sel))
     headless.write_plans(out / "plans", proposal.plans(s, sel))
     print(f"write: {out}")
+
+
+def _taken_since(a: argparse.Namespace, s: Settings, st: State, chosen: list[str]) -> list[str]:
+    """The chosen leaves, other than the settings' leaves in hand (a retry is taken by an earlier trial on purpose),
+    that the state now records as taken or the catalog's readings (when a catalog is given) mark `tried`: a trial took
+    them after the run chose them."""
+    tried = catalog.load_readings(a.catalog)[1] if a.catalog is not None else frozenset[str]()
+    held = set(s.in_hand) | set(s.mh_in_hand)
+    return [t for t in chosen if t not in held and (t in st.taken or t in tried)]
 
 
 def _short(res: dict[str, Any], sel: dict[str, Any]) -> list[str]:

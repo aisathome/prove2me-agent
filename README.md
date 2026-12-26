@@ -123,6 +123,12 @@ alone. The leaves in hand from the settings (the previously-failed half) are rec
 the catalog only through `p2m-select catalog` and the reading tool; the proposal records the source (`rules.source`)
 and stops on `catalog`.
 
+`selection.disproof_lane: true` (with `source` "catalog", a `backlog` and no leaves in hand) makes a disproof
+selection: its backlog is the catalog's shortlist of open theorems whose reading has false-statement risk and whose
+check in the readings store (`false_risk_check`) judged the statement false with a counterexample, the shortest disproof
+(`effort`) first, then not uncertain first; it takes only those, rechecked live like any leaf in hand. Left out or false, every selection leaves such
+readings out as before. RULES.md, "The disproof lane", has the rules.
+
 ### Readers
 
 A first reading and a check can use different backends (`--reader-first`, `--reader-check`, or `P2M_READER_FIRST`,
