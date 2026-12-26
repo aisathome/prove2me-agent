@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/aisathome/prove2me-agent/selection/auto-rules.schema.json",
   "title": "p2m-select auto: the rules of an automatic selection",
-  "description": "Every number and setting `p2m-select auto` reads (selection/autorules.py). Every key is required and an unknown key is refused: nothing has a default.",
+  "description": "Every number and setting `p2m-select auto` reads (selection/autorules.py). Every key is required and an unknown key is refused: nothing has a default, but plan.submit_disproofs, off when absent.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -70,6 +70,7 @@
       "required": ["submit", "index", "outline_min_holes", "max_tries", "steps", "minutes", "fix_rounds", "fix_steps", "fix_minutes"],
       "properties": {
         "submit": {"enum": ["auto", "off"]},
+        "submit_disproofs": {"description": "with submit auto only: a leaf our full check disproves is submitted too, as a disproof; every plan and the settings file say so (default false: neither names it)", "type": "boolean"},
         "index": {"type": "boolean"},
         "outline_min_holes": {"type": "integer", "minimum": 1},
         "max_tries": {"type": "integer", "minimum": 1},

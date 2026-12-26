@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """The rules of an automatic selection (`p2m-select auto --rules RULES.json`): one JSON file, checked against
-`data/auto-rules.schema.json` (`p2m-auto-rules/1`). Every key is required; nothing has a default.
+`data/auto-rules.schema.json` (`p2m-auto-rules/1`). Every key is required; nothing has a default, but
+`plan/submit_disproofs` (off when absent or false: then neither the plans nor the settings file name it).
 
 Checked beyond the schema, before anything is read or asked: `new + retries == size`; the scaffold's and the
 calibration leaf's `pins` are exactly what this package's scaffold declarations pin (a stale pin would queue tasks no
 runner of the scaffold claims); `kind` is the scaffold's claim kind (the written plans carry no kind, and the poster
-queues them as that one); `plan/fix_steps` and `plan/fix_minutes` are at least 1; every class's case cap is at most the
-moderate-hard cap (the plan's: a block may only be tighter). The file's sha256 is recorded with the selection.
+queues them as that one); `plan/fix_steps` and `plan/fix_minutes` are at least 1; `plan/submit_disproofs` true only with
+`plan/submit` "auto" (as the poster); every class's case cap is at most the moderate-hard cap (the plan's: a block may
+only be tighter). The file's sha256 is recorded with the selection.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import json
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, NotRequired, TypedDict, cast
 
 import jsonschema
 
@@ -68,6 +70,7 @@ class RecheckRules(TypedDict):
 
 class PlanSettings(TypedDict):
     submit: str
+    submit_disproofs: NotRequired[Literal[True]]  # written only when on
     index: bool
     outline_min_holes: int
     max_tries: int
@@ -137,7 +140,9 @@ class Rules:
 
     @property
     def plan(self) -> PlanSettings:
-        return cast(PlanSettings, self.raw["plan"])
+        """The plans' settings as written into every plan and the settings file: `submit_disproofs` only when true."""
+        raw = cast(dict[str, Any], self.raw["plan"])
+        return cast(PlanSettings, {k: v for k, v in raw.items() if k != "submit_disproofs" or v is True})
 
     @property
     def calibration(self) -> Calibration:
@@ -221,6 +226,9 @@ def problems(r: Rules) -> list[str]:
     for k in ("fix_steps", "fix_minutes"):
         if int(cast(Any, r.plan)[k]) < 1:
             out.append(f"plan/{k} {cast(Any, r.plan)[k]}: the plans need at least 1 (even with fix_rounds 0)")
+    plan = cast(dict[str, Any], r.raw["plan"])
+    if plan.get("submit_disproofs") is True and plan["submit"] != "auto":
+        out.append('plan/submit_disproofs: what our check disproves is submitted only with plan/submit "auto"')
     for c in CLASSES:
         if r.cap(c) > r.plan_cap:
             out.append(f"case_cap_gpu_h/{c} {r.cap(c)} is over the moderate-hard (the plan's) {r.plan_cap}")

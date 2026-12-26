@@ -89,6 +89,7 @@ class CalibrationSettings(TypedDict):
 
 class PlanSettings(TypedDict):
     submit: Literal["auto", "manual", "never"]
+    submit_disproofs: NotRequired[bool]  # with submit auto only; the plans name it only when true
     index: bool
     outline_min_holes: int
     max_tries: int
@@ -165,6 +166,11 @@ class Settings:
             raise SettingsError(
                 "selection/source: a selection from the catalog takes its new leaves from the catalog's backlog: "
                 "give selection/backlog, the most of them the run rechecks (at least 1)"
+            )
+        if d["plan"].get("submit_disproofs") is True and d["plan"]["submit"] != "auto":
+            raise SettingsError(
+                'plan/submit_disproofs: what our check disproves is submitted only with plan/submit "auto", '
+                "as the poster requires"
             )
         if d["selection"].get("disproof_lane"):
             sel = d["selection"]

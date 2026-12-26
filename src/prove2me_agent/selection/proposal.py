@@ -240,6 +240,8 @@ def _plan_head(s: Settings, lane: LaneSettings) -> dict[str, Any]:
         "trial": f"t{s.trial}",
         "scaffold": lane["scaffold"],
         **{k: plan[k] for k in PLAN_KEYS},
+        # submitting what our check disproves: named in a plan only when the settings turn it on
+        **({"submit_disproofs": True} if plan.get("submit_disproofs") is True else {}),
         "pins": dict(lane.get("pins") or {}),
     }
 

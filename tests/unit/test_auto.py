@@ -432,6 +432,57 @@ def test_a_running_trials_leaves_are_not_retried(w: World) -> None:
 # ---------------------------------------------------------------------- the rules
 
 
+def _plan_with(**over: Any) -> Json:
+    return {**cast(Json, json.loads(EXAMPLE.read_text()))["plan"], **over}
+
+
+def _root_files(out: Path) -> dict[str, str]:
+    return {str(p.relative_to(out)): p.read_text() for p in sorted(out.rglob("*.json")) if p.name != "auto.json"}
+
+
+def test_submit_disproofs_goes_into_every_plan_and_the_settings_the_poster_approves(w: World) -> None:
+    on = rules(w.tmp, plan=_plan_with(submit_disproofs=True))
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()), rules_path=on)) == 0
+    plans = [cast(Json, json.loads(p.read_text())) for p in sorted((w.out / "plans").glob("t36*.json"))]
+    assert len(plans) == 2 and all(p["submit"] == "auto" and p["submit_disproofs"] is True for p in plans)
+    settings = w.out / "trials" / "t36.json"
+    d = cast(Json, json.loads(settings.read_text()))
+    assert d["plan"]["submit_disproofs"] is True
+    d["approved"] = "a test approval"
+    settings.write_text(json.dumps(d))
+    assert all(approval.unapproved(p, settings) is None for p in plans)
+    # the gate still holds: the same plans under settings that do not approve disproofs are refused
+    d["plan"].pop("submit_disproofs")
+    settings.write_text(json.dumps(d))
+    assert all("do not approve submitting disproofs" in str(approval.unapproved(p, settings)) for p in plans)
+
+
+def test_submit_disproofs_off_writes_what_absent_writes(w: World) -> None:
+    recorded = str(w.recorded())
+    assert cli.main(w.argv("--replay", "--recheck-from", recorded)) == 0
+    absent_sha = w.report()["rules_sha256"]
+    absent = _root_files(w.out)
+    shutil.rmtree(w.out)
+    off = rules(w.tmp, plan=_plan_with(submit_disproofs=False))
+    assert cli.main(w.argv("--replay", "--recheck-from", recorded, rules_path=off)) == 0
+    off_sha = w.report()["rules_sha256"]
+    assert off_sha != absent_sha  # the rules file differs; every file but its digest is the same
+    got = {
+        k: v.replace(off_sha, absent_sha).replace(off_sha[:12], absent_sha[:12]) for k, v in _root_files(w.out).items()
+    }
+    assert got == absent
+    assert not any("submit_disproofs" in v for k, v in absent.items() if k.startswith(("plans/", "trials/")))
+
+
+def test_rules_that_submit_disproofs_without_submit_auto_are_refused() -> None:
+    r = cast(Json, json.loads(EXAMPLE.read_text()))
+    r["plan"] |= {"submit": "off", "submit_disproofs": True}
+    with pytest.raises(autorules.RulesError, match='submitted only with plan/submit "auto"'):
+        autorules.from_bytes(json.dumps(r).encode())
+    r["plan"]["submit_disproofs"] = False
+    assert "submit_disproofs" not in autorules.from_bytes(json.dumps(r).encode()).plan
+
+
 def test_the_example_rules_hold() -> None:
     r = autorules.load(EXAMPLE)
     assert (r.size, r.new, r.retries, r.scaffold, r.kind) == (30, 15, 15, "v28", "p2m-v17")
