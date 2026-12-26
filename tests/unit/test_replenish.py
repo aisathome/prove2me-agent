@@ -294,7 +294,7 @@ def no_services() -> PC.Services:
     def fail() -> Any:
         raise AssertionError("a dry run reaches no service")
 
-    return PC.Services(queue=fail, store=fail, campaigns=fail)
+    return PC.Services(queue=fail, store=fail, campaigns=fail, tasks=list)
 
 
 # ---------------------------------------------------------------------- whole runs
@@ -410,6 +410,7 @@ class Env:
         self.policy = write_policy(tmp)
         self.runs = 0
         self.recorded: list[Path] = [w.recorded()]  # what the injected checker answers (a run that posts is live)
+        self.before_post: Callable[[PC.Options], None] | None = None  # another poster, right before ours checks
 
     def select(self, argv: list[str]) -> int:
         """The selection with an injected checker: a run that posts rechecks live, so the test answers its rechecks
@@ -419,7 +420,15 @@ class Env:
         return select_cli.main([*argv, "--replay", *(x for f in self.recorded for x in ("--recheck-from", str(f)))])
 
     def post(self, o: PC.Options) -> int:
-        return PC.run(o, PC.Services(queue=lambda: self.queue, store=lambda: self.store, campaigns=lambda: self.api))
+        if self.before_post is not None:
+            self.before_post(o)
+        sv = PC.Services(
+            queue=lambda: self.queue,
+            store=lambda: self.store,
+            campaigns=lambda: self.api,
+            tasks=lambda: list(self.api.tasks),  # the gateway's list as it is now (the run read it earlier)
+        )
+        return PC.run(o, sv)
 
     def args(self, **kw: Any) -> R.Args:
         self.runs += 1
@@ -1242,3 +1251,67 @@ def test_a_reused_out_still_checks_every_bundle(env: Env, tmp_path: Path) -> Non
     code, rep = env.run(out=out)
     assert code == 1 and rep["decision"] == "error" and f"bundle {key} does not unpack" in rep["reason"], rep
     assert not cached.exists() and "t37" not in env.api.campaigns
+
+
+# ---------------------------------------------------------------------- leaves another open trial holds
+
+
+def plan_leaves(plan: Json) -> list[str]:
+    return [leaf for b in RP.blocks(plan) for leaf in RP.leaves(b)]
+
+
+def take_a_leaf(env: Env, *, real_only: bool = False) -> list[str]:
+    """Another poster's trial t90 takes the main plan's first leaf right before ours checks it (in its dry run, or
+    with `real_only` in its real post, after the campaign was created); the leaves taken."""
+    taken: list[str] = []
+
+    def hook(o: PC.Options) -> None:
+        if taken or (real_only and o.dry_run) or o.plan.name != "t36-mh.json":
+            return
+        leaf = plan_leaves(json.loads(o.plan.read_text()))[0]
+        taken.append(leaf)
+        env.api.tasks.append(tk(f"t90-{leaf}-s1", "t90", leaf, "queued"))
+
+    env.before_post = hook
+    return taken
+
+
+def test_a_leaf_taken_since_the_runs_read_waits_before_the_campaign(env: Env) -> None:
+    taken = take_a_leaf(env)
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "wait" and rep["trial"] == "t36", rep
+    assert f"open trials took leaves of it since this run's read: {taken[0]} (t90)" in rep["reason"]
+    assert rep["post"]["shared_leaves"] == {taken[0]: ["t90"]}
+    assert "t36" not in env.api.campaigns  # refused in the poster's dry run, before the campaign
+    assert ("POST", "/tasks") not in env.api.calls
+    assert not any(k.startswith("env/") for k in env.store.list(""))  # no bundle
+
+
+def test_a_leaf_taken_after_the_campaign_was_created_voids_it(env: Env) -> None:
+    taken = take_a_leaf(env, real_only=True)
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "wait" and taken, rep
+    c = env.api.campaigns["t36"]
+    assert c["status"] == "finished" and c["labels"]["voided"] == "run1" and rep["voided"] == ["t36"]
+    assert ("POST", "/tasks") not in env.api.calls  # no task of it: no trial with holes
+
+
+def test_a_selection_that_took_a_held_leaf_is_an_error(env: Env) -> None:
+    r = R.Run(env.args(), R.Deps(api=env.api, store=lambda: env.store, select=env.select, post=env.post))
+    r.tasks = [tk("t40-p2m-aaaaaa-s1", "t40", "p2m-aaaaaa", "leased")]
+    s = r.shared("t36", {"p2m-aaaaaa": ["t40"]}, created=False)
+    assert s.decision == "error" and "the selection took leaves that open trials hold: p2m-aaaaaa (t40)" in s.reason
+    r.tasks = []
+    assert r.shared("t36", {"p2m-aaaaaa": ["t40"]}, created=False).decision == "wait"
+
+
+def test_a_resumed_trial_is_finished_even_when_another_trial_took_a_leaf_meanwhile(env: Env) -> None:
+    env.queue = Queue(env.api, fail_after=2)
+    assert env.run()[0] == 1 and env.api.campaigns["t36"]["status"] == "preparing"
+    plan = json.loads(next((env.w.tmp / "run1").glob("root-t36-*/plans/t36-mh.json")).read_text())
+    leaf = plan_leaves(plan)[-1]  # not posted yet (the first two tasks were)
+    env.api.tasks.append(tk(f"t90-{leaf}-s1", "t90", leaf, "queued"))
+    env.queue = Queue(env.api)
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "resume", rep  # its leaves were checked when it was first posted
+    assert len([t for t in env.api.tasks if t["labels"].get("trial") == "t36"]) == 5

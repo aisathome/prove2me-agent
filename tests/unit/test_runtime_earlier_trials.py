@@ -750,7 +750,7 @@ def _services() -> PC.Services:
     def no() -> Any:
         raise AssertionError("a dry run reaches no service")
 
-    return PC.Services(queue=no, store=no, campaigns=no)
+    return PC.Services(queue=no, store=no, campaigns=no, tasks=list)
 
 
 @pytest.mark.parametrize("lane", ["moderate_hard", "default"])

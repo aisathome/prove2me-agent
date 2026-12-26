@@ -21,11 +21,19 @@ that does not read version 3 gives it back too. Like the kind, it does not chang
 approval line: the plan must be what the policy's selection rules make, and the policy's approval must hold; the
 trial file's line is then written as `standing approval <policy sha256[:12]>: <approved>` (a dry run writes a copy),
 and the plan is checked against the trial file as without it. Without `--kind`, the policy's kind is used.
+
+A leaf that another open trial holds (`busy.py`: a trial with an open task, its leaves by the `trial` and `leaf`
+labels; the calibration leaf and the plan's own trial exempt) refuses the whole post before anything is written (no
+bundle, no task, no campaign: no trial with holes), naming each leaf and the trial that holds it (`SharedLeaves`). A
+dry run reads the same public task list and refuses the same way; a list it cannot read is a note there (a real post
+refuses). `--allow-shared-leaves` posts them anyway, for a paired design that runs a leaf in two trials on purpose,
+and says so in a `note:` line for each.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -36,6 +44,7 @@ from prove2me_agent.runtime import config, gateway, release, spec
 from prove2me_agent.runtime.holes.tasks import LABEL_BAD
 from prove2me_agent.runtime.post import approval as A
 from prove2me_agent.runtime.post import bundle as B
+from prove2me_agent.runtime.post import busy as BZ
 from prove2me_agent.runtime.post import campaign as C
 from prove2me_agent.runtime.post import plan as P
 from prove2me_agent.runtime.post.registry import Registry, RegistryError
@@ -73,6 +82,7 @@ class Options:
     policy: Path | None = None  # a standing policy in place of the trial file's approval line (replenish/policy.py)
     approval: Path | None = None  # the policy whose approval posts, when not `policy` (a resumed trial: the current)
     campaign: bool = True  # False: leave the campaign to the caller (the replenisher puts it after its read-back)
+    allow_shared_leaves: bool = False  # post leaves another open trial holds (a paired design), with a note for each
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -82,6 +92,8 @@ class Services:
     queue: Callable[[], Queue]
     store: Callable[[], Store]
     campaigns: Callable[[], C.Gateway]
+    # the gateway's tasks, for the open trials' leaves (a dry run reads them too); by default its public list
+    tasks: Callable[[], list[Json]] = lambda: BZ.public_tasks(os.environ)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Services:
@@ -91,6 +103,19 @@ class Services:
             queue=lambda: gateway.Queue.from_env(env),
             store=lambda: store.open_store(env),
             campaigns=lambda: results.Results.from_env(env),
+            tasks=lambda: BZ.public_tasks(env),
+        )
+
+
+class SharedLeaves(SystemExit):
+    """The refusal of a plan with leaves other open trials hold: `held`, {leaf: those trials}. Nothing was written."""
+
+    def __init__(self, trial: str, held: dict[str, list[str]]) -> None:
+        self.trial = trial
+        self.held = held
+        super().__init__(
+            f"post (nothing posted): {len(held)} leaves of {trial} are in other open trials: {BZ.text(held)}; post "
+            "them once those trials have no open task, or with --allow-shared-leaves for a paired design"
         )
 
 
@@ -174,6 +199,8 @@ def _run(o: Options, services: Services, out: Out) -> int:
             bad.append(f"{t['id']}: {e}")
     if bad:
         raise SystemExit("post (nothing posted): a task breaks the spec contract\n" + "\n".join(bad))
+    if tasks:  # the last check, right before the first write (a bundle upload): leaves other open trials hold
+        shared_leaves(o, str(plan["trial"]), tasks, services, out)
     if bundles:
         st = None if o.dry_run else _open(services.store, "the bundle store")
         for snap, b in bundles.items():
@@ -220,6 +247,28 @@ def _run(o: Options, services: Services, out: Out) -> int:
     if tasks and not o.dry_run and o.campaign:
         C.after_post(plan, tasks, _open(services.campaigns, "the campaigns"), Registry(root / "leaves.jsonl"), root)
     return 0
+
+
+def shared_leaves(o: Options, trial: str, tasks: list[Json], services: Services, out: Out) -> None:
+    """SharedLeaves when another open trial holds a leaf of `tasks` (busy.py); with --allow-shared-leaves a note for
+    each such leaf instead. A task list that cannot be read refuses a real post and is a note in a dry run or under
+    --allow-shared-leaves."""
+    try:
+        listed = services.tasks()
+    except (OSError, ValueError) as e:
+        why = f"the gateway's task list was not read ({type(e).__name__}: {e}), so the open trials' leaves are unknown"
+        if not (o.dry_run or o.allow_shared_leaves):
+            raise SystemExit(f"post (nothing posted): {why}") from None
+        out(f"note: {why}; a real post refuses" if not o.allow_shared_leaves else f"note: {why}")
+        return
+    leaves, cal = BZ.plan_leaves(tasks)
+    h = BZ.held(listed, trial, leaves, exempt=cal)
+    if not h:
+        return
+    if not o.allow_shared_leaves:
+        raise SharedLeaves(trial, h)
+    for leaf, ts in h.items():
+        out(f"note: --allow-shared-leaves: {leaf} is also in open trial {', '.join(ts)} (posted anyway)")
 
 
 def compute_text(plan: Json, tasks: list[Json]) -> str:

@@ -61,6 +61,9 @@ p2m-replenish run --policy POLICY.json (--catalog CATALOG | --catalog-from-store
    labelled with its leaf's register fields (`selection/campaignreg.py`: theorem id, name, alias, group, first
    selection, date, source, class, orphan; no creator), and only then the campaign running.
    A failed label write is `error` and the next run's resume finishes it.
+   A leaf another open trial holds (the poster's check, `docs/runtime.md`) posts nothing: `wait` when that trial took
+   it after the run read the task list, `error` when the run's own read showed it held (the selection should have
+   passed it over); a refusal after the campaign was created voids it. A resume is never refused for it.
 7. **Report.** One line on stdout and in `$GITHUB_STEP_SUMMARY`:
    `decision=<post|wait|hold|unapproved|resume|short|error> trial=<tN|-> lead_h=.. unfinished=.. rate_measured=..
    rate_projected=.. slots=.. catalog=<sha12|-> catalog_age_h=<n|-> reason="..."` (the catalog fields are the store

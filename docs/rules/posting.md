@@ -77,6 +77,15 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
   Why: a poster can never queue a task the runners would refuse
 
+- a leaf that another open trial holds (a trial with a queued or leased task of a leaf, by the `trial` and `leaf`
+  labels of the gateway's public task list; `p2m-submit` tasks are no leaf's) refuses the whole post, dry run included,
+  before anything is written; the plan's own trial, trials with no open task and the plan's calibration leaf are
+  exempt, and `--allow-shared-leaves` posts them anyway for a paired design, with a note for each
+
+  Why: a leaf runs in one trial at a time; in two running trials it takes compute twice and counts in both, while the
+  first trial's failure is not final yet. Refusing only part of a plan would leave a trial with holes. Two posts within the list's few seconds of caching
+  can both pass: closing that needs the gateway
+
 - each selection the tasks use goes to the store as a trial bundle (the research format, byte for byte; id = sha256 of
   the tar; the manifest written last, never rewritten) before the tasks
 
