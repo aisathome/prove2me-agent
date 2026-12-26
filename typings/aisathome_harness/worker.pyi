@@ -46,6 +46,7 @@ class Worker:
     stopping: threading.Event
     lock: threading.Lock
     crashes: int
+    proc: subprocess.Popen[bytes] | None
     pause_file: Path | None
     hold_s: int | None
     poll_s: float
