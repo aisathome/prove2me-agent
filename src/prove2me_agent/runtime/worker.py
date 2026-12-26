@@ -44,6 +44,19 @@ Gates (model workers): the slot gate (P2M_WORKERS_PER_SLOT tasks per model slot 
 and submit tasks take no slot), the memory gate (P2M_SESSION_GB, P2M_CACHE_RESERVE_GB) and one claim at a time per
 host (queue/claim.lock). Pause files: queue/pause (model workers), queue/pause-submit. With an S3 store a given-back
 task's checkpoint goes up first and spot notices are watched. The idle submit worker reconciles the results hourly.
+
+The boot release (the RELEASE.json feature `boot_switch`): the runner's set-up may switch the release its workers start
+from and say so in a file (P2M_BOOT_RELEASE, format 1: `{"v": 1, "desired", "commit", "dir", "state": "current" |
+"refused", "reason", "at"}`). A worker (the submit worker too) looks at it in its step, before the harness's, only when
+it holds no task and no child of its own runs; it reads the file again only when the file changed (`BootRelease`). When
+the file says `current` with a commit other than this worker's release's, the worker logs it, claims nothing more and
+exits with BOOT_EXIT (75), which the unit restarts on the release now current. A missing or unreadable file, `refused`,
+the same commit, or a worker that does not run from a packaged release (RELEASE.json; a checkout's HEAD is never
+switched): it carries on. It exits at most once per target commit: it notes the exit in queue/<name>/boot-exit.json
+first, and a worker that comes back on the same commit for the same target logs BOOT RELEASE NOT TAKEN and carries
+on instead of looping. It never exits with a task held: a held task
+resumes on the tree that claimed it. At start the worker writes its status, queue/<name>/release.json (`{"v": 1,
+"commit", "pid", "started", "submit"}`), for the operator's view of which worker runs which release.
 """
 
 from __future__ import annotations
@@ -59,7 +72,7 @@ import sysconfig
 import threading
 import time
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -93,6 +106,12 @@ LANE_IMAGE_RE = re.compile(r"[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,
 LANE_KINDS_RE = re.compile(r"[a-z0-9-]+(,[a-z0-9-]+)*")
 LANE_PATH_MAX = 400
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
+COMMIT_RE = re.compile(r"[0-9a-f]{40}")
+BOOT_MARK = "boot-exit.json"  # queue/<name>/: the last exit for a boot release ({"target", "from"}), against a loop
+BOOT_EXIT = 75  # the worker's exit status after the boot release changed: the unit starts it again (on the new tree)
+BOOT_FORMAT = 1
+BOOT_MAX_BYTES = 64 * 1024  # the boot release file is a few hundred bytes; a bigger one is not read
+STATUS_FORMAT = 1
 SLOT_FILE = re.compile(r"slot\.(\d+)")
 
 Json = dict[str, Any]
@@ -803,6 +822,101 @@ def warm_loop(stop: threading.Event, every_s: float, warm: Callable[[], object],
             log(f"Mathlib pre-warm: {type(e).__name__}: {HQ.safe_text(e, 200)}")
 
 
+# ----------------------------------------------------------------------------- the boot release
+
+
+class BootRelease:
+    """The runner's boot release file (P2M_BOOT_RELEASE) as this worker reads it: `due()` is the commit the worker
+    should restart on, or None (carry on). Each look is one small read (the file is a few hundred bytes); it is parsed,
+    and a refusal logged, only when its bytes changed. `own` is this worker's release commit; without a 40-hex one the
+    switch is off (said once)."""
+
+    def __init__(self, path: str | Path | None, own: object, log: Log = stamped) -> None:
+        self.path = Path(path) if path else None
+        self.own = own if isinstance(own, str) and COMMIT_RE.fullmatch(own) else None
+        self.log = log
+        self.seen: bytes | None = None
+        self.want: str | None = None
+        if self.path is not None and self.own is None:
+            self.log(f"boot release: off (this worker's own release commit is not known: {str(own)[:60]!r})")
+            self.path = None
+
+    def due(self) -> str | None:
+        """The commit of a boot release other than ours that the file says is current, else None. Never raises."""
+        if self.path is None:
+            return None
+        try:
+            with open(self.path, "rb") as fh:
+                raw = fh.read(BOOT_MAX_BYTES + 1)
+        except OSError:
+            self.seen, self.want = None, None  # missing or unreadable: carry on, and read it again next time
+            return None
+        if raw != self.seen:
+            self.seen = raw
+            self.want = self._read(raw)
+        return self.want
+
+    def _read(self, raw: bytes) -> str | None:
+        """The file's bytes, parsed once per change: the other commit when it says current, else None (logged)."""
+        if len(raw) > BOOT_MAX_BYTES:
+            self.log(f"boot release: {self.path} is over {BOOT_MAX_BYTES} bytes; not read, carrying on")
+            return None
+        try:
+            doc = json.loads(raw)
+        except ValueError as e:
+            self.log(f"boot release: {self.path} unreadable ({type(e).__name__}); carrying on")
+            return None
+        if not isinstance(doc, dict):
+            self.log(f"boot release: {self.path} is not an object; carrying on")
+            return None
+        doc = cast(Json, doc)
+        if doc.get("v") != BOOT_FORMAT:
+            self.log(f"boot release: format {str(doc.get('v'))[:20]!r} unknown; carrying on")
+            return None
+        state, commit = doc.get("state"), doc.get("commit")
+        if state == "refused":
+            self.log(
+                f"boot release: {str(doc.get('desired'))[:64]} refused by the runner"
+                f" ({HQ.safe_text(doc.get('reason') or '', 300)}); carrying on"
+            )
+            return None
+        if state != "current" or not isinstance(commit, str) or not COMMIT_RE.fullmatch(commit):
+            self.log(f"boot release: state {str(state)[:20]!r}, commit {str(commit)[:44]!r} not usable; carrying on")
+            return None
+        return None if commit == self.own else commit
+
+
+def packaged_commit(here: Path | None = None) -> str | None:
+    """This code's commit when it runs from a packaged release (RELEASE.json beside it), else None: a checkout's
+    HEAD is never the boot release the runner switches, so the switch stays off there."""
+    r = release.release(here) if here is not None else release.release()
+    c = r.get("commit")
+    return c if r.get("source") == "RELEASE.json" and isinstance(c, str) else None
+
+
+def write_status(state: Path, commit: object, submit: bool, log: Log = stamped, clock: Any = time) -> bool:
+    """queue/<name>/release.json, moved into place whole: which release this worker runs. Never raises."""
+    doc = {
+        "v": STATUS_FORMAT,
+        "commit": commit if isinstance(commit, str) else None,
+        "pid": os.getpid(),
+        "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(clock.time())),
+        "submit": bool(submit),
+    }
+    f = Path(state) / "release.json"
+    tmp = f.with_name(f".release.json.{os.getpid()}.tmp")
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(doc) + "\n")
+        tmp.replace(f)
+        return True
+    except OSError as e:
+        log(f"status: {f} not written ({type(e).__name__}: {HQ.safe_text(e, 200)})")
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        return False
+
+
 # ----------------------------------------------------------------------------- the worker
 
 
@@ -836,10 +950,17 @@ class Worker(HW.Worker):
         spot_watch: bool = False,
         spot_every_s: float = 5.0,
         busy_file: Path | None = None,
+        boot_release: str | Path | None = None,
+        commit: object = None,
         log: Log = stamped,
         **kw: Any,
     ) -> None:
         self.work, self.store, self.submit = Path(work), store, submit
+        # this worker's release commit (RELEASE.json beside the code) and the runner's boot release file
+        self.commit = commit if commit is not None or not boot_release else packaged_commit()
+        self.boot = BootRelease(boot_release, self.commit, log) if boot_release else None
+        self.exit_status: int | None = None
+        self.boot_stuck: str | None = None
         self.lanes = None if submit else lanes
         self.harness_version = harness_version
         self.reconcile_cmd = reconcile
@@ -867,6 +988,7 @@ class Worker(HW.Worker):
             + (f"; hold {hold_s} s" if hold_s is not None else "")
             + ("; spot notices watched" if spot_watch else "")
             + (f"; submit worker ({release.SUBMIT_KIND} only)" if submit else "")
+            + (f"; boot release {boot_release}" if self.boot is not None and self.boot.path is not None else "")
             + (
                 "; lanes " + ", ".join(f"{ln.name} ({','.join(ln.kinds)}{lane_release(ln)})" for ln in self.lanes.lanes)
                 if self.lanes is not None
@@ -976,7 +1098,72 @@ class Worker(HW.Worker):
         if not self.held_file(tid).exists():  # refused or done: nothing of the task stays
             self.pinned.pop(tid, None)
 
+    def run_forever(self, once: bool = False) -> int:
+        """The harness's loop, after the status file; BOOT_EXIT when it stopped for a new boot release."""
+        if self.commit is None:
+            self.commit = release.release().get("commit")
+        write_status(self.state, self.commit, self.submit, self.log, self.clock)
+        code = super().run_forever(once=once)
+        return self.exit_status if self.exit_status is not None else code
+
+    def idle(self) -> bool:
+        """No task held (held/ empty: the harness's step would resume one first) and no child of ours running."""
+        if next((self.state / "held").glob("*.json"), None) is not None:
+            return False
+        return all(p is None or p.poll() is not None for p in (self.proc, self.reconcile_proc))
+
+    def boot_switch(self) -> bool:
+        """Stop for the boot release when it changed and this worker is idle (the same thread as the claim, before
+        it, so no claim can race it): one log line, no more claims, BOOT_EXIT. False: carry on."""
+        if self.boot is None or self.stopping.is_set() or not self.idle():
+            return False
+        want = self.boot.due()
+        if want is None or self.boot_exited_before(want):
+            return False
+        self.mark_boot_exit(want)
+        self.log(
+            f"BOOT RELEASE CHANGED: the runner's boot release is now commit {want}, this worker runs"
+            f" {self.commit}; idle with no task held, so it stops claiming and exits {BOOT_EXIT} to restart on it"
+        )
+        self.exit_status = BOOT_EXIT
+        self.stopping.set()
+        return True
+
+    def boot_exited_before(self, want: str) -> bool:
+        """True when this worker already exited for `want` from the commit it still runs: the restart did not start
+        the new tree (the unit's path, a failed switch), so a second exit would only loop. Logged loudly once per
+        target; it then carries on, claiming, on its own release."""
+        try:
+            m = json.loads((self.state / BOOT_MARK).read_text())
+        except (OSError, ValueError):
+            return False
+        if not isinstance(m, dict):
+            return False
+        m = cast(Json, m)
+        if m.get("target") != want or m.get("from") != self.commit:
+            return False
+        if self.boot_stuck != want:
+            self.boot_stuck = want
+            self.log(
+                f"BOOT RELEASE NOT TAKEN: this worker exited once to restart on commit {want} and came back on"
+                f" {self.commit}; not exiting again, carrying on on its own release (check the runner's boot switch)"
+            )
+        return True
+
+    def mark_boot_exit(self, want: str) -> None:
+        """Remember the exit (queue/<name>/boot-exit.json, moved into place whole) before it happens. Never raises."""
+        f = self.state / BOOT_MARK
+        tmp = f.with_name(f".{BOOT_MARK}.{os.getpid()}.tmp")
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps({"target": want, "from": self.commit}) + "\n")
+            tmp.replace(f)
+        except OSError as e:
+            self.log(f"boot release: could not write {f} ({type(e).__name__}); exiting anyway")
+
     def step(self) -> bool:
+        if self.boot_switch():
+            return True  # stopped: the loop ends without a waiting line
         did = super().step()
         # never while paused or short of disk: the guards stop all work, a reconcile too
         if not did and self.submit and not self.stopping.is_set() and not self.paused():
@@ -1196,6 +1383,11 @@ def releases_file(env: Mapping[str, str]) -> str | None:
     return config.tuning(env, "P2M_RELEASES") or None
 
 
+def boot_file(env: Mapping[str, str]) -> str | None:
+    """The runner's boot release file (P2M_BOOT_RELEASE), when it names one."""
+    return config.tuning(env, "P2M_BOOT_RELEASE") or None
+
+
 def child_command() -> list[str]:
     """The worker's child: this package's CLI under the same interpreter."""
     return [sys.executable, "-u", "-m", "prove2me_agent.runtime"]
@@ -1254,6 +1446,7 @@ def build(
         spot_watch=spot,
         spot_every_s=wc.spot_every_s,
         busy_file=wc.busy_file,
+        boot_release=boot_file(env),
         log=log,
     )
     from aisathome_harness.host import default_state
