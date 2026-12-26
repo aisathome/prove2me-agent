@@ -24,7 +24,10 @@
    their register labels (a failed write is `error`: the campaign stays preparing and the next run's resume finishes
    it), and only then the campaign goes running.
 7. Report: one decision line on stdout (and in $GITHUB_STEP_SUMMARY), replenish.json in `--out`, and, with a key, a
-   heartbeat to the gateway (a 404 is logged).
+   heartbeat to the gateway (a 404 is logged; never from a dry run or a trigger-only run).
+
+A bundle under BUNDLE_PREFIX that the store gives but that does not unpack (not gzip, cut short, not a tar) ends the
+run with `error`, naming its key: a content-addressed bundle that is damaged needs a look, it is not a gap to skip.
 
 A dry run does all of it but writes nothing to the gateway or the store: the selection uses `--recheck-from` when it
 is given (and then writes a root the poster checks in a dry run), else it is chosen without a recheck. A run that
@@ -41,10 +44,12 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tarfile
 import time
 import uuid
+import zlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -225,6 +230,16 @@ def unpack_root(data: bytes, dest: Path) -> None:
         tf.extractall(dest, filter="data")
 
 
+def unpack_bundle(data: bytes, dest: Path, key: str, trial: str | None = None) -> None:
+    """A bundle from the store, unpacked into `dest`; one that does not unpack is the run's `error`, naming its key
+    (`dest` is removed again, so no half-unpacked folder is taken for a whole one)."""
+    try:
+        unpack_root(data, dest)
+    except (OSError, EOFError, zlib.error, tarfile.TarError) as e:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise Stop("error", f"bundle {key} does not unpack ({type(e).__name__}: {e})", trial) from None
+
+
 def plans_of(root: Path, trial: str) -> list[Path]:
     """The trial's plans in posting order: the main plan, then the calibration plan."""
     return [p for p in (root / "plans" / f"{trial}-mh.json", root / "plans" / f"{trial}.json") if p.is_file()]
@@ -329,7 +344,7 @@ class Run:
         if data is None:
             raise Stop("error", f"{cid}: its bundle {key} is not in the store", cid)
         root = self.a.out / f"resume-{cid}-{self.run_id}"
-        unpack_root(data, root)
+        unpack_bundle(data, root, key, cid)
         plans = plans_of(root, cid)
         want = str(_labels(c).get("plan_sha256") or "")
         if not plans or plan_sha256(root, plans) != want:
@@ -415,7 +430,7 @@ class Run:
     def selections(self) -> Path | None:
         """--selections, with the selections of the replenisher's earlier trials from their bundles (which hold them:
         no git file does), so a leaf it posted can be retried. A bundle the store cannot give is logged and left out;
-        its leaves' retries are then passed over by the selection."""
+        its leaves' retries are then passed over by the selection. One it gives that does not unpack is `error`."""
         from prove2me_agent.runtime.store import StoreError
 
         a = self.a
@@ -443,7 +458,7 @@ class Run:
                 continue
             dest = a.out / "bundles" / hashlib.sha256(key.encode()).hexdigest()[:16]
             if not dest.exists():
-                unpack_root(data, dest)
+                unpack_bundle(data, dest, key)
             raw = dest / "raw"
             for d in sorted(raw.iterdir()) if raw.is_dir() else []:
                 if (d / "selection.json").is_file() and d.name not in names:
@@ -741,7 +756,9 @@ class Run:
 
     def heartbeat(self, decision: Decision, reason: str, t: trigger.Trigger | None) -> None:
         api = self.d.api
-        if self.a.dry_run or not api.keyed:
+        # A trigger-only run makes public reads only: it never writes, and never stands in for the scheduled run's
+        # heartbeat, even when a key is set.
+        if self.a.dry_run or self.a.trigger_only or not api.keyed:
             return
         body: Json = {
             "name": POSTED_BY,

@@ -19,14 +19,16 @@
           "minLength": 1,
           "description": "the approval line every trial posted under this policy carries (null: not approved; nothing is posted)"
         },
-        "by": {"type": ["string", "null"], "description": "who gave it"},
+        "by": {"type": ["string", "null"], "description": "who gave it (required, not blank, when approved is set)"},
         "expires": {
           "type": ["string", "null"],
           "format": "date",
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
           "description": "the last day it covers (YYYY-MM-DD, UTC); an approval without one covers nothing"
         }
-      }
+      },
+      "if": {"properties": {"approved": {"type": "string"}}},
+      "then": {"properties": {"by": {"type": "string", "pattern": "\\S"}}}
     },
     "limits": {
       "type": "object",

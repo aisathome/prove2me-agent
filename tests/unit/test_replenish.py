@@ -31,6 +31,7 @@ from prove2me_agent.replenish import trigger as T
 from prove2me_agent.runtime import cli as runtime_cli
 from prove2me_agent.runtime.post import command as PC
 from prove2me_agent.runtime.store import DirStore
+from prove2me_agent.runtime.submit import SUBMIT_KIND
 from prove2me_agent.selection import auto
 from prove2me_agent.selection import campaignreg as CR
 from prove2me_agent.selection import cli as select_cli
@@ -387,6 +388,7 @@ class Queue:
         self.api, self.fail_after, self.n = api, fail_after, 0
 
     def create(self, task: Json) -> Reply:
+        self.api.calls.append(("POST", "/tasks"))  # the gateway's one event log: task creates in order with the rest
         self.n += 1
         if self.fail_after is not None and self.n > self.fail_after:
             return Reply(503, {"error": "busy"})
@@ -466,6 +468,10 @@ def test_a_run_posts_the_next_trial_campaign_first(env: Env, tmp_path: Path) -> 
     assert key.startswith("env/replenish/sha256-") and env.store.get_or_none(key) is not None
     puts = [p for m, p in env.api.calls if m == "PUT" and p == "/campaigns/t36"]
     assert len(puts) >= 2  # preparing first, then running with its items
+    # the campaign reserves the number before the first task exists (both in the one ordered event log)
+    first_put = env.api.calls.index(("PUT", "/campaigns/t36"))
+    first_task = env.api.calls.index(("POST", "/tasks"))
+    assert first_put < first_task, env.api.calls[: first_task + 1]
     posted = [t for t in env.api.tasks if t["labels"].get("trial") == "t36"]
     assert len(posted) == rep["post"]["tasks"] == 5 and rep["post"]["read_back"]["missing"] == []
     assert {it["id"] for it in c["items"]} == {t["labels"]["leaf"] for t in posted}
@@ -1088,3 +1094,73 @@ def test_an_explicit_zero_of_science_slots_is_zero() -> None:
     assert T.slots_of({"slots": 10}) == 10
     t = T.compute(draining(10, 1), {"now": {"science_slots": 0, "slots": 10}, "buckets": []}, now=T0, limits=LIMITS)
     assert t.slots == 0 and t.rate_projected == 0
+
+
+# ---------------------------------------------------------------------- the follow-ups
+
+
+def test_a_trigger_only_run_with_a_key_sends_nothing_authenticated(env: Env) -> None:
+    """A trigger-only run promises public reads only: no heartbeat, though a key is set (the scheduled poster's
+    heartbeat is not overwritten by it)."""
+    assert env.api.keyed
+    code, rep = env.run(trigger_only=True)
+    assert code == 0 and rep["decision"] == "post" and rep["reason"] == "no open leaves (trigger only)"
+    assert env.api.calls == [] and not any("heartbeat" in x for x in env.lines)
+
+
+@pytest.mark.parametrize("where", ["earlier trial's bundle", "resumed trial's bundle"])
+def test_a_bundle_that_does_not_unpack_ends_the_run_with_a_decision(env: Env, where: str) -> None:
+    if where == "resumed trial's bundle":
+        env.queue = Queue(env.api, fail_after=2)  # t36 stays preparing, with tasks: the next run resumes it
+        assert env.run()[0] == 1
+        env.queue = Queue(env.api)
+    else:
+        assert env.run()[0] == 0
+        failed_t36(env.api)  # t36 ran and failed: the next run reads its bundle for the retry half
+    key = env.api.campaigns["t36"]["labels"]["bundle"]
+    stored = env.store.root / key
+    good = stored.read_bytes()
+    stored.write_bytes(good[: len(good) // 2])  # a truncated tar.gz
+    code, rep = env.run()
+    assert code == 1 and rep["decision"] == "error", rep
+    assert f"bundle {key} does not unpack" in rep["reason"]
+    assert rep["line"] in env.lines and rep["line"].startswith("decision=error ")
+    assert (env.w.tmp / "run2" / "replenish.json").is_file()
+    assert not [t for t in env.api.tasks if t["labels"].get("trial") == "t37"] and "t37" not in env.api.campaigns
+
+
+def test_an_approval_names_who_gave_it(tmp_path: Path) -> None:
+    for by in (None, "", "   "):
+        d = policy_doc(tmp_path)
+        d["approval"]["by"] = by
+        (tmp_path / "p.json").write_text(json.dumps(d))
+        with pytest.raises(RP.PolicyError, match="approval/by"):
+            RP.load(tmp_path / "p.json")
+    d = policy_doc(tmp_path, approved=None)
+    d["approval"]["by"] = None
+    (tmp_path / "p.json").write_text(json.dumps(d))
+    pol = RP.load(tmp_path / "p.json")  # not approved, by no one: valid, and covers nothing
+    assert pol.approved is None and pol.by is None and pol.approval_problem(dt.date(2000, 1, 8)) is not None
+
+
+def submit_task(trial: str, leaf: str, state: str, *, kind: bool = True) -> Json:
+    """A submit task as `runtime.submit` writes it (the public list may leave kind and role out: the id says it)."""
+    t: Json = {
+        "id": f"{trial}-{leaf}-submit-0123456789ab",
+        "state": state,
+        "labels": {"leaf": leaf, "campaign": trial},
+        "finished_at": z(T0 - dt.timedelta(hours=1)) if state == "done" else None,
+        "updated_at": z(T0 - dt.timedelta(hours=1)),
+    }
+    return {**t, "kind": SUBMIT_KIND, "role": "submit"} if kind else t
+
+
+def test_submit_tasks_are_not_trial_leaves() -> None:
+    assert T.SUBMIT_KIND == SUBMIT_KIND
+    tasks = [submit_task("t9", f"p2m-s{i:05d}", "queued", kind=i % 2 == 0) for i in range(6)]
+    tasks += [submit_task("t9", "p2m-sdone0", "done")]
+    t = T.compute(tasks, pressure(1), now=T0, limits=LIMITS)
+    assert t.unfinished == 0 and t.rate_measured == 0 and t.decision == "post" and t.reason == "no open leaves"
+    # beside a trial's own tasks, they add nothing: one open leaf, whose submission of another leaf is queued
+    mixed = [tk("t9-p2m-aaaaaa-s1", "t9", "p2m-aaaaaa", "leased"), *tasks]
+    assert T.compute(mixed, pressure(1), now=T0, limits=LIMITS).unfinished == 1

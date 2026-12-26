@@ -223,17 +223,17 @@ p2m-replenish run --policy POLICY.json --catalog CATALOG --out DIR --registry le
 
 1. **Hold.** `--hold` (or `P2M_REPLENISH_HOLD`) holds with a reason and an optional `until=<ISO time>`.
 2. **Policy.** `POLICY.json` (`p2m-replenish-policy/1`, `src/prove2me_agent/replenish/data/replenish-policy.schema.json`;
-   `examples/replenish-policy.json`) is an approval (`approved`, null until given, `by`, `expires`), limits
-   (`lead_h` 12, `max_open_trials`, `max_posts_per_day`, `fallback_factor` 2) and the selection rules
-   (`p2m-auto-rules/1`). A null, unbounded or expired approval posts nothing (`unapproved`).
+   `examples/replenish-policy.json`) is an approval (`approved`, null until given; `by`, not blank once it is;
+   `expires`), limits (`lead_h` 12, `max_open_trials`, `max_posts_per_day`, `fallback_factor` 2) and the selection
+   rules (`p2m-auto-rules/1`). A null, unbounded or expired approval posts nothing (`unapproved`).
 3. **Resume.** A campaign the replenisher made (`posted_by=replenisher`) that is still `preparing` comes first: with no
    task after 2 hours it is voided, never deleted: once a fresh GET shows it still preparing, empty and the same run's,
    it is set `finished` with the label `voided=<run id>` (its number is burned); with tasks, its plans are posted
    again from its bundle (the tasks there answer `exists`), checked against the copy of the policy they were posted
    under (in the bundle) while the approval is the current policy's, read back and set running.
-4. **Trigger.** Open leaves (by the `trial`/`leaf` labels: a retried outline is the same leaf), the leaves finished per
-   hour over the last 6 hours, and the GPU slots online now times a per-slot rate learned over the last 72 hours
-   (`/v1/stats/pressure`; a prior of 0.2 with too little data). The rate is the larger of the two, so more nodes count
+4. **Trigger.** Open leaves (by the `trial`/`leaf` labels: a retried outline is the same leaf; `p2m-submit` tasks are
+   not leaves), the leaves finished per hour over the last 6 hours, and the GPU slots online now times a per-slot rate
+   learned over the last 72 hours (`/v1/stats/pressure`; a prior of 0.2 with too little data). The rate is the larger of the two, so more nodes count
    at once; it posts when the open leaves would last less than `lead_h`, never above `max_open_trials` unfinished
    trials or `max_posts_per_day` posts. A queue bound by capacity is reported, not a reason to post sooner. An
    explicit `science_slots: 0` is no science capacity (the total slots count only when the field is absent).
@@ -255,7 +255,8 @@ p2m-replenish run --policy POLICY.json --catalog CATALOG --out DIR --registry le
 7. **Report.** One line on stdout and in `$GITHUB_STEP_SUMMARY`:
    `decision=<post|wait|hold|unapproved|resume|short|error> trial=<tN|-> lead_h=.. unfinished=.. rate_measured=..
    rate_projected=.. slots=.. reason="..."`, `replenish.json` in `--out`, and a heartbeat to the gateway when a key
-   is set. Exit 0 for post, wait, hold and resume; 2 for unapproved; 3 for short; 1 for error.
+   is set (not from a dry or trigger-only run). A bundle under `env/replenish/` that does not unpack is `error`.
+   Exit 0 for post, wait, hold and resume; 2 for unapproved; 3 for short; 1 for error.
 
 No git file is written, so the gateway keeps the register of what the replenisher posted: `p2m-select auto
 --campaigns FILE` (a saved `p2m-select fetch-campaigns`) adds the items' register lines to `--registry` where it has no
