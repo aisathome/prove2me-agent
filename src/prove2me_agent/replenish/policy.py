@@ -115,11 +115,27 @@ class Policy:
         return f"{STANDING} {self.sha256[:12]}: {self.approved}"
 
 
-def from_bytes(data: bytes, name: str = "policy") -> Policy:
+NO_APPROVAL: Json = {"approved": None, "by": None, "expires": None}
+
+
+def _no_approval(d: Any) -> Any:
+    """`d` with its approval block read as null (a JSON value that is not an object is left to the schema)."""
+    if not isinstance(d, dict):
+        return d
+    top = cast(Json, d)
+    return {**top, "approval": dict(NO_APPROVAL)} if "approval" in top else top
+
+
+def from_bytes(data: bytes, name: str = "policy", *, approval: bool = True) -> Policy:
+    """The policy in `data`. `approval` False: its approval block is read as null (not checked, never used), for a
+    policy whose plans, limits and rules count but whose approval does not, such as the copy a bundle holds (a resume
+    posts under the current policy's approval). Its sha256 is still that of `data`."""
     try:
         d: Any = json.loads(data)
     except ValueError as e:
         raise PolicyError(f"{name}: not JSON ({e})") from None
+    if not approval:
+        d = _no_approval(d)
     found: list[Any] = list(
         jsonschema.Draft202012Validator(schema()).iter_errors(d)  # pyright: ignore[reportUnknownMemberType] - jsonschema's own overloads
     )
@@ -135,12 +151,12 @@ def from_bytes(data: bytes, name: str = "policy") -> Policy:
     return Policy(raw=raw, sha256=hashlib.sha256(data).hexdigest(), rules=rules, rules_bytes=rules_bytes)
 
 
-def load(path: Path) -> Policy:
+def load(path: Path, *, approval: bool = True) -> Policy:
     try:
         data = path.read_bytes()
     except OSError as e:
         raise PolicyError(f"{path}: {e.strerror or e}") from None
-    return from_bytes(data, path.name)
+    return from_bytes(data, path.name, approval=approval)
 
 
 def _cap(x: object) -> float | None:
@@ -311,7 +327,9 @@ def apply(
     changed: `write_line` writes it once the post passed every check). Raises PolicyError when the policy does not
     cover the plan, or the root was not written under its rules; a dry run notes an approval that does not hold and
     returns the file unchanged. `approval_file`: the policy whose approval posts (default `policy_file`)."""
-    pol = load(policy_file)
+    # With another policy's approval, `policy_file`'s own approval block is not read (a bundle's copy may predate
+    # what the schema now asks of an approval); the approving policy is checked in full.
+    pol = load(policy_file, approval=approval_file is None)
     ok = load(approval_file) if approval_file is not None else pol
     try:
         d = cast(Json, json.loads(settings_file.read_text(encoding="utf-8")))

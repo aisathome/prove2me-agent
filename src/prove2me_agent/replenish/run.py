@@ -231,8 +231,10 @@ def unpack_root(data: bytes, dest: Path) -> None:
 
 
 def unpack_bundle(data: bytes, dest: Path, key: str, trial: str | None = None) -> None:
-    """A bundle from the store, unpacked into `dest`; one that does not unpack is the run's `error`, naming its key
+    """A bundle from the store, unpacked into a fresh `dest` (an earlier extraction there, from a reused `--out`, is
+    removed first: every fetched bundle is checked); one that does not unpack is the run's `error`, naming its key
     (`dest` is removed again, so no half-unpacked folder is taken for a whole one)."""
+    shutil.rmtree(dest, ignore_errors=True)
     try:
         unpack_root(data, dest)
     except (OSError, EOFError, zlib.error, tarfile.TarError) as e:
@@ -457,8 +459,7 @@ class Run:
                 self.d.say(f"replenish: warning: bundle {key} is not in the store")
                 continue
             dest = a.out / "bundles" / hashlib.sha256(key.encode()).hexdigest()[:16]
-            if not dest.exists():
-                unpack_bundle(data, dest, key)
+            unpack_bundle(data, dest, key)
             raw = dest / "raw"
             for d in sorted(raw.iterdir()) if raw.is_dir() else []:
                 if (d / "selection.json").is_file() and d.name not in names:
