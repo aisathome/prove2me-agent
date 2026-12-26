@@ -251,6 +251,18 @@ def test_a_refused_create_stops_the_post(tmp_path: Path, capsys: pytest.CaptureF
     assert gw.calls == []
 
 
+def test_a_bundle_upload_cut_short_stops_the_post_before_any_task(tmp_path: Path) -> None:
+    class CutShort(DirStore):
+        def put(self, key: str, data: bytes) -> None:  # a response cut short while the tar is written
+            raise http.client.IncompleteRead(b"")
+
+    root = copy_root(tmp_path)
+    q, gw = FakeQueue(), FakeCampaigns()
+    with pytest.raises(SystemExit, match=r"post \(no task posted\): bundle .*IncompleteRead"):
+        PC.run(opts(root / "plans" / "t35.json", dry_run=False), services(q, CutShort(tmp_path / "s"), gw), print)
+    assert q.tasks == {} and gw.calls == []
+
+
 def test_a_tar_in_the_store_that_is_not_its_id_is_refused(tmp_path: Path) -> None:
     root = copy_root(tmp_path)
     st = DirStore(tmp_path / "store")
