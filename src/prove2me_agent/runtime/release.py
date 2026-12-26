@@ -22,7 +22,9 @@ submit lock reads the operator's switch, submit.py `ssm_switch`, at each submiss
 (a lane of the table may name another release's tree, `code`: the worker checks that lane's tasks against the tree's
 RELEASE.json, `runs_at`, and runs their children from it, so two releases serve a runner side by side) and
 `task_release` (a task's spec may name the release that runs it, `release`, spec version 3: the worker reads the
-runner's list of unpacked releases and runs the task's children from the tree it gives that id, worker.py).
+runner's list of unpacked releases and runs the task's children from the tree it gives that id, worker.py) and
+`boot_switch` (an idle worker with no task held restarts on the runner's boot release when the runner's set-up switched
+it, P2M_BOOT_RELEASE: it exits with status 75 for the unit to start it again, worker.py).
 
 Every run record carries `provenance()`: the release (RELEASE.json beside the code, else the git checkout's commit),
 the harness (version and, from an archive, its commit), the engine build the node reported, and the worker settings
@@ -57,7 +59,7 @@ LAYOUT = "package"
 SPEC_VERSION = 2  # what a task is posted with
 RELEASE_SPEC_VERSION = 3  # version 2 with `release`, the release that runs the task: an older worker gives it back
 SPEC_VERSIONS = (SPEC_VERSION, RELEASE_SPEC_VERSION)
-FEATURES = ("lane_table", "submit_switch", "lane_code", "task_release")
+FEATURES = ("lane_table", "submit_switch", "lane_code", "task_release", "boot_switch")
 # A spec's `release`: an opaque id, never parsed here. The runner's set-up decides what an id names (its list of
 # unpacked releases gives each id a tree).
 RELEASE_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{2,62}")
