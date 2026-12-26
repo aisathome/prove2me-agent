@@ -237,7 +237,10 @@ def progress(tasks: Iterable[Mapping[str, Any]], want: Iterable[str]) -> dict[st
         )
     out: dict[str, Progress] = {}
     for leaf, gs in per.items():
-        best = max(gs, key=lambda x: (x["closed"] / x["holes"] if x["holes"] else 0, x["closed"], -x["holes"]))
+        # on a tie an outline with steps beats one without, so `best` names the outline that got furthest
+        best = max(
+            gs, key=lambda x: (x["closed"] / x["holes"] if x["holes"] else 0, x["closed"], x["holes"] > 0, -x["holes"])
+        )
         out[leaf] = {
             "best": f"{best['closed']}/{best['holes']} ({best['trial']} g{best['gen']})"
             if best["holes"]

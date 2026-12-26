@@ -20,6 +20,9 @@
                                                         a whole trial from the catalog, in one step (auto_cli.py)
     p2m-select fetch-tasks OUT                          the gateway's public task list, saved (no key)
     p2m-select export-taken --state DIR OUT             the state's taken, frozen for `auto --taken-seed`
+    p2m-select catalog-summary | catalog-seed | catalog-mark ... | progress ...
+                                                        offline tools: the catalog's standard summary, its reading
+                                                        store's marks, a leaf's earlier runs (trialtools/)
 
 The state folder is --state or P2M_STATE_DIR; the catalog folder is --catalog or P2M_CATALOG_DIR; the prove2me key
 is P2M_API_KEY; the readers are --reader-first and --reader-check, or P2M_READER_FIRST and P2M_READER_CHECK (default:
@@ -534,6 +537,10 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if args and args[0] in auto_cli.COMMANDS:
         return auto_cli.main(args)  # their own options (auto_cli.py)
+    from . import trialtools  # the offline tools, with their own options (trialtools/)
+
+    if args and args[0] in trialtools.COMMANDS:
+        return trialtools.main(args)
     ap = argparse.ArgumentParser(prog="p2m-select", description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("command", choices=(*COMMANDS, "migrate-state", "failed-pool"))
     ap.add_argument("--settings", type=Path)
