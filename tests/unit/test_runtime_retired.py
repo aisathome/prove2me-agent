@@ -3,7 +3,8 @@
 
 - No dead feature: every switch of the declaration schema (a key that can be off: null, false, or the value its
   `x-off` names) is on in at least one running scaffold. A switch that every running scaffold declares off is code no
-  task runs: retire it with its schema key, or turn it on in a scaffold that runs.
+  task runs: retire it with its schema key, or turn it on in a scaffold that runs. The one exception is a switch
+  added for the next scaffold (`AWAITING`), and only while every running scaffold has it off.
 - A retired scaffold's name is refused where a task would run under it, with a message that says it is retired: the
   task spec, the poster's plan, a claimed task's pins and the holes' lookup.
 - Old records that name a retired scaffold are still read: the summary and the task list treat the name as a label.
@@ -94,9 +95,22 @@ def running() -> list[Json]:
     return [scaffold.declaration(n) for n in scaffold.SCAFFOLDS]
 
 
+# Switches added off for the next scaffold to turn on: a running scaffold keeps the behaviour it ran with, so none of
+# them may turn one on. A switch stays here only while it is off in every running scaffold: the scaffold that turns it
+# on takes it out of this set (the test below fails until it does).
+AWAITING = frozenset({"post.cut_keeps_plan_caps"})
+
+
+def live_dead(decls: list[Json]) -> list[str]:
+    """`dead`, without the switches that await their scaffold."""
+    return [x for x in dead(decls) if x not in AWAITING]
+
+
 def test_no_running_scaffold_leaves_a_feature_dead() -> None:
     got = dead(running())
-    assert not got, f"switches no running scaffold turns on (dead code: retire them with their keys): {got}"
+    live = [x for x in got if x not in AWAITING]
+    assert not live, f"switches no running scaffold turns on (dead code: retire them with their keys): {live}"
+    assert set(got) >= AWAITING, f"on in a running scaffold, so no longer awaiting one: {sorted(AWAITING - set(got))}"
 
 
 def test_the_switches_are_the_schemas() -> None:
@@ -109,12 +123,12 @@ def test_the_switches_are_the_schemas() -> None:
         decls = copy.deepcopy(running())
         for d in decls:
             d[path[0]] = off
-        assert dead(decls) == [".".join(path)]
+        assert live_dead(decls) == [".".join(path)]
     nested = copy.deepcopy(running())
     for d in nested:
         if d["budget_unit"] is not None:  # v28 declares it off, v29 on; v22 and v27 have no budget unit
             d["budget_unit"]["compactions"] = False
-    assert dead(nested) == ["budget_unit.compactions"]
+    assert live_dead(nested) == ["budget_unit.compactions"]
 
 
 # ----------------------------------------------------------------------------- a retired scaffold's name

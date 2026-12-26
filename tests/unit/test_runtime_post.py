@@ -15,12 +15,14 @@ import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from aisathome_harness.queue import Reply
 
 from prove2me_agent.runtime import cli, scaffold
+from prove2me_agent.runtime import spec_types as T
+from prove2me_agent.runtime.holes import tasks as TK
 from prove2me_agent.runtime.post import approval as A
 from prove2me_agent.runtime.post import bundle as B
 from prove2me_agent.runtime.post import campaign as C
@@ -141,14 +143,54 @@ def test_the_calibration_leaf_is_cut_to_its_block_cap() -> None:
     assert (t["id"], t["kind"], t["order"]) == ("t35-p2m-a6ee9d-s1", "p2m-v17", 35001)
 
 
-def test_clamp_drops_the_fix_round_when_round_one_would_fall_under_the_floor() -> None:
+PLAN_CAPS: Json = {"steps": 110, "minutes": 110, "fix_rounds": 1, "fix_steps": 20, "fix_minutes": 20}  # production
+
+
+def first_outline_spec(name: str) -> Json:
+    """A leaf's first outline before its case cap, with the production plan's caps."""
+    return {"scaffold": name, "caps": dict(PLAN_CAPS), "v5": {"role": "skeleton", "gen": 1, "task": "t1-p2m-0b0d9e-s1"}}
+
+
+def keeping_plan_caps(sc: scaffold.Scaffold) -> scaffold.Scaffold:
+    """The scaffold with `post.cut_keeps_plan_caps` on (no running scaffold turns it on yet)."""
+    d = scaffold.declaration(sc.scaffold)
+    d["post"]["cut_keeps_plan_caps"] = True
+    return scaffold.from_dict(d)
+
+
+def test_a_cut_drops_the_fix_round_when_round_one_would_fall_under_the_floor() -> None:
     sc = scaffold.load("v22")
-    spec: Json = {"caps": {"steps": 110, "minutes": 110, "fix_rounds": 1, "fix_steps": 20, "fix_minutes": 20}}
-    out = P.clamp(spec, 30, 15, sc)  # 30 - 10 (pre-check) - 20 (fix) < 15
+    out = P.within_case_cap(first_outline_spec("v22"), {"gpu_h": 0.5}, sc)  # 30 - 10 (pre-check) - 20 (fix) < 15
     assert out["caps"]["minutes"] == 20
     assert out["caps"]["fix_rounds"] == 0
     assert out["reserve_min"] == 30
-    assert P.clamp(spec, 500, 15, sc)["caps"] == spec["caps"]
+    big = P.within_case_cap(first_outline_spec("v22"), {"gpu_h": 10.0}, sc)
+    assert big["caps"] == PLAN_CAPS and "reserve_min" not in big and "leaf_caps" not in big
+
+
+@pytest.mark.parametrize("name", scaffold.SCAFFOLDS)
+def test_a_cut_first_outline_keeps_the_plan_caps_only_when_its_scaffold_says_so(name: scaffold.ScaffoldName) -> None:
+    sc = scaffold.load(name)
+    assert not sc.post.cut_keeps_plan_caps  # every running scaffold keeps the cut it ran with
+    # the default lane's 2.0 GPU-h (120 min) under 110 + 1 x 20 + the 10-minute pre-check: round 1 gets 90
+    cut_caps = {**PLAN_CAPS, "minutes": 90}
+    off = P.within_case_cap(first_outline_spec(name), {"gpu_h": 2.0}, sc)
+    assert off == {
+        **first_outline_spec(name),
+        "case_cap": {"gpu_h": 2.0, "from_gen": 1},
+        "caps": cut_caps,
+        "reserve_min": 120,
+    }
+    assert list(off) == ["scaffold", "caps", "v5", "case_cap", "reserve_min"]  # the spec's keys, in the poster's order
+    assert TK.child_spec(cast(T.Spec, off), "hole", "t1-p2m-0b0d9e-s1-h0")["caps"] == cut_caps  # its children start cut
+
+    on = P.within_case_cap(first_outline_spec(name), {"gpu_h": 2.0}, keeping_plan_caps(sc))
+    assert on == {**off, "leaf_caps": PLAN_CAPS}  # the same cut, the plan's caps kept
+    # its children start from the plan's caps
+    assert TK.child_spec(cast(T.Spec, on), "hole", "t1-p2m-0b0d9e-s1-h0")["caps"] == PLAN_CAPS
+    # the moderate-hard lane's 2.5 GPU-h (150 min) covers the outline's 140: no cut either way
+    whole = P.within_case_cap(first_outline_spec(name), {"gpu_h": 2.5}, keeping_plan_caps(sc))
+    assert whole == {**first_outline_spec(name), "case_cap": {"gpu_h": 2.5, "from_gen": 1}}
 
 
 # ----------------------------------------------------------------------------- a real post
