@@ -57,6 +57,13 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
   Why: the reserve would refuse to fund more than the cap; posting a task it cannot fund wastes a claim
 
+- the cut is the runtime's own (`holes.budget.clamp`), so the poster and the runtime cut a task alike; with
+  `post.cut_keeps_plan_caps` on, it keeps the plan's caps in `leaf_caps`, and the outline's children start from those;
+  off (v22 to v29), they start from the cut caps; the first outline's own caps are the same either way
+
+  Why: a child of a cut outline would otherwise inherit the cut, and at a 2.0 GPU-h cap a step task loses round-1
+  minutes it would have had as the child of an uncut outline
+
 - a leaf whose first prompt or definitions the gateway would take for personal data is left out (unless `--allow-pii`),
   and a selection that holds such a leaf is not published while another of its leaves is posted
 
