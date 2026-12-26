@@ -117,8 +117,15 @@ A reader is any object with `read(kind, batch_text, names) -> {name: reading}` (
 
 ## Where the state lives
 
-`work/` is git-ignored: keep the state there or anywhere outside the repository. An empty state folder is a valid
-start: the first run builds it.
+The state carries what earlier trials looked up, took and folded: the exclusions that keep a scan from choosing an
+old leaf again, the creator counts and the scan floor.
+It comes from one of two places: the state folder kept from trial to trial (`work/` is git-ignored: keep it there or
+anywhere outside the repository), or, for the automatic selection, the published store snapshot, whose inputs carry the
+register, the earlier selections and the taken seed (`--catalog-from-store`, "Automatic selection" below).
+Starting from an empty folder is not supported for a project with earlier selections: nothing in it excludes the
+leaves they looked up or took.
+An empty folder is also not built by the first `run`: `close` saves the pool and the scan floor, and until a state has
+one, `scan` stops and asks for `--floor`.
 
 ## Earlier runs, for the previously-failed half
 
