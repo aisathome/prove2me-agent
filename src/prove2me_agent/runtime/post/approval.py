@@ -137,7 +137,7 @@ def plan_mismatch(plan: Json, d: Json) -> list[str]:
     """Where a plan differs from its trial's settings: the plan settings, and the lane's or the moderate-hard leaves'
     scaffold, cap and (the lane's) pins."""
     settings = cast(Json, d["plan"])
-    out = [f"{k}: plan {plan.get(k)!r}, settings {v!r}" for k, v in settings.items() if plan.get(k) != v]
+    out = [f"{k}: plan {plan.get(k)!r}, settings {v!r}" for k, v in settings.items() if _differs(k, plan.get(k), v)]
     if plan.get("submit_disproofs") is True and settings.get("submit_disproofs") is not True:
         out.append("submit_disproofs: plan True, but the settings do not approve submitting disproofs")
     lanes = cast(Json, d["lanes"])
@@ -189,6 +189,14 @@ def plan_mismatch(plan: Json, d: Json) -> list[str]:
             f"{tn(mh['scaffold'], mh['case_cap_gpu_h'])})"
         )
     return out
+
+
+def _differs(key: str, got: object, want: object) -> bool:
+    """Whether a plan's setting is not the approved one; `submit_disproofs` is off whether absent or false (a writer
+    names it only when it is on)."""
+    if key == "submit_disproofs":
+        return (got is True) != (want is True)
+    return got != want
 
 
 def _overrides(plan: Json, settings: Json, cap: object) -> list[str]:

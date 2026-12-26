@@ -475,6 +475,17 @@ def test_disproofs_are_submitted_only_when_the_plan_and_its_approved_settings_sa
         P.tasks({**on, "submit": "off"}, root)
 
 
+def test_settings_that_say_submit_disproofs_false_approve_a_plan_that_does_not_name_it(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    settings = root / "trials" / "t35.json"
+    plan = P.load(root / "plans" / "t35.json")
+    edit(settings, lambda d: d["plan"].update(submit_disproofs=False))
+    assert A.unapproved(plan, settings) is None
+    assert A.unapproved({**plan, "submit_disproofs": False}, settings) is None
+    why = A.unapproved({**plan, "submit_disproofs": True}, settings)
+    assert why is not None and "submit_disproofs: plan True, settings False" in why
+
+
 def test_a_blocks_own_case_cap_may_only_be_tighter(tmp_path: Path) -> None:
     root = copy_root(tmp_path)
     settings = root / "trials" / "t35.json"

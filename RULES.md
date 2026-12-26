@@ -60,6 +60,7 @@ statement length and hypotheses (lower first). The pre-rank is a weak signal; it
 | recorded rechecks (`--recheck-from`) write a root only with `--replay` | a recorded result matches a leaf, not its statement now: it is for replays of earlier selections, never for a trial to post |
 | a trial has at least one new leaf (`new` >= 1) | the trial's own selection holds its new leaves; a retries-only trial has none to write |
 | `auto` does not fold: `close` and the state's fold are not used in this mode | the gateway's tasks and the register are the record of what ran |
+| `plan.submit_disproofs` true (only with `plan.submit` "auto", else the rules are refused) goes into every plan written and the settings file's `plan`; false or absent, neither names it; absent, the output is what it was (a written `false` still changes the rules digest the outputs carry, so leave the key out to keep a run's bytes) | the poster submits a disproof only when the plan and its approved settings both say so; a run without the key must not change a byte |
 
 ## Who may be looked up (`state.py`)
 
@@ -173,6 +174,7 @@ mixes its leaves into the fill above.
 | the choice: by effort, then not uncertain first, then the candidates' order, at most `selection.per_source` leaves of a source whatever their class; the reserves follow in the same order | one paper must not take the trial; a source's limit is about measuring one paper, not about the class |
 | the calibration leaf runs first in the default lane's plan, as in every trial; the leaves' prompts are unchanged | the control across trials stays the same; whether the model finds a disproof unaided is what such a trial measures |
 | the record says so (`rules.disproof_lane`, `rules.fill_order` `["shortlist"]`), each leaf keeps its check with its reading (`reading.false_risk_check`; the check is carried by theorem id, never by name, which two theorems may share), proposal.md lists the counterexamples, and the plans' texts say the leaves' statements were judged false | the approval reads what was chosen and why; the counterexample is what a disproof will need |
+| submitting the disproofs is a setting of its own, `plan.submit_disproofs` (true only with `plan.submit` "auto", else the settings are refused): every plan written then says `"submit_disproofs": true`; off or absent, no plan names it | a trial's approval covers its disproofs only when its settings say so; the lane alone chooses leaves, it does not submit |
 | a run folder's backlog taken for the lane is not resumed without it, nor one taken without it under it, and a run chosen under one is not written under the other | the saved backlog and the saved choice were made under the other rule |
 | a resumed run (either lane) drops from its saved backlog what a trial took since, a theorem prove2me cannot check, and what the catalog, when given, marks `tried` now; `write` (either lane) refuses a choice with a leaf, other than the settings' leaves in hand, that the state now records as taken or the catalog marks `tried` | the live recheck does not know what our own trials took |
 

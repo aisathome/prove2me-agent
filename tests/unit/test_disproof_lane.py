@@ -389,6 +389,68 @@ def test_an_all_hard_disproof_selection_gets_a_calibration_plan_the_poster_can_r
         P.tasks({**cal_only, "blocks": [*cal_only["blocks"], empty]}, root)
 
 
+def _disproof_plans(**plan: Any) -> dict[str, dict[str, Any]]:
+    """The plans a disproof selection with one easy and one hard leaf writes, under settings whose `plan` has `plan`."""
+    e, h = with_check(cand("e", "E", "easy")), with_check(cand("h", "H", "hard"))
+    for x in (e, h):
+        x["row"] = {"theorem_id": x["theorem_id"]}
+        x["created_by"] = "c"
+    res: Any = {
+        "stopped": "catalog",
+        "ranking": {"eligible": 0, "prescreened": {}},
+        "ranked": [],
+        "lookups": {},
+        "requests": 0,
+        "items": [],
+        "usable": [],
+        "assign": {"default": [e], "reserves": [], "shortfall": 0},
+        "moderate_hard": [h],
+        "disproof_lane": True,
+    }
+    d: dict[str, Any] = disproof_settings_dict() | {"date": "2030-01-01"}
+    d["plan"] |= plan
+    s = Settings.from_dict(d)
+    return proposal.plans(s, proposal.selection_record(s, res, {}, "2030-01-01T00:00:00", True))
+
+
+def test_submit_disproofs_goes_into_every_plan_and_the_poster_approves_it(tmp_path: Path) -> None:
+    from prove2me_agent.runtime.post import approval as A
+    from prove2me_agent.runtime.post import plan as P
+
+    plans = _disproof_plans(submit_disproofs=True)
+    assert sorted(plans) == ["t32-mh.json", "t32.json"]
+    assert all(p["submit"] == "auto" and p["submit_disproofs"] is True and not P.errors(p) for p in plans.values())
+    d = disproof_settings_dict()
+    d["plan"]["submit_disproofs"] = True
+    d["approved"] = "approved: a test"
+    (tmp_path / "t32.json").write_text(json.dumps(d))
+    assert all(A.unapproved(p, tmp_path / "t32.json") is None for p in plans.values())
+    d["plan"]["submit_disproofs"] = False  # the same plans under settings that do not approve disproofs
+    (tmp_path / "t32.json").write_text(json.dumps(d))
+    assert all("do not approve" in str(A.unapproved(p, tmp_path / "t32.json")) for p in plans.values())
+
+
+def test_submit_disproofs_off_or_absent_writes_the_plans_as_before(tmp_path: Path) -> None:
+    from prove2me_agent.runtime.post import approval as A
+
+    absent = _disproof_plans()
+    assert json.dumps(_disproof_plans(submit_disproofs=False)) == json.dumps(absent)
+    assert "submit_disproofs" not in json.dumps(absent)
+    d: dict[str, Any] = disproof_settings_dict() | {"approved": "approved: a test"}
+    d["plan"]["submit_disproofs"] = False  # off said in so many words: the plans that do not name it still pass
+    (tmp_path / "t32.json").write_text(json.dumps(d))
+    assert all(A.unapproved(p, tmp_path / "t32.json") is None for p in absent.values())
+
+
+def test_submitting_disproofs_needs_submit_auto() -> None:
+    d = disproof_settings_dict()
+    d["plan"] |= {"submit": "manual", "submit_disproofs": True}
+    with pytest.raises(SettingsError, match='submitted only with plan/submit "auto"'):
+        Settings.from_dict(d)
+    d["plan"]["submit_disproofs"] = False
+    Settings.from_dict(d)
+
+
 def test_a_resumed_run_drops_what_was_taken_or_marked_tried_since(tmp_path: Path) -> None:
     from prove2me_agent.selection.state import State
 

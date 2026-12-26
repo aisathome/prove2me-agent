@@ -87,6 +87,7 @@
       "required": ["submit", "index", "outline_min_holes", "max_tries", "steps", "minutes", "fix_rounds", "fix_steps", "fix_minutes"],
       "properties": {
         "submit": {"enum": ["auto", "manual", "never"]},
+        "submit_disproofs": {"type": "boolean", "description": "With submit auto only: a leaf our full check disproves is submitted too, as a disproof; every plan written says so (default false: the plans do not name it)."},
         "index": {"type": "boolean"},
         "outline_min_holes": {"type": "integer", "minimum": 0},
         "max_tries": {"type": "integer", "minimum": 1},
