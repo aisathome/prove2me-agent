@@ -238,6 +238,7 @@ class PlanSettings:
     band: int | None
     lanes: Json
     submit_auto: bool
+    submit_disproofs: bool  # with submit_auto: a leaf our check disproves is submitted too (proof_type disprove)
     max_tries: Any  # as the plan gives it (None: the default)
     created_by: str
 
@@ -283,6 +284,7 @@ def plan_settings(plan: Json) -> PlanSettings:
         band=trial_band(trial_id) or trial_band(str(plan.get("paired_with") or "")),
         lanes=cast(Json, plan.get("lanes") or {}),
         submit_auto=plan.get("submit", "off") == "auto",
+        submit_disproofs=plan.get("submit_disproofs") is True,
         max_tries=plan.get("max_tries"),
         created_by=plan.get("created_by") or DEFAULT_CREATOR,
     )
@@ -489,6 +491,8 @@ def leaf_spec(
         spec["band"] = ps.band
     if ps.submit_auto:
         spec["submit"] = "auto"
+    if ps.submit_disproofs:
+        spec["submit_disproofs"] = True
     return spec
 
 
@@ -508,6 +512,8 @@ def tasks(plan: Json, root: Path, allow_pii: bool = False) -> Tasks:
     if ps.submit_auto and (ps.trial.startswith("bench") or isolate):
         # a bench's proofs are a measurement in a ledger of its own; its runners never submit them either
         raise PlanError(f"plan: {ps.trial} is a bench (or keeps its own ledger): submit must be off")
+    if ps.submit_disproofs and not ps.submit_auto:
+        raise PlanError('plan: submit_disproofs submits what our check disproves only with "submit": "auto"')
     out: list[Json] = []
     left: list[str] = []
     pii: list[tuple[str, str]] = []
@@ -588,7 +594,7 @@ def line(t: Json) -> str:
         f"skeletons {lim('skeletons')}"
     )
     if sp.get("submit") == "auto":
-        out += "  submit auto"
+        out += "  submit auto" + (" +disproofs" if sp.get("submit_disproofs") else "")
     if sp.get("bundle"):
         out += f"  bundle {str(sp['bundle'])[7:19]}"
     return out

@@ -470,6 +470,10 @@
         "submit": {
           "const": "auto"
         },
+        "submit_disproofs": {
+          "const": true,
+          "description": "with submit auto: a disproof of the leaf by our full check is submitted too (absent: never)"
+        },
         "bundle": {
           "type": "string",
           "pattern": "^sha256-[0-9a-f]{64}$"
@@ -667,6 +671,10 @@
             "explanation_sha256": {
               "type": "string",
               "pattern": "^[0-9a-f]{64}$"
+            },
+            "proof_type": {
+              "enum": ["disprove"],
+              "description": "a disproof: solution_sha256 is its solution_neg.lean's, posted with proof_type disprove (absent: a proof)"
             }
           }
         },

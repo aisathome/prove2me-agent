@@ -308,7 +308,9 @@ Every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package
 - the **store**: checkpoints (`ckpt/<trial>/<task>/latest|previous`), evidence (`evidence/<task>/`) and trial
   bundles (`env/trial/sha256-<hex>/bundle.tar`) in an S3 bucket, or a folder for dry runs;
 - the **submit task**: our checks, the POST to prove2me, the verdict, the result on the gateway, a retry of a
-  transient verdict; and the hourly reconcile of the gateway's results against the submit tasks' records;
+  transient verdict; and the hourly reconcile of the gateway's results against the submit tasks' records. A leaf our
+  check disproves is submitted as a disproof (`proof_type=disprove`) only when the plan and its approved settings say
+  `"submit_disproofs": true` (off by default);
 - the **release**: `RELEASE.json` (the claim rule, the eligibility) and the runner package;
 - the **poster** (`post/`, `p2m-runtime post`): a trial's plan (`data/plan.schema.json`) made into each leaf's first
   task, only under the trial's approved settings file, from the scaffold's declaration (its `post` block), every spec

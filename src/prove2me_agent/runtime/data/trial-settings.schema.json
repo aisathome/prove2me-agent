@@ -21,6 +21,7 @@
       "required": ["submit", "index", "outline_min_holes", "max_tries", "steps", "minutes", "fix_rounds", "fix_steps", "fix_minutes"],
       "properties": {
         "submit": {"enum": ["auto", "off"]},
+        "submit_disproofs": {"type": "boolean", "description": "true: the trial's plan may submit what our check disproves (absent: it may not)"},
         "index": {"type": "boolean"},
         "outline_min_holes": {"type": "integer", "minimum": 1},
         "max_tries": {"type": "integer", "minimum": 1},

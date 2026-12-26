@@ -145,7 +145,7 @@ class FakeStages:
     def stop_sandbox(self, spec: ModelRun, lf: Json) -> None:
         self._rec("stop_sandbox")
 
-    def recheck(self, leaf: Mapping[str, Any], solution: Path, out: Path) -> Mapping[str, Any]:
+    def recheck(self, leaf: Mapping[str, Any], solution: Path, out: Path, kind: str) -> Mapping[str, Any]:
         return self._rec("recheck") or {}
 
 
@@ -202,6 +202,48 @@ def test_skeleton_route(tmp_path: Path) -> None:
     keys = K.DirStore(tmp_path / "store").list("")
     assert any(k.startswith("ckpt/t90/t90-p2m-0a1b2c-s1/latest") for k in keys)
     assert any(k.startswith("evidence/t90-p2m-0a1b2c-s1/") for k in keys)
+
+
+class DisprovedStages(FakeStages):
+    """An outline task whose check disproved its leaf: the disproof and its explanation in the task's evidence."""
+
+    def after_run(
+        self, spec: ModelRun, lf: Json, raw: Path, state: Json, client: Any, ep: TK.Endpoint, log: Any
+    ) -> Any:
+        (raw / "solution_neg.lean").write_text("theorem solution_neg : ¬ (∀ n : Nat, n = 0) := by\n  simp\n")
+        (raw / "explanation.md").write_text("n = 1.\n")
+        return {"result": "disproved"}
+
+
+class Creates:
+    """The gateway's queue as the task's submit step and slot log call it."""
+
+    def __init__(self) -> None:
+        self.created: list[Json] = []
+
+    def create(self, task: Json) -> tuple[int, Json]:
+        self.created.append(task)
+        return 201, {"task": {"id": task["id"]}}
+
+    def stats(self) -> Json:
+        return {}
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_disproved_leaf_adds_its_submit_task_only_under_submit_disproofs(tmp_path: Path, on: bool) -> None:
+    c = child(tmp_path, DisprovedStages())
+    q = Creates()
+    c.queue = cast(Any, q)
+    extra: Json = {"submit_disproofs": True} if on else {}
+    res = TK.run_task(
+        c, spec_of(v5={"role": "skeleton", "gen": 1}, submit="auto", bundle="sha256-" + "0" * 64, **extra)
+    )
+    sub = res["score"]["submit"]
+    if on:
+        assert sub["state"] == "created" and "-submit-neg-" in sub["task"]
+        assert [t["spec"]["proof"]["proof_type"] for t in q.created] == ["disprove"]
+    else:
+        assert sub == {"skipped": "the plan's submit_disproofs is off"} and q.created == []
 
 
 def test_gated_and_pii_and_outline_cost_error(tmp_path: Path) -> None:
@@ -282,7 +324,7 @@ def test_pins_and_missing_stages(tmp_path: Path) -> None:
         lambda: ns.assemble(NO_SPEC, {}, tmp_path, None, NOLOG),
         lambda: ns.drop_sandbox(NO_SPEC, {}),
         lambda: ns.stop_sandbox(NO_SPEC, {}),
-        lambda: ns.recheck({}, tmp_path, tmp_path),
+        lambda: ns.recheck({}, tmp_path, tmp_path, "Sol"),
     ):
         with pytest.raises(HW.GiveBack):
             call()

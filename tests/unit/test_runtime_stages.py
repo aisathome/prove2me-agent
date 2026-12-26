@@ -34,8 +34,10 @@ from prove2me_agent.runtime import gateway as G
 from prove2me_agent.runtime import release as R
 from prove2me_agent.runtime import stages as STG
 from prove2me_agent.runtime import store as S
+from prove2me_agent.runtime import submit as SU
 from prove2me_agent.runtime import task as TK
 from prove2me_agent.runtime.check import lean as L
+from prove2me_agent.runtime.check import verdict as V
 from prove2me_agent.runtime.holes import decide as D
 from prove2me_agent.runtime.holes import ledger as HL
 from prove2me_agent.runtime.holes import rules as RL
@@ -375,8 +377,17 @@ def test_one_leaf_from_its_outline_to_its_submit_task(world: World) -> None:
     olean = env / pkgsets.MATHLIB_OLEAN
     olean.parent.mkdir(parents=True)
     olean.write_bytes(b"")
-    v = world.stages.recheck(leaf, sol, asm / "reverify")
+    v = world.stages.recheck(leaf, sol, asm / "reverify", "Sol")
     assert v["outcome"] == "proved", v
+    # a disproof as prove2me takes it (`theorem solution : ¬ ...`): judged against the negated statement
+    neg = asm / "neg" / "solution.lean"
+    neg.parent.mkdir()
+    neg.write_text(SU.disproof_as_solution("theorem solution_neg : ¬ (∀ n : ℕ, n + 0 = n) := by\n  simp\n"))
+    d = world.stages.recheck(leaf, neg, asm / "reverify-neg", "Neg")
+    assert (d["outcome"], d["decl"], d["target"], d["file"]) == ("disproved", "solution", V.NEG_TARGET, "neg"), d
+    neg.write_text("import Theorems.Thm_Foo_baz\n" + neg.read_text())  # no platform theorem in a disproof
+    d = world.stages.recheck(leaf, neg, asm / "reverify-neg", "Neg")
+    assert d["outcome"] == "refused" and "platform theorem" in d["detail"], d
     assert {c for _, _, c in world.ceilings} == {3}  # v22: the awake ceiling stays 3 x the time cap
 
 
@@ -467,13 +478,13 @@ def test_stage_edges(world: World, tmp_path: Path) -> None:
     sol.parent.mkdir()
     sol.write_text("theorem solution : True := trivial\n")
     lf = {**LEAF, "id": "t9-p2m-abc123-s1", "selection": SELECTION, "closure": ["Gone"]}
-    assert st.recheck(lf, sol, tmp_path / "out")["outcome"] == "error"
+    assert st.recheck(lf, sol, tmp_path / "out", "Sol")["outcome"] == "error"
     env = lean_env.env_dir(world.work)
     env.mkdir(parents=True)
     (env / "env.json").write_text("{}")
     (env / pkgsets.MATHLIB_OLEAN).parent.mkdir(parents=True)
     (env / pkgsets.MATHLIB_OLEAN).write_bytes(b"")
-    v = st.recheck(lf, sol, tmp_path / "out")
+    v = st.recheck(lf, sol, tmp_path / "out", "Sol")
     assert v["outcome"] == "error" and "Def_Gone.lean" in v["detail"]
 
 

@@ -13,8 +13,11 @@ disproof file (`Solutions/Neg_<slug>.lean`, `theorem solution_neg : ¬ (statemen
    model's module (`proved`, or why not: `type_mismatch`, `axioms`, `not_theorem`, `no_solution`, `refused`, or
    `check_error` when our own check could not run).
 
-A file refused for `sorry` alone also gets the goal at each hole (`hole_goals`), for the fix message. A round whose own
-file did not end its task is proved by a scratch file of the tree that passes the full check (`scratch_rescue`).
+A disproof as it is posted to prove2me (`theorem solution : ¬ (statement)`, the submit task's renamed copy of the
+model's `solution_neg`) is judged the same way against the negated target (`check_posted_disproof`), with no platform
+theorem allowed. A file refused for `sorry` alone also gets the goal at each hole (`hole_goals`), for the fix
+message. A round whose own file did not end its task is proved by a scratch file of the tree that passes the full check
+(`scratch_rescue`).
 
 The verdict is the record `check.json` holds (a JSON object: `outcome`, `proved`, `detail`, ...), written to the
 round's folder with the files it was judged from (`solution.lean`, `check.log`, `check_file.lean`, and the same with
@@ -211,12 +214,15 @@ def judge(
     do_scan: bool,
     timeout: int | None = None,
     cpu_s: int | None = None,
+    decl: str | None = None,
 ) -> Json:
     """One file's verdict: {"outcome", "detail"?, ...} (see the module's docstring). Writes solution{sfx}.lean,
-    check{sfx}.log and check_file{sfx}.lean to `out`."""
+    check{sfx}.log and check_file{sfx}.lean to `out`. `decl`: the declaration judged, when not the kind's own
+    (`solution`, `solution_neg`): the disproof as prove2me takes it names its theorem `solution`."""
     sol = kind == "Sol"
     name = f"{kind}_{lf.slug}.lean"
-    decl = "solution" if sol else "solution_neg"
+    if decl is None:
+        decl = "solution" if sol else "solution_neg"
     sfx = "" if sol else "_neg"
     what = "solution" if sol else "disproof"
     if unsafe:
@@ -394,6 +400,42 @@ def check(
         return done(with_holes(ck, lf, sol, sol_text, out, holes), neg=aside)
     n = with_holes(ck, lf, n, neg_text, out, holes, "Neg")
     return done({**n, "detail": f"{neg_path}: {n.get('detail') or n['outcome']}"}, file="neg", solution=first)
+
+
+def check_posted_disproof(
+    ck: Checker,
+    lf: Leaf,
+    out: Path,
+    *,
+    text: str,
+    ws: Path | None = None,
+    timeout: int | None = None,
+    cpu_s: int | None = None,
+) -> Json:
+    """Our verdict on a disproof as it is posted to prove2me (`text`: `theorem solution : ¬ (statement)`, the submit
+    task's copy of the model's `solution_neg` with only the name changed), written to out/check.json: judged as `check`
+    judges a disproof file, against the negated target, with the declaration `solution` and no platform theorem
+    allowed (prove2me takes none in a disproof: the leaf's Formalpedia imports are left out, so the scan refuses any
+    `import Theorems.*`). A proved one is `disproved`, else its verdict is the file's."""
+    out.mkdir(parents=True, exist_ok=True)
+    for stale in NEG_FILES:
+        if (out / stale).exists():
+            (out / stale).unlink()
+    res: Json = {
+        "leaf": lf.id,
+        "theorem": lf.theorem_name,
+        "checked_at": ck.stamp(),
+        "env": ck.env_key,
+        "allowed_axioms": list(ALLOWED_AXIOMS),
+    }
+    n = judge(
+        ck, lf.with_fp(None), "Neg", text, None, ws, out, do_scan=True, timeout=timeout, cpu_s=cpu_s, decl="solution"
+    )
+    outcome = "disproved" if n["outcome"] == "proved" else n["outcome"]
+    res.update(outcome=outcome, proved=False, file="neg", decl="solution")
+    res.update({k: v for k, v in n.items() if k != "outcome"})
+    write_json(out / "check.json", res)
+    return res
 
 
 # ----------------------------------------------------------------------------- the holes' goals

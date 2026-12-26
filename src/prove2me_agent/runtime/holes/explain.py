@@ -9,6 +9,13 @@ assembly, or an outline or in-place task), never by hand. It is made of three th
 2. the names of the outline's lemmas;
 3. a fixed footer: the model, the trial and the scaffold, and each Formalpedia import of the solution credited
    ("Uses `<name>` by <author>", from the leaf's `fp`; prove2me's rule, which the submit task checks).
+
+A disproof's (the leaf disproved: prove2me's `proof_type=disprove`) is made of the model's reason only, never the
+proof plan's Goal and Method (a plan to prove the statement): a fixed line that says the statement as formalised is
+false and the file proves its negation; what the model wrote about why (`disproof_reason`: its NOTES.md's
+`FALSE:` and `COUNTEREXAMPLE:` lines, else a NOTES.md section about the counterexample, else the whole NOTES.md, where
+the prompt asks the model to say why, else the disproof file's own comments at and after its declaration), cleaned as
+the plan is; and the footer, "Disproof by". No reason written, no explanation: the disproof is not submitted.
 """
 
 from __future__ import annotations
@@ -19,6 +26,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
+from prove2me_agent.runtime import lean_text as LT
 from prove2me_agent.runtime.check import outline as O
 from prove2me_agent.runtime.holes import state as ST
 from prove2me_agent.runtime.holes import text as H
@@ -32,6 +40,14 @@ GOAL = ("goal", "target", "statement", "claim")
 METHOD = ("method", "approach", "strategy", "idea", "argument", "sketch")
 LEMMAS_TEXT = "Lemmas, each proved in Lean: {names}."
 FOOTER = "Proof by {model}, in AIs@home's prove2me trial {trial} (scaffold {scaffold})."
+DISPROOF_FOOTER = "Disproof by {model}, in AIs@home's prove2me trial {trial} (scaffold {scaffold})."
+DISPROOF_LEAD = (
+    "The statement as formalised in Lean is false: `solution` proves its negation (all of the statement's binders "
+    "under one `∀`, negated). It disproves the Lean statement as written."
+)
+REASON_WORDS = ("counterexample", "counter", "disproof", "disproved", "false", "negation", "why", "witness")
+REASON_MIN = 10  # characters of a reason: less is no reason
+REASON_MAX = 3000  # characters of the reason the explanation keeps (cut at a paragraph's end)
 CREDIT = "Uses `{name}` by {author}."
 CREDIT_NO_AUTHOR = "Uses `{name}`."
 
@@ -61,22 +77,28 @@ def _kind(name: str) -> Kind | None:
     return "method" if w[0] in METHOD else None
 
 
-def sections(plan: str) -> list[tuple[Kind | None, list[str]]]:
-    """PLAN.md as (kind, lines) in order; kind is goal, method or None (anything else, the text before the first
-    section included)."""
-    out: list[tuple[Kind | None, list[str]]] = [(None, [])]
+def titled(text: str) -> list[tuple[str | None, list[str]]]:
+    """A note as (title, lines) in order: a section's title is its heading's or bold lead's or label's text; None for
+    the text before the first section. Sections with nothing in them are left out."""
+    out: list[tuple[str | None, list[str]]] = [(None, [])]
     prev_blank = True
-    for ln in plan.splitlines():
+    for ln in text.splitlines():
         h = _HEAD.match(ln)
         lead = None if h else (_BOLD.match(ln) or _LABEL.match(ln)) if prev_blank else None
         if h:
-            out.append((_kind(h.group(2)), [ln]))
+            out.append((h.group(2), [ln]))
         elif lead:
-            out.append((_kind(lead.group(1)), [ln]))
+            out.append((lead.group(1), [ln]))
         else:
             out[-1][1].append(ln)
         prev_blank = not ln.strip()
     return [s for s in out if any(x.strip() for x in s[1])]
+
+
+def sections(plan: str) -> list[tuple[Kind | None, list[str]]]:
+    """PLAN.md as (kind, lines) in order; kind is goal, method or None (anything else, the text before the first
+    section included)."""
+    return [(None if t is None else _kind(t), ls) for t, ls in titled(plan)]
 
 
 def _blocks(lines: list[str]) -> list[list[str]]:
@@ -172,8 +194,8 @@ def imports_of(text: str, fp: Mapping[str, Any] | None) -> list[Json]:
     return [by[m] for m in mods if m in by]
 
 
-def footer(trial: str, scaffold: str, imports: list[Json]) -> str:
-    lines = [FOOTER.format(model=MODEL_CREDIT, trial=trial, scaffold=scaffold)]
+def footer(trial: str, scaffold: str, imports: list[Json], disproof: bool = False) -> str:
+    lines = [(DISPROOF_FOOTER if disproof else FOOTER).format(model=MODEL_CREDIT, trial=trial, scaffold=scaffold)]
     for i in imports:
         lines.append((CREDIT if i.get("author") else CREDIT_NO_AUTHOR).format(name=i["name"], author=i.get("author")))
     return "\n\n".join(lines)
@@ -192,6 +214,103 @@ def explanation(
         parts.append(LEMMAS_TEXT.format(names=", ".join(f"`{n}`" for n in names)))
     parts.append("---\n\n" + footer(trial, scaffold, imports_of(text, fp)))
     return "\n\n".join(parts) + "\n"
+
+
+# ----------------------------------------------------------------------------- a disproof's reason
+
+_CLAIM_LINE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*)?(FALSE|COUNTEREXAMPLE)(?:\*\*)?\s*:(?:\*\*)?\s*(.*?)\s*$")
+_NEG_DECL = re.compile(r"\btheorem\s+(?:_root_\.)?solution_neg\b")
+_COMMENT_MARKS = re.compile(r"^/--?|-/$|^--")
+
+
+def _enough(text: str) -> bool:
+    return len(re.sub(r"\W", "", text)) >= REASON_MIN
+
+
+def _capped(text: str) -> str:
+    """At most REASON_MAX characters, cut at the end of a paragraph (else of a line) inside it."""
+    if len(text) <= REASON_MAX:
+        return text
+    head = text[:REASON_MAX]
+    cut = max(head.rfind("\n\n"), head.rfind("\n"))
+    return (head[:cut] if cut > REASON_MAX // 2 else head).rstrip()
+
+
+def _cleaned(lines: list[str]) -> str:
+    return "\n".join(clean_lines(lines)).strip("\n")
+
+
+def _structured(notes: str) -> str:
+    """NOTES.md's `FALSE: <why>` and `COUNTEREXAMPLE: <values>` lines (the first of each), as written."""
+    got: dict[str, str] = {}
+    for ln in notes.splitlines():
+        m = _CLAIM_LINE.match(ln)
+        if m and re.search(r"\w", m.group(2)):  # a counterexample may be short (`n = 0`)
+            got.setdefault(m.group(1), m.group(2))
+    parts = [
+        f"{'Why' if k == 'FALSE' else 'Counterexample'}: {got[k]}" for k in ("FALSE", "COUNTEREXAMPLE") if k in got
+    ]
+    return "\n\n".join(parts)
+
+
+def _reason_sections(notes: str) -> str:
+    """NOTES.md's sections whose title speaks of the counterexample or why the statement is false, cleaned."""
+    keep: list[str] = []
+    for t, ls in titled(notes):
+        words = re.sub(r"[^a-z ]", " ", (t or "").lower()).split()
+        if any(w.startswith(r) for w in words for r in REASON_WORDS):
+            cl = _cleaned(ls)
+            if _enough(cl):
+                keep.append(cl)
+    return "\n\n".join(keep)
+
+
+def neg_comments(neg: str) -> str:
+    """The disproof file's comments the model wrote: those at and after its `solution_neg` declaration (the comment
+    just above it included; the statement's preamble before it is the platform's), without their comment marks."""
+    mask = LT.code_mask(neg, literals=True)
+    m = _NEG_DECL.search(mask)
+    if m is None:
+        return ""
+    code_before = mask[: m.start()].rstrip()
+    start = len(code_before)
+    out: list[str] = []
+    for a, b in LT.comments(neg):
+        if a < start:
+            continue
+        body = _COMMENT_MARKS.sub("", neg[a:b].strip()).strip()
+        if body:
+            out.append(body)
+    return _cleaned("\n".join(out).splitlines())
+
+
+def disproof_reason(notes: str | None, neg: str) -> str | None:
+    """What the model wrote about why the statement is false (the module's docstring), capped; None when it wrote
+    nothing that says it."""
+    n = notes or ""
+    for got in (_structured(n), _reason_sections(n), _cleaned(n.splitlines()), neg_comments(neg)):
+        if _enough(got):
+            return _capped(got)
+    return None
+
+
+def disproof_explanation(reason: str, text: str, fp: Mapping[str, Any] | None, trial: str, scaffold: str) -> str:
+    """A disproof's explanation.md: the fixed opening line, the model's reason, the footer."""
+    return "\n\n".join([DISPROOF_LEAD, reason, "---\n\n" + footer(trial, scaffold, imports_of(text, fp), True)]) + "\n"
+
+
+def write_disproof(
+    out: Path, notes: str | None, text: str, fp: Mapping[str, Any] | None, trial: str, scaffold: str
+) -> Path | None:
+    """explanation.md beside a disproof, or None (and no explanation.md) when the model gave no reason."""
+    out.mkdir(parents=True, exist_ok=True)
+    f = out / FILE
+    reason = disproof_reason(notes, text)
+    if reason is None:
+        f.unlink(missing_ok=True)
+        return None
+    f.write_text(disproof_explanation(reason, text, fp, trial, scaffold))
+    return f
 
 
 def write(
