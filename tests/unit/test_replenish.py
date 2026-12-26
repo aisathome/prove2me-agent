@@ -1347,6 +1347,30 @@ def test_a_voided_campaigns_bundle_is_no_earlier_trials_selection(env: Env) -> N
     assert "selections_from_bundles" not in rep
 
 
+def test_a_campaign_voided_by_this_runs_resume_lends_no_bundle_to_its_selection(env: Env) -> None:
+    key = "env/replenish/sha256-" + "0" * 64 + "/root.tar.gz"
+    env.store.put(key, b"not a gzip: reading it would end the run with error")
+    env.api.campaigns["t36"] = {
+        "id": "t36",
+        "status": "preparing",
+        "labels": {"posted_by": "replenisher", "run": "old", "bundle": key},
+        "created_at": z(T0 - dt.timedelta(hours=3)),
+    }
+    code, rep = env.run()
+    assert code == 0 and rep["voided"] == ["t36"] and rep["decision"] == "post" and rep["trial"] == "t37", rep
+
+
+def test_a_void_cut_short_is_reported_and_names_the_campaign(env: Env) -> None:
+    r = R.Run(env.args(), R.Deps(api=env.api, store=lambda: env.store, select=env.select, post=env.post))
+
+    def cut_short(*a: Any, **k: Any) -> Any:
+        raise http.client.IncompleteRead(b"")
+
+    env.api.call = cut_short
+    ok, why = r.void_fresh("t36")
+    assert not ok and "campaign t36 was not voided (IncompleteRead" in why and r.rep["post"]["not_voided"] == "t36"
+
+
 def test_a_selection_that_took_a_held_leaf_is_an_error(env: Env) -> None:
     r = R.Run(env.args(), R.Deps(api=env.api, store=lambda: env.store, select=env.select, post=env.post))
     r.tasks = [tk("t40-p2m-aaaaaa-s1", "t40", "p2m-aaaaaa", "leased")]

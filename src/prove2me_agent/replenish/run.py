@@ -54,6 +54,7 @@ import contextlib
 import datetime as dt
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -356,6 +357,7 @@ class Run:
             if not self.a.dry_run and not self.void(c):
                 return "wait", f"{cid} changed since it was read (not voided); next run decides on fresh data", cid
             self.rep.setdefault("voided", []).append(cid)  # kept in the list: its number is burned
+            self.mark_voided(cid)  # so this run's selection reads no bundle of it either
             self.d.say(f"replenish: {cid} had no task after {age}: voided{' (dry run)' if self.a.dry_run else ''}")
             return None
         key = str(_labels(c).get("bundle") or "")
@@ -379,6 +381,12 @@ class Run:
             raise Stop("error", f"{cid}: its bundle holds no copy of the policy it was posted under", cid)
         self.post_tasks(root, cid, plans, policy=posted_under, release=self.posted_release(cid))
         return "resume", f"{cid}: finished from its bundle ({n} tasks were there)", cid
+
+    def mark_voided(self, cid: str) -> None:
+        """This run's copy of the campaigns says `cid` is voided, as the gateway now does (a dry run: as it would)."""
+        for c in self.camps:
+            if str(c.get("id")) == cid:
+                c["labels"] = {**_labels(c), "voided": self.run_id}
 
     def void(self, c: Json) -> bool:
         """A stale empty campaign of ours, finished and labelled `voided=<run id>` (its number is burned; nothing is
@@ -686,7 +694,7 @@ class Run:
             new = st.put_new(key, data)
             man = {"trial": cid, "run": self.run_id, "plan_sha256": sha, "bytes": len(data)}
             st.put_new(key.rsplit("/", 1)[0] + "/" + MANIFEST, (json.dumps(man, sort_keys=True) + "\n").encode())
-        except (OSError, StoreError) as e:
+        except (OSError, http.client.HTTPException, StoreError) as e:
             raise Stop(
                 "error", f"{cid}: the bundle {key} was not stored ({e}); the campaign stays preparing", cid
             ) from None
@@ -785,10 +793,11 @@ class Run:
         waits VOID_AFTER as preparing): whether it was, and the words for the reason."""
         try:
             ok, why = self.void({"id": cid, "labels": {"run": self.run_id}}), "it changed since it was read"
-        except (OSError, Stop) as e:
-            ok, why = False, str(e)
+        except (OSError, http.client.HTTPException, Stop) as e:  # a response cut short is HTTPException
+            ok, why = False, str(e) or type(e).__name__
         if ok:
             self.rep.setdefault("voided", []).append(cid)
+            self.mark_voided(cid)
             return True, f"nothing posted; campaign {cid} voided"
         self.rep.setdefault("post", {})["not_voided"] = cid
         return False, f"nothing posted, but campaign {cid} was not voided ({why}): it stays preparing"
@@ -955,7 +964,7 @@ def run(a: Args, d: Deps) -> int:
     except Stop as s:
         return r.finish(s.decision, s.reason, s.trial)
     except Exception as e:
-        if not isinstance(e, OSError | ValueError) and not _store_error(e):
+        if not isinstance(e, OSError | ValueError | http.client.HTTPException) and not _store_error(e):
             raise
         return r.finish("error", f"{type(e).__name__}: {e}", None)
 

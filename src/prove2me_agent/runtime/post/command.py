@@ -210,8 +210,8 @@ def _run(o: Options, services: Services, out: Out) -> int:
                 continue
             try:
                 new = B.upload(st, b)
-            except (StoreError, OSError) as e:
-                raise SystemExit(f"post (no task posted): bundle {snap}: {e}") from None
+            except (StoreError, OSError, http.client.HTTPException) as e:  # a response cut short: HTTPException
+                raise SystemExit(f"post (no task posted): bundle {snap}: {e or type(e).__name__}") from None
             out(f"bundle {snap}: {b.id} ({'uploaded' if new else 'already there'})")
     for x in P.order_notes(plan):
         out(f"note: {x}")
