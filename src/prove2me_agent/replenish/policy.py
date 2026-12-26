@@ -2,9 +2,9 @@
 """The replenisher's standing policy (`p2m-replenish-policy/1`, data/replenish-policy.schema.json).
 
 A policy is an approval (`approved`, the line, null until given; `by`; `expires`, the last day it covers), limits
-(`lead_h`, `max_open_trials`, `max_posts_per_day`, `fallback_factor`) and the selection rules (`selection`, a
-`p2m-auto-rules/1` object, checked as `p2m-select auto` checks a rules file). It fails closed: a null approval, one
-without an expiry, or one past its expiry covers nothing.
+(`lead_h`, `max_open_trials`, `max_posts_per_day`, `fallback_factor`, and the optional `catalog_max_age_h`) and the
+selection rules (`selection`, a `p2m-auto-rules/1` object, checked as `p2m-select auto` checks a rules file). It
+fails closed: a null approval, one without an expiry, or one past its expiry covers nothing.
 
 The poster takes a policy in place of the trial file's approval line (`p2m-runtime post --policy`): `apply` checks the
 plan against the policy, as `p2m-select auto` writes plans under the policy's selection rules: the root's `auto.json`
@@ -99,6 +99,12 @@ class Policy:
     @property
     def fallback_factor(self) -> float:
         return float(self.raw["limits"].get("fallback_factor", FALLBACK_FACTOR))
+
+    @property
+    def catalog_max_age_h(self) -> float | None:
+        """The oldest catalog snapshot a run may select from, in hours since it was published (none when unset)."""
+        v = self.raw["limits"].get("catalog_max_age_h")
+        return None if v is None else float(v)
 
     def approval_problem(self, today: dt.date) -> str | None:
         """Why the policy's approval covers nothing on `today` (UTC), else None."""

@@ -54,6 +54,11 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "description": "with no rate at all: post when fewer leaves than this times the GPU slots online are open (default 2)"
+        },
+        "catalog_max_age_h": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "optional: with --catalog-from-store, a run whose catalog snapshot was published longer ago than this many hours stops with decision error (default: no limit)"
         }
       }
     },

@@ -167,6 +167,29 @@ The settings file it writes has no approval line unless `--approved` gives one.
 A local replay (`tests/regression/test_auto_replay.py`, `P2M_REPLAY_ROOT`) runs `auto` on earlier trials' inputs and
 compares the result with what their hand-run selections chose.
 
+A job without the catalog's repository reads it from the store (the runtime's: `P2M_S3_BUCKET` and `P2M_S3_REGION`,
+or `P2M_S3_DIR`).
+Whoever changes the catalog publishes it:
+
+```sh
+p2m-select catalog-publish --catalog CATALOG [--source TEXT] [--dry-run]
+p2m-select auto --rules RULES.json --catalog-from-store --tasks tasks.json.gz --out ROOT ...
+```
+
+`catalog-publish` refuses a folder `auto` would refuse (no finished refresh, another environment, unreadable
+readings, a link), packs it the same way every time (sorted paths, mtime, uid and gid 0, fixed modes, gzip without a
+time stamp: the same catalog gives the same bytes), writes `catalog/sha256-<hex>/catalog.tar.gz` and its
+`manifest.json` beside it with `If-None-Match: *` (one already there is the same snapshot), and only then overwrites
+the pointer `catalog/latest.json`: `{"schema": "p2m-catalog-pointer/1", "sha256", "key", "bytes", "files",
+"published_at", "source"}` (`source` is optional free text, such as the commit the catalog is at).
+It prints the pointer; `--dry-run` packs and prints it and writes nothing.
+`--catalog-from-store` (instead of `--catalog`) reads the pointer, fetches the tarball it names, checks its size and
+sha256, and unpacks it into a temporary folder: regular files and folders only, no absolute path, no `..`, no link or
+device, at most 1 GiB.
+A missing pointer, a mismatch or an unsafe archive fails the run.
+`auto.json` records the snapshot as `catalog_store` (sha256, key, published_at, age_h, files, source).
+Both need the harness (the store is the runtime's).
+
 ## Requests
 
 The prove2me client waits 0.2 s before every request, backs off 60 s on a 429 or 5xx (longer when a 429's Retry-After

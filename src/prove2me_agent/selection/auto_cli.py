@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """p2m-select's commands for an automatic selection (`auto.py` has the steps):
 
-    p2m-select auto --rules RULES.json --catalog DIR --tasks TASKS.json.gz --out ROOT
+    p2m-select auto --rules RULES.json (--catalog DIR | --catalog-from-store) --tasks TASKS.json.gz --out ROOT
                     [--registry leaves.jsonl] [--selections DIR] [--state DIR] [--taken-seed FILE] [--cache DIR]
                     [--trial N] [--approved LINE] [--dry-run] [--recheck-from RECHECK.json ... [--replay]]
+    p2m-select catalog-publish --catalog DIR [--source TEXT] [--dry-run]
+                                                     the catalog as a snapshot in the store (catalog_store.py)
     p2m-select fetch-tasks OUT [--gateway URL]       the gateway's public task list (no key), to OUT (.json or .json.gz)
     p2m-select export-taken --state DIR OUT          the old state's `taken`, as a seed file for --taken-seed
 
@@ -16,6 +18,14 @@ root without its record is never seen. Only writing the root needs the harness; 
 read (its history's `taken` and its definitions); `--cache` holds the lookup cache and the definitions this command
 fetches (never the state folder).
 
+`--catalog-from-store` reads the catalog from the store instead of a folder (catalog_store.py: the pointer
+`catalog/latest.json`, then its tarball, checked and unpacked into a temporary folder) and records the snapshot
+(`catalog_store`: sha256, published_at, age_h) in `auto.json`; `--catalog DIR --catalog-pointer FILE` records the
+pointer a folder was fetched by (the replenisher fetches it itself). `catalog-publish` checks the folder as `auto`
+reads it (a catalog `auto` refuses is refused), packs it, writes the tarball and its manifest, then the pointer, and
+prints the pointer; `--dry-run` packs and prints it without writing. Both use the store that P2M_S3_BUCKET and
+P2M_S3_REGION (or P2M_S3_DIR) name, and need the harness.
+
 Exit status: 0 a trial written (or, dry, chosen); 1 refused (the message says why; nothing written); 2 a usage error;
 EXIT_SHORT (3) a half the candidates cannot fill: only `auto.json` is written, with the reason and the supply left.
 """
@@ -24,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -34,6 +45,7 @@ from prove2me_agent.runtime.leanenv import environment
 from prove2me_agent.runtime.post.registry import Registry, RegistryError
 
 from . import api, auto, campaignreg, catalog, failed_pool, retry, tasklist
+from . import catalog_store as CS
 from . import taken as T
 from .autorules import Rules, RulesError
 from .autorules import load as load_rules
@@ -44,7 +56,7 @@ from .shapes import Defs, Readings
 from .store import read_json, utcnow, write_json
 
 EXIT_SHORT = 3
-COMMANDS = ("auto", "fetch-tasks", "fetch-campaigns", "export-taken")
+COMMANDS = ("auto", "fetch-tasks", "fetch-campaigns", "export-taken", "catalog-publish")
 Json = dict[str, Any]
 
 
@@ -57,7 +69,14 @@ def _parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="command", required=True)
     a = sub.add_parser("auto")
     a.add_argument("--rules", type=Path, required=True)
-    a.add_argument("--catalog", type=Path, required=True)
+    src = a.add_mutually_exclusive_group(required=True)
+    src.add_argument("--catalog", type=Path, help="the catalog folder")
+    src.add_argument(
+        "--catalog-from-store", action="store_true", help="the catalog's current snapshot in the store (P2M_S3_BUCKET)"
+    )
+    a.add_argument(
+        "--catalog-pointer", type=Path, help="with --catalog: the store pointer it came by (auto.json records it)"
+    )
     a.add_argument("--tasks", type=Path, required=True, help="the gateway's task list (p2m-select fetch-tasks)")
     a.add_argument("--out", type=Path, required=True, help="the root to write (new or empty)")
     a.add_argument("--registry", type=Path, help="the leaf register, leaves.jsonl (read; the root gets a copy)")
@@ -83,6 +102,10 @@ def _parser() -> argparse.ArgumentParser:
     e = sub.add_parser("export-taken")
     e.add_argument("--state", type=Path, required=True)
     e.add_argument("out", type=Path)
+    p = sub.add_parser("catalog-publish")
+    p.add_argument("--catalog", type=Path, required=True, help="the catalog folder to publish")
+    p.add_argument("--source", help="free text for the pointer, such as the commit the catalog is at")
+    p.add_argument("--dry-run", action="store_true", help="pack and print the pointer; write nothing")
     return ap
 
 
@@ -113,6 +136,8 @@ def main(argv: Sequence[str]) -> int:
             raise SystemExit(f"export-taken: {err}") from None
         print(f"export-taken: {n} theorem ids to {a.out}")
         return 0
+    if cmd == "catalog-publish":
+        return cmd_publish(a)
     return cmd_auto(a)  # dispatch: ok (argparse allows only the COMMANDS)
 
 
@@ -153,15 +178,21 @@ def _checker(a: argparse.Namespace, rules: Rules, defs: Defs, by_name: Readings,
     return Live(client, cache, defs, by_name, rev, rules.rule, rules.platform_broken, rules.max_closure)
 
 
+def check_catalog(folder: Path, what: str = "auto") -> catalog.Catalog:
+    """The catalog in `folder`, when it is a finished refresh of the runners' environment; SystemExit otherwise."""
+    cat = catalog.Catalog.load(folder)
+    env_rev = str(environment()["mathlib_rev"])
+    if cat.meta is None or not cat.meta["complete"]:
+        raise SystemExit(f"{what}: the catalog in {folder} has no finished refresh")
+    if cat.meta["rev"] != env_rev:
+        raise SystemExit(f"{what}: the catalog lists environment {cat.meta['rev']}, the runners {env_rev}")
+    return cat
+
+
 def load_inputs(a: argparse.Namespace, rules: Rules) -> tuple[auto.Inputs, list[str], dict[str, set[str]]]:
     """Everything a run reads, checked: the catalog (a finished refresh of the runners' environment), the task list,
     the register, the old state's taken. Returns the inputs, the old state's taken ids and the task list's leaves."""
-    cat = catalog.Catalog.load(a.catalog)
-    env_rev = str(environment()["mathlib_rev"])
-    if cat.meta is None or not cat.meta["complete"]:
-        raise SystemExit(f"auto: the catalog in {a.catalog} has no finished refresh")
-    if cat.meta["rev"] != env_rev:
-        raise SystemExit(f"auto: the catalog lists environment {cat.meta['rev']}, the runners {env_rev}")
+    cat = check_catalog(a.catalog)
     att_dir = a.catalog / "attempted"
     att = catalog.Catalog.load(att_dir) if att_dir.is_dir() else catalog.Catalog(att_dir)
     try:
@@ -221,7 +252,80 @@ def load_inputs(a: argparse.Namespace, rules: Rules) -> tuple[auto.Inputs, list[
     return inp, sorted(set(state_taken)), task_leaves
 
 
+def _now(a: argparse.Namespace) -> dt.datetime:
+    t = CS.parse_time(a.now) if a.now else None
+    return t or dt.datetime.now(dt.UTC)
+
+
+def _open_store() -> CS.Writer:
+    """The runtime's store (P2M_S3_BUCKET and P2M_S3_REGION, or P2M_S3_DIR): the harness's, imported here only."""
+    import os
+
+    from prove2me_agent.runtime import store as S
+
+    return S.open_store(os.environ)
+
+
+def _store_errors() -> tuple[type[BaseException], ...]:
+    from prove2me_agent.runtime.config import ConfigError
+    from prove2me_agent.runtime.store import StoreError
+
+    return (OSError, ValueError, ConfigError, StoreError, CS.CatalogStoreError)
+
+
+def cmd_publish(a: argparse.Namespace) -> int:
+    """`catalog-publish`: check, pack, then (unless --dry-run) the tarball, the manifest and the pointer, last."""
+    folder: Path = a.catalog
+    if not folder.is_dir():
+        raise SystemExit(f"catalog-publish: {folder} is not a folder")
+    try:
+        cat = check_catalog(folder, "catalog-publish")
+        auto.read_entries(folder)
+        att = folder / "attempted"
+        if att.is_dir():
+            catalog.Catalog.load(att)
+            auto.read_entries(att)
+        source = CS.clean_source(a.source)
+        p = CS.packed(folder)
+    except (OSError, ValueError, CS.CatalogStoreError) as e:
+        raise SystemExit(f"catalog-publish: {folder}: {e}") from None
+    at = dt.datetime.now(dt.UTC).strftime(CS.TIME)
+    meta = cast(Json, dict(cat.meta)) if cat.meta else None
+    if a.dry_run:
+        ptr = CS.pointer(p, at, source)
+        _say(f"catalog-publish: dry run: {len(p.files)} files, {len(p.data)} bytes; nothing written")
+    else:
+        try:
+            ptr = CS.publish(_open_store(), p, meta, at, source, _say)
+        except _store_errors() as e:
+            raise SystemExit(f"catalog-publish: {type(e).__name__}: {e}") from None
+    print(json.dumps(ptr, indent=1, sort_keys=True))
+    return 0
+
+
 def cmd_auto(a: argparse.Namespace) -> int:
+    if a.catalog_pointer is not None and a.catalog is None:
+        raise SystemExit("auto: --catalog-pointer records the pointer a --catalog folder was fetched by")
+    if not a.catalog_from_store:
+        rec = None
+        if a.catalog_pointer is not None:
+            try:
+                rec = CS.read_pointer_file(a.catalog_pointer, _now(a))
+            except CS.CatalogStoreError as e:
+                raise SystemExit(f"auto: --catalog-pointer: {e}") from None
+        return _auto(a, rec)
+    with tempfile.TemporaryDirectory(prefix="p2m-catalog-") as t:
+        try:
+            got = CS.fetch(_open_store(), Path(t) / "catalog", _now(a))
+        except _store_errors() as e:
+            raise SystemExit(f"auto: the catalog from the store: {type(e).__name__}: {e}") from None
+        when = got.pointer["published_at"]
+        _say(f"auto: catalog sha256-{got.label} from the store, published {when} ({got.age_h:g} h ago)")
+        a.catalog = got.folder
+        return _auto(a, got.record())
+
+
+def _auto(a: argparse.Namespace, from_store: Json | None) -> int:
     try:
         rules = load_rules(a.rules)
     except RulesError as e:
@@ -255,6 +359,8 @@ def cmd_auto(a: argparse.Namespace) -> int:
     auto.choose_retries(inp, order, prog, checker, ch)
     mode = "recorded" if a.recheck_from else "dry run (not rechecked)" if a.dry_run else "live"
     rep = auto.report(inp, pool, ch, order, out, checker.requests, mode)
+    if from_store is not None:
+        rep["catalog_store"] = from_store
     rep["plans"] = auto.plans(inp, ch)
     a.out.mkdir(parents=True, exist_ok=True)
     short = {k: v for k, v in ch.shortfall.items() if v}

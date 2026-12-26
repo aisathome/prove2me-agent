@@ -5,9 +5,9 @@ Exit 0 for post, wait, hold and resume; 2 for unapproved (0 in a dry or trigger-
 The one decision line goes to stdout (and $GITHUB_STEP_SUMMARY); replenish.json to --out.
 
 Environment: P2M_GATEWAY, P2M_QUEUE_PROJECT, P2M_QUEUE_KEY (the gateway, gw.py: the key file, needed to write);
-P2M_S3_BUCKET, P2M_S3_REGION (the store, for the bundle); P2M_API_KEY (prove2me, the selection's live recheck);
-GITHUB_RUN_ID (the run's id, else a random one) and GITHUB_STEP_SUMMARY. `--trigger-only` reads only the gateway's
-public endpoints and needs none of the keys.
+P2M_S3_BUCKET, P2M_S3_REGION (the store, for the bundle and `--catalog-from-store`); P2M_API_KEY (prove2me, the
+selection's live recheck); GITHUB_RUN_ID (the run's id, else a random one) and GITHUB_STEP_SUMMARY. `--trigger-only`
+reads only the gateway's public endpoints and needs none of the keys, no store and no catalog.
 """
 
 from __future__ import annotations
@@ -32,8 +32,14 @@ def _parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("run", help="one run: hold, policy, resume, trigger, select, post, report")
     p.add_argument("--policy", type=Path, required=True, help="the standing policy (p2m-replenish-policy/1)")
-    p.add_argument(
+    src = p.add_mutually_exclusive_group()
+    src.add_argument(
         "--catalog", type=Path, help="the theorem catalog (p2m-select auto --catalog; not for --trigger-only)"
+    )
+    src.add_argument(
+        "--catalog-from-store",
+        action="store_true",
+        help="the catalog's current snapshot in the store (p2m-select catalog-publish), fetched when a run selects",
     )
     p.add_argument("--out", type=Path, required=True, help="the run's folder: replenish.json, the task list, the root")
     p.add_argument("--cache", type=Path, help="p2m-select auto --cache (the lookup cache and definitions)")
@@ -88,8 +94,8 @@ def _select(argv: list[str]) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     ap = _parser()
     a = ap.parse_args(sys.argv[1:] if argv is None else argv)
-    if a.catalog is None and not a.trigger_only:
-        ap.error("--catalog is required unless --trigger-only")
+    if a.catalog is None and not a.catalog_from_store and not a.trigger_only:
+        ap.error("--catalog or --catalog-from-store is required unless --trigger-only")
     if a.recheck_from and not a.dry_run:
         ap.error("--recheck-from replays recorded rechecks: only with --dry-run (a run that posts rechecks live)")
 
@@ -109,6 +115,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         recheck_from=tuple(a.recheck_from),
         run_id=a.run_id,
         next_check_s=a.next_check_s,
+        catalog_from_store=a.catalog_from_store,
     )
     deps = R.Deps(api=gw.Client.from_env(), store=_store, select=_select, post=_post)
     return R.run(args, deps)
