@@ -7,8 +7,8 @@ At a model task's end, by its role and outcome (RULES.md, "The leaf's decisions"
 - an accepted outline: its manifest (the round's extraction) with the step pre-check's order goes into the ledger;
   a repair outline keeps the earlier outlines' running tasks on the steps it kept and cancels the others; then the
   first tasks (`decide.first_tasks`);
-- an outline or in-place task that proved (or disproved) the leaf: the leaf's result and, for a proof, its
-  explanation; the leaf's other open tasks are cancelled;
+- an outline or in-place task that proved (or disproved) the leaf: the leaf's result and its explanation (a
+  disproof's says so: explain.py); the leaf's other open tasks are cancelled;
 - an outline task without an accepted outline: a new outline, told why, unless the lemma budget or the case cap stop
   the leaf (one the gateway consumed is free once; one our check could not judge ends the leaf);
 - a hole, in-place or assembly-repair task: its attempt into the ledger, then the leaf's decision (`decide.advance`);
@@ -786,9 +786,25 @@ def _accepted_outline(
     return tasks
 
 
-def write_explanation(spec: Spec, lf: Mapping[str, Any], raw: Path, text: str, led: Ledger, log: Log) -> None:
-    """explanation.md beside a proof of the leaf by an outline or in-place task: the plan is the outline task's own
-    (PLAN.md) or, for an in-place task, its outline's (the manifest's `plan`); the lemmas are the outline's."""
+def write_explanation(
+    spec: Spec, lf: Mapping[str, Any], raw: Path, text: str, led: Ledger, log: Log, disproof: bool = False
+) -> None:
+    """explanation.md beside a proof (or, `disproof`, a disproof) of the leaf by an outline or in-place task: the plan
+    is the outline task's own (PLAN.md) or, for an in-place task, its outline's (the manifest's `plan`); the lemmas
+    are the outline's. A disproof's is the model's reason from the task's own NOTES.md or the disproof file, never a
+    plan (`explain.disproof_reason`); none written, no explanation.md (its submit task is not queued)."""
+    if disproof:
+        notes = raw / "NOTES.md"
+        f = X.write_disproof(
+            raw,
+            notes.read_text(errors="replace") if notes.exists() else None,
+            text,
+            ST.obj(lf.get("fp")),
+            str(spec["trial"]),
+            str(spec["scaffold"]),
+        )
+        log(f"[{spec['task']}] " + (f"{f.name} written" if f else "no explanation: the model gave no reason"))
+        return
     v5 = ST.obj(spec.get("v5"))
     if v5.get("role") == "rest":
         m = ST.manifest_of(led, spec, v5.get("gen")) or {}
@@ -922,8 +938,8 @@ def _leaf_result(w: World, spec: Spec, lf: Json, raw: Path, outcome: str, out: J
     f = raw / ("solution_neg.lean" if outcome == "disproved" else "solution.lean")
     RC.record_result(w.led, spec, outcome, f.read_text() if f.exists() else None, read_json(raw / "check.json"))
     out.update(result=outcome, next="done")
-    if outcome == "proved" and f.exists():
-        write_explanation(spec, lf, raw, f.read_text(), w.led, w.log)
+    if outcome in ("proved", "disproved") and f.exists():  # a disproof's for its submit task (submit_disproofs)
+        write_explanation(spec, lf, raw, f.read_text(), w.led, w.log, disproof=outcome == "disproved")
     gens = [int(ST.obj(spec.get("v5")).get("gen") or 1)]
     gens += [int(m["gen"]) for m in w.led.manifests(str(spec["trial"]), ST.ledger_leaf(spec))]
     out["cancelled"] = cancel_stale(w, spec, max(gens) + 1)

@@ -40,6 +40,7 @@
     "trial": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,15}$", "description": "the trial id, t<N>"},
     "scaffold": {"type": "string", "pattern": "^v[0-9]+$"},
     "submit": {"enum": ["auto", "off"], "description": "auto: a proved leaf is submitted to prove2me (default off)"},
+    "submit_disproofs": {"type": "boolean", "description": "with submit auto: a leaf our full check disproves is submitted too, as prove2me's proof_type disprove (default false; a trial's settings file must say so too)"},
     "index": {"type": "boolean", "description": "look leaves up in the statement index (on when the scaffold's declaration says so)"},
     "outline_min_holes": {"type": "integer", "minimum": 1},
     "max_tries": {"type": "integer", "minimum": 1},

@@ -229,6 +229,26 @@ def test_a_disproof_is_judged_when_the_solution_is_not_proved(env: Env) -> None:
     assert (env.raw / "check_file_neg.lean").exists()
 
 
+def test_the_posted_disproof_is_judged_against_the_negation_with_no_platform_theorem(env: Env) -> None:
+    posted = NEG_PROOF.replace("solution_neg", "solution")  # prove2me's name: the submit task's copy
+    r = V.check_posted_disproof(env.ck, leaf(), env.raw, text=posted)
+    assert (r["outcome"], r["decl"], r["target"], r["file"], r["proved"]) == (
+        "disproved",
+        "solution",
+        V.NEG_TARGET,
+        "neg",
+        False,
+    )
+    assert r["verified"] == "kernel-replay-v1" and json.loads((env.raw / "check.json").read_text()) == r
+    assert env.lean.calls[-1].startswith(f"lean --run replay.lean {V.NEG_TARGET} solution ")
+    assert V.check_posted_disproof(env.ck, leaf(), env.raw, text=NEG_PROOF)["outcome"] == "no_solution"
+    # a platform theorem, even one the leaf's Formalpedia list lets a proof import
+    fp = {"imports": [{"module": "Theorems.Thm_Foo_baz", "name": "Foo.baz", "author": "someone"}]}
+    imported = "import Theorems.Thm_Foo_baz\n" + posted
+    r = V.check_posted_disproof(env.ck, leaf(fp=fp), env.raw, text=imported)
+    assert r["outcome"] == "refused" and "platform theorem" in r["detail"], r
+
+
 def test_an_unfinished_disproof_is_the_verdict_or_kept_aside(env: Env) -> None:
     env.write("Solutions/Sol_ex.lean", HOLEY)
     env.write("Solutions/Neg_ex.lean", NEG_PROOF.replace("simp", "exact BAD"))

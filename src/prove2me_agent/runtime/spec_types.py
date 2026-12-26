@@ -167,6 +167,7 @@ class _ModelFields(TypedDict):
     formalpedia_gate: NotRequired[AnyJson]
     band: NotRequired[int]
     submit: NotRequired[Literal["auto"]]
+    submit_disproofs: NotRequired[Literal[True]]
     bundle: NotRequired[str]
     repair_gens: NotRequired[int]
     repair_depth: NotRequired[int]
@@ -210,6 +211,7 @@ class ProofRef(TypedDict):
     dir: str
     solution_sha256: str
     explanation_sha256: str
+    proof_type: NotRequired[Literal["disprove"]]  # a disproof (absent: a proof)
 
 
 class _SubmitFields(TypedDict):

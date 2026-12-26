@@ -24,7 +24,7 @@ import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, assert_never
 
 from aisathome_harness import loop_guard
 from aisathome_harness import slotgate as SG
@@ -437,9 +437,10 @@ class RunnerStages:
     def stop_sandbox(self, spec: T.ModelRun, lf: Json) -> None:
         self._sandbox(spec, lf).stop()
 
-    def recheck(self, leaf: Mapping[str, Any], solution: Path, out: Path) -> Mapping[str, Any]:
+    def recheck(self, leaf: Mapping[str, Any], solution: Path, out: Path, kind: L.Kind) -> Mapping[str, Any]:
         """Our full check of a proof folder's solution file before its POST (submit.Recheck): {"outcome": "error"}
-        when this host has no Lean environment or not the leaf's definitions (nothing is posted then)."""
+        when this host has no Lean environment or not the leaf's definitions (nothing is posted then). kind "Neg":
+        the file is a disproof as prove2me takes it, judged against the negated statement (`check_posted_disproof`)."""
         lf = dict(leaf)
         if not lean_env.env_ready(lean_env.env_dir(self.work)):
             return {"outcome": "error", "detail": "no Lean environment on this host to run our check again"}
@@ -460,7 +461,13 @@ class RunnerStages:
         if ws.parent.exists():
             shutil.rmtree(ws.parent, ignore_errors=True)
         out.mkdir(parents=True, exist_ok=True)
-        return V.check(ck, V.Leaf.from_json(lf), None, out, text=solution.read_text(), ws=ws)
+        match kind:
+            case "Sol":
+                return V.check(ck, V.Leaf.from_json(lf), None, out, text=solution.read_text(), ws=ws)
+            case "Neg":
+                return V.check_posted_disproof(ck, V.Leaf.from_json(lf), out, text=solution.read_text(), ws=ws)
+            case _:
+                assert_never(kind)
 
 
 def recheck_scaffold() -> Scaffold:

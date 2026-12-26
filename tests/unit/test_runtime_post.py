@@ -457,6 +457,24 @@ def test_a_block_or_lane_entry_may_not_change_an_approved_setting(tmp_path: Path
     assert "lanes.hard.fix_rounds: 3, settings 1" in why
 
 
+def test_disproofs_are_submitted_only_when_the_plan_and_its_approved_settings_say_so(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    settings = root / "trials" / "t35.json"
+    plan = P.load(root / "plans" / "t35.json")
+    assert all("submit_disproofs" not in t["spec"] for t in P.tasks(plan, root).tasks)  # off by default
+    on = {**plan, "submit_disproofs": True}
+    why = A.unapproved(on, settings)
+    assert why is not None and "submit_disproofs: plan True, but the settings do not approve" in why
+    edit(settings, lambda d: d["plan"].update(submit_disproofs=True))
+    assert A.unapproved(on, settings) is None
+    why = A.unapproved(plan, settings)  # the approved plan says so too
+    assert why is not None and "submit_disproofs: plan None, settings True" in why
+    specs = [t["spec"] for t in P.tasks(on, root).tasks]
+    assert specs and all(sp["submit"] == "auto" and sp["submit_disproofs"] is True for sp in specs)
+    with pytest.raises(P.PlanError, match='only with "submit": "auto"'):
+        P.tasks({**on, "submit": "off"}, root)
+
+
 def test_a_blocks_own_case_cap_may_only_be_tighter(tmp_path: Path) -> None:
     root = copy_root(tmp_path)
     settings = root / "trials" / "t35.json"

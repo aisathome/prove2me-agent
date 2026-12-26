@@ -6,13 +6,16 @@ p2m-trial/1, or the selection's own, p2m-selection/1): the file must be there, c
 null until the trial is approved), and the plan must be made from it: the plan's settings as the file's `plan`, its
 scaffold, case cap and pins those of the default lane (or of a split's arm) or of the moderate-hard leaves, and its A/B
 (`ab`, its other scaffold) the lane's (`lanes.<lane>.ab`), none when the lane has none. A block or
-a lane entry may not change an approved setting, and a block's own case cap may only be tighter.
+a lane entry may not change an approved setting, and a block's own case cap may only be tighter. A plan that
+submits what our check disproves (`submit_disproofs` true) needs its settings' `plan` to say `submit_disproofs` true
+too: the approval of a trial's proofs is not one of its disproofs.
 
 A paired run's bench `bench-t<N>-<scaffold>` (`paired_with` t<N>) is posted under trial N's settings file when its
 default lane names a pairing of benches (`lanes.default.paired`: `control`, the lane's scaffold, its candidate arms,
 `candidate` (one scaffold) or `candidates` (a list of one or more, no two the same), exactly one of the two, each
 another scaffold this runtime runs, and `benches`, exactly bench-t<N>-<control> and bench-t<N>-<each candidate>): the
-trial's approval covers every arm. Each arm's plan is the trial's `plan` settings but `submit` "off", its own ledger
+trial's approval covers every arm. Each arm's plan is the trial's `plan` settings but `submit` "off" (and no
+`submit_disproofs`), its own ledger
 (`ledger_isolate`), its arm's scaffold and pins (the lane's for the control, the candidate scaffold's own for a
 candidate), the lane's case cap as written (a token-capped scaffold reads it in its budget-minutes), no setting of its
 own (a block's neither), no calibration block, and the same blocks as every other arm's plan beside it
@@ -135,6 +138,8 @@ def plan_mismatch(plan: Json, d: Json) -> list[str]:
     scaffold, cap and (the lane's) pins."""
     settings = cast(Json, d["plan"])
     out = [f"{k}: plan {plan.get(k)!r}, settings {v!r}" for k, v in settings.items() if plan.get(k) != v]
+    if plan.get("submit_disproofs") is True and settings.get("submit_disproofs") is not True:
+        out.append("submit_disproofs: plan True, but the settings do not approve submitting disproofs")
     lanes = cast(Json, d["lanes"])
     lane, mh = cast(Json, lanes["default"]), cast(Json, lanes["moderate_hard"])
     blocks = cast(list[Json], plan.get("blocks") or [])
@@ -290,7 +295,9 @@ def _arm_mismatch(plan: Json, d: Json) -> list[str]:
     sc = arm["arm"] if arm else None
     settings = cast(Json, d["plan"])
     out = [
-        f"{k}: plan {plan.get(k)!r}, settings {v!r}" for k, v in settings.items() if k != "submit" and plan.get(k) != v
+        f"{k}: plan {plan.get(k)!r}, settings {v!r}"
+        for k, v in settings.items()
+        if k not in ("submit", "submit_disproofs") and plan.get(k) != v
     ]
     want: Json = {
         "scaffold": sc,

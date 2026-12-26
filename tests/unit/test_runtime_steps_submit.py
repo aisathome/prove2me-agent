@@ -36,6 +36,7 @@ PROOF = SB.Proof(
     explanation="By rfl.",
     imports=[],
     statement="(n : Nat) : n = n",
+    proof_type="prove",
 )
 
 

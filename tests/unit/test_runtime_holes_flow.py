@@ -1102,6 +1102,30 @@ def test_a_hole_task_that_ends_the_leaf_cancels_the_outlines_tasks(led: Ledger, 
     assert v5["cancelled"] == [f"{TRIAL}-{LEAF}-s3-h01"]
 
 
+def test_an_outline_task_that_disproves_the_leaf_writes_its_explanation(led: Ledger, tmp_path: Path) -> None:
+    raw = model_raw(tmp_path, "s", solution_neg__lean="theorem solution_neg : ¬ True := by simp\n")
+    (raw / "PLAN.md").write_text("## Goal\nProve it by induction.\n\n## Method\nInduct on n.\n")
+    (raw / "NOTES.md").write_text("FALSE: the bound fails at the first value\nCOUNTEREXAMPLE: n = 0 gives 1 > 0\n")
+    (raw / "check.json").write_text(json.dumps({"outcome": "disproved", "file": "neg"}))
+    v5 = PA.after_run(
+        spec(), {"slug": "ex"}, raw, {"final": {"outcome": "disproved"}, "rounds": []}, world(led, Queue())
+    )
+    assert v5["result"] == "disproved" and v5["next"] == "done"
+    text = (raw / "explanation.md").read_text()
+    assert text.startswith(X.DISPROOF_LEAD) and "Counterexample: n = 0 gives 1 > 0" in text and "Disproof by" in text
+    assert "induct" not in text.lower()  # never the proof plan
+
+
+def test_a_disproof_without_a_reason_gets_no_explanation(led: Ledger, tmp_path: Path) -> None:
+    raw = model_raw(tmp_path, "s", solution_neg__lean="theorem solution_neg : ¬ True := by simp\n")
+    (raw / "PLAN.md").write_text("## Goal\nThe statement is false.\n\n## Method\nTake n = 0 and check it.\n")
+    (raw / "check.json").write_text(json.dumps({"outcome": "disproved", "file": "neg"}))
+    v5 = PA.after_run(
+        spec(), {"slug": "ex"}, raw, {"final": {"outcome": "disproved"}, "rounds": []}, world(led, Queue())
+    )
+    assert v5["result"] == "disproved" and not (raw / "explanation.md").exists()
+
+
 def test_an_in_place_task_end(led: Ledger, tmp_path: Path) -> None:
     rows = [row(1, 0), {"index": 1, "kind": "inplace", "status": "open"}]
     m = manifest(led, holes=rows)

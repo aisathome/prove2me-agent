@@ -28,6 +28,24 @@ Two halves, both in a worker's child (task.py):
    (its import parser or token scanner timed out, its disk was full) adds one retry task (`retry_transient`): the same
    proof under `<id>-t1`, which waits RETRY_DELAY_S after the verdict before its checks and its POST.
 
+A disproof (prove2me's `proof_type=disprove`) takes the same two halves, behind one more switch:
+
+1. `after_disproved`: when our full check disproves a leaf (its record `disproved`: our check proved the model's
+   `theorem solution_neg : ¬ (statement)`, Solutions/Neg_<slug>.lean, against the negated target), under every
+   condition above and only when the plan also says `"submit_disproofs": true`, its task adds one submit task, id
+   `<trial>-<leaf id>-submit-neg-<12 hex of solution_neg.lean's sha256>` (never a proof's id), whose proof reference
+   carries `proof_type: "disprove"` and solution_neg.lean's sha256. A proof's reference has no `proof_type`, as every
+   reference before disproofs: a missing one is `prove`.
+2. The submit task copies solution_neg.lean (not solution.lean) with the leaf, explanation and check records, and
+   check.json must say `disproved`, by the kernel replay, of the disproof file (`file: neg`) with the same expression
+   as the negated target. It writes the file prove2me takes, solution.lean: ours with the declaration renamed
+   `solution_neg` -> `solution` and nothing else changed (`disproof_as_solution`, refused unless that name
+   is declared exactly once and named nowhere else), and runs our check again on that very file against the negated
+   target (`Recheck` kind "Neg"); only a file it disproves is posted. prove2me takes no platform theorem in a disproof,
+   so any `import Theorems.*` is refused before the POST (`Definitions.*` imports are allowed). The POST carries
+   `proof_type=disprove` (a proof's carries `prove`), and submit.json and the task's score carry `proof_type:
+   "disprove"`. Every other check, the intent and the verdict are a proof's.
+
 It never posts twice: submit-intent.json is written (and synced) just before the POST, submit.json right after it
 with prove2me's submission id; a second run polls that submission, and one that finds the intent without an id ends
 `error` without posting.
@@ -71,6 +89,7 @@ from prove2me_agent.common.prove2me import SUBMIT, Prove2meClient, Transient, no
 from prove2me_agent.runtime import lean_text as LT
 from prove2me_agent.runtime import results as R
 from prove2me_agent.runtime import store as S
+from prove2me_agent.runtime.check.lean import Kind
 
 SUBMIT_KIND = "p2m-submit"
 ROLE = "submit"
@@ -85,6 +104,8 @@ POST_WAIT_S = (60.0, 300.0, 900.0)  # a POST refused with 429 or never sent: tri
 POLL_S = 15.0
 POLLS = 120
 PROOF_FILES = ("leaf.json", "solution.lean", "explanation.md", "check.json")
+NEG_FILE = "solution_neg.lean"  # the model's disproof as our check judged it (`theorem solution_neg`)
+DISPROOF_FILES = ("leaf.json", NEG_FILE, "explanation.md", "check.json")
 REUSE_FILES = ("formalpedia.json", "formalpedia-leaf.json")  # results.reuse_rule reads them
 VERIFIED = "kernel-replay-v1"  # the check a proof must have passed (check.json `verified`)
 INTENT = "submit-intent.json"
@@ -95,6 +116,7 @@ TRANSIENT_VERDICT = re.compile(
 )
 
 Outcome = Literal["accepted", "rejected", "pending", "refused", "error", "closed_elsewhere"]
+ProofType = Literal["prove", "disprove"]  # prove2me's `proof_type`
 OUTCOMES: tuple[Outcome, ...] = ("accepted", "rejected", "pending", "refused", "error", "closed_elsewhere")
 Json = dict[str, Any]
 Log = Callable[[str], None]
@@ -135,19 +157,121 @@ def skip_reason(spec: Mapping[str, Any], agent: str = "") -> str | None:
         return "not a v7+ task (spec v2 with a leaf id)"
     if spec.get("bench") or str(spec.get("trial") or "").startswith("bench") or spec.get("ledger_isolate"):
         return "a bench task"  # a bench's trial is bench-<...> (post/approval.py); an isolated ledger is a bench's
-    if spec.get("group") == "calibration":
-        return "a calibration leaf"
+    if spec.get("group") == "calibration" or spec.get("leaf_group") == "calibration":
+        return "a calibration leaf"  # by its block, or by the selection's group (a calibration leaf in an open block)
     if agent == "codex" or "codex" in str(spec.get("trial") or ""):
         return "the Codex control"
     return None
 
 
-def task_id(spec: Mapping[str, Any], sha: str) -> str:
-    return f"{spec['trial']}-{spec['leaf_id']}-submit-{sha[:12]}"
+def disproof_skip_reason(spec: Mapping[str, Any], agent: str = "") -> str | None:
+    """Why this task's disproof of its leaf adds no submit task, or None: a proof's reasons, or a plan without
+    `"submit_disproofs": true`."""
+    why = skip_reason(spec, agent)
+    if why:
+        return why
+    if spec.get("submit_disproofs") is not True:
+        return "the plan's submit_disproofs is off"
+    return None
 
 
-def task_title(trial: str, leaf_id: str, leaf: str) -> str:
-    return f"prove2me submit {trial} {leaf_id} ({leaf})"[:200]
+def proof_type_of(p: Mapping[str, Any]) -> ProofType | None:
+    """The proof reference's proof type: `prove` when it names none (a proof's reference, and every one from before
+    disproofs), None for a value prove2me does not take."""
+    t: object = p.get("proof_type")
+    match t:
+        case None | "prove":
+            return "prove"
+        case "disprove":
+            return "disprove"
+        case _:  # dispatch: ok (a value read from a task's spec: the caller refuses the task)
+            return None
+
+
+NEG_ID = "-submit-neg-"  # in a disproof's submit task id, never in a proof's: what the public task list tells apart
+
+
+def task_id(spec: Mapping[str, Any], sha: str, proof_type: ProofType = "prove") -> str:
+    match proof_type:
+        case "prove":
+            return f"{spec['trial']}-{spec['leaf_id']}-submit-{sha[:12]}"
+        case "disprove":
+            return f"{spec['trial']}-{spec['leaf_id']}{NEG_ID}{sha[:12]}"
+        case _:
+            assert_never(proof_type)
+
+
+def task_title(trial: str, leaf_id: str, leaf: str, proof_type: ProofType = "prove") -> str:
+    match proof_type:
+        case "prove":
+            return f"prove2me submit {trial} {leaf_id} ({leaf})"[:200]
+        case "disprove":
+            return f"prove2me submit disproof {trial} {leaf_id} ({leaf})"[:200]
+        case _:
+            assert_never(proof_type)
+
+
+def source_file(proof_type: ProofType) -> str:
+    """The file of the proof task's evidence the submit task posts from (its sha256 is the reference's)."""
+    match proof_type:
+        case "prove":
+            return "solution.lean"
+        case "disprove":
+            return NEG_FILE
+        case _:
+            assert_never(proof_type)
+
+
+# a declaration `theorem <name>` (or `lemma`, `_root_.<name>`), as lean_text finds a named one; and the identifier
+# `name` anywhere (the last part of a dotted name too)
+_NAMED_DECL = r"(?<![\w.'])(?:theorem|lemma)[ \t\n]+(_root_\.)?{name}(?=\.\{{|[\s(:{{\[⦃]|$)"
+_TOKEN = r"(?<![\w']){name}(?![\w'])"
+
+
+def disproof_as_solution(text: str, ours: str = "solution_neg", theirs: str = "solution") -> str:
+    """A disproof file with its theorem renamed from our name (`theorem solution_neg : ¬ (...)`, what our check
+    judged) to prove2me's (`theorem solution`), the rest of the text byte for byte: only the declaration's name
+    changes. ValueError, saying why, unless the file (comments and literals blanked) declares `ours` exactly once
+    outside every namespace (or as `_root_.<ours>`), names `ours` nowhere else, and names `theirs` nowhere at all
+    (the renamed file would then mean something else, or not compile)."""
+    code = LT.code_mask(text, literals=True)
+    decls = [
+        m
+        for m in re.finditer(_NAMED_DECL.format(name=re.escape(ours)), code)
+        if m.group(1) or not LT.namespace_at(code[: m.start()])
+    ]
+    if len(decls) != 1:
+        raise ValueError(f"the disproof declares `theorem {ours}` {len(decls)} times at the top level, not once")
+    uses = len(re.findall(_TOKEN.format(name=re.escape(ours)), code))
+    if uses != 1:
+        raise ValueError(f"the disproof names `{ours}` outside its declaration ({uses - 1} more time(s))")
+    if re.search(_TOKEN.format(name=re.escape(theirs)), code):
+        raise ValueError(f"the disproof already names `{theirs}`: renaming `{ours}` to it would change the file")
+    end = decls[0].end()
+    return text[: end - len(ours)] + theirs + text[end:]
+
+
+def type_field(proof_type: ProofType) -> Json:
+    """What a record (the proof reference, submit.json, the score) says of its proof type: a disproof says
+    `proof_type: "disprove"`; a proof says nothing, as every record from before disproofs."""
+    match proof_type:
+        case "prove":
+            return {}
+        case "disprove":
+            return {"proof_type": "disprove"}
+        case _:
+            assert_never(proof_type)
+
+
+def evidence_files(proof_type: ProofType) -> tuple[str, ...]:
+    """The files a submit task copies from the proof task's evidence."""
+    match proof_type:
+        case "prove":
+            return PROOF_FILES
+        case "disprove":
+            return DISPROOF_FILES
+        case _:
+            assert_never(proof_type)
 
 
 def write_leaf(proof_dir: Path, lf: Mapping[str, Any], selection: str, fp: Json | None = None) -> None:
@@ -160,10 +284,11 @@ def write_leaf(proof_dir: Path, lf: Mapping[str, Any], selection: str, fp: Json 
     (proof_dir / "leaf.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1) + "\n")
 
 
-def task_record(spec: Mapping[str, Any], proof_dir: Path, raw: Path) -> Json:
-    sol = sha256(proof_dir / "solution.lean")
+def task_record(spec: Mapping[str, Any], proof_dir: Path, raw: Path, proof_type: ProofType = "prove") -> Json:
+    src = source_file(proof_type)
+    sol = sha256(proof_dir / src)
     if sol is None:
-        raise ValueError("no solution.lean beside the proof")
+        raise ValueError(f"no {src} beside the proof")
     rel = "" if proof_dir == raw else str(proof_dir.relative_to(raw))
     sp: Json = {
         "v": spec["v"],
@@ -182,13 +307,14 @@ def task_record(spec: Mapping[str, Any], proof_dir: Path, raw: Path) -> Json:
             "dir": rel,
             "solution_sha256": sol,
             "explanation_sha256": sha256(proof_dir / "explanation.md"),
+            **type_field(proof_type),
         },
     }
     return {
-        "id": task_id(spec, sol),
+        "id": task_id(spec, sol, proof_type),
         "kind": SUBMIT_KIND,
         "role": ROLE,
-        "title": task_title(spec["trial"], spec["leaf_id"], spec["leaf"]),
+        "title": task_title(spec["trial"], spec["leaf_id"], spec["leaf"], proof_type),
         "labels": {"leaf": spec["leaf_id"], "campaign": spec["trial"]},
         "parent": spec["task"],
         "spec": sp,
@@ -209,13 +335,58 @@ def after_proved(
 ) -> Json:
     """The proof task's step (after its evidence is synced): add the submit task. Never raises; what happened
     (`skipped`, or the task id and `state` created | exists, or `error`) for the proof task's score."""
-    why = skip_reason(spec, agent)
+    return _queue(spec, proof_dir, raw, client, "prove", skip_reason(spec, agent), sleep, log)
+
+
+def after_disproved(
+    spec: Mapping[str, Any],
+    proof_dir: Path,
+    raw: Path,
+    client: Creator,
+    agent: str = "",
+    sleep: Callable[[float], None] = time.sleep,
+    log: Log = _print,
+) -> Json:
+    """after_proved for a task whose check disproved its leaf (solution_neg.lean beside the check): its submit task
+    posts the disproof, only under a plan with `"submit_disproofs": true` (`disproof_skip_reason`)."""
+    return _queue(spec, proof_dir, raw, client, "disprove", disproof_skip_reason(spec, agent), sleep, log)
+
+
+def _not_queued(proof_type: ProofType, proof_dir: Path) -> str | None:
+    """Why a proof task's evidence adds no submit task of this type, or None: a disproof without its explanation (the
+    model gave no reason, `holes.explain.disproof_reason`). A proof's missing explanation is its submit task's
+    refusal, as it always was."""
+    match proof_type:
+        case "prove":
+            return None
+        case "disprove":
+            if (proof_dir / "explanation.md").exists():
+                return None
+            return "no explanation.md beside the disproof (the model gave no reason)"
+        case _:
+            assert_never(proof_type)
+
+
+def _queue(
+    spec: Mapping[str, Any],
+    proof_dir: Path,
+    raw: Path,
+    client: Creator,
+    proof_type: ProofType,
+    why: str | None,
+    sleep: Callable[[float], None],
+    log: Log,
+) -> Json:
     if why:
         return {"skipped": why}
-    if not (Path(proof_dir) / "solution.lean").exists():
-        return {"skipped": "no solution.lean beside the proof"}
+    src = source_file(proof_type)
+    if not (Path(proof_dir) / src).exists():
+        return {"skipped": f"no {src} beside the proof"}
+    why = _not_queued(proof_type, Path(proof_dir))
+    if why:
+        return {"skipped": why}
     try:
-        t = task_record(spec, Path(proof_dir), Path(raw))
+        t = task_record(spec, Path(proof_dir), Path(raw), proof_type)
     except (KeyError, ValueError, OSError) as e:
         log(f"[{spec.get('task')}] auto-submit: no task ({type(e).__name__}: {e})")
         return {"error": f"{type(e).__name__}"}
@@ -539,13 +710,16 @@ def mirror_for(leaf: Mapping[str, Any], raw_root: Path) -> tuple[Path, str]:
     raise FileNotFoundError(f"no mirror under {raw_root} has {thm}")
 
 
-def post_verify(c: Prove2meClient, theorem_id: str, solution: bytes, explanation: str) -> tuple[int, Json]:
+def post_verify(
+    c: Prove2meClient, theorem_id: str, solution: bytes, explanation: str, proof_type: ProofType = "prove"
+) -> tuple[int, Json]:
     """POST /verify once: (HTTP status, redacted body). 0 with {"error", "sent": False} when the request never left
     (connection refused, no name); -1 with {"error", "sent": None} when it may have reached prove2me (a timeout, a
-    connection cut after sending): the caller must not post again then."""
+    connection cut after sending): the caller must not post again then. `proof_type`: prove2me's form field, sent
+    always (`prove` is its default too)."""
     b = "----p2m" + uuid.uuid4().hex
     parts: list[bytes] = []
-    for name, val in (("theorem_id", theorem_id), ("explanation", explanation)):
+    for name, val in (("theorem_id", theorem_id), ("proof_type", proof_type), ("explanation", explanation)):
         parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{val}\r\n'.encode())
     parts.append(
         f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="solution.lean"\r\n'
@@ -600,6 +774,7 @@ class Proof:
     explanation: str
     imports: list[Json]  # the proved Formalpedia imports the solution uses
     statement: str  # the theorem's statement in our mirror
+    proof_type: ProofType  # prove2me's `proof_type` of the POST
 
 
 @dataclass(frozen=True)
@@ -655,10 +830,11 @@ def lost_post(d: Path, prev: Json | None, dry_run: bool) -> Json | None:
     }
 
 
-def read_proof(d: Path, raw_root: Path, say: Log) -> Proof | Refusal:
+def read_proof(d: Path, raw_root: Path, say: Log, proof_type: ProofType = "prove") -> Proof | Refusal:
     """The folder's proof, behind the checks that need no request, in this order: never the Codex control, an
-    explanation, no `sorry` and no platform import other than a proved Formalpedia one, every import credited, a
-    mirror that holds the theorem's statement."""
+    explanation, no `sorry` and no platform import other than a proved Formalpedia one (a disproof: none at all,
+    prove2me takes no `import Theorems.*` in one), every import credited, a mirror that holds the theorem's
+    statement."""
     leaf: Json = json.loads((d / "leaf.json").read_text())
     why = codex_control(d, leaf)
     if why:
@@ -670,6 +846,12 @@ def read_proof(d: Path, raw_root: Path, say: Log) -> Proof | Refusal:
         return Refusal(2, f"no explanation ({ex}; the proof task writes explanation.md beside a proof)")
     say(f"explanation: {ex}")
     expl = ex.read_text()
+    if proof_type == "disprove":
+        _none, imported = platform_imports(solution.decode(), None)
+        if imported:
+            return Refusal(
+                2, f"a disproof imports a platform theorem, which prove2me does not take in one ({', '.join(imported)})"
+            )
     imports, unknown = platform_imports(solution.decode(), leaf.get("fp"))
     if has_sorry(solution.decode()) or unknown:
         return Refusal(
@@ -689,7 +871,13 @@ def read_proof(d: Path, raw_root: Path, say: Log) -> Proof | Refusal:
     say(f"mirror: {mdir} ({mwhy})")
     ours = statement_of((mdir / theorem_file(name)).read_text())
     return Proof(
-        theorem_id=tid, theorem_name=name, solution=solution, explanation=expl, imports=imports, statement=ours
+        theorem_id=tid,
+        theorem_name=name,
+        solution=solution,
+        explanation=expl,
+        imports=imports,
+        statement=ours,
+        proof_type=proof_type,
     )
 
 
@@ -825,7 +1013,7 @@ def post_under_intent(
         if sync and sync() is False:
             clear_intent(d)
             raise Transient("the submit intent could not be saved to the store; nothing posted")
-        st, r = post_verify(c, proof.theorem_id, proof.solution, proof.explanation)
+        st, r = post_verify(c, proof.theorem_id, proof.solution, proof.explanation, proof.proof_type)
         out["verify_post"] = {"http": st, **r}
         out_log(json.dumps(out["verify_post"])[:400])
         sid = r.get("submission_id")
@@ -898,11 +1086,14 @@ def submit_proof(
     poll_s: float = POLL_S,
     polls: int = POLLS,
     sleep: Callable[[float], None] = time.sleep,
+    proof_type: ProofType = "prove",
 ) -> Json:
     """The checks, then (not `dry_run`) the POST and the verdict; submit.json's record with `result`, `reason` (for
-    refused, closed_elsewhere and error) and `code`. Writes `d`/submit.json once a request was made; `sync()` after
-    each state file (False before the POST: nothing posted, Transient). Raises Transient when prove2me did not answer
-    a GET after its retries.
+    refused, closed_elsewhere and error) and `code`. `proof_type` "disprove": the folder's solution.lean is a
+    disproof as prove2me takes it (`theorem solution : ¬ (...)`), posted with `proof_type=disprove`, and the record
+    says `proof_type: "disprove"` (a proof's says nothing, as before disproofs). Writes `d`/submit.json once a
+    request was made; `sync()` after each state file (False before the POST: nothing posted, Transient). Raises
+    Transient when prove2me did not answer a GET after its retries.
 
     The order of the state files is what keeps a proof from being posted twice, on this host or another:
 
@@ -923,7 +1114,7 @@ def submit_proof(
     lost = lost_post(d, prev, dry_run)
     if lost is not None:
         return lost
-    proof = read_proof(d, raw_root, say)
+    proof = read_proof(d, raw_root, say, proof_type)
     if isinstance(proof, Refusal):
         return _refused(say, proof.code, proof.reason)
     c = client
@@ -932,6 +1123,7 @@ def submit_proof(
         "theorem_id": proof.theorem_id,
         "theorem_name": proof.theorem_name,
         "at": _now(),
+        **type_field(proof_type),
     }
 
     def save() -> None:
@@ -989,12 +1181,14 @@ class SubmitProject(Project):
 class Recheck(Protocol):
     """Our full check run again on a folder's solution.lean before anything is posted (the Lean check's, W6):
     {"outcome": "proved" | ..., "verified": VERIFIED, "same_expr", "detail"}; {"outcome": "error", "detail"} when
-    this host cannot run it (no Lean environment, the leaf's definitions not here). Its record goes to `out`."""
+    this host cannot run it (no Lean environment, the leaf's definitions not here). Its record goes to `out`. `kind`
+    "Neg": the file is a disproof as prove2me takes it (`theorem solution : ¬ (...)`), judged against the negated
+    statement with no platform theorem allowed; one that passes is {"outcome": "disproved", ...}."""
 
-    def __call__(self, leaf: Mapping[str, Any], solution: Path, out: Path) -> Mapping[str, Any]: ...
+    def __call__(self, leaf: Mapping[str, Any], solution: Path, out: Path, kind: Kind) -> Mapping[str, Any]: ...
 
 
-def no_recheck(leaf: Mapping[str, Any], solution: Path, out: Path) -> Mapping[str, Any]:
+def no_recheck(leaf: Mapping[str, Any], solution: Path, out: Path, kind: Kind) -> Mapping[str, Any]:
     """The stand-in until the Lean check is wired in: the task goes back to the queue (nothing is refused or posted)."""
     raise HW.GiveBack(
         f"no Lean check in this build to run our check again on {solution.name} of {leaf.get('id')} ({out})"
@@ -1047,18 +1241,21 @@ def _inside(base: Path, sub: str) -> Path | None:
     return got if got.resolve().is_relative_to(base.resolve()) else None
 
 
-def proof_source(spec: Mapping[str, Any], st: S.Store | None, root: Path, log: Log = _print) -> Path | None:
+def proof_source(
+    spec: Mapping[str, Any], st: S.Store | None, root: Path, log: Log = _print, proof_type: ProofType = "prove"
+) -> Path | None:
     """The proof task's folder with the proof (this host's evidence, else fetched from the store), or None. The
     reference must pass `proof_ref_ok` (the caller checks it) and the folder stay inside the task's evidence."""
     p = spec["proof"]
     sub: str = p.get("dir", "")
+    src = source_file(proof_type)
     local = _inside(root / p["date"] / p["task"], sub)
-    if local is not None and (local / "solution.lean").exists():
+    if local is not None and (local / src).exists():
         return local
     if st is not None:
         got = S.fetch_evidence(st, p["task"], root, log=log)
         there = _inside(got[0], sub) if got else None
-        if there is not None and (there / "solution.lean").exists():
+        if there is not None and (there / src).exists():
             return there
     return None
 
@@ -1094,6 +1291,7 @@ def result(
         "result_posted": posted,
         "detail": ((vt or reason or "")[:500] or None),
     }
+    score.update(type_field(proof_type_of(spec["proof"]) or "prove"))
     if out.get("seen_status"):
         score["seen_status"] = out["seen_status"]
     if posted is False:
@@ -1145,7 +1343,7 @@ def retry_record(spec: Mapping[str, Any], why: str, clock: Callable[[], float] =
         "id": retry_id(spec["task"]),
         "kind": SUBMIT_KIND,
         "role": ROLE,
-        "title": task_title(spec["trial"], spec["leaf_id"], spec["leaf"]),
+        "title": task_title(spec["trial"], spec["leaf_id"], spec["leaf"], proof_type_of(spec["proof"]) or "prove"),
         "labels": {"leaf": spec["leaf_id"], "campaign": spec["trial"]},
         "parent": spec["proof"]["task"],
         "retry_of": spec["task"],
@@ -1264,20 +1462,95 @@ def post_made(d: Path) -> bool:
     return bool(rec.get("submitted")) and isinstance(vp, dict) and bool(cast(Json, vp).get("submission_id"))
 
 
-def _copy_proof(spec: Mapping[str, Any], d: Path, st: S.Store | None, root: Path, log: Log) -> bool:
-    if all((d / n).exists() for n in PROOF_FILES):
+def _copy_proof(
+    spec: Mapping[str, Any], d: Path, st: S.Store | None, root: Path, log: Log, proof_type: ProofType = "prove"
+) -> bool:
+    files = evidence_files(proof_type)
+    if all((d / n).exists() for n in files):
         return True
-    src = proof_source(spec, st, root, log=log)
+    src = proof_source(spec, st, root, log=log, proof_type=proof_type)
     if src is None:
         return False
     # the reuse records sit in the task's own folder (an assembly's proof is one level down)
-    pairs = [*((n, src) for n in PROOF_FILES), *((n, src if (src / n).exists() else src.parent) for n in REUSE_FILES)]
+    pairs = [*((n, src) for n in files), *((n, src if (src / n).exists() else src.parent) for n in REUSE_FILES)]
     for n, where in pairs:
         if (where / n).exists() and not (d / n).exists():
             tmp = d / (n + ".part")
             shutil.copyfile(where / n, tmp)
             tmp.replace(d / n)
     return True
+
+
+def _proof_checked(spec: Json, d: Path, ck: Mapping[str, Any], lf: Json, recheck: Recheck, log: Log) -> str | None:
+    """Why a proof's folder is not posted, or None: check.json must say proved by the verified check of this
+    solution's statement, and our check, run again on solution.lean before the post, must prove it too."""
+    if ck.get("outcome") != "proved" or ck.get("proved") is False:
+        return f"our full check did not prove this file (check.json: {ck.get('outcome')})"
+    if ck.get("verified") != VERIFIED:
+        return (
+            f"the proof's check is not the verified one "
+            f"(check.json verified: {ck.get('verified')!r}, want {VERIFIED!r})"
+        )
+    other = other_statement(ck, lf, d / "solution.lean")
+    if other:
+        return f"our full check (check.json): {other}"
+    posted_before = post_made(d)
+    # a POST made already is never repeated; the leaf's selection names its definitions
+    rv: Mapping[str, Any] = (
+        {"outcome": "proved", "verified": VERIFIED}
+        if posted_before
+        else recheck({"selection": spec.get("selection"), **lf}, d / "solution.lean", d / "reverify", "Sol")
+    )
+    if rv.get("outcome") != "proved" or rv.get("verified") != VERIFIED:
+        return (
+            f"our check, run again before the post, did not prove this file "
+            f"({rv.get('outcome')}: {str(rv.get('detail') or '')[:200]})"
+        )
+    other = other_statement(rv, lf, d / "solution.lean")
+    if other:
+        return f"our check, run again before the post: {other}"
+    if ck.get("same_expr") is False or rv.get("same_expr") is False:
+        log(f"[{spec['task']}] same_expr false: the solution states the leaf's statement in the same words")
+    return None
+
+
+def _disproof_checked(spec: Json, d: Path, ck: Mapping[str, Any], lf: Json, recheck: Recheck) -> str | None:
+    """Why a disproof's folder is not posted, or None. check.json must say disproved by the verified check of the
+    disproof file, with the negated statement's own expression (a type equal to it only by the kernel's definitional
+    equality is not one we can show states the leaf's negation as written); then solution.lean is written from
+    solution_neg.lean with the declaration renamed, and our check, run again on that very file against the negated
+    statement, must disprove the leaf with it. After a POST that was made, or may have been, solution.lean is what was
+    posted: it is not written or checked again (nothing is posted again)."""
+    if ck.get("outcome") != "disproved" or ck.get("file") != "neg":
+        return f"our full check did not disprove the leaf with this file (check.json: {ck.get('outcome')})"
+    if ck.get("verified") != VERIFIED:
+        return (
+            f"the disproof's check is not the verified one "
+            f"(check.json verified: {ck.get('verified')!r}, want {VERIFIED!r})"
+        )
+    if ck.get("same_expr") is False:
+        return "our full check (check.json): the disproof's type equals the negated statement only by the kernel"
+    posted = d / "solution.lean"
+    if post_made(d) and posted.exists():
+        return None
+    try:
+        text = disproof_as_solution((d / NEG_FILE).read_text())
+    except (OSError, ValueError) as e:
+        return f"the disproof cannot be renamed for prove2me: {e}"
+    tmp = d / "solution.lean.part"
+    tmp.write_text(text)
+    tmp.replace(posted)
+    rv = recheck({"selection": spec.get("selection"), **lf}, posted, d / "reverify", "Neg")
+    if rv.get("outcome") != "disproved" or rv.get("verified") != VERIFIED:
+        return (
+            f"our check, run again before the post, did not disprove the leaf with the renamed file "
+            f"({rv.get('outcome')}: {str(rv.get('detail') or '')[:200]})"
+        )
+    if rv.get("same_expr") is False:
+        return (
+            "our check, run again before the post: the disproof's type equals the negated statement only by the kernel"
+        )
+    return None
 
 
 def _run(
@@ -1303,44 +1576,29 @@ def _run(
 
     if not proof_ref_ok(p):
         return res("refused", "the task's proof reference leaves the proof task's evidence (task, date or dir)")
-    if not _copy_proof(spec, d, st, root, log):
+    ptype = proof_type_of(p)
+    if ptype is None:
+        return res(
+            "refused", f"the task's proof reference names a proof type prove2me does not take: {p['proof_type']!r}"
+        )
+    if not _copy_proof(spec, d, st, root, log, ptype):
         return res("error", f"the proof is not in the evidence of {p['task']} ({p.get('dir') or '.'})")
-    if sha256(d / "solution.lean") != p["solution_sha256"]:
+    if sha256(d / source_file(ptype)) != p["solution_sha256"]:
         return res("refused", "the proof in the evidence is not the one the task names (sha256)")
     try:
         ck: Json = json.loads((d / "check.json").read_text())
     except (OSError, ValueError):
         ck = {}
-    if ck.get("outcome") != "proved" or ck.get("proved") is False:
-        return res("refused", f"our full check did not prove this file (check.json: {ck.get('outcome')})")
-    if ck.get("verified") != VERIFIED:
-        return res(
-            "refused",
-            f"the proof's check is not the verified one "
-            f"(check.json verified: {ck.get('verified')!r}, want {VERIFIED!r})",
-        )
     lf: Json = json.loads((d / "leaf.json").read_text())
-    other = other_statement(ck, lf, d / "solution.lean")
-    if other:
-        return res("refused", f"our full check (check.json): {other}")
-    posted_before = post_made(d)
-    # a POST made already is never repeated; the leaf's selection names its definitions
-    rv: Mapping[str, Any] = (
-        {"outcome": "proved", "verified": VERIFIED}
-        if posted_before
-        else recheck({"selection": spec.get("selection"), **lf}, d / "solution.lean", d / "reverify")
-    )
-    if rv.get("outcome") != "proved" or rv.get("verified") != VERIFIED:
-        return res(
-            "refused",
-            f"our check, run again before the post, did not prove this file "
-            f"({rv.get('outcome')}: {str(rv.get('detail') or '')[:200]})",
-        )
-    other = other_statement(rv, lf, d / "solution.lean")
-    if other:
-        return res("refused", f"our check, run again before the post: {other}")
-    if ck.get("same_expr") is False or rv.get("same_expr") is False:
-        log(f"[{spec['task']}] same_expr false: the solution states the leaf's statement in the same words")
+    match ptype:
+        case "prove":
+            why = _proof_checked(spec, d, ck, lf, recheck, log)
+        case "disprove":
+            why = _disproof_checked(spec, d, ck, lf, recheck)
+        case _:
+            assert_never(ptype)
+    if why:
+        return res("refused", why)
     if p.get("explanation_sha256") and sha256(d / "explanation.md") != p["explanation_sha256"]:
         return res("refused", "the explanation in the evidence is not the one the task names (sha256)")
 
@@ -1356,6 +1614,7 @@ def _run(
         "poll_s": poll_s,
         "sleep": sleep,
         "sync": up,
+        "proof_type": ptype,
     }
     ws = Workspace(tree=d, home=d, raw=d, state=d)
     out: Json = {}

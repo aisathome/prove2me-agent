@@ -20,7 +20,8 @@ The route (research v22's):
 - every model task: the checkpoint restored when the store's is newer; the leaf; its round caps; the PII screen; the
   index (outline and rest tasks); the gateway's engine build; the rounds (a checkpoint after each); the holes' next
   tasks; the slot log at start and end; the final checkpoint; the result, with the outline's cost, the slot log, the
-  holes' record and, for a proved leaf, its submit task.
+  holes' record and, for a proved leaf, its submit task (for a disproved one too, when the plan says
+  `submit_disproofs`: submit.after_disproved).
 
 The Lean check, the session and its rounds, the holes and the leaf are other modules' (`Stages`): this module calls
 them through that interface and owns only the route, the store and the result.
@@ -50,6 +51,7 @@ from prove2me_agent.runtime import results as R
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime import store as S
 from prove2me_agent.runtime import submit as SU
+from prove2me_agent.runtime.check.lean import Kind
 from prove2me_agent.runtime.holes.state import role_of
 
 PACKAGE = Path(__file__).resolve().parents[1]  # src/prove2me_agent: the frames `raised_at` names
@@ -171,7 +173,7 @@ class Stages(Protocol):
         """The task's container stopped, so the tree no longer changes (before a checkpoint)."""
         ...
 
-    def recheck(self, leaf: Mapping[str, Any], solution: Path, out: Path) -> Mapping[str, Any]:
+    def recheck(self, leaf: Mapping[str, Any], solution: Path, out: Path, kind: Kind) -> Mapping[str, Any]:
         """Our full check on a solution file again (the submit task, before its POST): see submit.Recheck."""
         ...
 
@@ -237,8 +239,8 @@ class NoStages:
     def stop_sandbox(self, spec: T.ModelRun, lf: Json) -> None:
         raise StageMissing("sandbox")
 
-    def recheck(self, leaf: Mapping[str, Any], solution: Path, out: Path) -> Mapping[str, Any]:
-        return SU.no_recheck(leaf, solution, out)
+    def recheck(self, leaf: Mapping[str, Any], solution: Path, out: Path, kind: Kind) -> Mapping[str, Any]:
+        return SU.no_recheck(leaf, solution, out, kind)
 
 
 # ----------------------------------------------------------------------------- what a child has
@@ -574,6 +576,8 @@ def run_task(c: Child, spec: T.RunSpec, submit: Callable[[Json], Json] | None = 
             res["model_min"] = round(res["model_min"] + pre["model_s"] / 60, 1)
         if v5.get("result") == "proved" and c.queue is not None:  # the leaf proved by this task; its evidence is up
             res["score"]["submit"] = SU.after_proved(spec, raw, raw, c.queue, agent="", log=c.log)
+        elif v5.get("result") == "disproved" and c.queue is not None:  # disproved: submitted only when the plan says
+            res["score"]["submit"] = SU.after_disproved(spec, raw, raw, c.queue, agent="", log=c.log)
     fp: Mapping[str, Any] = lf.get("fp") or {}
     if fp.get("hits") is not None:
         res["score"]["formalpedia_leaf"] = {"hits": fp["hits"], "imports": len(fp.get("imports") or [])}

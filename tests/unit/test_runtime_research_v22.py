@@ -319,7 +319,7 @@ def test_submit_run(case: dict[str, Any], tmp_path: Path) -> None:
     slept: list[float] = []
     rechecks: list[list[Any]] = []
 
-    def recheck(leaf: Any, solution: Path, out: Path) -> dict[str, Any]:
+    def recheck(leaf: Any, solution: Path, out: Path, kind: str) -> dict[str, Any]:
         rechecks.append([leaf.get("selection"), leaf.get("theorem_name"), solution.parent.name])
         return sc.get("recheck", T.CHECK)
 
@@ -389,7 +389,7 @@ def test_submit_run_behind_the_ssm_switch(params: dict[str, Any], outcome: str, 
         def get(self) -> tuple[str, str, str | None]:
             return "AKID", "sk", None
 
-    def recheck(leaf: Any, solution: Path, out: Path) -> dict[str, Any]:
+    def recheck(leaf: Any, solution: Path, out: Path, kind: str) -> dict[str, Any]:
         return T.CHECK
 
     g = T.load("submit_run")
@@ -581,7 +581,7 @@ def run_submit(sc: dict[str, Any], root: Path, spec: dict[str, Any] | None = Non
     server = T.Server({**sc, "theorem": sc.get("theorem", T.THM)})
     rechecks: list[Any] = []
 
-    def recheck(leaf: Any, solution: Path, out: Path) -> dict[str, Any]:
+    def recheck(leaf: Any, solution: Path, out: Path, kind: str) -> dict[str, Any]:
         rechecks.append(solution.parent.name)
         return sc.get("recheck", T.CHECK)
 
@@ -726,7 +726,7 @@ def test_fixed_a_proof_folder_linked_out_of_the_evidence_is_not_read(tmp_path: P
         client_factory=lambda: client_over(T.Server({})),
         gw=cast(Any, T.FakeGw()),
         queue=cast(Any, T.FakeQueue()),
-        recheck=lambda leaf, solution, out: T.CHECK,
+        recheck=lambda leaf, solution, out, kind: T.CHECK,
         log=NOLOG,
         sleep=NOLOG,
     )

@@ -13,6 +13,11 @@ leaves with an accepted submission, GPU-h); the submit tasks whose result is mis
 `p2m-runtime reconcile`); and the case cap's effect on the default lane, against the trial's reference cap (the
 settings file's `report`, else 1.5 GPU-h of trials 24-26).
 
+A submit task of a disproof (its spec's proof reference, or its score, says `proof_type: "disprove"`; a record
+without one is a proof's) is counted apart from the proofs': the record's `submits` holds the proof and the disproof
+submit tasks and how many of each ended accepted, and the summary says so in a line when a trial has any disproof's.
+"Leaves accepted" (per scaffold, and in the case cap's effect) counts accepted proofs only.
+
 A row's GPU minutes (`gpu_min`) are a done task's `result.model_min` (the outline pre-check included, which the
 score's minutes leave out), else the gateway's live counter (`live.model_ms`), which restarts with each try and which
 compaction clears: such minutes are a lower bound (`gpu_min_partial`).
@@ -33,7 +38,7 @@ from typing import Any
 
 from prove2me_agent.runtime.ops.tasks import obj_of
 from prove2me_agent.runtime.records import obj
-from prove2me_agent.runtime.submit import SUBMIT_KIND, is_submit
+from prove2me_agent.runtime.submit import NEG_ID, SUBMIT_KIND, is_submit
 
 Json = dict[str, Any]
 
@@ -155,6 +160,11 @@ def rows(tasks: list[Json]) -> list[Json]:
                 "steps_without_usage": None,
                 "detail": detail,
                 "submit": t.get("kind") == SUBMIT_KIND or is_submit(sp),
+                **(
+                    {"proof_type": proof_type(sp, sc, t.get("id"))}
+                    if t.get("kind") == SUBMIT_KIND or is_submit(sp)
+                    else {}
+                ),
                 **lane,
                 **gpu,
                 **({"verdict": sc["verdict"]} if sc.get("verdict") else {}),
@@ -199,6 +209,31 @@ def _is_submit_row(r: Mapping[str, Any]) -> bool:
     return bool(r.get("submit")) or "-submit-" in str(r.get("id"))
 
 
+def proof_type(sp: Mapping[str, Any], sc: Mapping[str, Any], tid: object = "") -> str:
+    """A submit task's proof type: `disprove` when its spec's proof reference, its score or its task id says so (a
+    public record has only the id), else `prove` (a proof's records name none, as every record from before
+    disproofs)."""
+    said = {obj(dict(sp), "proof").get("proof_type"), sc.get("proof_type")}
+    return "disprove" if "disprove" in said or NEG_ID in str(tid) else "prove"
+
+
+def _disproof_row(r: Mapping[str, Any]) -> bool:
+    """A disproof's submit row: by its proof type, else by its task id (a public record has no spec and no score)."""
+    return _is_submit_row(r) and (r.get("proof_type") == "disprove" or NEG_ID in str(r.get("id")))
+
+
+def submit_counts(rs: list[Json]) -> Json:
+    """The submit tasks by proof type: {"proofs": {"tasks", "accepted"}, "disproofs": {"tasks", "accepted"}}."""
+    out: Json = {k: {"tasks": 0, "accepted": 0} for k in ("proofs", "disproofs")}
+    for r in rs:
+        if not _is_submit_row(r):
+            continue
+        g = out["disproofs" if _disproof_row(r) else "proofs"]
+        g["tasks"] += 1
+        g["accepted"] += submit_accepted(r)
+    return out
+
+
 def _minutes(r: Mapping[str, Any]) -> float:
     return float(r["gpu_min"] if r.get("gpu_min") is not None else (r.get("model_min") or 0))
 
@@ -227,7 +262,7 @@ def by_scaffold(rs: list[Json]) -> dict[str, Json]:
             },
         )
         if _is_submit_row(r):
-            if submit_accepted(r) and r.get("leaf_id"):
+            if submit_accepted(r) and r.get("leaf_id") and not _disproof_row(r):
                 g["accepted"].add(str(r["leaf_id"]))
             continue
         g["tasks"] += 1
@@ -290,7 +325,7 @@ def cap_effect(rs: list[Json], ref: float = CAP_REFERENCE[0], ref_of: str = CAP_
         lane_tokens.add(r)
         if r.get("theorem") and r["theorem"] != "p2m_hole" and not lf["theorem"]:
             lf["theorem"] = r["theorem"]
-        if "-submit-" in str(r["id"]) and submit_accepted(r):
+        if "-submit-" in str(r["id"]) and submit_accepted(r) and not _disproof_row(r):
             lf["accepted"] = True
     limit = ref * 60 + CAP_EPS_MIN
     for lf in leaves.values():
@@ -510,6 +545,17 @@ def summarize(
     if arms:
         res["scaffolds"] = arms
         md += ["", *scaffold_md(arms)]
+    counts = submit_counts(rs)
+    res["submits"] = counts
+    if counts["disproofs"]["tasks"]:
+        pr, dis = counts["proofs"], counts["disproofs"]
+        md += [
+            "",
+            (
+                f"submit tasks: {pr['tasks']} of proofs ({pr['accepted']} accepted), {dis['tasks']} of disproofs "
+                f"({dis['accepted']} accepted; counted apart: not in the leaves accepted above)"
+            ),
+        ]
     subs = [t for t in tasks if t.get("kind") == SUBMIT_KIND or is_submit(obj(t, "spec"))]
     if subs and results is not None:
         try:
