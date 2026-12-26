@@ -35,8 +35,10 @@ run with `error`, naming its key: a content-addressed bundle that is damaged nee
 
 A leaf of the plans that another open trial holds (the poster's check, in its dry run and again in the real post)
 posts nothing: `wait` when that trial took it after this run read the task list (the next run selects on fresh data),
-`error` when the run's own read already showed it held (the selection should have passed it over). A refusal in the
-real post, after the campaign was created and before its first task, voids the campaign. A resume is not refused: its
+`error` when the run's own read already showed it held (the selection should have passed it over). Any refusal of the
+real post's first plan (this check, a task list it cannot read, a bundle it cannot store) comes after the campaign was
+created and before its first task, and voids the campaign; a campaign that cannot be voided is `error`, naming it.
+Earlier trials' selections are never taken from a voided campaign's bundle. A resume is not refused: its
 leaves were checked when it was first posted, and a refusal would leave its holes.
 
 A dry run does all of it but writes nothing to the gateway or the store: the selection uses `--recheck-from` when it
@@ -495,7 +497,11 @@ class Run:
         from prove2me_agent.runtime.store import StoreError
 
         a = self.a
-        keys = [k for c in ours(self.camps) if (k := str(_labels(c).get("bundle") or "")).startswith(BUNDLE_PREFIX)]
+        keys = [  # a voided campaign posted no task: its bundle is no earlier trial's
+            k
+            for c in ours(self.camps)
+            if not voided(c) and (k := str(_labels(c).get("bundle") or "")).startswith(BUNDLE_PREFIX)
+        ]
         if not keys:
             return a.selections
         try:
@@ -581,7 +587,7 @@ class Run:
             return "wait", f"trial {cid} was taken meanwhile; next run decides on fresh data", cid
         self.set_priority(cid)
         self.upload(key, data, cid, sha)
-        self.post_tasks(root, cid, plans)
+        self.post_tasks(root, cid, plans, fresh=True)
         return "post", f"{cid} posted" + self._why(), cid
 
     def _why(self) -> str:
@@ -682,11 +688,13 @@ class Run:
         dry: bool = False,
         policy: Path | None = None,
         release: str | EllipsisType | None = ...,
+        fresh: bool = False,
     ) -> None:
         """Each plan's tasks through the poster, then the read-back, then the campaign running (not in a dry run;
         `dry`: the poster's dry run only, its checks and screens before anything is written). `policy`: the policy
         the plans are checked against (a resumed trial's own), the approval being the current policy's. `release`:
-        the release the tasks name (a resumed trial's own, None for none), else this run's."""
+        the release the tasks name (a resumed trial's own, None for none), else this run's. `fresh`: the campaign
+        was created by this run and has no task yet; a refusal of its first plan voids it."""
         from prove2me_agent.runtime.post import command as PC
 
         assert self.pol is not None
@@ -713,9 +721,13 @@ class Run:
             try:
                 rc = self.d.post(o)
             except PC.SharedLeaves as e:
-                raise self.shared(cid, e.held, created=not dry and not posted) from None
-            except SystemExit as e:
-                raise Stop("error", f"post {p.name}: {e.code}", cid) from None
+                raise self.shared(cid, e.held, created=fresh and not posted) from None
+            except SystemExit as e:  # the poster refused before its first create
+                why = f"post {p.name}: {e.code}"
+                if fresh and not posted:
+                    _ok, note = self.void_fresh(cid)
+                    why += f"; {note}"
+                raise Stop("error", why, cid) from None
             if rc != 0:
                 raise Stop("error", f"post {p.name}: exit {rc}; the campaign stays preparing", cid)
             posted[p] = cast(list[Json], json.loads(js.read_text(encoding="utf-8")))
@@ -745,13 +757,28 @@ class Run:
 
         seen = busy.held(self.tasks, cid, held)
         self.rep.setdefault("post", {})["shared_leaves"] = held
-        if created and self.void({"id": cid, "labels": {"run": self.run_id}}):
-            self.rep.setdefault("voided", []).append(cid)
+        if created:
+            ok, note = self.void_fresh(cid)
+            if not ok:
+                return Stop("error", f"{cid}: open trials hold leaves of it: {busy.text(held)}; {note}", cid)
         if seen:
             why = f"the selection took leaves that open trials hold: {busy.text(seen)}; nothing posted"
             return Stop("error", f"{cid}: {why}", cid)
         why = f"open trials took leaves of it since this run's read: {busy.text(held)}; nothing posted"
         return Stop("wait", f"{cid}: {why}, next run selects on fresh data", cid)
+
+    def void_fresh(self, cid: str) -> tuple[bool, str]:
+        """The campaign this run created, voided after its first plan was refused before any task (so no empty one
+        waits VOID_AFTER as preparing): whether it was, and the words for the reason."""
+        try:
+            ok, why = self.void({"id": cid, "labels": {"run": self.run_id}}), "it changed since it was read"
+        except (OSError, Stop) as e:
+            ok, why = False, str(e)
+        if ok:
+            self.rep.setdefault("voided", []).append(cid)
+            return True, f"nothing posted; campaign {cid} voided"
+        self.rep.setdefault("post", {})["not_voided"] = cid
+        return False, f"nothing posted, but campaign {cid} was not voided ({why}): it stays preparing"
 
     def read_back(self, cid: str, ids: set[str]) -> tuple[list[str], str]:
         """The posted tasks that the gateway does not list. With a key, each task's own GET (not cached); without,

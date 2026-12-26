@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import http.client
 import json
 import re
 import shutil
@@ -1079,16 +1080,21 @@ def test_allow_shared_leaves_posts_them_and_says_so(tmp_path: Path) -> None:
     assert f"note: --allow-shared-leaves: {HELD} is also in open trial bench-t35-v27 (posted anyway)" in lines
 
 
-def test_a_task_list_that_cannot_be_read_refuses_a_post_and_is_a_note_in_a_dry_run(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "error", [OSError("gateway down"), http.client.IncompleteRead(b"gateway down"), ValueError("gateway down")]
+)
+def test_a_task_list_that_cannot_be_read_refuses_a_post_and_is_a_note_in_a_dry_run(
+    tmp_path: Path, error: Exception
+) -> None:
     root = copy_root(tmp_path)
     plan = root / "plans" / "t35-mh.json"
 
     def down() -> list[Json]:
-        raise OSError("gateway down")
+        raise error
 
     sv = dataclasses.replace(no_services(), tasks=down)
     with pytest.raises(
-        SystemExit, match=r"post \(nothing posted\): the gateway's task list was not read .*gateway down"
+        SystemExit, match=r"\(nothing posted\): the gateway's task list was not read .*(gateway down|IncompleteRead)"
     ):
         PC.run(opts(plan, dry_run=False), sv, lambda _: None)
     lines: list[str] = []
