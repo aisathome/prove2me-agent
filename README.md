@@ -221,20 +221,28 @@ p2m-replenish run --policy POLICY.json --catalog CATALOG --out DIR --registry le
    (`lead_h` 12, `max_open_trials`, `max_posts_per_day`, `fallback_factor` 2) and the selection rules
    (`p2m-auto-rules/1`). A null, unbounded or expired approval posts nothing (`unapproved`).
 3. **Resume.** A campaign the replenisher made (`posted_by=replenisher`) that is still `preparing` comes first: with no
-   task after 2 hours it is deleted; with tasks, its plans are posted again from its bundle (the tasks there answer
-   `exists`), read back and set running.
+   task after 2 hours it is voided, never deleted: once a fresh GET shows it still preparing, empty and the same run's,
+   it is set `finished` with the label `voided=<run id>` (its number is burned); with tasks, its plans are posted
+   again from its bundle (the tasks there answer `exists`), checked against the copy of the policy they were posted
+   under (in the bundle) while the approval is the current policy's, read back and set running.
 4. **Trigger.** Open leaves (by the `trial`/`leaf` labels: a retried outline is the same leaf), the leaves finished per
    hour over the last 6 hours, and the GPU slots online now times a per-slot rate learned over the last 72 hours
    (`/v1/stats/pressure`; a prior of 0.2 with too little data). The rate is the larger of the two, so more nodes count
    at once; it posts when the open leaves would last less than `lead_h`, never above `max_open_trials` unfinished
-   trials or `max_posts_per_day` posts. A queue bound by capacity is reported, not a reason to post sooner.
-5. **Select.** `p2m-select auto` in the same run, under the policy's rules; a short selection is `short`.
-6. **Post.** The campaign first, `preparing`, labelled with the run, the plans' sha256 and the bundle's key, created
+   trials or `max_posts_per_day` posts. A queue bound by capacity is reported, not a reason to post sooner. An
+   explicit `science_slots: 0` is no science capacity (the total slots count only when the field is absent).
+5. **Select.** `p2m-select auto` in the same run, under the policy's rules, into `root-tN-<run id>`; a short
+   selection is `short`.
+6. **Post.** Nothing is written before the whole root passed the personal-data screen (`common/pii.py`, every file)
+   and the poster's dry run, and the campaigns read again still allow a post under `max_posts_per_day` and
+   `max_open_trials`. Then the campaign, `preparing`, labelled with the run, the plans' sha256 and the bundle's key, created
    after a GET and with `If-None-Match: *` (a number another poster took ends the run with `wait`: the next run
    selects on fresh data); its priority below every running trial's; then the bundle (the whole root, plans included,
    by content, under `env/replenish/`); then the tasks through `p2m-runtime post --policy`, which checks the plans
-   against the policy and writes the trial file's line as `standing approval <policy sha256[:12]>: <approved>`; then
-   the read-back; then, still `preparing`, each item labelled with its leaf's register fields
+   against the policy (every block: its lane, group, selection, one leaf, its class's case cap, no key the rules never
+   write such as `probe`; and the rules' sha256 in `auto.json` and the settings file must be the policy's) and writes
+   the trial file's line as `standing approval <policy sha256[:12]>: <approved>` only once every check passed; then
+   the read-back (each task's own GET with a key, else the public list read again for up to 60 s); then, still `preparing`, each item labelled with its leaf's register fields
    (`selection/campaignreg.py`: theorem id, name, alias, group, first selection, date, source, class, orphan; no
    creator), and only then the campaign running. A failed label write is `error` and the next run's resume finishes
    it.

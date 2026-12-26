@@ -5,16 +5,22 @@
 2. Policy (policy.py): an approval that does not hold makes the decision `unapproved` (a dry run or a trigger-only
    run goes on and reports it).
 3. Resume: a replenisher campaign (`posted_by=replenisher`) still `preparing` is finished first. With no task and
-   older than VOID_AFTER it is deleted and the run goes on; with no task and younger, another run is posting it
-   (`wait`); with tasks, its plans are posted again from its bundle (the poster answers `exists` for the tasks already
-   there; nothing is rechecked), read back and set running (`resume`).
+   older than VOID_AFTER it is voided, never deleted: after a fresh GET shows it still preparing, empty and the same
+   run's, it is PATCHed `finished` with the label `voided=<run id>` (its number is burned) and the run goes on; with
+   no task and younger, another run is posting it (`wait`); with tasks, its plans are posted again from its bundle,
+   checked against the policy copy the bundle holds (the approval is the current policy's), read back and set running
+   (`resume`; the poster answers `exists` for the tasks already there; nothing is rechecked).
 4. Trigger (trigger.py): `post` or `wait`. `--trigger-only` stops here and needs no key.
-5. Select: `p2m-select auto` in the run, under the policy's selection rules; a short selection is `short`.
-6. Post: the campaign first, `preparing`, labelled `posted_by`, `run`, `plan_sha256` and `bundle`, created with
+5. Select: `p2m-select auto` in the run, under the policy's selection rules, into a root of the run's own
+   (`root-tN-<run id>`); a short selection is `short`.
+6. Post: first the whole root through the personal-data screen and the poster's dry run (its own screen and the
+   policy's checks), and the campaigns read again for the post limits; nothing is written before. Then the campaign,
+   `preparing`, labelled `posted_by`, `run`, `plan_sha256` and `bundle`, created with
    `If-None-Match: *` after a GET (a campaign that is there, or a 412, means the number is taken: the run stops with
    `wait`, and the next run selects on fresh data). Its priority goes below every running trial's. Then the bundle
    (the whole root, plans included, content-addressed), then the tasks through the poster (`--policy`, the policy's
-   kind), then the read-back (every task posted must be listed under the trial, else `error`), then the items with
+   kind), then the read-back (each posted task's own GET with a key, else the public list read again for up to 60 s;
+   a task it does not find is `error`), then the items with
    their register labels (a failed write is `error`: the campaign stays preparing and the next run's resume finishes
    it), and only then the campaign goes running.
 7. Report: one decision line on stdout (and in $GITHUB_STEP_SUMMARY), replenish.json in `--out`, and, with a key, a
@@ -27,6 +33,7 @@ posts always rechecks live: `--recheck-from` is refused without `--dry-run`.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import gzip
 import hashlib
@@ -36,6 +43,7 @@ import os
 import re
 import sys
 import tarfile
+import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -68,6 +76,9 @@ MIN_PRIORITY = -1000
 TRIAL = re.compile(r"^t(\d+)$")
 MAX_CAMPAIGN_BODY = 120 << 10  # the gateway's 128 KB, with room
 MAX_CAMPAIGN_ITEMS = 200
+POLICY_COPY = "replenish-policy.json"  # the policy a trial was posted under, in its bundle (a resume checks against it)
+READBACK_WAIT_S = 60.0  # the public task list is a cached snapshot (15 s): without a key, the read-back retries
+READBACK_STEP_S = 10.0
 C_PREPARING = "preparing"
 
 
@@ -137,6 +148,7 @@ class Deps:
     post: Callable[[PC.Options], int]
     now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC)
     say: Callable[[str], None] = lambda m: print(m, flush=True)
+    sleep: Callable[[float], None] = time.sleep
     env: Mapping[str, str] = field(default_factory=lambda: dict(os.environ))
 
 
@@ -158,6 +170,35 @@ def next_trial(camps: Sequence[Mapping[str, Any]], tasks: Sequence[Mapping[str, 
 
 def ours(camps: Sequence[Json]) -> list[Json]:
     return [c for c in camps if _labels(c).get("posted_by") == POSTED_BY]
+
+
+def voided(c: Mapping[str, Any]) -> bool:
+    """A campaign a run voided (finished, labelled `voided`): its number is burned, and it is not a post."""
+    return bool(_labels(c).get("voided"))
+
+
+def posts_since(camps: Sequence[Json], since: dt.datetime) -> int:
+    """The replenisher's campaigns made since `since`, not counting the voided ones."""
+    return sum(
+        1
+        for c in ours(camps)
+        if not voided(c) and (t := trigger.parse_time(c.get("created_at"))) is not None and t >= since
+    )
+
+
+def screen_root(root: Path) -> list[str]:
+    """Every file of the root through the personal-data screen (`common.pii`, as the gateway's): `path: kind masked`
+    for each hit. The whole root goes into the store, so all of it is screened, not only the plans' leaves."""
+    from prove2me_agent.common import pii
+
+    out: list[str] = []
+    for rel, data in root_files(root):
+        if rel.endswith(".gz"):
+            with contextlib.suppress(OSError, EOFError):  # not gzip after all: screened as it is
+                data = gzip.decompress(data)
+        for h in pii.hits(data.decode("utf-8", errors="replace")):
+            out.append(f"{rel}: {' '.join(str(v) for v in h.values())}")
+    return out
 
 
 def root_files(root: Path) -> list[tuple[str, bytes]]:
@@ -234,7 +275,7 @@ class Run:
         self.read_tasks()
         mine = ours(self.camps)
         preparing = sorted(
-            (c for c in mine if c.get("status") == C_PREPARING),
+            (c for c in mine if c.get("status") == C_PREPARING and not voided(c)),
             key=lambda c: str(c.get("created_at") or ""),
         )
         self.rep["preparing"] = [str(c.get("id")) for c in preparing]
@@ -243,15 +284,9 @@ class Run:
                 got = self.resume(c)
                 if got is not None:
                     return got
-        still = [str(c.get("id")) for c in preparing if str(c.get("id")) not in self.rep.get("voided", [])]
-        since = self.now - dt.timedelta(hours=24)
-        posts = sum(
-            1
-            for c in mine
-            if (t := trigger.parse_time(c.get("created_at"))) is not None
-            and t >= since
-            and str(c.get("id")) not in self.rep.get("voided", [])
-        )
+        gone = set(self.rep.get("voided", []))
+        still = [str(c.get("id")) for c in preparing if str(c.get("id")) not in gone]
+        posts = posts_since([c for c in mine if str(c.get("id")) not in gone], self.now - dt.timedelta(hours=24))
         self.trig = trigger.compute(
             self.tasks,
             gw.pressure(d.api),
@@ -280,12 +315,9 @@ class Run:
         if n == 0:
             if age < VOID_AFTER:
                 return "wait", f"{cid} is being posted by run {_labels(c).get('run')} (preparing, no task yet)", cid
-            if not self.a.dry_run:
-                code, body = self.d.api.call("DELETE", "/campaigns/" + cid)
-                if code not in (200, 404):
-                    raise Stop("error", f"void {cid}: HTTP {code} {body.get('error', '')}", cid)
-            self.rep.setdefault("voided", []).append(cid)
-            self.camps = [x for x in self.camps if x.get("id") != cid]
+            if not self.a.dry_run and not self.void(c):
+                return "wait", f"{cid} changed since it was read (not voided); next run decides on fresh data", cid
+            self.rep.setdefault("voided", []).append(cid)  # kept in the list: its number is burned
             self.d.say(f"replenish: {cid} had no task after {age}: voided{' (dry run)' if self.a.dry_run else ''}")
             return None
         key = str(_labels(c).get("bundle") or "")
@@ -296,14 +328,44 @@ class Run:
         data = self.d.store().get_or_none(key)
         if data is None:
             raise Stop("error", f"{cid}: its bundle {key} is not in the store", cid)
-        root = self.a.out / f"resume-{cid}"
+        root = self.a.out / f"resume-{cid}-{self.run_id}"
         unpack_root(data, root)
         plans = plans_of(root, cid)
         want = str(_labels(c).get("plan_sha256") or "")
         if not plans or plan_sha256(root, plans) != want:
             raise Stop("error", f"{cid}: the bundle's plans are not the campaign's (plan_sha256)", cid)
-        self.post_tasks(root, cid, plans)
+        # The plans are checked against the policy they were posted under (its copy in the bundle); the approval is
+        # the current policy's, which must still hold (a revoked or expired one resumes nothing: checked in steps).
+        posted_under = root / POLICY_COPY
+        if not posted_under.is_file():
+            raise Stop("error", f"{cid}: its bundle holds no copy of the policy it was posted under", cid)
+        self.post_tasks(root, cid, plans, policy=posted_under)
         return "resume", f"{cid}: finished from its bundle ({n} tasks were there)", cid
+
+    def void(self, c: Json) -> bool:
+        """A stale empty campaign of ours, finished and labelled `voided=<run id>` (its number is burned; nothing is
+        deleted, so a campaign another run made in its place is never removed). Only after a fresh GET shows it still
+        preparing, still empty and still the run's that made it; False when it changed."""
+        cid = str(c.get("id"))
+        code, body = self.d.api.call("GET", "/campaigns/" + cid, auth=False)
+        raw = body.get("campaign")
+        now = cast(Json, raw) if isinstance(raw, dict) else body
+        if code != 200:
+            return False
+        same = (
+            now.get("status") == C_PREPARING
+            and not now.get("items")
+            and _labels(now).get("posted_by") == POSTED_BY
+            and _labels(now).get("run") == _labels(c).get("run")
+            and not voided(now)
+        )
+        if not same:
+            return False
+        labels = {**_labels(now), "voided": self.run_id}
+        code, body = self.d.api.call("PATCH", "/campaigns/" + cid, {"status": "finished", "labels": labels})
+        if code != 200:
+            raise Stop("error", f"void {cid}: HTTP {code} {body.get('error', '')}", cid)
+        return True
 
     # 5-6 -----------------------------------------------------------------------------------------------------------
     def select(self, n: int) -> Path:
@@ -315,7 +377,7 @@ class Run:
             raise Stop("error", "--recheck-from replays recorded rechecks: only with --dry-run", f"t{n}")
         rules = a.out / "rules.json"
         rules.write_bytes(pol.rules_bytes)
-        root = a.out / f"root-t{n}"
+        root = a.out / f"root-t{n}-{self.run_id}"  # per run: a short run's leftovers never block the next
         argv = ["auto", "--rules", str(rules), "--catalog", str(a.catalog), "--tasks", str(a.out / "tasks.json.gz")]
         argv += ["--out", str(root), "--trial", str(n), "--now", self.now.strftime("%Y-%m-%dT%H:%M:%SZ")]
         camps = a.out / "campaigns.json"
@@ -404,12 +466,22 @@ class Run:
         plans = plans_of(root, cid)
         if not plans:  # a dry run without recorded rechecks: chosen, not written
             return "post", f"{cid} chosen (dry run, not rechecked; nothing written)", cid
+        (root / POLICY_COPY).write_bytes(self.a.policy.read_bytes())  # the policy it is posted under, in its bundle
         sha = plan_sha256(root, plans)
         key, data = pack_root(root)
         self.rep["post"] = {"trial": cid, "plans": [p.name for p in plans], "plan_sha256": sha, "bundle": key}
+        # Nothing is written anywhere before the whole root passed the personal-data screen and the poster's checks.
+        hits = screen_root(root)
+        if hits:
+            self.rep["post"]["personal_data"] = hits[:20]
+            raise Stop("error", f"{cid}: the root holds what looks like personal data: {'; '.join(hits[:3])}", cid)
+        self.post_tasks(root, cid, plans, dry=True)
         if self.a.dry_run:
-            self.post_tasks(root, cid, plans)
             return "post", f"{cid} would be posted (dry run)" + self._why(), cid
+        stale = self.limits_now()
+        if stale:
+            self.rep["post"]["fresh_read"] = stale
+            return "wait", f"{stale} on a fresh read before the create; nothing posted", cid
         if not self.create_campaign(cid, sha, key):
             # Another poster took the number between the read and the create: its trial may hold the same leaves
             # and changes the queue, so this selection is stale. No second selection in the same run.
@@ -422,6 +494,26 @@ class Run:
 
     def _why(self) -> str:
         return f": {self.trig.reason}" if self.trig else ""
+
+    def limits_now(self) -> str | None:
+        """The campaigns read again right before the create: why the post limits now refuse it, else None. A campaign
+        another run made since the first read counts as an unfinished trial and as a post."""
+        assert self.pol is not None and self.trig is not None
+        fresh = gw.campaigns(self.d.api)
+        seen = {str(c.get("id")) for c in self.camps}
+        new = {
+            str(c.get("id"))
+            for c in ours(fresh)
+            if str(c.get("id")) not in seen and not voided(c) and c.get("status") != "finished"
+        }
+        n_open = len(set(self.trig.open_trials) | set(self.trig.preparing) | new)
+        posts = posts_since(fresh, self.now - dt.timedelta(hours=24))
+        self.camps = fresh
+        if n_open >= self.pol.max_open_trials:
+            return f"{n_open} unfinished trials (max {self.pol.max_open_trials})"
+        if posts >= self.pol.max_posts_per_day:
+            return f"{posts} replenisher posts in 24 h (max {self.pol.max_posts_per_day})"
+        return None
 
     def create_campaign(self, cid: str, sha: str, key: str) -> bool:
         """The campaign, preparing; False when the number is taken."""
@@ -489,25 +581,31 @@ class Run:
             ) from None
         self.d.say(f"replenish: bundle {key} ({'stored' if new else 'already there'})")
 
-    def post_tasks(self, root: Path, cid: str, plans: list[Path]) -> None:
-        """Each plan's tasks through the poster, then the read-back, then the campaign running (not in a dry run)."""
+    def post_tasks(
+        self, root: Path, cid: str, plans: list[Path], *, dry: bool = False, policy: Path | None = None
+    ) -> None:
+        """Each plan's tasks through the poster, then the read-back, then the campaign running (not in a dry run;
+        `dry`: the poster's dry run only, its checks and screens before anything is written). `policy`: the policy
+        the plans are checked against (a resumed trial's own), the approval being the current policy's."""
         from prove2me_agent.runtime.post import command as PC
 
         assert self.pol is not None
+        dry = dry or self.a.dry_run
         posted: dict[Path, list[Json]] = {}
         for p in plans:
-            js = self.a.out / f"tasks-{p.stem}.json"
+            js = self.a.out / f"tasks-{p.stem}{'-dry' if dry else ''}.json"
             o = PC.Options(
                 plan=p,
                 trial_file=None,
                 root=root,
-                dry_run=self.a.dry_run,
+                dry_run=dry,
                 allow_pii=False,
                 no_bundle=False,
                 show_spec=False,
                 json_out=js,
                 kind=self.pol.rules.kind,
-                policy=self.a.policy,
+                policy=policy or self.a.policy,
+                approval=self.a.policy if policy is not None else None,
                 campaign=False,
             )
             try:
@@ -519,12 +617,10 @@ class Run:
             posted[p] = cast(list[Json], json.loads(js.read_text(encoding="utf-8")))
         ids = {str(t["id"]) for ts in posted.values() for t in ts}
         self.rep.setdefault("post", {})["tasks"] = len(ids)
-        if self.a.dry_run:
+        if dry:
             return
-        self.read_tasks()
-        listed = {str(t.get("id")) for t in trial_tasks(self.tasks, cid)}
-        missing = sorted(ids - listed)
-        self.rep["post"]["read_back"] = {"listed": len(listed), "posted": len(ids), "missing": missing[:20]}
+        missing, how = self.read_back(cid, ids)
+        self.rep["post"]["read_back"] = {"by": how, "posted": len(ids), "missing": missing[:20]}
         if missing:
             raise Stop("error", f"read back: {len(missing)} of {len(ids)} tasks of {cid} are not listed", cid)
         reg = Registry(root / "leaves.jsonl")
@@ -535,6 +631,27 @@ class Run:
         code, body = self.d.api.call("PATCH", "/campaigns/" + cid, {"status": "running"})
         if code != 200:
             raise Stop("error", f"PATCH campaign {cid} running: HTTP {code} {body.get('error', '')}", cid)
+
+    def read_back(self, cid: str, ids: set[str]) -> tuple[list[str], str]:
+        """The posted tasks that the gateway does not list. With a key, each task's own GET (not cached); without,
+        the public list (a snapshot cached for 15 s), read again until it lists them or READBACK_WAIT_S passed."""
+        api = self.d.api
+        if api.keyed:
+            missing: list[str] = []
+            for tid in sorted(ids):
+                code, _body = api.call("GET", "/tasks/" + tid)
+                if code != 200:
+                    missing.append(tid)
+            return missing, "task GET"
+        waited = 0.0
+        while True:
+            self.read_tasks()
+            listed = {str(t.get("id")) for t in trial_tasks(self.tasks, cid)}
+            missing = sorted(ids - listed)
+            if not missing or waited >= READBACK_WAIT_S:
+                return missing, f"public list ({waited:g} s)"
+            self.d.sleep(READBACK_STEP_S)
+            waited += READBACK_STEP_S
 
     def label_items(self, root: Path, cid: str, plans: list[Path], reg: Registry) -> None:
         """Each campaign item's register fields in its labels (campaignreg.py): the record a later selection reads
