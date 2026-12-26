@@ -329,6 +329,8 @@ def test_an_oversized_archive_is_refused(tmp_path: Path) -> None:
         CS.unpack(b"plain bytes", tmp_path / "z")
     assert not any((tmp_path / n).exists() for n in "xyz")
     assert CS.unpack(big, tmp_path / "ok") == ["rows/big"]
+    with pytest.raises(CS.CatalogStoreError, match=r"could not be unpacked .*FileExistsError"):
+        CS.unpack(big, tmp_path / "ok")  # a folder already there: the module's error, not a bare OSError
 
 
 # ---------------------------------------------------------------------- p2m-select auto
