@@ -41,6 +41,12 @@ p2m-replenish run --policy POLICY.json (--catalog CATALOG | --catalog-from-store
    archive is `error`, and so is a snapshot published longer ago than `catalog_max_age_h` hours when the policy sets
    it (the reason names the age).
    The snapshot is recorded in `replenish.json` and `auto.json` (`catalog_store`: sha256, published_at, age_h).
+   When the snapshot holds the selection's other inputs (`catalog-publish --registry --selections --taken-seed`),
+   each one the run was not given comes from it: `--registry`, `--selections` (the replenisher's own earlier
+   selections from their bundles are added as before), and the seed unless `--taken-seed` or `--state` is given.
+   `replenish.json` lists them in `catalog_store.inputs.used`.
+   A host without the catalog's repository therefore runs `p2m-replenish run --policy POLICY.json --catalog-from-store
+   --out DIR [--cache DIR]`.
 6. **Post.** Nothing is written before the whole root passed the personal-data screen (`common/pii.py`, every file) and
    the poster's dry run, and the campaigns read again still allow a post under `max_posts_per_day` and
    `max_open_trials`.

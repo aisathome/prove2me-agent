@@ -14,7 +14,9 @@
 5. Select: `p2m-select auto` in the run, under the policy's selection rules, into a root of the run's own
    (`root-tN-<run id>`); a short selection is `short`. With `--catalog-from-store` the catalog is the store's current
    snapshot (selection/catalog_store.py), fetched and checked first: a missing pointer, a mismatch or an unsafe
-   archive is `error`, and so is a snapshot older than the policy's `catalog_max_age_h` when it sets one.
+   archive is `error`, and so is a snapshot older than the policy's `catalog_max_age_h` when it sets one. When the
+   snapshot holds the register, the earlier selections or the taken seed, each one the run was not given comes from
+   it (`catalog_store.inputs.used` in replenish.json).
 6. Post: first the whole root through the personal-data screen and the poster's dry run (its own screen and the
    policy's checks), and the campaigns read again for the post limits; nothing is written before. Then the campaign,
    `preparing`, labelled `posted_by`, `run`, `plan_sha256` and `bundle`, created with
@@ -273,6 +275,7 @@ class Run:
         self.tasks: list[Json] = []
         self.camps: list[Json] = []
         self.cat: CS.Fetched | None = None
+        self.from_snapshot: dict[str, Path] = {}  # the selection inputs the store's snapshot gave (not given here)
 
     # 1-4 -----------------------------------------------------------------------------------------------------------
     def steps(self) -> tuple[Decision, str, str | None]:
@@ -422,7 +425,7 @@ class Run:
         assert pol is not None
         dest = Path(tempfile.mkdtemp(prefix="catalog-", dir=a.out)) / "catalog"
         try:
-            got = CS.fetch(self.d.store(), dest, self.now)
+            got = CS.fetch(self.d.store(), dest, self.now, dest.parent / "inputs")
         except (OSError, ValueError, ConfigError, StoreError, CS.CatalogStoreError) as e:
             shutil.rmtree(dest.parent, ignore_errors=True)
             raise Stop("error", f"the catalog from the store: {e}", f"t{n}") from None
@@ -439,6 +442,11 @@ class Run:
                 f"t{n}",
             )
         self.d.say(f"replenish: catalog sha256-{got.label} from the store ({got.age_h:g} h old)")
+        if got.inputs is not None:
+            given = a.taken_seed is not None or a.state is not None
+            self.from_snapshot = got.take(registry=a.registry, selections=a.selections, taken=given)
+            self.rep["catalog_store"]["inputs"]["used"] = sorted(self.from_snapshot)
+            self.d.say(f"replenish: from the snapshot: {', '.join(sorted(self.from_snapshot)) or 'nothing'}")
         return got
 
     def _select(self, n: int, rules: Path, root: Path, fetched: CS.Fetched | None) -> Path:
@@ -453,12 +461,13 @@ class Run:
         camps = a.out / "campaigns.json"
         write_json(camps, {"campaigns": self.camps}, indent=None)
         argv += ["--campaigns", str(camps)]
+        snap = self.from_snapshot
         for flag, v in (
             ("--cache", a.cache),
-            ("--registry", a.registry),
-            ("--selections", self.selections()),
+            ("--registry", snap.get("registry", a.registry)),
+            ("--selections", self.selections(snap.get("selections", a.selections))),
             ("--state", a.state),
-            ("--taken-seed", a.taken_seed),
+            ("--taken-seed", snap.get("taken_seed", a.taken_seed)),
         ):
             if v is not None:
                 argv += [flag, str(v)]
@@ -482,24 +491,23 @@ class Run:
             raise Stop("error", f"select: exit {rc}", f"t{n}")
         return root
 
-    def selections(self) -> Path | None:
-        """--selections, with the selections of the replenisher's earlier trials from their bundles (which hold them:
-        no git file does), so a leaf it posted can be retried. A bundle the store cannot give is logged and left out;
-        its leaves' retries are then passed over by the selection. One it gives that does not unpack is `error`."""
+    def selections(self, base: Path | None) -> Path | None:
+        """`base` (--selections, or the snapshot's), with the selections of the replenisher's earlier trials from
+        their bundles (which hold them: no git file does), so a leaf it posted can be retried. A bundle the store
+        cannot give is logged and left out; its leaves' retries are then passed over by the selection. One it gives
+        that does not unpack is `error`."""
         from prove2me_agent.runtime.store import StoreError
 
         a = self.a
         keys = [k for c in ours(self.camps) if (k := str(_labels(c).get("bundle") or "")).startswith(BUNDLE_PREFIX)]
         if not keys:
-            return a.selections
+            return base
         try:
             st = self.d.store()
         except (OSError, ValueError, StoreError) as e:
             self.d.say(f"replenish: warning: no store ({e}): the earlier replenisher selections are left out")
-            return a.selections
-        given = (
-            sorted(p for p in a.selections.iterdir() if p.is_dir()) if a.selections and a.selections.is_dir() else []
-        )
+            return base
+        given = sorted(p for p in base.iterdir() if p.is_dir()) if base and base.is_dir() else []
         names = {p.name for p in given}
         extra: dict[str, Path] = {}
         for key in sorted(set(keys)):
@@ -518,7 +526,7 @@ class Run:
                 if (d / "selection.json").is_file() and d.name not in names:
                     extra.setdefault(d.name, d)
         if not extra:
-            return a.selections
+            return base
         merged = a.out / "selections"
         merged.mkdir(parents=True, exist_ok=True)
         for d in [*given, *extra.values()]:

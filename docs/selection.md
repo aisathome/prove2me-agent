@@ -168,11 +168,12 @@ A local replay (`tests/regression/test_auto_replay.py`, `P2M_REPLAY_ROOT`) runs 
 compares the result with what their hand-run selections chose.
 
 A job without the catalog's repository reads it from the store (the runtime's: `P2M_S3_BUCKET` and `P2M_S3_REGION`,
-or `P2M_S3_DIR`).
-Whoever changes the catalog publishes it:
+or `P2M_S3_DIR`), and with it the other inputs a selection reads from that repository.
+Whoever changes the catalog, the register or the selections publishes them:
 
 ```sh
-p2m-select catalog-publish --catalog CATALOG [--source TEXT] [--dry-run]
+p2m-select catalog-publish --catalog CATALOG [--registry leaves.jsonl] [--selections RAW] \
+    [--taken-seed taken.json | --state DIR] [--source TEXT] [--dry-run]
 p2m-select auto --rules RULES.json --catalog-from-store --tasks tasks.json.gz --out ROOT ...
 ```
 
@@ -181,13 +182,26 @@ readings, a link), packs it the same way every time (sorted paths, mtime, uid an
 time stamp: the same catalog gives the same bytes), writes `catalog/sha256-<hex>/catalog.tar.gz` and its
 `manifest.json` beside it with `If-None-Match: *` (one already there is the same snapshot), and only then overwrites
 the pointer `catalog/latest.json`: `{"schema": "p2m-catalog-pointer/1", "sha256", "key", "bytes", "files",
-"published_at", "source"}` (`source` is optional free text, such as the commit the catalog is at).
+"published_at", "source", "inputs"}` (`source` is optional free text, such as the commit the catalog is at).
+With `--registry`, `--selections` or a seed, it also packs those, the same way, into a second tarball,
+`catalog/sha256-<hex>/inputs.tar.gz` (and its `manifest.json`), written before the pointer, which names it under
+`inputs` (`sha256`, `key`, `bytes`, `files`, `parts`: `registry`, `selections`, `taken_seed`).
+It holds `leaves.jsonl`, `selections/<name>/selection.json` and `selections/<name>/mirror/**` for each sub-folder of
+`--selections` that has a selection.json (only what `auto` reads and copies into a root, the files a trial bundle
+holds: a selection's other files stay out), and `taken-seed.json` (`--taken-seed`, or `--state DIR`, whose `taken` is
+packed as `export-taken` writes it).
+The register must parse, the seed must be a list of theorem ids and each selection.json an object.
+The catalog and the inputs are separate objects, so a new register alone stores only the small tarball again.
 It prints the pointer; `--dry-run` packs and prints it and writes nothing.
 `--catalog-from-store` (instead of `--catalog`) reads the pointer, fetches the tarball it names, checks its size and
 sha256, and unpacks it into a temporary folder: regular files and folders only, no absolute path, no `..`, no link or
-device, at most 1 GiB.
-A missing pointer, a mismatch or an unsafe archive fails the run.
-`auto.json` records the snapshot as `catalog_store` (sha256, key, published_at, age_h, files, source).
+device, at most 1 GiB; the inputs tarball the same way into a folder of its own, at the paths above only.
+Each input the run was not given comes from the snapshot: `--registry`, `--selections`, and the seed unless
+`--taken-seed` or `--state` is given (given flags win).
+A missing pointer or tarball, a mismatch or an unsafe archive fails the run.
+`auto.json` records the snapshot as `catalog_store` (sha256, key, published_at, age_h, files, source, and `inputs`:
+sha256, key, files, parts and `used`, the inputs taken from it).
+A pointer without `inputs` is the catalog alone, as before.
 Both need the harness (the store is the runtime's).
 
 ## Requests

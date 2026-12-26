@@ -4,8 +4,10 @@
     p2m-select auto --rules RULES.json (--catalog DIR | --catalog-from-store) --tasks TASKS.json.gz --out ROOT
                     [--registry leaves.jsonl] [--selections DIR] [--state DIR] [--taken-seed FILE] [--cache DIR]
                     [--trial N] [--approved LINE] [--dry-run] [--recheck-from RECHECK.json ... [--replay]]
-    p2m-select catalog-publish --catalog DIR [--source TEXT] [--dry-run]
-                                                     the catalog as a snapshot in the store (catalog_store.py)
+    p2m-select catalog-publish --catalog DIR [--registry leaves.jsonl] [--selections DIR]
+                               [--taken-seed FILE | --state DIR] [--source TEXT] [--dry-run]
+                                                     the catalog (and the selection's other inputs) as a snapshot
+                                                     in the store (catalog_store.py)
     p2m-select fetch-tasks OUT [--gateway URL]       the gateway's public task list (no key), to OUT (.json or .json.gz)
     p2m-select export-taken --state DIR OUT          the old state's `taken`, as a seed file for --taken-seed
 
@@ -20,11 +22,14 @@ fetches (never the state folder).
 
 `--catalog-from-store` reads the catalog from the store instead of a folder (catalog_store.py: the pointer
 `catalog/latest.json`, then its tarball, checked and unpacked into a temporary folder) and records the snapshot
-(`catalog_store`: sha256, published_at, age_h) in `auto.json`; `--catalog DIR --catalog-pointer FILE` records the
-pointer a folder was fetched by (the replenisher fetches it itself). `catalog-publish` checks the folder as `auto`
-reads it (a catalog `auto` refuses is refused), packs it, writes the tarball and its manifest, then the pointer, and
-prints the pointer; `--dry-run` packs and prints it without writing. Both use the store that P2M_S3_BUCKET and
-P2M_S3_REGION (or P2M_S3_DIR) name, and need the harness.
+(`catalog_store`: sha256, published_at, age_h) in `auto.json`. When the snapshot holds the other inputs, each one
+not given (`--registry`, `--selections`, `--taken-seed` unless `--state` or `--taken-seed` is given) comes from it,
+and `catalog_store.inputs.used` lists those. `--catalog DIR --catalog-pointer FILE` records the pointer a folder was
+fetched by (the replenisher fetches it itself). `catalog-publish` checks the folder as `auto` reads it (a catalog
+`auto` refuses is refused) and the other inputs given (the register and the taken seed parse, each selection.json is
+an object), packs them, writes the tarballs and their manifests, then the pointer, and prints the pointer; `--state`
+packs the state's `taken` as the seed. `--dry-run` packs and prints it without writing. Both use the store that
+P2M_S3_BUCKET and P2M_S3_REGION (or P2M_S3_DIR) name, and need the harness.
 
 Exit status: 0 a trial written (or, dry, chosen); 1 refused (the message says why; nothing written); 2 a usage error;
 EXIT_SHORT (3) a half the candidates cannot fill: only `auto.json` is written, with the reason and the supply left.
@@ -104,6 +109,13 @@ def _parser() -> argparse.ArgumentParser:
     e.add_argument("out", type=Path)
     p = sub.add_parser("catalog-publish")
     p.add_argument("--catalog", type=Path, required=True, help="the catalog folder to publish")
+    p.add_argument("--registry", type=Path, help="the leaf register to publish with it (leaves.jsonl)")
+    p.add_argument(
+        "--selections", type=Path, help="the earlier selections to publish with it (selection.json, mirror/)"
+    )
+    seed = p.add_mutually_exclusive_group()
+    seed.add_argument("--taken-seed", type=Path, help="the taken seed to publish with it (export-taken)")
+    seed.add_argument("--state", type=Path, help="the old selection state, read only: its taken, as the seed")
     p.add_argument("--source", help="free text for the pointer, such as the commit the catalog is at")
     p.add_argument("--dry-run", action="store_true", help="pack and print the pointer; write nothing")
     return ap
@@ -273,8 +285,27 @@ def _store_errors() -> tuple[type[BaseException], ...]:
     return (OSError, ValueError, ConfigError, StoreError, CS.CatalogStoreError)
 
 
+def packed_inputs(a: argparse.Namespace) -> CS.Packed | None:
+    """`catalog-publish`: the other inputs given, checked as `auto` reads them and packed; None when none is given."""
+    if a.registry is None and a.selections is None and a.taken_seed is None and a.state is None:
+        return None
+    registry: bytes | None = None
+    try:
+        if a.registry is not None:
+            registry = a.registry.read_bytes()
+            Registry(a.registry)
+        taken = T.from_seed(a.taken_seed) if a.taken_seed else T.from_state(a.state) if a.state else None
+        p = CS.packed_inputs(registry, a.selections, taken)
+        for name, data in p.files:
+            if name.endswith("/selection.json") and not isinstance(json.loads(data), dict):
+                raise ValueError(f"{name}: not an object")
+    except (OSError, ValueError, RegistryError, CS.CatalogStoreError) as e:
+        raise SystemExit(f"catalog-publish: the inputs: {e}") from None
+    return p
+
+
 def cmd_publish(a: argparse.Namespace) -> int:
-    """`catalog-publish`: check, pack, then (unless --dry-run) the tarball, the manifest and the pointer, last."""
+    """`catalog-publish`: check, pack, then (unless --dry-run) the tarballs, their manifests and the pointer, last."""
     folder: Path = a.catalog
     if not folder.is_dir():
         raise SystemExit(f"catalog-publish: {folder} is not a folder")
@@ -289,14 +320,18 @@ def cmd_publish(a: argparse.Namespace) -> int:
         p = CS.packed(folder)
     except (OSError, ValueError, CS.CatalogStoreError) as e:
         raise SystemExit(f"catalog-publish: {folder}: {e}") from None
+    inputs = packed_inputs(a)
     at = dt.datetime.now(dt.UTC).strftime(CS.TIME)
     meta = cast(Json, dict(cat.meta)) if cat.meta else None
     if a.dry_run:
-        ptr = CS.pointer(p, at, source)
+        ptr = CS.pointer(p, at, source, inputs)
         _say(f"catalog-publish: dry run: {len(p.files)} files, {len(p.data)} bytes; nothing written")
+        if inputs is not None:
+            parts = ", ".join(ptr["inputs"]["parts"])
+            _say(f"catalog-publish: dry run: inputs ({parts}): {len(inputs.files)} files, {len(inputs.data)} bytes")
     else:
         try:
-            ptr = CS.publish(_open_store(), p, meta, at, source, _say)
+            ptr = CS.publish(_open_store(), p, meta, at, source, _say, inputs)
         except _store_errors() as e:
             raise SystemExit(f"catalog-publish: {type(e).__name__}: {e}") from None
     print(json.dumps(ptr, indent=1, sort_keys=True))
@@ -316,13 +351,23 @@ def cmd_auto(a: argparse.Namespace) -> int:
         return _auto(a, rec)
     with tempfile.TemporaryDirectory(prefix="p2m-catalog-") as t:
         try:
-            got = CS.fetch(_open_store(), Path(t) / "catalog", _now(a))
+            got = CS.fetch(_open_store(), Path(t) / "catalog", _now(a), Path(t) / "inputs")
         except _store_errors() as e:
             raise SystemExit(f"auto: the catalog from the store: {type(e).__name__}: {e}") from None
         when = got.pointer["published_at"]
         _say(f"auto: catalog sha256-{got.label} from the store, published {when} ({got.age_h:g} h ago)")
         a.catalog = got.folder
-        return _auto(a, got.record())
+        rec = got.record()
+        use = got.take(
+            registry=a.registry, selections=a.selections, taken=a.taken_seed is not None or a.state is not None
+        )
+        a.registry = use.get("registry", a.registry)
+        a.selections = use.get("selections", a.selections)
+        a.taken_seed = use.get("taken_seed", a.taken_seed)
+        if "inputs" in rec:
+            rec["inputs"]["used"] = sorted(use)
+            _say(f"auto: from the snapshot: {', '.join(sorted(use)) or 'nothing (every input was given)'}")
+        return _auto(a, rec)
 
 
 def _auto(a: argparse.Namespace, from_store: Json | None) -> int:
