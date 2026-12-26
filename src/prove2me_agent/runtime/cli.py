@@ -216,6 +216,7 @@ def cmd_post(a: argparse.Namespace) -> int:
         show_spec=a.show_spec,
         json_out=a.json,
         kind=kind,
+        release=a.release,
         policy=a.policy,
     )
     return PC.run(o, PC.Services.from_env(os.environ))
@@ -537,6 +538,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", type=Path, help="write the tasks, as they would be sent, to this file")
     p.add_argument(
         "--kind", help="queue and pin every task as this kind (a lane's claim kind, e.g. the canary kind p2m-v18)"
+    )
+    p.add_argument(
+        "--release",
+        metavar="ID",
+        help="the release that runs every task (an id the runners' set-up lists), in place of its lane's release",
     )
     p.add_argument(
         "--policy", type=Path, help="a standing policy (p2m-replenish-policy/1) in place of the trial file's approval"

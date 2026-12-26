@@ -38,6 +38,12 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--out", type=Path, required=True, help="the run's folder: replenish.json, the task list, the root")
     p.add_argument("--cache", type=Path, help="p2m-select auto --cache (the lookup cache and definitions)")
     p.add_argument("--hold", default=os.environ.get("P2M_REPLENISH_HOLD"), help="hold: a reason [until=<ISO time>]")
+    p.add_argument(
+        "--release",
+        metavar="ID",
+        default=os.environ.get("P2M_REPLENISH_RELEASE") or None,
+        help="p2m-runtime post --release: the release that runs every task posted (default: none)",
+    )
     p.add_argument("--dry-run", action="store_true", help="everything but the gateway's and the store's writes")
     p.add_argument("--trigger-only", action="store_true", help="stop after the trigger (public reads only, no key)")
     p.add_argument("--registry", type=Path, help="p2m-select auto --registry (leaves.jsonl)")
@@ -93,6 +99,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         out=a.out,
         cache=a.cache,
         hold=a.hold,
+        release=a.release,
         dry_run=a.dry_run,
         trigger_only=a.trigger_only,
         registry=a.registry,

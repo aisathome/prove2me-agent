@@ -38,7 +38,7 @@
       "items": {"type": "integer", "minimum": 1}
     },
     "features": {
-      "description": "what the runner's set-up may rely on: `lane_table` (a model worker reads the runner's lane table, lane-table.schema.json), `submit_switch`, `lane_code` (a lane may name another release's tree). A reader ignores a feature it does not know.",
+      "description": "what the runner's set-up may rely on: `lane_table` (a model worker reads the runner's lane table, lane-table.schema.json), `submit_switch`, `lane_code` (a lane may name another release's tree), `task_release` (a task's spec may name the release that runs it, spec version 3, which the worker takes from the runner's list of unpacked releases). A reader ignores a feature it does not know.",
       "type": "array",
       "uniqueItems": true,
       "items": {"type": "string", "pattern": "^[a-z0-9_]+$"}

@@ -50,6 +50,9 @@ DIFFERS: dict[tuple[str, str], str] = {
     ("release", "scaffolds"): "the release runs v23 to v28 too (research has none of them)",
     ("release", "canary"): "both scaffolds may be claimed as the canary kind p2m-v18 (opt-in), research's v18 kind",
     ("pin_misses", "canary"): "a pin miss names both kinds the scaffold may be claimed as",
+    ("pin_misses", "version 3"): "spec version 3 (a task that names its release) is read; pins of another version "
+    "than the spec's are still a miss",
+    ("release", "spec_versions"): "the release reads spec version 3 too (a task that names its release)",
     ("gateway", "IdError"): "research's IdError is a ValueError; the package raises ValueError",
     ("submit_proof", "no-explanation"): "the reason names no research CLI option (--explanation, v8)",
     ("submit_run", "check-same-expr-false"): "still refused (the solution does not state the leaf's statement), with "
@@ -130,6 +133,9 @@ def test_pin_misses(case: dict[str, Any]) -> None:
     canary = [
         m.replace("as 'p2m-v17'", "as 'p2m-v17' or 'p2m-v18'") for m in case["misses"]
     ]  # DIFFERS pin_misses canary
+    if case["spec"]["v"] == 3:  # DIFFERS pin_misses version 3
+        assert case["misses"] == ["spec version 3 unknown to this release"]
+        canary = ["spec version 2 in the pins"]
     assert W.pin_misses(case["spec"], case["harness"]) == canary
 
 
@@ -504,6 +510,7 @@ def test_release_eligibility() -> None:
         "scaffolds": list(scaffold.SCAFFOLDS),
         "model_kinds": kinds,
         "opt_in_kinds": kinds,
+        "spec_versions": [2, 3],  # DIFFERS release spec_versions
     }
     assert sorted(R.eligibility()) == g["research_eligibility_keys"]
     assert set(g["research_make_keys"]) <= set(R.make("0" * 40))

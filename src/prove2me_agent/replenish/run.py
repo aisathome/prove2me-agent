@@ -53,6 +53,7 @@ import zlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import EllipsisType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from prove2me_agent.replenish import gw, trigger
@@ -134,6 +135,7 @@ class Args:
     out: Path
     cache: Path | None = None
     hold: str | None = None
+    release: str | None = None  # the poster's --release: the runner package that runs every task posted
     dry_run: bool = False
     trigger_only: bool = False
     registry: Path | None = None
@@ -356,7 +358,7 @@ class Run:
         posted_under = root / POLICY_COPY
         if not posted_under.is_file():
             raise Stop("error", f"{cid}: its bundle holds no copy of the policy it was posted under", cid)
-        self.post_tasks(root, cid, plans, policy=posted_under)
+        self.post_tasks(root, cid, plans, policy=posted_under, release=self.posted_release(cid))
         return "resume", f"{cid}: finished from its bundle ({n} tasks were there)", cid
 
     def void(self, c: Json) -> bool:
@@ -474,6 +476,23 @@ class Run:
                 link.symlink_to(d.resolve(), target_is_directory=True)
         self.rep["selections_from_bundles"] = sorted(extra)
         return merged
+
+    def posted_release(self, cid: str) -> str | None:
+        """The release the tasks of a partly posted trial name (their public label; None: they name none): the rest
+        is posted with the same, whatever this run was started with, as the tasks that are there cannot change."""
+        named = {_labels(t).get("release") for t in trial_tasks(self.tasks, cid)}
+        if len(named) != 1:
+            raise Stop(
+                "error", f"{cid}: its tasks do not name one release ({len(named)} values): finish it by hand", cid
+            )
+        was = named.pop()
+        was = str(was) if was is not None else None
+        if was != self.a.release:
+            self.d.say(
+                f"replenish: {cid} was posted with {'release ' + was if was else 'no release'}; it is finished with "
+                f"that, not this run's {'release ' + self.a.release if self.a.release else 'none'}"
+            )
+        return was
 
     def select_and_post(self) -> tuple[Decision, str, str | None]:
         n = next_trial(self.camps, self.tasks)
@@ -598,11 +617,19 @@ class Run:
         self.d.say(f"replenish: bundle {key} ({'stored' if new else 'already there'})")
 
     def post_tasks(
-        self, root: Path, cid: str, plans: list[Path], *, dry: bool = False, policy: Path | None = None
+        self,
+        root: Path,
+        cid: str,
+        plans: list[Path],
+        *,
+        dry: bool = False,
+        policy: Path | None = None,
+        release: str | EllipsisType | None = ...,
     ) -> None:
         """Each plan's tasks through the poster, then the read-back, then the campaign running (not in a dry run;
         `dry`: the poster's dry run only, its checks and screens before anything is written). `policy`: the policy
-        the plans are checked against (a resumed trial's own), the approval being the current policy's."""
+        the plans are checked against (a resumed trial's own), the approval being the current policy's. `release`:
+        the release the tasks name (a resumed trial's own, None for none), else this run's."""
         from prove2me_agent.runtime.post import command as PC
 
         assert self.pol is not None
@@ -620,6 +647,7 @@ class Run:
                 show_spec=False,
                 json_out=js,
                 kind=self.pol.rules.kind,
+                release=self.a.release if isinstance(release, EllipsisType) else release,
                 policy=policy or self.a.policy,
                 approval=self.a.policy if policy is not None else None,
                 campaign=False,

@@ -501,6 +501,25 @@ def need_pins(c: Child, spec: T.ModelRun) -> None:
         raise GiveBack("pins not met on this runner: " + "; ".join(bad))
 
 
+def release_miss(env: Mapping[str, str], spec: Mapping[str, Any]) -> str | None:
+    """Why this child must not run a model task whose spec names its release, or None: the worker says which release
+    it resolved the task to (P2M_RELEASE_ID, set with the child's import path), and it must be the spec's. A worker
+    from before a spec could name its release says nothing, and would run the task on its lane's release."""
+    named = spec.get("release")
+    if named is None or env.get("P2M_RELEASE_ID") == named:
+        return None
+    got = env.get("P2M_RELEASE_ID")
+    told = f"resolved it to {got[:63]!r}" if got else "did not resolve its release (a worker from before it could)"
+    return f"the task names release {str(named)[:63]!r}; the worker {told}"
+
+
+def need_release(c: Child, spec: T.ModelRun) -> None:
+    """GiveBack when the worker did not start this child on the release the spec names (`release_miss`)."""
+    why = release_miss(c.env, spec)
+    if why:
+        raise GiveBack(f"needs a new runner: {why}")
+
+
 # ----------------------------------------------------------------------------- the route
 
 
@@ -511,6 +530,7 @@ def run_task(c: Child, spec: T.RunSpec, submit: Callable[[Json], Json] | None = 
             raise StageMissing("check")
         return stamp(submit(cast(Json, spec)), release.provenance(c.env))
     spec = cast(T.ModelRun, spec)  # every other task is a model task
+    need_release(c, spec)  # before anything of the task is read, restored or started
     need_pins(c, spec)
     prov = release.provenance(c.env)
     closed = closed_at_start(c, spec, prov)
@@ -665,6 +685,10 @@ def checkpoint_task(c: Child, spec: T.RunSpec) -> int:
         ok = [SU.sync(c.store, d, c.work, spec["task"], d.parent.name, log=c.log) for d in dirs if d.is_dir()]
         return 0 if all(ok) else 3
     spec = cast(T.ModelRun, spec)  # every other task is a model task
+    why = release_miss(c.env, spec)
+    if why:  # never a checkpoint written by another release than the task's (its run was refused the same way)
+        c.log(f"[{spec['task']}] no checkpoint: {why}")
+        return 3
     lf = c.stages.leaf(spec, False)
     try:
         c.stages.stop_sandbox(spec, lf)

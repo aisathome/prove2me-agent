@@ -14,6 +14,25 @@ harness stays the runner's. A lane whose release does not load, or needs a newer
 others stay. The claim, gates, checkpoints and give-backs stay the worker's own: the worker-to-child contract is the
 harness's (`run-task`, `checkpoint-task`, `cleanup-task` with the spec file) and the spec's version.
 
+A task on a release of its own (its spec's `release`, an opaque id the runner's set-up gives meaning to; spec version
+3; the RELEASE.json feature `task_release`; the same id is the task's public label `release`): the set-up keeps a list
+of the releases unpacked on the host (P2M_RELEASES, format 1: `{"v": 1, "releases": {"<id>": {"dir": "<the unpacked
+tree>", "commit": "<40 hex>", "sha256": "<64 hex of its archive>"} | {"refused": "<why>"}}}`); the worker only reads it
+(`Releases`: again whenever the file changed) and fetches nothing. Such a task runs as on a lane of that release
+(`pinned_lane`: the tree's RELEASE.json checked as a lane's `code` is, and its commit, spec versions, Lean environment,
+bundle format and the interpreter its libraries were built for) with the image, index and name of its kind's lane,
+for as long as this worker has it (its checkpoint, cleanup and a resume after a give-back or a restart included); the
+lane's release never stands in. Two cases are kept apart. A release that is not listed (yet) heals when the set-up
+lists it. One that is listed but fails the worker's check, or that the list marks `refused`, needs a new runner: it
+is remembered as unusable until the worker restarts, said once in the log, and never tried again. Either way the slot
+gate passes the release's tasks over from their label, without a claim (a give-back counts against the task at the
+gateway); a claim is given back for its release only when the list changed between the gate's look and the claim. A
+claimed task whose label and spec name different releases is a bad task: given back and passed over for 12 hours.
+Each child is told the release the worker resolved (P2M_RELEASE_ID) and refuses a task that names another
+(runtime/task.py `release_miss`); with a list configured a new claim is only ever the gate's pick (`Picked`).
+The submit task stays on the worker's own release. A worker from before spec version 3 gives such a task back at its
+pin check.
+
 At a claim (`start`): a task whose pins its lane's release cannot meet (its spec version, scaffold, kind or harness
 minimum)
 or whose selection's files it lacks is given back at once and passed over for an hour (12 hours for a selection that
@@ -31,10 +50,12 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import re
 import socket
 import subprocess
 import sys
+import sysconfig
 import threading
 import time
 from collections.abc import Callable, Generator, Mapping
@@ -56,6 +77,9 @@ from prove2me_agent.runtime import store as S
 SKIP_S = 3600.0  # a task whose pins this release cannot meet is left alone this long
 SKIP_SELECTION_S = 12 * 3600.0  # one whose selection this release lacks
 SKIP_BUNDLE_S = 600.0  # one whose trial bundle could not be fetched or trusted
+SKIP_RELEASE_S = 600.0  # one whose release (its spec's `release`) is not in this runner's list yet
+RELEASES_FORMAT = 1
+NEW_RUNNER = "needs a new runner"  # a release a per-task tree cannot bring: the reason says what differs
 LEASE_S = 600
 HEARTBEAT_S = 60.0
 STOP_WAIT_S = 45.0  # a stopped child's time to exit before it is killed (the unit gives 90)
@@ -68,6 +92,7 @@ LANE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 LANE_IMAGE_RE = re.compile(r"[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 LANE_KINDS_RE = re.compile(r"[a-z0-9-]+(,[a-z0-9-]+)*")
 LANE_PATH_MAX = 400
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
 SLOT_FILE = re.compile(r"slot\.(\d+)")
 
 Json = dict[str, Any]
@@ -98,6 +123,8 @@ class Lane:
     kinds: tuple[str, ...] = ()
     code: Path | None = None
     runs: release.Runs | None = None
+    release_id: str | None = None  # a task's own release (its spec's `release`): the id and its archive's sha256
+    sha256: str | None = None
 
 
 def same_tree(a: Path, b: Path) -> bool:
@@ -191,6 +218,8 @@ class LaneTable:
         }
         if lane.code is not None:
             out["PYTHONPATH"] = lane_path(lane.code, inherited)
+        if lane.release_id is not None:  # for the run's record (release.provenance)
+            out.update(P2M_RELEASE_ID=lane.release_id, P2M_RELEASE_SHA256=lane.sha256 or "")
         return out
 
 
@@ -204,6 +233,338 @@ def lane_path(code: Path, inherited: str | None, own: Path = release.CODE_ROOT) 
     site = code / "deploy" / "site"
     first = [str(code / "src"), *([str(site)] if site.is_dir() else [])]
     return os.pathsep.join(dict.fromkeys([*first, *keep]))
+
+
+# ----------------------------------------------------------------------------- a task's own release
+
+
+@dataclass(frozen=True)
+class Unpacked:
+    """A release unpacked on this host, as the runner's list names it."""
+
+    dir: Path
+    commit: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Refused:
+    """A release the runner's set-up lists as one it could not accept, and why."""
+
+    why: str
+
+
+class NotListed(ValueError):
+    """A release that is not in the runner's list (yet): it heals when the set-up lists it."""
+
+
+class Unusable(ValueError):
+    """A release that is listed but cannot run a task on this runner: it needs a new runner."""
+
+
+def read_releases(path: str | Path | None) -> dict[str, Unpacked | Refused]:
+    """The runner's list of releases (the file at `path`, P2M_RELEASES; see the top), by id; NotListed (why) when
+    there is no file to read. An entry that is malformed is left out."""
+    if not path or not str(path).strip():
+        raise NotListed("this runner has no list of unpacked releases (P2M_RELEASES)")
+    try:
+        d: object = json.loads(Path(str(path).strip()).read_text())
+    except (OSError, ValueError) as e:
+        raise NotListed(f"the list of unpacked releases is unreadable ({type(e).__name__})") from None
+    doc = cast(Json, d) if isinstance(d, dict) else {}
+    rels: object = doc.get("releases")
+    if type(doc.get("v")) is not int or doc.get("v") != RELEASES_FORMAT or not isinstance(rels, dict):
+        raise NotListed(f"the list of unpacked releases is not format {RELEASES_FORMAT}")
+    out: dict[str, Unpacked | Refused] = {}
+    for key, x in cast(dict[object, object], rels).items():
+        ent = cast(Json, x) if isinstance(x, dict) else {}
+        if not (isinstance(key, str) and release.RELEASE_ID_RE.fullmatch(key)):
+            continue
+        tree, commit, sha, refused = ent.get("dir"), ent.get("commit"), ent.get("sha256"), ent.get("refused")
+        if isinstance(refused, str) and refused.strip():
+            out[key] = Refused(" ".join(refused.split())[:300])
+        elif (
+            isinstance(tree, str)
+            and tree.startswith("/")
+            and "\n" not in tree
+            and len(tree) < LANE_PATH_MAX
+            and isinstance(commit, str)
+            and release.COMMIT_RE.fullmatch(commit)
+            and isinstance(sha, str)
+            and SHA256_RE.fullmatch(sha)
+        ):
+            out[key] = Unpacked(Path(tree), commit, sha)
+    return out
+
+
+@dataclass(frozen=True)
+class Interpreter:
+    """What a library must fit: the running Python, its ABI, the machine and the C library."""
+
+    major: int
+    minor: int
+    cpython: bool
+    abi: str  # the ABI tag of an extension built for exactly this Python
+    linux: bool
+    machine: str
+    glibc: tuple[int, int] | None  # None: not the GNU C library (or not told)
+
+    def __str__(self) -> str:
+        libc = f"glibc {self.glibc[0]}.{self.glibc[1]}" if self.glibc else "no glibc"
+        system = "linux" if self.linux else sys.platform
+        return f"Python {self.major}.{self.minor} ({self.abi}) on {system} {self.machine}, {libc}"
+
+
+def glibc_version() -> tuple[int, int] | None:
+    """The running GNU C library's version; None on another C library."""
+    try:
+        name, _, ver = (os.confstr("CS_GNU_LIBC_VERSION") or "").partition(" ")
+        nums = ver.split(".")
+        return (int(nums[0]), int(nums[1])) if name == "glibc" else None
+    except (AttributeError, OSError, ValueError, IndexError):
+        return None
+
+
+def interpreter() -> Interpreter:
+    major, minor = sys.version_info[0], sys.version_info[1]
+    free = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else ""
+    linux = sys.platform.startswith("linux")
+    return Interpreter(
+        major=major,
+        minor=minor,
+        cpython=sys.implementation.name == "cpython",
+        abi=f"cp{major}{minor}{free}",
+        linux=linux,
+        machine=platform.machine().lower(),
+        glibc=glibc_version() if linux else None,
+    )
+
+
+MANYLINUX_OLD = {"manylinux1": (2, 5), "manylinux2010": (2, 12), "manylinux2014": (2, 17)}
+_MANYLINUX = re.compile(r"manylinux_(\d+)_(\d+)_(\w+)")
+_MANYLINUX_OLD = re.compile(r"(manylinux(?:1|2010|2014))_(\w+)")
+_MUSLLINUX = re.compile(r"musllinux_\d+_\d+_(\w+)")
+
+
+def _python_fits(py: str, abi: str, me: Interpreter) -> bool:
+    """A wheel's Python and ABI tags against the interpreter, as an installer pairs them: `py3`/`py3N` (N not newer)
+    with no ABI; `cp3N` with this interpreter's own ABI or none (N the same), or with the stable ABI (N not newer)."""
+    for pre in ("py", "cp"):
+        rest = py.removeprefix(pre + str(me.major))
+        if not py.startswith(pre + str(me.major)) or (rest and not rest.isdigit()):
+            continue
+        if pre == "py":
+            return abi == "none" and (not rest or int(rest) <= me.minor)
+        if not (me.cpython and rest):
+            return False
+        if abi == "abi3":
+            return int(rest) <= me.minor and not me.abi.endswith("t")
+        return int(rest) == me.minor and abi in ("none", me.abi)
+    return False
+
+
+def _platform_fits(plat: str, me: Interpreter) -> bool:
+    """A wheel's platform tag against the host: `any`; on Linux `linux_<machine>`, or a manylinux tag of this machine
+    (exactly) whose GNU C library is not newer than the running one (a musllinux one never fits it; on another C
+    library its version is not judged). On another system only a Linux tag is refused."""
+    if plat == "any":
+        return True
+    if not me.linux:
+        return "linux" not in plat
+    if plat == f"linux_{me.machine}":
+        return True
+    m = _MANYLINUX.fullmatch(plat)
+    old = _MANYLINUX_OLD.fullmatch(plat)
+    if m or old:
+        need = (int(m[1]), int(m[2])) if m else MANYLINUX_OLD[old[1]] if old else (0, 0)
+        machine = m[3] if m else old[2] if old else ""
+        return machine == me.machine and me.glibc is not None and me.glibc >= need
+    musl = _MUSLLINUX.fullmatch(plat)
+    return musl is not None and musl[1] == me.machine and me.glibc is None
+
+
+def _tag_fits(tag: str, me: Interpreter) -> bool:
+    parts = tag.split("-")
+    if len(parts) != 3:
+        return True  # not a tag this reads: no reason to refuse
+    pys, abis, plats = (x.split(".") for x in parts)
+    return any(_python_fits(p, a, me) for p in pys for a in abis) and any(_platform_fits(p, me) for p in plats)
+
+
+def site_misfit(site: Path, me: Interpreter | None = None) -> str | None:
+    """Why a release's own libraries (its deploy/site) do not fit the running interpreter, or None: read from what the
+    libraries themselves record (each `*.dist-info/WHEEL`'s `Tag:` lines: the Python, ABI and platform it was built
+    for; `_python_fits`, `_platform_fits`). A release records nothing else about the interpreter; a library without
+    the record is not judged."""
+    me = me or interpreter()
+    for w in sorted(site.glob("*.dist-info/WHEEL")) if site.is_dir() else []:
+        try:
+            lines = w.read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        tags = [ln.split(":", 1)[1].strip() for ln in lines if ln.startswith("Tag:")]
+        if tags and not any(_tag_fits(t, me) for t in tags):
+            return f"its library {w.parent.name.removesuffix('.dist-info')[:60]} is built for {tags[0][:60]}, not {me}"
+    return None
+
+
+def pinned_lane(base: Lane, key: str, got: Unpacked, harness_version: str) -> Lane:
+    """The lane a task that names release `key` runs on: `base` (its kind's lane: the image, the index, the name)
+    with the tree and rules of the listed release `got`; Unusable (why) when that release cannot run a task on this
+    runner. The tree's RELEASE.json is checked as a lane's `code` is (`LaneTable.of`), and against what a tree cannot
+    bring with it: the runner's harness, the Lean environment of the lane, the bundle format the worker fetches, the
+    interpreter, and that it reads a spec that names its release."""
+    have = base.runs.env_key if base.runs is not None else release.own_env_key()
+    if same_tree(got.dir, release.CODE_ROOT):  # the worker's own tree: its own release, when the entry is that one
+        mine = release.release().get("commit")
+        if mine != got.commit:
+            raise Unusable(f"the tree at {got.dir} is commit {str(mine)[:12]}, the list says {got.commit[:12]}")
+        if have != release.own_env_key():
+            raise Unusable(f"its Lean environment is this worker's, lane {base.name}'s is {str(have)[:16]}")
+        return replace(base, code=None, runs=None, release_id=key, sha256=got.sha256)
+    try:
+        r = release.runs_at(got.dir)
+        if release.version(harness_version) < release.version(r.harness_min):
+            raise ValueError(f"it needs harness {r.harness_min}, this runner has {harness_version}")
+    except ValueError as e:
+        raise Unusable(f"the release at {got.dir} does not load ({e})") from None
+    if r.commit != got.commit:
+        raise Unusable(f"the tree at {got.dir} is commit {str(r.commit)[:12]}, the list says {got.commit[:12]}")
+    if release.RELEASE_SPEC_VERSION not in r.spec_versions:
+        raise Unusable(f"it reads spec versions {list(r.spec_versions)}, not {release.RELEASE_SPEC_VERSION}")
+    if r.env_key is None or r.env_key != have:
+        raise Unusable(f"its Lean environment is {str(r.env_key)[:16]}, lane {base.name}'s is {str(have)[:16]}")
+    if r.bundles != release.BUNDLE_FORMAT:
+        raise Unusable(f"it reads bundle format {r.bundles}, this worker fetches {release.BUNDLE_FORMAT}")
+    why = site_misfit(got.dir / "deploy" / "site")
+    if why:
+        raise Unusable(why)
+    return replace(base, code=got.dir, runs=r, release_id=key, sha256=got.sha256)
+
+
+class Releases:
+    """The runner's list of unpacked releases as a worker uses it. The file is read again only when it changed (its
+    stat), so the slot gate may ask for every listed task. A release found unusable (`Unusable`: its tree fails the
+    worker's check, or the list marks it refused) is remembered per lane until the worker restarts, said once in the
+    log and never checked again; a usable one's lane is kept while its entry stays the same."""
+
+    def __init__(self, path: str | Path | None, harness_version: str, log: Log = _stderr) -> None:
+        self.path = str(path).strip() if path is not None and str(path).strip() else None
+        self.harness_version, self.log = harness_version, log
+        self.unusable: dict[tuple[str, str], str] = {}  # (id, lane) -> why
+        self._stat: tuple[int, int, int] | None = None
+        self._listed: dict[str, Unpacked | Refused] = {}
+        self._why: str | None = None
+        self._lanes: dict[tuple[str, str], tuple[Unpacked, Lane]] = {}
+
+    def listed(self) -> dict[str, Unpacked | Refused]:
+        """The list now; NotListed (why) when there is none to read."""
+        if self.path is None:
+            raise NotListed("this runner has no list of unpacked releases (P2M_RELEASES)")
+        try:
+            st = os.stat(self.path)
+            stat = (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError as e:
+            self._stat = None
+            raise NotListed(f"the list of unpacked releases is unreadable ({type(e).__name__})") from None
+        if stat != self._stat:
+            self._listed, self._why = {}, None
+            try:
+                self._listed = read_releases(self.path)
+            except NotListed as e:
+                self._why = str(e)
+            self._stat = stat
+        if self._why is not None:
+            raise NotListed(self._why)
+        return self._listed
+
+    def lane(self, base: Lane, key: object) -> Lane:
+        """The lane of a task that names release `key`, on its kind's lane `base` (`pinned_lane`); NotListed or
+        Unusable (why) when the release cannot run it here now."""
+        if not (isinstance(key, str) and release.RELEASE_ID_RE.fullmatch(key)):
+            raise Unusable("not a release id")
+        k = (key, base.name)
+        if k in self.unusable:
+            raise Unusable(self.unusable[k])
+        got = self.listed().get(key)
+        if got is None:
+            raise NotListed("it is not in this runner's list of unpacked releases")
+        if isinstance(got, Refused):
+            why = f"the runner's set-up refused it: {got.why}"
+        else:
+            hit = self._lanes.get(k)
+            if hit is not None and hit[0] == got:
+                return hit[1]
+            try:
+                lane = pinned_lane(base, key, got, self.harness_version)
+            except Unusable as e:
+                why = str(e)
+            else:
+                self._lanes[k] = (got, lane)
+                return lane
+        self.unusable[k] = why
+        self.log(
+            f"RELEASE UNUSABLE: release {key} cannot run tasks on lane {base.name} of this runner ({NEW_RUNNER}): "
+            f"{why}. Its tasks are passed over until this worker restarts."
+        )
+        raise Unusable(why)
+
+
+class Picked(SG.Picking):
+    """The slot gate's pick, and with a list of unpacked releases nothing else: a new claim the gate picked no task
+    for (it saw nothing queued, or could not read the list of tasks) is not sent, where the harness would claim by
+    kind and could be handed a task posted since, whose release the gate never judged (a task given back counts
+    against it at the gateway). The worker asks again at its next poll. Without a list, as the harness has it."""
+
+    def __init__(self, client: Any, gate: SG.SlotGate, releases: Releases) -> None:
+        super().__init__(client, gate)
+        self._releases = releases
+
+    def claim(
+        self,
+        worker: str,
+        lease_seconds: int = HQ.DEFAULT_LEASE_S,
+        kinds: list[str] | None = None,
+        task: str | None = None,
+        **kw: Any,
+    ) -> Any:
+        if task is None and not self._gate.pick and self._releases.path is not None:
+            return 204, {}
+        return super().claim(worker, lease_seconds, kinds=kinds, task=task, **kw)
+
+
+def release_name(key: object, full: bool = False) -> str:
+    """A spec's `release` for a line: the id (`full`, the worker's log), or for a reason sent to the gateway, whose
+    text rule takes a long id for a secret, its last 12 characters; a value that is not an id, shortened."""
+    if isinstance(key, str) and release.RELEASE_ID_RE.fullmatch(key):
+        return key if full or len(key) < 32 else "…" + key[-12:]
+    return HQ.safe_text(repr(key), 40)
+
+
+def label_misses(task: Mapping[str, Any]) -> list[str]:
+    """Why a claimed model task is a bad task ([]: it is not): its public label `release` and its spec's `release`
+    are set together, to the same id (the slot gate reads the label, the worker runs by the spec)."""
+    spec: Mapping[str, Any] = task.get("spec") or {}
+    labels: Mapping[str, Any] = task.get("labels") or {}
+    lab, named = labels.get("release"), spec.get("release")
+    if lab == named:
+        return []
+    return [f"a bad task: its label names release {release_name(lab)}, its spec {release_name(named)}"]
+
+
+def release_misses(spec: Mapping[str, Any]) -> list[str]:
+    """What of a task's spec version and its `release` do not go together, or that this worker's own release could
+    not follow up ([]: nothing): version 3 is a spec that names its release, and no other does (a worker from before
+    version 3 gives it back; it would run the task on its lane's release). The task's submit task runs on the worker's
+    own release, which reads a submit spec of the versions it knows and never its scaffold's declaration; so the
+    task's version must be one of this release's."""
+    v, named = spec.get("v"), spec.get("release") is not None
+    if named != (v == release.RELEASE_SPEC_VERSION):
+        which = "names a release" if named else "names no release"
+        return [f"spec version {v!r} {which}: version {release.RELEASE_SPEC_VERSION} is the one that names one"]
+    if named and v not in release.SPEC_VERSIONS:  # pragma: no cover - a later version that names a release
+        return [f"{NEW_RUNNER}: this worker's release could not read the submit task of spec version {v!r}"]
+    return []
 
 
 def no_index(work: Path) -> str:
@@ -248,8 +609,8 @@ def read_lane_table(path: Path, work: Path, log: Log = _stderr, harness_version:
 
 def pin_misses(spec: Mapping[str, Any], harness_version: str, runs: release.Runs | None = None) -> list[str]:
     """What of a claimed task's pins the release that runs it (`runs`: its lane's; default this one) cannot meet ([]:
-    all met): the spec version, the scaffold and its kind, the harness minimum. The statement index is the child's
-    check (a host's missing index gives it back)."""
+    all met): the spec version (the pins' is the spec's own), the scaffold and its kind, the harness minimum. The
+    statement index is the child's check (a host's missing index gives it back)."""
     r = runs or release.runs()
     if spec.get("v") not in r.spec_versions:
         return [f"spec version {spec.get('v')!r} unknown to this release"]
@@ -265,7 +626,7 @@ def pin_misses(spec: Mapping[str, Any], harness_version: str, runs: release.Runs
             f"pins name scaffold {pins.get('scaffold')!r}, kind {pins.get('kind')!r}; this release runs "
             f"{name!r} as {' or '.join(map(repr, kinds))}"
         )
-    if pins.get("spec") not in r.spec_versions:
+    if pins.get("spec") not in r.spec_versions or pins.get("spec") != spec.get("v"):
         out.append(f"spec version {pins.get('spec')!r} in the pins")
     try:
         if release.version(harness_version) < release.version(pins.get("harness_min")):
@@ -314,14 +675,31 @@ def selection_misses(spec: Mapping[str, Any], root: Path) -> list[str]:
     return []
 
 
-def runnable_label(t: Mapping[str, Any], root: Path, lanes: LaneTable | None = None) -> str | None:
-    """From a task's public labels (the list has no spec): why the release that would run it (its kind's lane's, else
-    this one) cannot, or None."""
+def runnable_label(
+    t: Mapping[str, Any], root: Path, lanes: LaneTable | None = None, releases: Releases | None = None
+) -> str | None:
+    """From a task's public labels (the list has no spec): why the release that would run it cannot, or None. That
+    release is the one its `release` label names, when it has one: the task is runnable only when that release is in
+    the runner's list now and usable on the lane of the task's kind (`Releases.lane`), and its scaffold and kind are
+    checked against that release; so a task whose release is not here is passed over without a claim. Else it is its
+    kind's lane's release, else this one."""
     lab: Mapping[str, Any] = t.get("labels") or {}
-    sc, snap = lab.get("scaffold"), lab.get("selection")
-    r = lanes.runs_for(t.get("kind")) if lanes is not None else release.runs()
+    sc, snap, key, kind = lab.get("scaffold"), lab.get("selection"), lab.get("release"), t.get("kind")
+    r = lanes.runs_for(kind) if lanes is not None else release.runs()
+    what = "this release"
+    if key:
+        base = lanes.by_kind.get(kind) if lanes is not None and isinstance(kind, str) else None
+        if base is None or lanes is None or releases is None:
+            return f"release {release_name(key, full=True)}: this worker takes no task that names its release"
+        try:
+            r = lanes.runs_of(releases.lane(base, key))
+        except ValueError as e:
+            return f"release {release_name(key, full=True)}: {e}"
+        what = f"release {key}"
+        if sc and sc in r.scaffolds and kind not in r.scaffolds[sc]:
+            return f"{what} does not run scaffold {sc} as kind {kind}"
     if sc and sc not in r.scaffolds:
-        return f"scaffold {sc} is not in this release"
+        return f"scaffold {sc} is not in {what}"
     if snap and not has_selection(snap, root) and not lab.get("bundle"):
         return f"selection {snap} is not in this release"
     return None
@@ -378,6 +756,7 @@ def slot_gate(
     root: Path,
     memory: Callable[[], str | None] | None,
     lanes: LaneTable | None = None,
+    releases: Releases | None = None,
 ) -> SG.SlotGate:
     idle = wc.slot_idle_s
     return SG.SlotGate(
@@ -386,7 +765,7 @@ def slot_gate(
         stats=client.stats,
         worker=name,
         kinds=kinds,
-        runnable=lambda t: runnable_label(t, root, lanes),
+        runnable=lambda t: runnable_label(t, root, lanes, releases),
         memory=memory,
         idle_s=idle,
         max_per_slot=wc.slot_max_per_slot if idle is not None else 2,
@@ -443,6 +822,7 @@ class Worker(HW.Worker):
         store: S.Store | None,
         gate: Callable[[], str | None] | None = None,
         harness_version: str = "0.0.0",
+        releases: Releases | str | Path | None = None,
         reconcile: list[str] | None = None,
         reconcile_every_s: float = 3600.0,
         lease_s: int = LEASE_S,
@@ -469,6 +849,9 @@ class Worker(HW.Worker):
         self.bundle_store: S.Store | None = store
         self.backoff_until = 0.0
         self.claimed_kind: dict[str, str | None] = {}
+        # the list of unpacked releases (P2M_RELEASES), for the tasks that name their release; the slot gate's too
+        self.releases = releases if isinstance(releases, Releases) else Releases(releases, harness_version, log)
+        self.pinned: dict[str, Lane] = {}  # a task on a release of its own: its lane, for as long as it is here
         if submit:
             kinds = [release.SUBMIT_KIND]
             gate = None  # no model, so no model slots to wait for
@@ -494,7 +877,7 @@ class Worker(HW.Worker):
         if submit:
             client = BackingOff(client, self)
         if isinstance(gate, SG.SlotGate):
-            client = SG.Picking(client, gate)
+            client = Picked(client, gate, self.releases)
             session = getattr(gate.memory, "session", 0)
             describe += f"; memory gate {session:g} GB per session" if session else ""
         super().__init__(
@@ -530,16 +913,54 @@ class Worker(HW.Worker):
     def raw(self) -> Path:
         return S.raw_root(self.work)
 
-    def lane_runs(self, kind: object, spec: Mapping[str, Any]) -> release.Runs:
-        """The rules of the release a model task runs on: its lane's (by the kind claimed, else its pins), else ours."""
+    def lane_runs(self, kind: object, spec: Mapping[str, Any], tid: str | None = None) -> release.Runs:
+        """The rules of the release a model task runs on: its own release's when its spec names one (resolved at the
+        claim), else its lane's (by the kind claimed, else its pins), else ours."""
         if self.lanes is None:
             return release.runs()
+        if tid is not None and tid in self.pinned:
+            return self.lanes.runs_of(self.pinned[tid])
         return self.lanes.runs_of(self.lanes.lane_of(kind if isinstance(kind, str) else None, spec))
+
+    def pin(self, tid: str, kind: object, spec: Mapping[str, Any]) -> Lane:
+        """The lane of a task whose spec names its release, kept for as long as the task is here; ValueError (why)
+        (NotListed, Unusable) when that release cannot run it on this host now (`Releases.lane`)."""
+        if tid in self.pinned:
+            return self.pinned[tid]
+        if self.lanes is None:
+            raise Unusable("this worker has no lanes")
+        base = self.lanes.lane_of(kind if isinstance(kind, str) else None, spec)
+        if base is None:
+            raise Unusable("no lane of the table owns its kind")
+        lane = self.releases.lane(base, spec.get("release"))
+        self.pinned[tid] = lane
+        return lane
 
     def start(self, task: Json, lease: str) -> None:
         spec: Json = task.get("spec") or {}
         model = not (self.submit or spec.get("role") == "submit")
-        pins = pin_misses(spec, self.harness_version, self.lane_runs(task.get("kind"), spec)) if model else []
+        tid = str(task.get("id"))
+        if model and (bad := label_misses(task) or release_misses(spec)):
+            self.log(f"[{tid}] {'; '.join(bad)}")
+            self.skip_task(task, lease, "; ".join(bad), SKIP_SELECTION_S)
+            return
+        if model and spec.get("release") is not None:
+            # before the pins: they are checked against the release that will run the task, never the lane's. The slot
+            # gate passed the task from its label, so a miss here is the list changed since (or a worker without the
+            # gate): a release not listed is passed over shortly, an unusable one for long.
+            key = release_name(spec.get("release"), full=True)
+            try:
+                lane = self.pin(tid, task.get("kind"), spec)
+            except ValueError as e:
+                self.log(f"[{tid}] release {key}: not usable here ({str(e)[:400]})")
+                soon = isinstance(e, NotListed)
+                why = f"release {release_name(spec.get('release'))}: {'' if soon else NEW_RUNNER + ': '}{e}"
+                self.skip_task(task, lease, why, SKIP_RELEASE_S if soon else SKIP_SELECTION_S)
+                return
+            commit = (lane.runs.commit if lane.runs is not None else release.release().get("commit")) or "?"
+            where = lane.code if lane.code is not None else "the worker's own tree"
+            self.log(f"[{tid}] release {key}: commit {commit}, sha256 {lane.sha256}, {where}, on lane {lane.name}")
+        pins = pin_misses(spec, self.harness_version, self.lane_runs(task.get("kind"), spec, tid)) if model else []
         if not pins and spec.get("bundle"):
             why = self.ensure_bundle(spec)
             if why:
@@ -552,6 +973,8 @@ class Worker(HW.Worker):
             self.skip_task(task, lease, "; ".join(pins or sel), SKIP_SELECTION_S if sel else SKIP_S)
             return
         super().start(task, lease)
+        if not self.held_file(tid).exists():  # refused or done: nothing of the task stays
+            self.pinned.pop(tid, None)
 
     def step(self) -> bool:
         did = super().step()
@@ -590,6 +1013,7 @@ class Worker(HW.Worker):
 
     def skip_task(self, task: Json, lease: str, why: str, skip_s: float = SKIP_S) -> None:
         tid = task["id"]
+        self.pinned.pop(tid, None)
         if isinstance(self.gate, SG.SlotGate):
             self.gate.skip[tid] = self.clock.time() + skip_s
         try:
@@ -609,7 +1033,8 @@ class Worker(HW.Worker):
     def spec_of(self, task: Json) -> Json:
         """The child's spec: the task's, checked, with its id and evidence date (the checkpoint's, else this host's)."""
         spec: Json = dict(task.get("spec") or {})
-        known = self.lane_runs(task.get("kind"), spec).spec_versions if not self.submit else release.SPEC_VERSIONS
+        runs = self.lane_runs(task.get("kind"), spec, task.get("id"))
+        known = runs.spec_versions if not self.submit else release.SPEC_VERSIONS
         if spec.get("v") not in known or not spec.get("leaf"):
             raise HW.Refuse(f"spec version {spec.get('v')} unknown to this worker")
         is_submit = spec.get("role") == "submit"
@@ -631,10 +1056,27 @@ class Worker(HW.Worker):
     # Each child of a task runs with its lane's image and index: the harness starts the children through self.popen
     # (run-task) and self.run (checkpoint-task, cleanup-task) with the worker's environment; for the length of one call
     # below they get the lane's on top. A worker runs one task at a time.
+    #
+    # A task whose spec names its release runs on that release's lane (`pin`), resolved at its claim and again for a
+    # task held over a restart; when it cannot be resolved the task is never run or checkpointed on another release
+    # (`release_gone`), and only its cleanup falls back to its kind's lane.
     def task_lane(self, rec: Json) -> Lane | None:
         if self.lanes is None:
             return None
-        return self.lanes.lane_of(self.claimed_kind.get(rec["task"]), rec.get("spec"))
+        return self.lane_or_why(rec)[0]
+
+    def lane_or_why(self, rec: Json) -> tuple[Lane | None, str | None]:
+        """A held task's lane, and why its own release (when its spec names one) cannot be used here now: then the
+        lane is its kind's, for the cleanup only."""
+        assert self.lanes is not None
+        tid, spec = rec["task"], cast(Mapping[str, Any], rec.get("spec") or {})
+        kind = self.claimed_kind.get(tid)
+        if spec.get("release") is None or spec.get("role") == "submit":
+            return self.lanes.lane_of(kind, spec), None
+        try:
+            return self.pin(tid, kind, spec), None
+        except ValueError as e:
+            return self.lanes.lane_of(kind, spec), f"release {release_name(spec.get('release'), full=True)}: {e}"
 
     def task_env(self, rec: Json) -> dict[str, str] | None:
         if self.lanes is None:
@@ -674,6 +1116,9 @@ class Worker(HW.Worker):
         if self.lanes is not None and pinned and spec.get("role") != "submit" and self.task_lane(rec) is None:
             self.lane_gone(rec, str(pinned))
             return
+        if self.lanes is not None and (why := self.lane_or_why(rec)[1]):
+            self.release_gone(rec, why)
+            return
         env = self.task_env(rec)
         if env:
             lane = self.task_lane(rec)
@@ -696,7 +1141,35 @@ class Worker(HW.Worker):
         self.release(tid)
         self.cleanup(rec)
 
+    def release_gone(self, rec: Json, why: str) -> None:
+        """A held task (resumed after a restart) whose own release is not usable here any more: back to the queue as
+        it is, as `lane_gone` does, and passed over for a while. Its record and folders go only once the gateway took
+        the give-back: when it refused it or could not be reached the task stays held as it is, and the next step
+        asks again (`resume`: by then its release may be listed, and the task runs on from what is here)."""
+        tid = rec["task"]
+        self.log(f"[{tid}] {why[:400]}; given back without running it")
+        if isinstance(self.gate, SG.SlotGate):
+            self.gate.skip[tid] = self.clock.time() + SKIP_RELEASE_S
+        rec["phase"] = "interrupted"
+        self.hold(rec)
+        try:
+            code, body = self.c.fail(tid, self.name, rec["lease"], HW.GIVE_BACK_REASON, requeue=True)
+        except OSError:
+            self.log(f"[{tid}] could not give it back (gateway unreachable); it stays held and is tried again")
+            self.stopping.wait(self.poll_s)
+            return
+        if code != 200:
+            self.log(f"[{tid}] give-back refused (HTTP {code} {HQ.error_text(body)}); it stays held and is tried again")
+            self.stopping.wait(self.poll_s)
+            return
+        self.log(f"[{tid}] given back (HTTP {code})")
+        self.release(tid)
+        self.cleanup(rec)
+
     def checkpoint(self, rec: Json) -> None:
+        if self.lanes is not None and (why := self.lane_or_why(rec)[1]):
+            self.log(f"[{rec['task']}] {why[:400]}; no checkpoint is taken on another release")
+            return
         with self._lane(self.task_env(rec)):
             super().checkpoint(rec)
 
@@ -707,6 +1180,7 @@ class Worker(HW.Worker):
         finally:
             if self.lanes is not None:
                 self.claimed_kind.pop(rec["task"], None)
+                self.pinned.pop(rec["task"], None)
 
 
 def lane_release(lane: Lane) -> str:
@@ -715,6 +1189,11 @@ def lane_release(lane: Lane) -> str:
         return ""
     commit = (lane.runs.commit if lane.runs is not None else None) or "?"
     return f", release {commit[:12]} ({lane.code})"
+
+
+def releases_file(env: Mapping[str, str]) -> str | None:
+    """The runner's list of unpacked releases (P2M_RELEASES), when it names one."""
+    return config.tuning(env, "P2M_RELEASES") or None
 
 
 def child_command() -> list[str]:
@@ -741,6 +1220,7 @@ def build(
     st: S.Store | None = None
     if wc.s3_dir is not None or env.get("P2M_S3_BUCKET", "").strip():
         st = S.open_store(env)
+    releases = Releases(releases_file(env), release.harness_version(), log)
     lanes = None
     if not submit:  # the submit worker has no lanes (and needs no lane part of the configuration)
         try:
@@ -750,7 +1230,7 @@ def build(
     gate: Callable[[], str | None] | None = None
     if not submit and lanes is not None:
         memory = SG.MemoryGate(wc.session_gb, wc.cache_reserve_gb)
-        gate = slot_gate(client, wc, wc.name, list(lanes.kinds), S.raw_root(host.work), memory, lanes)
+        gate = slot_gate(client, wc, wc.name, list(lanes.kinds), S.raw_root(host.work), memory, lanes, releases)
     spot = wc.spot_watch if wc.spot_watch is not None else bool(env.get("P2M_S3_BUCKET", "").strip())
     name = wc.name
     w = Worker(
@@ -764,6 +1244,7 @@ def build(
         store=st,
         gate=gate,
         harness_version=release.harness_version(),
+        releases=releases,
         reconcile=[*child_command(), "reconcile"],
         reconcile_every_s=wc.reconcile_every_s,
         poll_s=wc.poll_s,

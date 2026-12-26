@@ -47,6 +47,9 @@ class SlotGate:
 class Picking:
     def __init__(self, client: Any, gate: SlotGate) -> None: ...
     def __getattr__(self, k: str) -> Any: ...
+    def claim(
+        self, worker: str, lease_seconds: int = ..., kinds: list[str] | None = None, task: str | None = None, **kw: Any
+    ) -> tuple[int, dict[str, Any]]: ...
 
 def spare_capacity(
     client: Any,

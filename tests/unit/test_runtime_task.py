@@ -547,3 +547,28 @@ def test_child_of_config(tmp_path: Path) -> None:
     c.queue = None
     with pytest.raises(ValueError, match="needs the queue"):
         TK.submit_runner(c, active, "https://p2m.invalid/api/v1", lambda: "k")
+
+
+def test_a_task_that_names_its_release_runs_only_in_a_child_its_worker_started_for_that_release(tmp_path: Path) -> None:
+    """A worker from before a spec could name its release starts the child without saying which release it resolved
+    (its lane's package may well read the spec's version): the child gives the task back before it reads, restores or
+    starts anything, and takes no checkpoint. The same when the worker resolved another release."""
+    key = "release-0123456789ab"
+    spec = spec_of(v=3, release=key, pins={**PINS, "spec": 3})
+    for env, says in (
+        (ENV, "did not resolve its release"),
+        ({**ENV, "P2M_RELEASE_ID": ""}, "did not resolve its release"),
+        ({**ENV, "P2M_RELEASE_ID": "release-other"}, "resolved it to 'release-other'"),
+    ):
+        stages = FakeStages()
+        c = TK.Child(env, tmp_path / "work", K.DirStore(tmp_path / "store"), stages, log=NOLOG, queue=None)
+        with pytest.raises(TK.GiveBack, match=f"needs a new runner: the task names release '{key}'; the worker {says}"):
+            TK.run_task(c, spec)
+        assert TK.checkpoint_task(c, spec) == 3
+        assert stages.calls == [] and not (tmp_path / "work").exists() and not list((tmp_path / "store").rglob("*"))
+    assert TK.release_miss({"P2M_RELEASE_ID": key}, spec) is None
+    assert TK.release_miss({}, spec_of()) is None and TK.release_miss({"P2M_RELEASE_ID": key}, spec_of()) is None
+    # the worker that resolved it: the task runs
+    stages = FakeStages(after_run={"result": "open"})
+    c = TK.Child({**ENV, "P2M_RELEASE_ID": key}, tmp_path / "work", None, stages, log=NOLOG, queue=None)
+    assert TK.run_task(c, cast(Any, {**spec, "v5": {"role": "skeleton", "gen": 1}}))["outcome"] == "proved"

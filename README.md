@@ -218,7 +218,8 @@ approval line. A scheduled job runs it; one run does, in order:
 
 ```sh
 p2m-replenish run --policy POLICY.json --catalog CATALOG --out DIR --registry leaves.jsonl --selections RAW \
-    [--taken-seed taken.json | --state DIR] [--cache DIR] [--hold TEXT] [--dry-run] [--trigger-only]
+    [--taken-seed taken.json | --state DIR] [--cache DIR] [--hold TEXT] [--dry-run] [--trigger-only] \
+    [--release ID]
 ```
 
 1. **Hold.** `--hold` (or `P2M_REPLENISH_HOLD`) holds with a reason and an optional `until=<ISO time>`.
@@ -293,7 +294,8 @@ A task runs the scaffold its spec names; one that names a retired scaffold (v23 
 old records naming one are still read ([CONTRIBUTING.md, Retiring a scaffold](CONTRIBUTING.md#retiring-a-scaffold)).
 Every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package holds so far:
 
-- the **task spec** contract, `data/task-spec.schema.json` (version 2) with the running scaffolds' names filled in
+- the **task spec** contract, `data/task-spec.schema.json` (version 2, and version 3 for a task that names the
+  release that runs it) with the running scaffolds' names filled in
   from the registry (`p2m-runtime spec schema` prints it, `p2m-runtime spec check` checks a spec): a poster checks a
   spec with it before posting, and the runtime refuses one that does not validate;
 - the **scaffold declaration**, validated at load: every key required, no defaults, and every text it sends pinned by
@@ -304,8 +306,9 @@ Every rule and its reason is in [RULES.md](RULES.md#runtime-rules). This package
   (`tests/regression/test_runtime_v22.py`);
 - the **worker** on a runner: it claims tasks from the AIs@home gateway (the kinds its lane table claims, `p2m-submit`
   for the submit worker), skips what this release cannot run (pins, selection, trial bundle), runs each task in a
-  child (`run-task`, under the lane's image and index, and the lane's own release when the table names one),
-  checkpoints it and gives it back on a stop;
+  child (`run-task`, under the lane's image and index, and the lane's own release when the table names one, or the
+  task's own when its spec names one: "A task on a release of its own" below), checkpoints it and gives it back on a
+  stop;
 - the **store**: checkpoints (`ckpt/<trial>/<task>/latest|previous`), evidence (`evidence/<task>/`) and trial
   bundles (`env/trial/sha256-<hex>/bundle.tar`) in an S3 bucket, or a folder for dry runs;
 - the **submit task**: our checks, the POST to prove2me, the verdict, the result on the gateway, a retry of a
@@ -412,6 +415,7 @@ p2m-runtime trial sync-ids --root ROOT    # register every selection under ROOT/
 p2m-runtime post ROOT/plans/t35.json --dry-run   # a plan's tasks, built and checked, nothing posted
 p2m-runtime post ROOT/plans/t35.json      # post them (configuration parts gateway and store)
 p2m-runtime post ROOT/plans/t36.json --kind p2m-v18   # the whole plan on the canary lane
+p2m-runtime post ROOT/plans/t36.json --release ID   # every task on the release the runners list under ID
 p2m-runtime budget-table --settings ROOT/trials/t35.json   # the minutes and rounds each task gets, per scaffold
 p2m-runtime budget-table --settings S --scaffold v27 --against v22   # what one scaffold's budget changes
 p2m-runtime simulate [--scaffold v28] [--against v27] [--leaves N] [--draws N] [--seed N]   # proofs and GPU-h, the gate
@@ -508,6 +512,7 @@ never ignored):
 | `P2M_MIN_FREE_GB` | 8 | no claim below this much free disk under `P2M_WORK` |
 | `P2M_HOLD_S` | the gateway's | how long a given-back task waits for this worker |
 | `P2M_BUSY_FILE` | none | holds the task id while a child runs |
+| `P2M_RELEASES` | none | the runner's list of unpacked releases, for tasks that name their release (below) |
 | `P2M_WORKERS_PER_SLOT` | no limit | model tasks per model slot online (the slot gate) |
 | `P2M_SLOT_IDLE_S`, `P2M_SLOT_STARTUP_S`, `P2M_SLOT_MAX_PER_SLOT` | off, 300, 2 | the slot gate's idle release |
 | `P2M_SESSION_GB`, `P2M_CACHE_RESERVE_GB` | 0 (off), 6 | the memory gate |
@@ -560,6 +565,71 @@ p2m-runtime release eligible OUT/RELEASE.json --tasks tasks.json --claim-kinds p
 - Both schemas allow keys they do not name. A new key is added to the schema with the code that writes it (a test
   compares the two); a key that changes meaning gets a new `manifest` or `format` number. Check a RELEASE.json with
   the commands of the release that wrote it: a later release's schema requires the keys added since.
+
+### A task on a release of its own
+
+A lane runs one release for every task of its kinds. A task may instead name the release that runs it, so a new
+release can be tried, or put to use, on runners that are already up, without a new lane or a restart:
+
+- **The id.** A release id is opaque: 3 to 63 of `a-z`, `0-9` and `-`. This package never parses it; the runners'
+  set-up decides what an id names (today a runner package) and gives each id a tree on the host. Another kind of
+  artifact needs no new spec version.
+- **The poster.** `p2m-runtime post PLAN --release ID` (`p2m-replenish run --release ID`, or
+  `P2M_REPLENISH_RELEASE`, passes it on) writes `"release": ID` into every task's spec, makes the spec version 3
+  (`v`, and `spec` in its pins) and gives the task the public label `release`. Every later task of the leaf copies
+  all three, and the leaf's submit task records the id (spec and label). It changes where a task runs, not what the
+  approval covers. Without the option a task is what it was: spec version 2, no label. The id is public, so the
+  poster refuses one the gateway would take for a key (a prefix such as `sk-` or `nt-`), in a dry run too. A
+  replenisher run that finishes a partly posted trial posts the rest with the release the trial's tasks already
+  name (or none), whatever it was started with, and says so.
+- **The runner.** The set-up unpacks the releases it wants to offer and lists them in a JSON file, `P2M_RELEASES`,
+  which it replaces as a whole (a new file moved into place):
+  `{"v": 1, "releases": {"<id>": {"dir": "<the unpacked tree>", "commit": "<40 hex>", "sha256": "<64 hex of the
+  archive>"}}}`. An entry may instead be `{"refused": "<why>"}`, for a release the set-up could not accept. The
+  worker only reads the file, again whenever it changed, so a release can be added while it runs; it fetches and
+  verifies nothing itself, and an entry it cannot read is left out.
+- **Before the claim.** A worker with a slot gate reads the public task list, and a task's `release` label tells it
+  which release the task needs. Such a task is runnable only while that release is in the list and usable; its
+  scaffold and kind are then checked against that release's `RELEASE.json`, not the lane's. A task whose release is
+  not here is passed over without a claim: a claim that is given back counts against the task at the gateway. With
+  a list configured the worker claims only what the gate picked, by id: when the gate saw nothing queued it does
+  not claim by kind, and looks again at its next poll.
+- **Usable.** The tree's `RELEASE.json` must load as a lane's `code` does, name the commit the list names, read spec
+  version 3, need no newer harness than the runner's, use the Lean environment of the task's lane and the bundle
+  format the worker fetches, and its own libraries (`deploy/site`) must be built for the running interpreter: each
+  library's own record (`*.dist-info/WHEEL`) is matched by Python version, ABI, machine and, for `manylinux` tags,
+  the C library's version; a library without the record is not judged. An entry that points at the worker's own
+  tree must name that tree's commit like any other.
+- **Not listed yet, or needs a new runner.** A release that is not in the list heals when the set-up lists it; its
+  tasks are looked at again at every pass. A release that is listed but fails the check above, or that the list
+  marks `refused`, will not become usable on this runner: the worker says so once (`RELEASE UNUSABLE: ...`, with the
+  id and the reason), remembers it until it restarts and never checks it again.
+- **The claim.** The release is resolved again, before the pins are checked. The task then runs as on a lane of
+  that release (its children import that tree and its libraries first) with the image, statement index and name of
+  the lane of its kind, for as long as the worker has it: its checkpoint, its cleanup and a resume after a give-back
+  or a restart included. The lane's release never stands in. The claim's log line names the id, the commit and the
+  archive's sha256, and the run's record (`provenance.json`, the result's provenance) has that release's commit
+  with `release_id` and `archive_sha256`. The worker tells each child which release it resolved the task to
+  (`P2M_RELEASE_ID`), and a child gives a task that names another release, or one started by a worker that says
+  nothing, back before it reads or starts anything. Only a list that changed between the gate's look and the claim gives a
+  claimed task back for its release (passed over for ten minutes). A claimed task whose label and spec name
+  different releases, or only one of them names one, is a bad task: not run, logged, passed over for 12 hours.
+- **The submit task** runs on the release of whichever runner's submit worker claims it. Its spec stays version 2,
+  and the submit path reads the proof's files and the leaf, never the scaffold's declaration, so a proof made under
+  a scaffold the submit worker's release does not know is still submitted.
+- **Older workers.** A worker from before version 3 gives a version 3 task back at its pin check ("spec version 3
+  unknown to this release") and passes it over for an hour; it never runs it on its lane's release. When such a
+  worker has a lane on a release that does read version 3, that release's child refuses the task as above, and it
+  is given back. So tasks that
+  name a release should be posted once the runners' workers read version 3: a release says so with the feature
+  `task_release` and `3` in `spec_versions` of its `RELEASE.json`. A release without them cannot be named by a task
+  either. Tasks that name no release run on every worker as before.
+
+What a task's release can change is the package's own code and data: scaffolds, prompts, the rounds, the checks'
+logic. These still need a new runner: another Lean environment, another sandbox image or statement index (they are
+the lane's), a newer harness, another interpreter version or platform than the release's libraries were built for,
+the worker loop itself (claims, gates, checkpoints and give-backs are the running worker's), the submit step, a
+kind no lane of the runner claims, and spec fields or versions the worker's own release cannot read.
 
 ## Development
 

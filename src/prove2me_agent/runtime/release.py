@@ -20,7 +20,9 @@ what it is about to write against it and writes no RELEASE.json that breaks it.
 Features (RELEASE.json `features`): `lane_table` (a model worker reads the runner's lane table), `submit_switch` (the
 submit lock reads the operator's switch, submit.py `ssm_switch`, at each submission; no project file) and `lane_code`
 (a lane of the table may name another release's tree, `code`: the worker checks that lane's tasks against the tree's
-RELEASE.json, `runs_at`, and runs their children from it, so two releases serve a runner side by side).
+RELEASE.json, `runs_at`, and runs their children from it, so two releases serve a runner side by side) and
+`task_release` (a task's spec may name the release that runs it, `release`, spec version 3: the worker reads the
+runner's list of unpacked releases and runs the task's children from the tree it gives that id, worker.py).
 
 Every run record carries `provenance()`: the release (RELEASE.json beside the code, else the git checkout's commit),
 the harness (version and, from an archive, its commit), the engine build the node reported, and the worker settings
@@ -52,8 +54,13 @@ from prove2me_agent.runtime import scaffold as SC
 FORMAT = 1
 PACKAGE_FORMAT = 1
 LAYOUT = "package"
-SPEC_VERSIONS = (2,)
-FEATURES = ("lane_table", "submit_switch", "lane_code")
+SPEC_VERSION = 2  # what a task is posted with
+RELEASE_SPEC_VERSION = 3  # version 2 with `release`, the release that runs the task: an older worker gives it back
+SPEC_VERSIONS = (SPEC_VERSION, RELEASE_SPEC_VERSION)
+FEATURES = ("lane_table", "submit_switch", "lane_code", "task_release")
+# A spec's `release`: an opaque id, never parsed here. The runner's set-up decides what an id names (its list of
+# unpacked releases gives each id a tree).
+RELEASE_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{2,62}")
 SCAFFOLDS: tuple[SC.ScaffoldName, ...] = SC.SCAFFOLDS  # the scaffolds a task may name (its spec and its pins)
 SUBMIT_KIND = "p2m-submit"
 CANARY_KIND = "p2m-v18"  # a model kind of every scaffold: a task queued under it goes to the canary lanes only
@@ -189,7 +196,7 @@ def make(commit: str, ref: str | None = None, date: str | None = None, made_at: 
                 "kind": sc.claim_kind,
                 "kinds": scaffold_kinds(name),
                 "frozen": True,
-                "spec": SPEC_VERSIONS[-1],
+                "spec": SPEC_VERSION,
                 "harness_min": sc.harness_min,
             }
             for name in SCAFFOLDS
@@ -207,7 +214,9 @@ def make(commit: str, ref: str | None = None, date: str | None = None, made_at: 
 class Runs:
     """What a release runs, as a worker's claim rule and pin check read it: this release's (`runs`) or, for a lane on
     another release, that tree's RELEASE.json (`runs_at`). `scaffolds`: each scaffold and the kinds its tasks may be
-    queued and claimed as (its claim kind first)."""
+    queued and claimed as (its claim kind first). `env_key` and `bundles` are a tree's RELEASE.json's (the Lean
+    environment its code uses, the bundle format it reads); None when it names none (and for this release, whose own
+    are `own_env_key` and BUNDLE_FORMAT)."""
 
     commit: str | None
     spec_versions: tuple[int, ...]
@@ -215,6 +224,8 @@ class Runs:
     model_kinds: tuple[str, ...]
     opt_in_kinds: tuple[str, ...]
     harness_min: str
+    env_key: str | None = None
+    bundles: int | None = None
 
 
 @cache
@@ -280,7 +291,7 @@ def runs_at(tree: Path) -> Runs:
         scaffolds[name] = tuple(dict.fromkeys(kinds))
     hm = str(rel.get("harness_min") or "0.0.0")
     version(hm)
-    commit = rel.get("commit")
+    commit, key, bundles = rel.get("commit"), rel.get("env_key"), el.get("bundles")
     return Runs(
         commit=commit if isinstance(commit, str) else None,
         spec_versions=tuple(cast(list[int], vs)),
@@ -288,6 +299,8 @@ def runs_at(tree: Path) -> Runs:
         model_kinds=have,
         opt_in_kinds=opt_in,
         harness_min=hm,
+        env_key=key if isinstance(key, str) and key else None,
+        bundles=bundles if type(bundles) is int else None,
     )
 
 
@@ -315,6 +328,16 @@ def env_key(lake_manifest: Path) -> str:
     from aisathome_harness.lean import pkgsets
 
     return pkgsets.key(Path(lake_manifest).read_text())
+
+
+@cache
+def own_env_key() -> str | None:
+    """The key of the Lean environment this release's code uses (its own lake manifest's); None when it cannot be
+    told (no manifest beside the code, a harness without the key)."""
+    try:
+        return env_key(CODE_ROOT / ENV_MANIFEST)
+    except (OSError, ImportError, ValueError):
+        return None
 
 
 def _sha256(f: Path) -> str:
@@ -505,6 +528,13 @@ def _open(req: urllib.request.Request, timeout: float) -> bytes:  # pragma: no c
         return r.read()
 
 
+def pinned_release(env: Mapping[str, str]) -> Json:
+    """A task that named its release (the worker's P2M_RELEASE_ID for its children): the id and the sha256 of the
+    archive the runner's list gives it, for the record beside the commit; {} for any other task."""
+    rid = env.get("P2M_RELEASE_ID", "").strip()
+    return {"release_id": rid, "archive_sha256": env.get("P2M_RELEASE_SHA256", "").strip() or None} if rid else {}
+
+
 def provenance(env: Mapping[str, str], engine: Json | None = None, rel: Json | None = None) -> Json:
     """The run record's provenance (see the top)."""
     try:
@@ -514,7 +544,7 @@ def provenance(env: Mapping[str, str], engine: Json | None = None, rel: Json | N
     idle = env.get("P2M_SLOT_IDLE_S")
     index = env.get("P2M_STATEMENT_INDEX")
     return {
-        "research": rel or release(),
+        "research": {**(rel or release()), **pinned_release(env)},
         "harness": h,
         "engine": engine or {},
         "worker": {
