@@ -88,6 +88,7 @@ def boot_file(tmp_path: Path, **kw: Any) -> Path:
 def worker(
     tmp_path: Path, boot: Path | None, *, submit: bool = False, client: Client | None = None, **kw: Any
 ) -> tuple[W.Worker, Client, list[str]]:
+    kw.setdefault("commit", OWN)
     logs: list[str] = []
     c = client or Client()
     lt = None
@@ -106,7 +107,6 @@ def worker(
         store=None,
         harness_version="0.4.2",
         boot_release=boot,
-        commit=OWN,
         poll_s=0,
         log=logs.append,
         clock=Clock(),
@@ -286,3 +286,50 @@ def test_cli_worker_returns_the_exit_status(monkeypatch: pytest.MonkeyPatch) -> 
 
     monkeypatch.setattr(W, "build", build)
     assert cli.main(["worker"]) == W.BOOT_EXIT
+
+
+def test_switch_only_on_a_packaged_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A checkout's HEAD (git, clean or not) or a DEPLOYED file is never the runner's boot release: switch off."""
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "RELEASE.json").write_text(json.dumps({"commit": OWN}))
+    assert W.packaged_commit(pkg) == OWN
+    dep = tmp_path / "dep"
+    dep.mkdir()
+    (dep / "DEPLOYED").write_text(OWN + "\n")
+    assert W.packaged_commit(dep) is None
+
+    def checkout(*_a: object, **_k: object) -> Json:  # a clean checkout's HEAD
+        return {"commit": OWN, "source": "git"}
+
+    monkeypatch.setattr(R, "release", checkout)
+    assert W.packaged_commit() is None
+    w, _, logs = worker(tmp_path, boot_file(tmp_path), commit=None)
+    assert w.boot is None or w.boot.path is None
+    assert not w.boot_switch() and any("off" in m for m in logs)
+
+
+def test_exits_at_most_once_per_target(tmp_path: Path) -> None:
+    """A restart that comes back on the same commit (the unit did not start the new tree) does not exit again: no
+    loop, one loud line, and the worker claims on its own release; another target is acted on again."""
+    f = boot_file(tmp_path)
+    w, _, _ = worker(tmp_path, f)
+    assert w.run_forever() == W.BOOT_EXIT
+    assert json.loads((tmp_path / "state" / W.BOOT_MARK).read_text()) == {"target": NEW, "from": OWN}
+    w2, _, logs = worker(tmp_path, f)  # the same state folder, still on OWN
+    assert not w2.boot_switch() and not w2.boot_switch()
+    stuck = [m for m in logs if "BOOT RELEASE NOT TAKEN" in m]
+    assert len(stuck) == 1 and NEW in stuck[0] and OWN in stuck[0]
+    assert w2.exit_status is None and not w2.stopping.is_set()
+    other = "d" * 40
+    boot_file(tmp_path, commit=other)
+    assert w2.boot_switch() and w2.exit_status == W.BOOT_EXIT
+    assert json.loads((tmp_path / "state" / W.BOOT_MARK).read_text()) == {"target": other, "from": OWN}
+
+
+def test_a_worker_on_the_new_commit_is_not_held_by_the_mark(tmp_path: Path) -> None:
+    """After a switch that worked, the mark names the old commit as `from`: a later switch back is acted on."""
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / W.BOOT_MARK).write_text(json.dumps({"target": OWN, "from": NEW}))
+    w, _, _ = worker(tmp_path, boot_file(tmp_path))  # runs OWN now; the file names NEW (a rollback)
+    assert w.boot_switch() and w.exit_status == W.BOOT_EXIT

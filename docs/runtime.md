@@ -295,8 +295,12 @@ A release says its workers read the file with the feature `boot_switch` in its `
 - **What.** When the file says `current` with a commit other than the worker's own release's, the worker logs one line
   (`BOOT RELEASE CHANGED`), claims nothing more and exits with status 75.
   The runner's unit restarts it on that status, from the release now current.
-  A missing or unreadable file, `refused`, an unknown format, the same commit, or a worker whose own commit is not known
-  (a checkout rather than a package): it carries on.
+  A missing or unreadable file, `refused`, an unknown format, the same commit, or a worker that does not run from a
+  packaged release (no `RELEASE.json` beside its code, e.g. a checkout): it carries on.
   The submit worker does the same.
+- **At most once per target.** Before it exits, the worker notes `{"target", "from"}` in `queue/<name>/boot-exit.json`.
+  If it comes back on the same commit with the file still naming the same target (the restart did not start the new
+  tree), it logs `BOOT RELEASE NOT TAKEN` once and carries on, claiming, on its own release, instead of exiting in a
+  loop. A later switch to another commit is acted on again.
 - **Status.** At start each worker writes `queue/<name>/release.json` under `P2M_WORK`, moved into place whole:
   `{"v": 1, "commit": "<its release's commit>", "pid": <its process>, "started": "<UTC time>", "submit": <bool>}`.

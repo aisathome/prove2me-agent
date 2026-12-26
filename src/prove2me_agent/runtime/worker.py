@@ -51,7 +51,10 @@ from and say so in a file (P2M_BOOT_RELEASE, format 1: `{"v": 1, "desired", "com
 it holds no task and no child of its own runs; it reads the file again only when the file changed (`BootRelease`). When
 the file says `current` with a commit other than this worker's release's, the worker logs it, claims nothing more and
 exits with BOOT_EXIT (75), which the unit restarts on the release now current. A missing or unreadable file, `refused`,
-the same commit or a worker whose own commit is not known: it carries on. It never exits with a task held: a held task
+the same commit, or a worker that does not run from a packaged release (RELEASE.json; a checkout's HEAD is never
+switched): it carries on. It exits at most once per target commit: it notes the exit in queue/<name>/boot-exit.json
+first, and a worker that comes back on the same commit for the same target logs BOOT RELEASE NOT TAKEN and carries
+on instead of looping. It never exits with a task held: a held task
 resumes on the tree that claimed it. At start the worker writes its status, queue/<name>/release.json (`{"v": 1,
 "commit", "pid", "started", "submit"}`), for the operator's view of which worker runs which release.
 """
@@ -104,6 +107,7 @@ LANE_KINDS_RE = re.compile(r"[a-z0-9-]+(,[a-z0-9-]+)*")
 LANE_PATH_MAX = 400
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
+BOOT_MARK = "boot-exit.json"  # queue/<name>/: the last exit for a boot release ({"target", "from"}), against a loop
 BOOT_EXIT = 75  # the worker's exit status after the boot release changed: the unit starts it again (on the new tree)
 BOOT_FORMAT = 1
 BOOT_MAX_BYTES = 64 * 1024  # the boot release file is a few hundred bytes; a bigger one is not read
@@ -882,6 +886,14 @@ class BootRelease:
         return None if commit == self.own else commit
 
 
+def packaged_commit(here: Path | None = None) -> str | None:
+    """This code's commit when it runs from a packaged release (RELEASE.json beside it), else None: a checkout's
+    HEAD is never the boot release the runner switches, so the switch stays off there."""
+    r = release.release(here) if here is not None else release.release()
+    c = r.get("commit")
+    return c if r.get("source") == "RELEASE.json" and isinstance(c, str) else None
+
+
 def write_status(state: Path, commit: object, submit: bool, log: Log = stamped, clock: Any = time) -> bool:
     """queue/<name>/release.json, moved into place whole: which release this worker runs. Never raises."""
     doc = {
@@ -945,9 +957,10 @@ class Worker(HW.Worker):
     ) -> None:
         self.work, self.store, self.submit = Path(work), store, submit
         # this worker's release commit (RELEASE.json beside the code) and the runner's boot release file
-        self.commit = commit if commit is not None or not boot_release else release.release().get("commit")
+        self.commit = commit if commit is not None or not boot_release else packaged_commit()
         self.boot = BootRelease(boot_release, self.commit, log) if boot_release else None
         self.exit_status: int | None = None
+        self.boot_stuck: str | None = None
         self.lanes = None if submit else lanes
         self.harness_version = harness_version
         self.reconcile_cmd = reconcile
@@ -1105,8 +1118,9 @@ class Worker(HW.Worker):
         if self.boot is None or self.stopping.is_set() or not self.idle():
             return False
         want = self.boot.due()
-        if want is None:
+        if want is None or self.boot_exited_before(want):
             return False
+        self.mark_boot_exit(want)
         self.log(
             f"BOOT RELEASE CHANGED: the runner's boot release is now commit {want}, this worker runs"
             f" {self.commit}; idle with no task held, so it stops claiming and exits {BOOT_EXIT} to restart on it"
@@ -1114,6 +1128,38 @@ class Worker(HW.Worker):
         self.exit_status = BOOT_EXIT
         self.stopping.set()
         return True
+
+    def boot_exited_before(self, want: str) -> bool:
+        """True when this worker already exited for `want` from the commit it still runs: the restart did not start
+        the new tree (the unit's path, a failed switch), so a second exit would only loop. Logged loudly once per
+        target; it then carries on, claiming, on its own release."""
+        try:
+            m = json.loads((self.state / BOOT_MARK).read_text())
+        except (OSError, ValueError):
+            return False
+        if not isinstance(m, dict):
+            return False
+        m = cast(Json, m)
+        if m.get("target") != want or m.get("from") != self.commit:
+            return False
+        if self.boot_stuck != want:
+            self.boot_stuck = want
+            self.log(
+                f"BOOT RELEASE NOT TAKEN: this worker exited once to restart on commit {want} and came back on"
+                f" {self.commit}; not exiting again, carrying on on its own release (check the runner's boot switch)"
+            )
+        return True
+
+    def mark_boot_exit(self, want: str) -> None:
+        """Remember the exit (queue/<name>/boot-exit.json, moved into place whole) before it happens. Never raises."""
+        f = self.state / BOOT_MARK
+        tmp = f.with_name(f".{BOOT_MARK}.{os.getpid()}.tmp")
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps({"target": want, "from": self.commit}) + "\n")
+            tmp.replace(f)
+        except OSError as e:
+            self.log(f"boot release: could not write {f} ({type(e).__name__}); exiting anyway")
 
     def step(self) -> bool:
         if self.boot_switch():
