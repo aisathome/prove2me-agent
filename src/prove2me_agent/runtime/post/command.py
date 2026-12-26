@@ -32,6 +32,7 @@ and says so in a `note:` line for each.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import sys
@@ -255,7 +256,7 @@ def shared_leaves(o: Options, trial: str, tasks: list[Json], services: Services,
     --allow-shared-leaves."""
     try:
         listed = services.tasks()
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:  # a response cut short is HTTPException
         why = f"the gateway's task list was not read ({type(e).__name__}: {e}), so the open trials' leaves are unknown"
         if not (o.dry_run or o.allow_shared_leaves):
             raise SystemExit(f"post (nothing posted): {why}") from None

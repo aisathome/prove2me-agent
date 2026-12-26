@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import http.client
 import io
 import json
 import subprocess
@@ -313,6 +314,7 @@ class FakeApi:
         self.taken_on_get: set[str] = set()  # another poster makes these between the list and the create
         self.taken_on_put: set[str] = set()  # ... or between the GET and the PUT (412)
         self.hide_tasks = False
+        self.fail_get: set[str] = set()  # campaigns whose GET answers 503
         self._keyed = keyed
         self.clock = T0
 
@@ -364,6 +366,8 @@ class FakeApi:
             self.priority[cid] = int((body or {}).get("priority") or 0)
             return 200, {"priority": {"priority": self.priority[cid], "source": "p2m"}}
         if method == "GET":
+            if cid in self.fail_get:
+                return 503, {"error": "unavailable"}
             if cid in self.taken_on_get:
                 self.taken_on_get.discard(cid)
                 self._other(cid)
@@ -411,6 +415,7 @@ class Env:
         self.runs = 0
         self.recorded: list[Path] = [w.recorded()]  # what the injected checker answers (a run that posts is live)
         self.before_post: Callable[[PC.Options], None] | None = None  # another poster, right before ours checks
+        self.list_down_in_real_post = False  # the task list cannot be read by a real post
 
     def select(self, argv: list[str]) -> int:
         """The selection with an injected checker: a run that posts rechecks live, so the test answers its rechecks
@@ -426,9 +431,14 @@ class Env:
             queue=lambda: self.queue,
             store=lambda: self.store,
             campaigns=lambda: self.api,
-            tasks=lambda: list(self.api.tasks),  # the gateway's list as it is now (the run read it earlier)
+            tasks=lambda: self.listed(o),  # the gateway's list as it is now (the run read it earlier)
         )
         return PC.run(o, sv)
+
+    def listed(self, o: PC.Options) -> list[Json]:
+        if self.list_down_in_real_post and not o.dry_run:
+            raise http.client.IncompleteRead(b"")
+        return list(self.api.tasks)
 
     def args(self, **kw: Any) -> R.Args:
         self.runs += 1
@@ -1294,6 +1304,47 @@ def test_a_leaf_taken_after_the_campaign_was_created_voids_it(env: Env) -> None:
     c = env.api.campaigns["t36"]
     assert c["status"] == "finished" and c["labels"]["voided"] == "run1" and rep["voided"] == ["t36"]
     assert ("POST", "/tasks") not in env.api.calls  # no task of it: no trial with holes
+
+
+def test_a_campaign_that_cannot_be_voided_is_an_error(env: Env) -> None:
+    take_a_leaf(env, real_only=True)
+    taker = env.before_post
+    assert taker is not None
+
+    def hook(o: PC.Options) -> None:
+        taker(o)
+        if not o.dry_run:
+            env.api.fail_get.add("t36")  # the void's fresh GET fails
+
+    env.before_post = hook
+    code, rep = env.run()
+    assert code == 1 and rep["decision"] == "error", rep
+    assert "campaign t36 was not voided" in rep["reason"] and "it stays preparing" in rep["reason"]
+    assert env.api.campaigns["t36"]["status"] == "preparing" and rep["post"]["not_voided"] == "t36"
+
+
+def test_a_task_list_a_real_post_cannot_read_voids_the_campaign(env: Env) -> None:
+    env.list_down_in_real_post = True  # the dry run read it; the real post's read is cut short
+    code, rep = env.run()
+    assert code == 1 and rep["decision"] == "error", rep
+    assert "the gateway's task list was not read (IncompleteRead" in rep["reason"]
+    assert "campaign t36 voided" in rep["reason"] and rep["voided"] == ["t36"]
+    c = env.api.campaigns["t36"]
+    assert c["status"] == "finished" and c["labels"]["voided"] == "run1"
+    assert ("POST", "/tasks") not in env.api.calls
+
+
+def test_a_voided_campaigns_bundle_is_no_earlier_trials_selection(env: Env) -> None:
+    take_a_leaf(env, real_only=True)
+    assert env.run()[1]["voided"] == ["t36"]  # its root bundle was stored before the refusal
+    key = env.api.campaigns["t36"]["labels"]["bundle"]
+    assert env.store.get_or_none(key) is not None
+    env.before_post = None
+    code, rep = env.run(dry_run=True)
+    assert code == 0 and rep["trial"] == "t91", rep  # above t90, the trial that took the leaf
+    out = env.w.tmp / "run2"
+    assert not (out / "bundles" / hashlib.sha256(key.encode()).hexdigest()[:16]).exists()
+    assert "selections_from_bundles" not in rep
 
 
 def test_a_selection_that_took_a_held_leaf_is_an_error(env: Env) -> None:
