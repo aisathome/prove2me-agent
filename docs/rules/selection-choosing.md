@@ -46,7 +46,7 @@ Every rule above leaves out a reading with false-statement risk: the backlog, th
 fill and the creator-yield count.
 A disproof selection is the one exception, and it is a trial of its own: it never mixes its leaves into the fill above.
 
-- off unless `selection.disproof_lane` is true; off, every selection is as it was, a checked `false_risk` reading in the
+- off unless `selection.disproof_lane` is true; off, no selection takes a `false_risk` reading, a checked one in the
   catalog included
 
   Why: a statement believed false has no proof to find; only a selection made to disprove it may take it

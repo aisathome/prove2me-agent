@@ -5,19 +5,18 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
 ## Runtime rules
 
-Every rule the proving runtime applies to a prove2me task under scaffold v22, with the reason for it.
-The numbers are in one place, v22's *declaration* (`p2m-runtime scaffold show v22`:
-`src/prove2me_agent/runtime/data/scaffold-root.json`, which v22 changes nothing of); the rule column names the key.
+Every rule the proving runtime applies to a prove2me task, with the reason for it.
+The running scaffolds are v22, v27, v28 and v29.
+A rule with no scaffold named holds for all four, with the numbers of the root declaration
+(`src/prove2me_agent/runtime/data/scaffold-root.json`, which v22 is unchanged); "v27+" marks a rule of v27, v28 and v29
+that v22 declares off, and [scaffolds](scaffolds.md) lists what each scaffold changes.
+`p2m-runtime scaffold show <scaffold>` prints a scaffold's resolved declaration; each rule names its key.
 The declaration is complete: every key is required, an unknown key is refused, and nothing in the code supplies a value
 it lacks.
 A leaf is proved in parts: an *outline* task writes the proof's plan as lemmas proved by `sorry`, each lemma becomes a
 *hole* task, the gaps that cannot be cut out go to one *in-place* (rest) task, and an *assembly* puts the proved parts
 together.
 Round 1 is a task's main model session; a *fix round* is a short session after it, started from our check's verdict.
-
-The texts, the contract, the session, its watches, the rounds and the check are in this package now (`templates.py`,
-`prompts.py`, `scaffold.py`, `spec.py`, `session.py`, `watches.py`, `rounds.py`, `check/`, the outline's part of
-`holes/`); the leaf's decisions are named here by the module that will hold them.
 
 ## The contract (`spec.py`, `scaffold.py`, `templates.py`)
 
@@ -46,9 +45,9 @@ The texts, the contract, the session, its watches, the rounds and the check are 
 
   Why: a key added to every shipped file was an edit of every shipped scaffold
 
-- a scaffold no lane runs is retired (`scaffold.RETIRED`: v23 to v26): its declaration, the texts only it pins, its
-  tests and its expected files are deleted, and so is every feature no running scaffold turns on, with its schema key (a
-  test fails on a switch every running scaffold declares off).
+- a scaffold no lane runs is retired (`scaffold.RETIRED`): its declaration, the texts only it pins, its tests and its
+  expected files are deleted, and so is every feature no running scaffold turns on, with its schema key (a test fails on
+  a switch every running scaffold declares off).
   A spec, plan or claimed task that names a retired scaffold is refused with a message that says it is retired; old
   records that name one are still read (the summary, the task list, reconcile, the ledger's rule lines)
 
@@ -74,8 +73,7 @@ The texts, the contract, the session, its watches, the rounds and the check are 
 - `data/prompts/` holds only files a shipped scaffold pins: when a scaffold retires, the files no remaining scaffold
   pins are deleted (a test fails on an unpinned file)
 
-  Why: the folder is what the live scaffolds send, not an archive; history is in git and in the research runtime's
-  records
+  Why: the folder is what the live scaffolds send, not an archive; history is in git
 
 - the outline gate's least number of steps is the spec's `outline_min_holes`
 

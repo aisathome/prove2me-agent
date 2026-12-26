@@ -5,11 +5,12 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
 ## Posting a trial (`post/`)
 
-- a plan is posted only when the trial's settings file (the research layout's `trials/tN.json`, or the selection's own
-  settings file) carries an approval line (`approved`) and the plan is made from it: the plan's settings as the file's
+- a plan is posted only when the trial's settings file (`trials/tN.json`, or the selection's own settings
+  file) carries an approval line (`approved`) and the plan is made from it: the plan's settings as the file's
   `plan`, its scaffold, case cap and pins the default lane's (or a split's arm's, its blocks marked with the arm) or the
   moderate-hard leaves'; no block or lane entry may set an approved setting to another value, and a block's own case cap
-  may only be tighter; a trial before 21 and any bench but a paired run's (next row) are refused
+  may only be tighter; a trial numbered below 21 (which has no settings file) and any bench but a paired run's (next
+  row) are refused
 
   Why: what runs is what was approved; a plan made before the settings changed would run something else under the same
   approval
@@ -57,6 +58,13 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
   Why: the reserve would refuse to fund more than the cap; posting a task it cannot fund wastes a claim
 
+- the cut is the runtime's own (`holes.budget.clamp`), so the poster and the runtime cut a task alike; with
+  `post.cut_keeps_plan_caps` on, it keeps the plan's caps in `leaf_caps`, and the outline's children start from those;
+  off (v22 to v29), they start from the cut caps; the first outline's own caps are the same either way
+
+  Why: a child of a cut outline would otherwise inherit the cut, and at a 2.0 GPU-h cap a step task loses round-1
+  minutes it would have had as the child of an uncut outline
+
 - a leaf whose first prompt or definitions the gateway would take for personal data is left out (unless `--allow-pii`),
   and a selection that holds such a leaf is not published while another of its leaves is posted
 
@@ -73,6 +81,14 @@ Part of the [rules](../../RULES.md), which list every area's file.
   Why: a comparison of two scaffolds within one trial, on leaves drawn alike; the split is part of what was approved,
   and the same plan always gives the same split
 
+- under a scaffold whose caps count tokens (v28+), every model task gets the public label `budget_tokens`: its funded
+  cap (round 1, the fix rounds that fit in its reserve, an outline's pre-check) in completion tokens, set at creation
+  and again when the leaf's reserve cuts a child's caps (`budget_label.py`); v22 and v27 tasks get none, and a refusal
+  states a case cap in GPU-h with its tokens beside it
+
+  Why: a public view sets the task's live completion tokens against its cap; the value depends on the spec alone, so a
+  repeated create carries the same labels
+
 - every task's spec passes `spec.check` before anything is sent; one failure posts nothing
 
   Why: a poster can never queue a task the runners would refuse
@@ -83,11 +99,11 @@ Part of the [rules](../../RULES.md), which list every area's file.
   exempt, and `--allow-shared-leaves` posts them anyway for a paired design, with a note for each
 
   Why: a leaf runs in one trial at a time; in two running trials it takes compute twice and counts in both, while the
-  first trial's failure is not final yet. Refusing only part of a plan would leave a trial with holes. Two posts within the list's few seconds of caching
-  can both pass: closing that needs the gateway
+  first trial's failure is not final yet. Refusing only part of a plan would leave a trial with holes.
+  Known gap: two posts within the list's few seconds of caching can both pass; closing it needs the gateway
 
-- each selection the tasks use goes to the store as a trial bundle (the research format, byte for byte; id = sha256 of
-  the tar; the manifest written last, never rewritten) before the tasks
+- each selection the tasks use goes to the store as a trial bundle (id = sha256 of the tar; the manifest written last,
+  never rewritten) before the tasks
 
   Why: a runner fetches the leaf's files by hash, so it runs the selection the task was posted with
 

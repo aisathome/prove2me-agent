@@ -27,15 +27,15 @@ The texts have their snapshots; these rules give the time and rounds the same re
 - an invariant holds for every running scaffold (`tests/unit/test_runtime_budget_table.py`): no minutes funded for
   rounds the task's round plan never runs
 
-  Why: a scaffold shipped with minutes kept for fix rounds it no longer ran
+  Why: minutes kept for rounds that never run are taken from the leaf's budget and buy nothing
 
 - every running scaffold decides the recorded tasks as the committed digests say
   (`tests/expected/runtime-after-decisions.json`, `tests/expected/runtime-rounds.json`); a later scaffold's tasks funded
   otherwise than the scaffold before it, in their caps, their reserve or the rounds they give, are in a committed report
   (`tests/expected/runtime-budget-<from>-<to>.txt`), not explained away
 
-  Why: a change that moves a running scaffold's decisions shows in review; the replay once counted every budget
-  difference as explained, and showed none of them
+  Why: a change that moves a running scaffold's decisions shows in review, task by task, instead of being counted as
+  explained
 
 - no recorded proving task may go uncreated where the scaffold before created it, or get fewer usable minutes, a shorter
   round 1 or fewer rounds than its proof used (`proof_losses`), and no new stop may end the path of a recorded leaf
@@ -54,32 +54,26 @@ The texts have their snapshots; these rules give the time and rounds the same re
   GPU-h or in proofs per leaf, is above 0.9 (the same posterior draws and random numbers for both); a failing verdict
   stands only with a reasoned override in `simulate.json`
 
-  Why: the budget table shows the minutes a task gets, not what they buy: a scaffold that cut round 1 from 110 to 50
-  minutes and replaced fix rounds by one continuation lost most of its first tries in a trial, a loss the recorded rates
-  (first steps at 40 minutes or less proved 1 in 6, fix rounds after a compile error 1 in 2) predicted.
+  Why: the budget table shows the minutes a task gets, not what they buy; the recorded rates (first steps at 40 minutes
+  or less proved 1 in 6, fix rounds after a compile error 1 in 2) show that a shorter round 1 or fewer fix rounds loses
+  first tries.
   The simulator cannot see a text or a model change: those still need a trial
-
-- a v28 attempt's status record carries `used_tokens` and `budget_tokens`, which the gateway accepts from the release
-  that added them (aisathome/aisathome#295); an older gateway refuses an attempt with a field it does not know (HTTP
-  400). v28 is released only where the gateway accepts them; v22 to v27 never send them
-
-  Why: a refused status record loses the attempt's record on the project's page
 
 ## Messages (`prompts.py`, `data/prompts/`)
 
 - every message is rendered from its templates with exactly their fields, and carries the id its scaffold gives that
-  kind (`messages`, the research runtime's id for the same text)
+  kind (`messages`)
 
-  Why: the record of a session says which text the model read, comparably across the two runtimes
+  Why: the record of a session says which text the model read
 
 - every message kind of every role has a committed snapshot (`tests/snapshots/__snapshots__/test_runtime_prompts/`)
 
   Why: a change to a text shows in review as the words the model will read
 
-- the prompts are byte-identical to the research runtime's v22 texts for the recorded tasks in the test corpus
+- v22's prompts are byte-identical to the texts its recorded tasks in the test corpus read
   (`tests/regression/test_runtime_v22.py`)
 
-  Why: the move must not change the experiment; an intended change is a new text in a new scaffold
+  Why: a scaffold runs the experiment it was measured with; an intended change is a new text in a new scaffold
 
 - the prompts say that a recursive helper must be `noncomputable def`, and that `omega` and `decide` need no import
 

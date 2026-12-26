@@ -53,9 +53,8 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
   Why: the model must know its work is still in the files and why it stopped
 
-- the sandbox resolves code hosts and prove2me's own site (`prove2.me`, `www.prove2.me`, and the older `prove2me.com`
-  names) to nothing (`session.SINKHOLE`); research v22 listed only `prove2me.com`, the one intended difference in what a
-  session is set up with
+- the sandbox resolves code hosts and prove2me's own site (`prove2.me`, `www.prove2.me`, and the `prove2me.com`
+  names) to nothing (`session.SINKHOLE`)
 
   Why: the model must not look up a submitted proof; the sandbox's only way out is the forwarder to the model gateway,
   so this is defence in depth
@@ -73,11 +72,15 @@ Part of the [rules](../../RULES.md), which list every area's file.
   on the switch (`tests/unit/test_knowledge_direct.py` runs the script both ways on the recorded builds), so the mount
   keeps its name and a task's `p2m_check_sha256` tells the scripts apart
 
-- From v27 (off in v22): the harness's raw wall-clock ceiling becomes a hang guard (`active_ceiling.backstop`, 8 x the
-  round's cap); the time cap counts the session's step time (model and tools), so queue wait never ends a round
-  (`active_ceiling`)
+- the awake ceiling (`active_ceiling`, `session.awake_ceiling`): v22: the harness's ceiling on awake time is 3 x the
+  round's time cap (`factor` 3), queue wait included.
+  v27+: the queue wait before each step's first chunk is left out (`exclude_queue`), so the time cap, which counts the
+  session's step time (model and tools), binds first and queue wait never ends a round; the harness's raw awake ceiling
+  is only a hang guard, `backstop` x the cap: 8 in v27, 4 in v28 and v29 (the same 8 x the budget-minutes, on top of
+  their 2 x time backstop)
 
-  Why: most of a task's wall time is the model queue at trial load; rounds were cut with most of their minutes unused
+  Why: most of a task's wall time is the model queue at trial load; a ceiling that counts the queue cuts rounds with
+  most of their minutes unused
 
 ## The outline task (`watches.py`, `session.py`, `check/outline.py`)
 
@@ -123,7 +126,7 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
   Why: there is nothing left to split
 
-- From v27 (off in v22): each lemma must restate every leaf hypothesis on its variables, and every `set ... with`
+- v27+ (off in v22): each lemma must restate every leaf hypothesis on its variables, and every `set ... with`
   equation it depends on; one that drops one sends the outline back for one fix round naming them (`hyp_carry`, once per
   outline task).
   A text sent back and resubmitted unchanged in a later round, and any text in the task's last round, is accepted
@@ -164,7 +167,7 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
   Why: a counterexample in `Type` must be lifted, and a new type in the negation file is refused by our check
 
-- From v27 (off in v22): a hole task's `FALSE:` claim is read anywhere in NOTES.md (a `Verdict: FALSE` line, a bold
+- v27+ (off in v22): a hole task's `FALSE:` claim is read anywhere in NOTES.md (a `Verdict: FALSE` line, a bold
   `**FALSE**`), not only on its first line (`false_claim_notes`)
 
   Why: a compaction rewrites the notes and buries the first-line claim; the false-exit then never fires
@@ -185,7 +188,6 @@ Part of the [rules](../../RULES.md), which list every area's file.
   Why: the model is stuck on the same gaps
 
 - a hole or in-place task whose last verdict is our check's error is not scored, even after an unchanged fix round
-  (research v22 relabelled that case `no-progress`: an intended difference)
 
   Why: our check failed, not the model
 

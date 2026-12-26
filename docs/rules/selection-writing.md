@@ -27,8 +27,8 @@ expected and every leaf at its extension at most, against the bench budget (2,70
 GPU-h at 3,000 a model-minute).
 A scaffold that counts completion tokens (`budget_unit`) gets its caps in tokens: the case cap, still written in GPU-h,
 is read as GPU-h x 60 budget-minutes of its tokens a minute, with the extension and the time backstop on the model's own
-time (2.0 GPU-h under v28: 360,000 tokens, 630,000 with the extension, at most 4.0 GPU-h of model time, 7.0 with the
-extension), and a trial with such a lane is compared with the bench budget in tokens.
+time (2.0 GPU-h under v28 and v29: 360,000 tokens, 630,000 with the extension, at most 4.0 GPU-h of model time, 7.0
+with the extension), and a trial with such a lane is compared with the bench budget in tokens.
 The approval would otherwise be read in GPU-h while the leaves spend tokens.
 A minute scaffold keeps its GPU-h wording; `p2m-runtime post --dry-run` prints the same compute for a plan.
 
@@ -67,7 +67,7 @@ A minute scaffold keeps its GPU-h wording; `p2m-runtime post --dry-run` prints t
   Why: two closes started together would both pass the check and overwrite each other's counts; settings paired with
   another trial's run would fold the wrong trial and block the right one
 
-- a state with no record (written before the record existed) takes the next fold and starts the record with it; trials
-  folded into it earlier are not guarded
+- a state with no record takes the next fold and starts the record with it; trials folded into it earlier are not
+  guarded
 
-  Why: an existing state must keep working, and its earlier folds cannot be reconstructed reliably
+  Why: such a state must keep working, and its earlier folds cannot be reconstructed reliably

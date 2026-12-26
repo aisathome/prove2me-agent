@@ -31,7 +31,8 @@ p2m-replenish run --policy POLICY.json (--catalog CATALOG | --catalog-from-store
    not leaves), the leaves finished per hour over the last 6 hours, and the GPU slots online now times a per-slot rate
    learned over the last 72 hours (`/v1/stats/pressure`; a prior of 0.2 with too little data).
    The rate is the larger of the two, so more nodes count at once; it posts when the open leaves would last less than
-   `lead_h`, never above `max_open_trials` unfinished trials or `max_posts_per_day` posts.
+   `lead_h` (with no rate at all: when fewer than `fallback_factor` x the slots online, at least 1, are open; with no
+   open leaf, always), never above `max_open_trials` unfinished trials or `max_posts_per_day` posts in 24 hours.
    A queue bound by capacity is reported, not a reason to post sooner.
    An explicit `science_slots: 0` is no science capacity (the total slots count only when the field is absent).
 5. **Select.** `p2m-select auto` in the same run, under the policy's rules, into `root-tN-<run id>`; a short selection
@@ -43,7 +44,7 @@ p2m-replenish run --policy POLICY.json (--catalog CATALOG | --catalog-from-store
    The snapshot is recorded in `replenish.json` and `auto.json` (`catalog_store`: sha256, published_at, age_h).
    When the snapshot holds the selection's other inputs (`catalog-publish --registry --selections --taken-seed`),
    each one the run was not given comes from it: `--registry`, `--selections` (the replenisher's own earlier
-   selections from their bundles are added as before), and the seed unless `--taken-seed` or `--state` is given.
+   selections from their bundles are added to it), and the seed unless `--taken-seed` or `--state` is given.
    `replenish.json` lists them in `catalog_store.inputs.used`.
    A host without the catalog's repository therefore runs `p2m-replenish run --policy POLICY.json --catalog-from-store
    --out DIR [--cache DIR]`.
