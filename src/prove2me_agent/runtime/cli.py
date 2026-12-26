@@ -216,7 +216,6 @@ def cmd_post(a: argparse.Namespace) -> int:
         show_spec=a.show_spec,
         json_out=a.json,
         kind=kind,
-        only=tuple(x.strip() for x in (a.only or "").split(",") if x.strip()),
         policy=a.policy,
     )
     return PC.run(o, PC.Services.from_env(os.environ))
@@ -539,7 +538,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--kind", help="queue and pin every task as this kind (a lane's claim kind, e.g. the canary kind p2m-v18)"
     )
-    p.add_argument("--only", help="post these leaves' tasks only (a smoke set): leaf ids or names, comma-separated")
     p.add_argument(
         "--policy", type=Path, help="a standing policy (p2m-replenish-policy/1) in place of the trial file's approval"
     )
