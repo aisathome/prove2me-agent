@@ -803,7 +803,7 @@ def post(tmp_path: Path, **kw: Any) -> tuple[list[Json], list[str]]:
     def fail() -> Any:
         raise AssertionError("a dry run reaches no service")
 
-    assert PC.run(o, PC.Services(queue=fail, store=fail, campaigns=fail), lines.append) == 0
+    assert PC.run(o, PC.Services(queue=fail, store=fail, campaigns=fail, tasks=list), lines.append) == 0
     return json.loads(out.read_text()), lines
 
 

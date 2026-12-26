@@ -218,6 +218,7 @@ def cmd_post(a: argparse.Namespace) -> int:
         kind=kind,
         release=a.release,
         policy=a.policy,
+        allow_shared_leaves=a.allow_shared_leaves,
     )
     return PC.run(o, PC.Services.from_env(os.environ))
 
@@ -546,6 +547,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument(
         "--policy", type=Path, help="a standing policy (p2m-replenish-policy/1) in place of the trial file's approval"
+    )
+    p.add_argument(
+        "--allow-shared-leaves",
+        action="store_true",
+        help="post leaves that another open trial holds (a paired design); each is named in a note",
     )
     p.set_defaults(fn=cmd_post)
     p = sub.add_parser("trial", help="write a trial's posting files (post/trialwrite.py)")

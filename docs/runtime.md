@@ -34,7 +34,15 @@ The overview, the commands and the configuration are in the [README](../README.m
   checked against the contract before anything is sent, the selections published as trial bundles; the tasks and the
   bundles are byte for byte the research poster's (`tests/unit/test_runtime_post.py`).
   The plan, the settings file, the selections and the leaf registry are read from the folder given (`--root`), never
-  from this repository;
+  from this repository.
+  A leaf that another open trial holds refuses the whole post before anything is written (no bundle, task or
+  campaign), naming each leaf and the trial; a dry run refuses the same way (`post/busy.py`). A trial is open while it
+  has a queued or leased task of a leaf (a `p2m-submit` task is no leaf's), and it holds every leaf it has a task of,
+  by the `trial` and `leaf` labels, as read from the gateway's public task list; the plan's own trial, a trial with no
+  open task and the plan's calibration leaf (its calibration block's, whatever the id) are exempt.
+  `--allow-shared-leaves` posts them anyway, for a paired design (a `note:` line names each). Known gap: the list is a
+  cached snapshot and the check is not one step with the creates, so two posts within a few seconds can both pass;
+  closing it needs the gateway to refuse the second;
 - the **trial writer** (`post/trialwrite.py`, `p2m-runtime trial write`): a trial's posting files written into that
   folder from a write file (`data/trial-write.schema.json`): the selection of its new leaves (`raw/<folder>/
   selection.json` and the `mirror/` of their statements and definition closures), its settings file and plans as given,

@@ -9,11 +9,12 @@ the same bytes."""
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -25,6 +26,7 @@ from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import tasks as TK
 from prove2me_agent.runtime.post import approval as A
 from prove2me_agent.runtime.post import bundle as B
+from prove2me_agent.runtime.post import busy as BZ
 from prove2me_agent.runtime.post import campaign as C
 from prove2me_agent.runtime.post import command as PC
 from prove2me_agent.runtime.post import plan as P
@@ -95,14 +97,14 @@ def opts(plan: Path, **kw: Any) -> PC.Options:
 
 
 def services(q: FakeQueue, st: DirStore, gw: FakeCampaigns) -> PC.Services:
-    return PC.Services(queue=lambda: q, store=lambda: st, campaigns=lambda: gw)
+    return PC.Services(queue=lambda: q, store=lambda: st, campaigns=lambda: gw, tasks=list)
 
 
 def no_services() -> PC.Services:
     def fail() -> Any:
         raise AssertionError("a dry run or a refused post reaches no service")
 
-    return PC.Services(queue=fail, store=fail, campaigns=fail)
+    return PC.Services(queue=fail, store=fail, campaigns=fail, tasks=list)
 
 
 def edit(path: Path, change: Callable[[Json], object]) -> None:
@@ -988,3 +990,121 @@ def test_a_pairing_without_benches_is_not_checked_for_a_trials_own_plan(tmp_path
     note = {"candidate": None, "bench": "bench-t35-v27", "why": "synthetic"}
     edit(root / "trials" / "t35.json", lambda d: d["lanes"]["default"].update(paired=note))
     assert A.unapproved(P.load(root / "plans" / "t35.json"), root / "trials" / "t35.json") is None
+
+
+# ----------------------------------------------------------------------------- leaves other open trials hold
+
+HELD = "p2m-35ed0b"  # a leaf of t35-mh
+CALIBRATION = "p2m-a6ee9d"  # t35.json's calibration block's leaf
+
+
+def listed(tid: str, trial: str, leaf: str, state: str = "queued", **kw: Any) -> Json:
+    return {"id": tid, "state": state, "labels": {"trial": trial, "leaf": leaf}, **kw}
+
+
+def held_services(tasks: list[Json]) -> tuple[PC.Services, list[str]]:
+    """Services whose queue, store and campaigns must not be reached, and the gateway's task list `tasks`."""
+    reached: list[str] = []
+
+    def fail() -> Any:
+        reached.append("a service")
+        raise AssertionError("a refused post reaches no service")
+
+    return PC.Services(queue=fail, store=fail, campaigns=fail, tasks=lambda: list(tasks)), reached
+
+
+def test_a_leaf_another_open_trial_holds_refuses_the_whole_post_and_the_dry_run(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    plan = root / "plans" / "t35-mh.json"
+    tasks = [
+        listed("t40-p2m-35ed0b-s2", "t40", HELD),  # a retried outline: the same leaf
+        listed("t40-p2m-35ed0b-s1", "t40", HELD, "failed"),
+        listed("t41-p2m-2ae16f-s1", "t41", "p2m-2ae16f", "done"),  # finished, but t41 still runs another leaf
+        listed("t41-p2m-ffffff-s1", "t41", "p2m-ffffff", "leased"),
+    ]
+    sv, reached = held_services(tasks)
+    for dry in (False, True):
+        with pytest.raises(PC.SharedLeaves) as e:
+            PC.run(opts(plan, dry_run=dry), sv, lambda _: None)
+        assert e.value.held == {HELD: ["t40"], "p2m-2ae16f": ["t41"]}
+        msg = str(e.value.code)
+        assert msg.startswith("post (nothing posted): 2 leaves of t35 are in other open trials: ")
+        assert f"{HELD} (t40), p2m-2ae16f (t41)" in msg and "--allow-shared-leaves" in msg
+    assert reached == []  # no bundle, no task, no campaign
+
+
+@pytest.mark.parametrize(
+    "tasks",
+    [
+        [listed("t40-p2m-35ed0b-s1", "t40", HELD, "failed")],  # a trial with no open task: its leaves are free
+        [listed("t35-p2m-35ed0b-s1", "t35", HELD)],  # the plan's own trial (a repeat post)
+        [  # a submit task is no leaf's: it waits on prove2me, so it keeps no trial open
+            listed("t40-p2m-35ed0b-s1", "t40", HELD, "done"),
+            listed("t40-p2m-35ed0b-submit-0a1b", "t40", HELD, kind="p2m-submit", role="submit"),
+        ],
+        [listed("t40-p2m-0a0a0a-s1", "t40", "p2m-0a0a0a")],  # another leaf
+    ],
+)
+def test_leaves_no_other_open_trial_holds_post(tmp_path: Path, tasks: list[Json]) -> None:
+    root = copy_root(tmp_path)
+    q, st, gw = FakeQueue(), DirStore(tmp_path / "store"), FakeCampaigns()
+    sv = PC.Services(queue=lambda: q, store=lambda: st, campaigns=lambda: gw, tasks=lambda: list(tasks))
+    assert PC.run(opts(root / "plans" / "t35-mh.json", dry_run=False), sv, lambda _: None) == 0
+    assert len(q.tasks) == 20
+
+
+def test_the_calibration_leaf_is_shared_by_every_trial(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    q, st, gw = FakeQueue(), DirStore(tmp_path / "store"), FakeCampaigns()
+    tasks = [listed("t34-p2m-a6ee9d-s1", "t34", CALIBRATION, "leased")]
+    sv = PC.Services(queue=lambda: q, store=lambda: st, campaigns=lambda: gw, tasks=lambda: list(tasks))
+    assert PC.run(opts(root / "plans" / "t35.json", dry_run=False), sv, lambda _: None) == 0
+    assert list(q.tasks) == ["t35-p2m-a6ee9d-s1"]
+    # the exemption is the plan's calibration block, not the id: the same leaf in another block is held
+    edit(root / "plans" / "t35.json", lambda d: d["blocks"][0].update(group="cal-other", lane="default"))
+    got, cal = BZ.plan_leaves(P.tasks(P.load(root / "plans" / "t35.json"), root).tasks)
+    assert got == [CALIBRATION] and cal == set()
+    assert BZ.held(tasks, "t35", got, exempt=cal) == {CALIBRATION: ["t34"]}
+
+
+def test_allow_shared_leaves_posts_them_and_says_so(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    q, st, gw = FakeQueue(), DirStore(tmp_path / "store"), FakeCampaigns()
+    tasks = [listed("bench-t35-v27-p2m-35ed0b-s1", "bench-t35-v27", HELD)]
+    sv = PC.Services(queue=lambda: q, store=lambda: st, campaigns=lambda: gw, tasks=lambda: list(tasks))
+    lines: list[str] = []
+    o = opts(root / "plans" / "t35-mh.json", dry_run=False, allow_shared_leaves=True)
+    assert PC.run(o, sv, lines.append) == 0
+    assert len(q.tasks) == 20
+    assert f"note: --allow-shared-leaves: {HELD} is also in open trial bench-t35-v27 (posted anyway)" in lines
+
+
+def test_a_task_list_that_cannot_be_read_refuses_a_post_and_is_a_note_in_a_dry_run(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    plan = root / "plans" / "t35-mh.json"
+
+    def down() -> list[Json]:
+        raise OSError("gateway down")
+
+    sv = dataclasses.replace(no_services(), tasks=down)
+    with pytest.raises(
+        SystemExit, match=r"post \(nothing posted\): the gateway's task list was not read .*gateway down"
+    ):
+        PC.run(opts(plan, dry_run=False), sv, lambda _: None)
+    lines: list[str] = []
+    assert PC.run(opts(plan), sv, lines.append) == 0
+    assert any(
+        x.startswith("note: the gateway's task list was not read") and x.endswith("a real post refuses") for x in lines
+    )
+
+
+def test_the_command_line_takes_allow_shared_leaves(monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = FIXTURE / "root" / "plans" / "t35-mh.json"
+
+    def one(env: Mapping[str, str]) -> list[Json]:
+        return [listed("t40-p2m-35ed0b-s1", "t40", HELD)]
+
+    monkeypatch.setattr(BZ, "public_tasks", one)
+    with pytest.raises(PC.SharedLeaves):
+        cli.main(["post", str(plan), "--dry-run", "--no-bundle"])
+    assert cli.main(["post", str(plan), "--dry-run", "--no-bundle", "--allow-shared-leaves"]) == 0

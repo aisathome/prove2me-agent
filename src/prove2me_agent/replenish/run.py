@@ -33,6 +33,12 @@
 A bundle under BUNDLE_PREFIX that the store gives but that does not unpack (not gzip, cut short, not a tar) ends the
 run with `error`, naming its key: a content-addressed bundle that is damaged needs a look, it is not a gap to skip.
 
+A leaf of the plans that another open trial holds (the poster's check, in its dry run and again in the real post)
+posts nothing: `wait` when that trial took it after this run read the task list (the next run selects on fresh data),
+`error` when the run's own read already showed it held (the selection should have passed it over). A refusal in the
+real post, after the campaign was created and before its first task, voids the campaign. A resume is not refused: its
+leaves were checked when it was first posted, and a refusal would leave its holes.
+
 A dry run does all of it but writes nothing to the gateway or the store: the selection uses `--recheck-from` when it
 is given (and then writes a root the poster checks in a dry run), else it is chosen without a recheck. A run that
 posts always rechecks live: `--recheck-from` is refused without `--dry-run`.
@@ -702,9 +708,12 @@ class Run:
                 policy=policy or self.a.policy,
                 approval=self.a.policy if policy is not None else None,
                 campaign=False,
+                allow_shared_leaves=policy is not None,  # a resume: its leaves were checked when it was first posted
             )
             try:
                 rc = self.d.post(o)
+            except PC.SharedLeaves as e:
+                raise self.shared(cid, e.held, created=not dry and not posted) from None
             except SystemExit as e:
                 raise Stop("error", f"post {p.name}: {e.code}", cid) from None
             if rc != 0:
@@ -726,6 +735,23 @@ class Run:
         code, body = self.d.api.call("PATCH", "/campaigns/" + cid, {"status": "running"})
         if code != 200:
             raise Stop("error", f"PATCH campaign {cid} running: HTTP {code} {body.get('error', '')}", cid)
+
+    def shared(self, cid: str, held: dict[str, list[str]], *, created: bool) -> Stop:
+        """The poster's refusal of leaves other open trials hold (nothing written). `wait` when this run's own read
+        did not show them held (the queue changed since: the next run selects on fresh data, as for a taken number);
+        `error` when it did (the selection should have passed them over). `created`: the refusal came after the
+        campaign was created and before any task of it; the campaign is voided, so no empty one is left preparing."""
+        from prove2me_agent.runtime.post import busy
+
+        seen = busy.held(self.tasks, cid, held)
+        self.rep.setdefault("post", {})["shared_leaves"] = held
+        if created and self.void({"id": cid, "labels": {"run": self.run_id}}):
+            self.rep.setdefault("voided", []).append(cid)
+        if seen:
+            why = f"the selection took leaves that open trials hold: {busy.text(seen)}; nothing posted"
+            return Stop("error", f"{cid}: {why}", cid)
+        why = f"open trials took leaves of it since this run's read: {busy.text(held)}; nothing posted"
+        return Stop("wait", f"{cid}: {why}, next run selects on fresh data", cid)
 
     def read_back(self, cid: str, ids: set[str]) -> tuple[list[str], str]:
         """The posted tasks that the gateway does not list. With a key, each task's own GET (not cached); without,

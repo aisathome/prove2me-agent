@@ -3,11 +3,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from prove2me_agent.runtime.holes.ledger import DirStore, Ledger
+from prove2me_agent.runtime.post import busy
+
+
+@pytest.fixture(autouse=True)
+def _no_gateway_task_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads a real gateway's task list: the poster's default reader (`p2m-runtime post`'s, the open trials'
+    leaves) answers an empty list. A test that needs tasks there passes `Services(tasks=...)`."""
+
+    def empty(env: Mapping[str, str]) -> list[dict[str, Any]]:
+        return []
+
+    monkeypatch.setattr(busy, "public_tasks", empty)
 
 
 @pytest.fixture
