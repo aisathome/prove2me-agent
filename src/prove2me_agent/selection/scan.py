@@ -29,7 +29,7 @@ class Scan(TypedDict):
 
 
 class Scanned(TypedDict):
-    """What the screens need of a scan (a migrated scan has no more)."""
+    """What the screens need of a scan."""
 
     asof: str
     floor: str

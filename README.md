@@ -236,7 +236,6 @@ src/prove2me_agent/selection/
   readers.py    readings: batch text, validation, merging, reader backends (Qwen, Claude Code, Claude API)
   pipeline.py   one run: recheck, rank, look up, read
   headless.py   the whole run unattended and resumable, with the dry-run proposal
-  migrate.py    a state folder from the research code's files
   choose.py     the trial's leaves in fill order: easy, moderate, moderate-hard
   proposal.py   selection.json, proposal.md, plan files (the poster's format, runtime/data/plan.schema.json)
   scan.py       the window scan
