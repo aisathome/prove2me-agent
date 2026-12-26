@@ -9,9 +9,8 @@ compute (`compute`: each leaf's case cap, in completion tokens under a token sca
 
 Routing (runners with a lane per release): `--kind K` queues and pins every task as K, one of the kinds its scaffold
 may be claimed as (its claim kind or the canary kind), so the lane that claims K, and the release that lane runs, takes
-it; its follow-up tasks keep the spec's pinned kind. `--only LEAF,...` posts those leaves' tasks only (a smoke set: the
-calibration leaf and the first leaves of the plan); posting the whole plan later adds the rest and answers `exists` for
-these. Neither changes what the approval covers: the approval is the plan's, the kind only where it runs.
+it; its follow-up tasks keep the spec's pinned kind. A post is always the whole plan. The kind does not change what the
+approval covers: the approval is the plan's, the kind only where it runs.
 
 `--policy POLICY.json` (the replenisher's standing policy, `replenish/policy.py`) takes the place of the trial file's
 approval line: the plan must be what the policy's selection rules make, and the policy's approval must hold; the
@@ -64,7 +63,6 @@ class Options:
     show_spec: bool
     json_out: Path | None
     kind: str | None = None
-    only: tuple[str, ...] = ()
     policy: Path | None = None  # a standing policy in place of the trial file's approval line (replenish/policy.py)
     approval: Path | None = None  # the policy whose approval posts, when not `policy` (a resumed trial: the current)
     campaign: bool = True  # False: leave the campaign to the caller (the replenisher puts it after its read-back)
@@ -138,8 +136,6 @@ def _run(o: Options, services: Services, out: Out) -> int:
         out(f"note: {why}; a real post refuses")
     built = P.tasks(plan, root, allow_pii=o.allow_pii)
     tasks = built.tasks
-    if o.only:
-        tasks = only_leaves(tasks, o.only)
     if o.kind is not None:
         tasks = pin_kind(tasks, o.kind)
     bundles: dict[str, B.Built] = {}
@@ -222,22 +218,6 @@ def compute_text(plan: Json, tasks: list[Json]) -> str:
     from prove2me_agent.runtime import compute
 
     return "\n".join([f"compute: plan {plan['trial']}", *compute.lines(compute.plan_parts(tasks))])
-
-
-def only_leaves(tasks: list[Json], leaves: tuple[str, ...]) -> list[Json]:
-    """The tasks of `leaves` (each a leaf's id or the name the plan gives it), in the plan's order; PlanError naming a
-    leaf the plan has no task for."""
-
-    def names(t: Json) -> set[str]:
-        sp: Json = t["spec"]
-        return {str(sp.get("leaf")), str(sp.get("leaf_id"))}
-
-    want = set(leaves)
-    got = [t for t in tasks if names(t) & want]
-    missing = want - {n for t in got for n in names(t)}
-    if missing:
-        raise P.PlanError(f"--only: no task of the plan for {', '.join(sorted(missing))}")
-    return got
 
 
 def pin_kind(tasks: list[Json], kind: str) -> list[Json]:

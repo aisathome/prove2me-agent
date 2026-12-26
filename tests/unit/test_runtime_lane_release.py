@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A lane on another release (runtime/worker.py `Lane.code`, release.py `runs_at`, the RELEASE.json feature
 `lane_code`): the lane table's `code`, what such a lane claims and how its tasks' pins are checked, the children it
-starts (a real child process on the lane's tree), and the poster's `--kind` and `--only`. No gateway, no network."""
+starts (a real child process on the lane's tree), and the poster's `--kind`. No gateway, no network."""
 
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ from prove2me_agent.runtime import gateway as G
 from prove2me_agent.runtime import release as R
 from prove2me_agent.runtime import worker as W
 from prove2me_agent.runtime.post import command as PC
-from prove2me_agent.runtime.post import plan as P
 
 Json = dict[str, Any]
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "post"
@@ -308,7 +307,7 @@ def test_a_held_canary_task_whose_lane_is_gone_is_given_back_never_run_on_anothe
     assert w.held() == []
 
 
-# ----------------------------------------------------------------------------- the poster's kind and smoke set
+# ----------------------------------------------------------------------------- the poster's kind
 
 
 def post(tmp_path: Path, **kw: Any) -> tuple[list[Json], list[str]]:
@@ -352,21 +351,13 @@ def test_post_kind_pins_every_task_and_its_follow_ups_keep_it(tmp_path: Path) ->
         post(tmp_path, kind="p2m-v99")
 
 
-def test_post_only_posts_a_smoke_set(tmp_path: Path) -> None:
-    plain, _ = post(tmp_path)
-    first = [str(t["spec"]["leaf_id"]) for t in plain[:2]]
-    by_name = str(plain[2]["spec"]["leaf"])
-    tasks, lines = post(tmp_path, only=(*first, by_name), kind=R.CANARY_KIND)
-    assert [t["id"] for t in tasks] == [t["id"] for t in plain[:3]]
-    assert sum(x.startswith("would add ") for x in lines) == 3
-    with pytest.raises(SystemExit, match="--only: no task of the plan for p2m-000000"):
-        post(tmp_path, only=("p2m-000000",))
-    assert P.PlanError.__name__ == "PlanError"
-
-
-def test_the_command_line_takes_kind_and_only(capsys: pytest.CaptureFixture[str]) -> None:
-    plan = FIXTURE / "root" / "plans" / "t35.json"
-    args = ["--dry-run", "--no-bundle", "--kind", R.CANARY_KIND, "--only", "p2m-a6ee9d"]
+def test_the_command_line_takes_kind_and_posts_the_whole_plan(capsys: pytest.CaptureFixture[str]) -> None:
+    plan = FIXTURE / "root" / "plans" / "t35-mh.json"  # many leaves: a post that dropped any of them would show
+    leaves = [lid for b in json.loads(plan.read_text())["blocks"] for lid in b["leaves"]]
+    args = ["--dry-run", "--no-bundle", "--kind", R.CANARY_KIND]
     assert cli.main(["post", str(plan), *args]) == 0
-    out = capsys.readouterr().out
-    assert "would add t35-p2m-a6ee9d-s1" in out and f"kind {R.CANARY_KIND}" in out
+    added = [x for x in capsys.readouterr().out.splitlines() if x.startswith("would add ")]
+    assert len(leaves) == 20 and sorted(x.split()[2] for x in added) == sorted(f"t35-{lid}-s1" for lid in leaves)
+    assert all(x.endswith(f"  kind {R.CANARY_KIND}") for x in added)
+    with pytest.raises(SystemExit):  # a post is the whole plan: no option posts part of it
+        cli.main(["post", str(plan), *args, "--only", "p2m-a6ee9d"])

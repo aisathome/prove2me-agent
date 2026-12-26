@@ -410,7 +410,7 @@ p2m-runtime trial write write.json --root ROOT   # write them: raw/<folder>/, tr
 p2m-runtime trial sync-ids --root ROOT    # register every selection under ROOT/raw not yet in leaves.jsonl
 p2m-runtime post ROOT/plans/t35.json --dry-run   # a plan's tasks, built and checked, nothing posted
 p2m-runtime post ROOT/plans/t35.json      # post them (configuration parts gateway and store)
-p2m-runtime post ROOT/plans/t36.json --kind p2m-v18 --only p2m-a6ee9d   # a smoke set on the canary lane
+p2m-runtime post ROOT/plans/t36.json --kind p2m-v18   # the whole plan on the canary lane
 p2m-runtime budget-table --settings ROOT/trials/t35.json   # the minutes and rounds each task gets, per scaffold
 p2m-runtime budget-table --settings S --scaffold v27 --against v22   # what one scaffold's budget changes
 p2m-runtime simulate [--scaffold v28] [--against v27] [--leaves N] [--draws N] [--seed N]   # proofs and GPU-h, the gate
