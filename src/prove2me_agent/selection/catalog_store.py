@@ -172,11 +172,12 @@ def _dump(x: Json) -> bytes:
 def publish(
     st: Writer, p: Packed, meta: Json | None, published_at: str, source: str | None, log: Callable[[str], None]
 ) -> Json:
-    """The tarball, then its manifest (both write-once: one already there is the same snapshot), then the pointer,
-    last. Returns the pointer."""
+    """The tarball, then its manifest (both write-once: a tarball already there is the same snapshot, by its key; a
+    manifest already there is kept, its meta the first publisher's), then the pointer, last. Returns the pointer."""
     new = st.put_new(p.key, p.data)
     log(f"catalog-publish: {p.key} ({len(p.data)} bytes, {'stored' if new else 'already there'})")
-    st.put_new(manifest_key(p.sha256), _dump(manifest(p, meta)))
+    new = st.put_new(manifest_key(p.sha256), _dump(manifest(p, meta)))
+    log(f"catalog-publish: {manifest_key(p.sha256)} ({'stored' if new else 'already there, kept'})")
     ptr = pointer(p, published_at, source)
     st.put(POINTER_KEY, _dump(ptr))
     log(f"catalog-publish: {POINTER_KEY} now names sha256-{p.sha256[:12]}")
@@ -240,8 +241,8 @@ def unpack(data: bytes, dest: Path, max_bytes: int = MAX_UNPACKED_BYTES, max_fil
     except tarfile.TarError as e:
         raise CatalogStoreError(f"not a tar archive ({e})") from None
     files = _checked(members, max_bytes, max_files)
-    dest.mkdir(parents=True)
     try:
+        dest.mkdir(parents=True)
         with tarfile.open(fileobj=io.BytesIO(tar), mode="r:") as tf:
             for m in tf.getmembers():
                 if m.isdir():
