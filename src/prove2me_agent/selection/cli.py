@@ -12,8 +12,6 @@
                                                         leaves the budget left unchecked: exit 3, unless --allow-short)
     p2m-select write   --settings tN.json --run DIR --dry-run
     p2m-select close   --settings tN.json --run DIR     fold the run's proposal into the state (none: refused)
-    p2m-select migrate-state [--from DIR] [--lookup-cache FILE] --settings tN.json --state DIR
-                                                        a state folder from the research files
     p2m-select failed-pool --tasks FILE --trials t21-t45[,bench-...] --run DIR
                                                         DIR/leaf-runs.json from a saved task list, offline
     p2m-select auto --rules RULES.json --catalog DIR --tasks FILE --out ROOT [...]
@@ -46,9 +44,9 @@ import sys
 from pathlib import Path
 from typing import Any, cast
 
-from . import api, auto_cli, catalog, choose, failed_pool, headless, migrate, proposal, readers, scan, screens
+from . import api, auto_cli, catalog, choose, failed_pool, headless, proposal, readers, scan, screens
 from .cache import Cache
-from .config import READERS, RESEARCH_LOOKUP_CACHE, Config
+from .config import READERS, Config
 from .lookups import empty_snapshot
 from .settings import Settings
 from .shapes import FalseRiskCheck, Readings, Row, Snapshot
@@ -476,32 +474,6 @@ def _fold(a: argparse.Namespace, s: Settings, st: State, res: dict[str, Any], di
     print(f"close: trial {s.trial}: {len(looked)} lookups, {len(taken)} leaves taken into {st.folder}")
 
 
-def cmd_migrate(a: argparse.Namespace, cfg: Config) -> None:
-    root = a.source or cfg.research_dir
-    if root is None:
-        raise SystemExit("migrate-state: give the research folder with --source or P2M_RESEARCH_DIR")
-    root = Path(root)
-    cache_file = a.lookup_cache or (root / RESEARCH_LOOKUP_CACHE)
-    if not cache_file.exists():
-        if a.lookup_cache:
-            raise SystemExit(f"migrate-state: no lookup cache at {cache_file}")
-        print(f"migrate-state: no lookup cache at {cache_file}; the state starts without one", file=sys.stderr)
-        cache_file = None
-    rev = a.rev
-    own = frozenset(a.own_account or ())
-    if a.settings:
-        s = Settings.load(a.settings)
-        rev = rev or s.rev
-        own = own or s.own_accounts
-    if not rev:
-        raise SystemExit("migrate-state: give --settings (its environment) or --rev")
-    try:
-        migrate.migrate(root, a.state, rev=rev, own_accounts=own, lookup_cache=cache_file, force=a.force)
-    except migrate.MigrationError as e:
-        raise SystemExit(f"migrate-state: {e}") from None
-    print(f"migrate-state: the state is in {a.state}")
-
-
 def cmd_failed_pool(a: argparse.Namespace) -> None:
     if a.tasks is None or a.trials is None or a.run is None:
         raise SystemExit("failed-pool: give --tasks, --trials and --run")
@@ -542,7 +514,7 @@ def main(argv: list[str] | None = None) -> int:
     if args and args[0] in trialtools.COMMANDS:
         return trialtools.main(args)
     ap = argparse.ArgumentParser(prog="p2m-select", description=(__doc__ or "").split("\n\n")[0])
-    ap.add_argument("command", choices=(*COMMANDS, "migrate-state", "failed-pool"))
+    ap.add_argument("command", choices=(*COMMANDS, "failed-pool"))
     ap.add_argument("--settings", type=Path)
     ap.add_argument("--run", "--out", dest="run", type=Path, help="the run folder")
     ap.add_argument("--state", type=Path, help="the state folder (default: P2M_STATE_DIR)")
@@ -571,11 +543,6 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="write: write the proposal of a short trial, or one whose budget left leaves in hand unchecked",
     )
-    ap.add_argument("--from", dest="source", type=Path, help="migrate-state: the research folder")
-    ap.add_argument("--lookup-cache", type=Path, help="migrate-state: the lookup cache file to take over")
-    ap.add_argument("--rev", help="migrate-state: the Mathlib revision the pool must match")
-    ap.add_argument("--own-account", action="append", help="migrate-state: our prove2me username (repeatable)")
-    ap.add_argument("--force", action="store_true", help="migrate-state: replace an existing state")
     ap.add_argument("--tasks", type=Path, help="failed-pool: the saved task list (JSON, or .gz)")
     ap.add_argument("--trials", help="failed-pool: the trials to read, e.g. t21-t45,bench-t29-v21")
     a = ap.parse_args(argv)
@@ -587,9 +554,6 @@ def main(argv: list[str] | None = None) -> int:
     a.catalog = a.catalog or cfg.catalog_dir
     if a.state is None:
         raise SystemExit("no state folder: give --state or set P2M_STATE_DIR")
-    if a.command == "migrate-state":
-        cmd_migrate(a, cfg)
-        return 0
     if a.settings is None or a.run is None:
         raise SystemExit(f"{a.command}: give --settings and --run (or --out)")
     s = Settings.load(a.settings)

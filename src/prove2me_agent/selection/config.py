@@ -27,9 +27,6 @@ P2M_CLAUDE_CODE_TIMEOUT_S  seconds one batch may take (default 3600)
 The Claude API reader (not a default):
 ANTHROPIC_API_KEY      the Claude API key (or any credential the SDK finds)
 P2M_READER_MODEL       the reader model (default claude-opus-5-5)
-
-The state migration (`p2m-select migrate-state`):
-P2M_RESEARCH_DIR       the research folder the state is migrated from (default below)
 """
 
 from __future__ import annotations
@@ -49,11 +46,6 @@ DEFAULT_QWEN_KEY_ENV = "P2M_QWEN_API_KEY"
 DEFAULT_THINKING = {"first": "budget1k", "check": "default"}
 DEFAULT_BUSY_WAIT_S = 1800.0
 DEFAULT_QWEN_JOBS = 1
-
-# no default: the research folder is private to the operator; set P2M_RESEARCH_DIR to migrate from it
-DEFAULT_RESEARCH_DIR: Path | None = None
-# the research folder's lookup cache, relative to it
-RESEARCH_LOOKUP_CACHE = Path("work/lookup-cache/lookup-cache.json.gz")
 
 
 @dataclass(frozen=True)
@@ -109,7 +101,6 @@ class Config:
     readers: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_READERS))  # role -> backend
     qwen: QwenConfig = field(default_factory=QwenConfig)
     claude_code: ClaudeCodeConfig = field(default_factory=ClaudeCodeConfig)
-    research_dir: Path | None = DEFAULT_RESEARCH_DIR
     catalog_dir: Path | None = None
 
     @classmethod
@@ -131,7 +122,6 @@ class Config:
             roles,
             QwenConfig.from_env(e),
             ClaudeCodeConfig.from_env(e),
-            Path(e["P2M_RESEARCH_DIR"]) if e.get("P2M_RESEARCH_DIR") else DEFAULT_RESEARCH_DIR,
             Path(e["P2M_CATALOG_DIR"]) if e.get("P2M_CATALOG_DIR") else None,
         )
 
