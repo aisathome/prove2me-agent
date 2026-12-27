@@ -316,6 +316,7 @@ class FakeApi:
         self.taken_on_put: set[str] = set()  # ... or between the GET and the PUT (412)
         self.hide_tasks = False
         self.fail_get: set[str] = set()  # campaigns whose GET answers 503
+        self.fail_patch: set[str] = set()  # campaigns whose PATCH answers 503
         self._keyed = keyed
         self.clock = T0
 
@@ -383,6 +384,8 @@ class FakeApi:
             self.campaigns[cid] = {"created_at": old.get("created_at", z(self.clock)), **dict(body or {}), "id": cid}
             return (200 if old else 201), {"campaign": self.campaigns[cid]}
         if method == "PATCH":
+            if cid in self.fail_patch:
+                return 503, {"error": "unavailable"}
             self.campaigns[cid] = {**self.campaigns[cid], **(body or {})}
             return 200, {"campaign": self.campaigns[cid]}
         if method == "DELETE":
@@ -754,21 +757,42 @@ def test_a_half_posted_trial_is_finished_from_its_bundle(env: Env) -> None:
     code, rep = env.run()
     assert code == 1 and rep["decision"] == "error" and env.api.campaigns["t36"]["status"] == "preparing"
     assert len([t for t in env.api.tasks if t["labels"].get("trial") == "t36"]) == 2
-    first = env.api.campaigns["t36"]["labels"].get("approval")
-    assert first is None  # labelled with the items, once every task is posted
+    # labelled when it was created, before its first task: the policy whose approval posts it
+    first = env.api.campaigns["t36"]["labels"]["approval"]
+    assert first == f"{hashlib.sha256(env.policy.read_bytes()).hexdigest()[:12]} 2000-01-08"
     env.queue = Queue(env.api)
-    copy = env.policy.read_bytes()
-    # a later policy: its approval posts the rest
-    write_policy(env.policy.parent, approved="Standing approval: renewed.")
-    assert env.policy.read_bytes() != copy
+    write_policy(env.policy.parent, approved="Standing approval: renewed.")  # a later policy finishes it
     code, rep = env.run()  # no selection: the plans come from the bundle
     assert code == 0 and rep["decision"] == "resume" and rep["trial"] == "t36", rep
     assert env.api.campaigns["t36"]["status"] == "running"
     assert len([t for t in env.api.tasks if t["labels"].get("trial") == "t36"]) == 5
     assert not (env.w.tmp / "run2" / "root-t37-run2").exists()
-    # the resume labels the policy whose approval posted the rest (the current one, not the bundle's copy)
+    assert env.api.campaigns["t36"]["labels"]["approval"] == first  # kept
+
+
+def test_a_campaign_an_older_release_created_gets_the_finishing_runs_label(env: Env) -> None:
+    env.queue = Queue(env.api, fail_after=2)
+    assert env.run()[0] == 1
+    del env.api.campaigns["t36"]["labels"]["approval"]  # as an older release created it
+    env.queue = Queue(env.api)
+    write_policy(env.policy.parent, approved="Standing approval: renewed.")
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "resume", rep
     want = hashlib.sha256(env.policy.read_bytes()).hexdigest()[:12]
     assert env.api.campaigns["t36"]["labels"]["approval"] == f"{want} 2000-01-08"
+
+
+def test_a_resume_that_posts_no_task_keeps_the_first_runs_approval_label(env: Env) -> None:
+    env.api.fail_patch.add("t36")  # every task posted and the items labelled; the campaign is not set running
+    code, rep = env.run()
+    assert code == 1 and env.api.campaigns["t36"]["status"] == "preparing", rep
+    first = env.api.campaigns["t36"]["labels"]["approval"]
+    assert first == f"{hashlib.sha256(env.policy.read_bytes()).hexdigest()[:12]} 2000-01-08"
+    env.api.fail_patch.clear()
+    write_policy(env.policy.parent, approved="Standing approval: renewed.")
+    code, rep = env.run()  # every task is there: the renewed policy approves none of them
+    assert code == 0 and rep["decision"] == "resume" and env.api.campaigns["t36"]["status"] == "running", rep
+    assert env.api.campaigns["t36"]["labels"]["approval"] == first
 
 
 def test_a_preparing_trial_whose_bundle_is_gone_is_an_error(env: Env) -> None:

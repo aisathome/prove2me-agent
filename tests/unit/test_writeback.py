@@ -566,12 +566,15 @@ def test_a_policy_with_nothing_to_approve_or_a_bad_label_is_refused(tmp_path: Pa
         c = camp(key, plans_sha(tmp_path), approval=bad)
         with pytest.raises(WB.WritebackError, match="its approval label"):
             WB.from_gateway(Api([c]), lambda: Store({key: data}), "t7")
-    later = policy_bytes("Standing approval: renewed, ask jane.doe@example.org.")
     f = tmp_path / "root.tar.gz"
     f.write_bytes(data)
-    s = WB.from_file(f, f"{sha12(later)} 2000-01-09")
-    with pytest.raises(WB.WritebackError, match=r"--policy: it holds personal data \(email\)"):
-        WB.writeback(s, records, "t7", dry_run=True, policy=later)
+    plain = policy_bytes("Standing approval: renewed, ask jane.doe@example.org.")
+    escaped = plain.replace(b"@", b"\\u0040")  # JSON decodes it back to the address
+    assert b"@" not in escaped and json.loads(escaped) == json.loads(plain)
+    for later in (plain, escaped):
+        s = WB.from_file(f, f"{sha12(later)} 2000-01-09")
+        with pytest.raises(WB.WritebackError, match=r"--policy: it holds personal data \(email\)"):
+            WB.writeback(s, records, "t7", dry_run=True, policy=later)
     assert not (records / "trials").exists()
 
 
@@ -605,3 +608,19 @@ def test_the_command_takes_the_approving_policy(
     (tmp_path / "later.json").write_bytes(later)
     assert select_cli.main([*argv, "--policy", str(tmp_path / "later.json")]) == 0
     assert "9 files written" in capsys.readouterr().out
+
+
+def test_personal_data_hidden_by_json_escapes_is_refused_in_either_policy(tmp_path: Path, records: Path) -> None:
+    card = policy_bytes("Standing approval.\n4111111111111111")  # after an escaped newline: no word boundary raw
+    assert b"\\n4111111111111111" in card
+    email = policy_bytes("Standing approval: ask jane.doe@example.org.").replace(b"@", b"\\u0040")
+    for i, pol in enumerate((card, email)):
+        _, data = bundle(tmp_path / f"b{i}", policy=pol)
+        with pytest.raises(WB.WritebackError, match=r"the bundle's replenish-policy.json: it holds personal data"):
+            WB.writeback(src(data), records, "t7", dry_run=True)
+        key, plain = bundle(tmp_path / f"c{i}")
+        s = WB.Source(plain, None, "test", (sha12(pol), "2000-01-09"))
+        with pytest.raises(WB.WritebackError, match=r"--policy: it holds personal data"):
+            WB.writeback(s, records, "t7", dry_run=True, policy=pol)
+        assert key
+    assert not (records / "trials").exists()
