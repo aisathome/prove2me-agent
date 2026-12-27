@@ -232,6 +232,7 @@ class PlanSettings:
     submit_disproofs: bool  # with submit_auto: a leaf our check disproves is submitted too (proof_type disprove)
     max_tries: Any  # as the plan gives it (None: the default)
     created_by: str
+    model: str | None = None  # the model every task names in place of the runners' P2M_MODEL (the spec's `model`)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -278,6 +279,7 @@ def plan_settings(plan: Json) -> PlanSettings:
         submit_disproofs=plan.get("submit_disproofs") is True,
         max_tries=plan.get("max_tries"),
         created_by=plan.get("created_by") or DEFAULT_CREATOR,
+        model=cast(str | None, plan.get("model")),
     )
 
 
@@ -473,6 +475,8 @@ def leaf_spec(
         spec["submit"] = "auto"
     if ps.submit_disproofs:
         spec["submit_disproofs"] = True
+    if ps.model is not None:
+        spec["model"] = ps.model
     return spec
 
 
@@ -575,6 +579,8 @@ def line(t: Json) -> str:
     )
     if sp.get("submit") == "auto":
         out += "  submit auto" + (" +disproofs" if sp.get("submit_disproofs") else "")
+    if sp.get("model"):
+        out += f"  model {sp['model']}"
     if sp.get("bundle"):
         out += f"  bundle {str(sp['bundle'])[7:19]}"
     return out

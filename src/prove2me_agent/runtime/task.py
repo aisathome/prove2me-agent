@@ -83,7 +83,7 @@ class StageMissing(GiveBack):
 
 @dataclass(frozen=True)
 class Endpoint:
-    """Where the model calls go (config part "gateway")."""
+    """Where the model calls go (config part "gateway"), and the model they name (`config.task_model`)."""
 
     base_url: str
     key_file: Path
@@ -264,9 +264,10 @@ class Child:
     def raw_ref(self, raw: Path) -> str:
         return str(raw.relative_to(self.work)) if raw.is_relative_to(self.work) else str(raw)
 
-    def endpoint(self) -> Endpoint:
+    def endpoint(self, spec: Mapping[str, Any] | None = None) -> Endpoint:
+        """The gateway's endpoint, naming the model of `spec` when it names one (else the runner's P2M_MODEL)."""
         g = config.gateway(self.env)
-        return Endpoint(g.base_url, g.model_key_file, g.model)
+        return Endpoint(g.base_url, g.model_key_file, config.task_model(spec, g.model))
 
 
 def is_submit(spec: T.RunSpec) -> TypeGuard[T.SubmitRun]:
@@ -570,9 +571,10 @@ def run_task(c: Child, spec: T.RunSpec, submit: Callable[[Json], Json] | None = 
             res = stamp(adopted, prov, raw)
             sync_evidence(c, spec, "adopted")  # the evidence the result's raw_ref names
             return res
-    ep = c.endpoint()
+    ep = c.endpoint(spec)
     c.stages.wait_for_gateway(ep)
     prov["engine"] = release.engine_build(ep.base_url, ep.key_file, ep.model)
+    prov["model"] = ep.model  # the model the task asked for (the engine's `model` is the node's own name for it)
     write_provenance(raw, prov)  # before the run: every checkpoint and evidence sync carries it
     state = c.stages.run_rounds(spec, lf, raw, ep, lambda: save_task(c, spec, "round"), c.log)
     v5 = c.stages.after_run(spec, lf, raw, state, c.queue, ep, c.log)

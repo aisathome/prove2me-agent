@@ -39,6 +39,7 @@
   "properties": {
     "trial": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,15}$", "description": "the trial id, t<N>"},
     "scaffold": {"type": "string", "pattern": "^v[0-9]+$"},
+    "model": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$", "description": "the model every task of the plan names in place of the runners' P2M_MODEL (the spec's `model`); posted with --release, a release that reads it. A model bench's arm (post/approval.py)"},
     "submit": {"enum": ["auto", "off"], "description": "auto: a proved leaf is submitted to prove2me (default off)"},
     "submit_disproofs": {"type": "boolean", "description": "with submit auto: a leaf our full check disproves is submitted too, as prove2me's proof_type disprove (default false; a trial's settings file must say so too)"},
     "index": {"type": "boolean", "description": "look leaves up in the statement index (on when the scaffold's declaration says so)"},

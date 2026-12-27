@@ -11,7 +11,7 @@ P2M_QUEUE_PROJECT      the gateway project the tasks are queued in
 P2M_QUEUE_KEY          the file that holds the project's queue key
 P2M_MODEL_KEY          the file that holds the key the model calls use (read by the egress forwarder only)
 P2M_BASE_URL           the OpenAI-compatible base URL the model calls go to
-P2M_MODEL              the model name sent with each call
+P2M_MODEL              the model name sent with each call, unless the task's spec names its own (`task_model`)
 
 The object store (checkpoints, evidence, bundles, the hole ledger):
 P2M_S3_BUCKET          the bucket
@@ -150,6 +150,14 @@ def gateway(env: Mapping[str, str]) -> GatewayConfig:
         base_url=v["base_url"],
         model=v["model"],
     )
+
+
+def task_model(spec: Mapping[str, object] | None, default: str) -> str:
+    """The model a task's calls name: its spec's `model` when it names one, else `default` (the runner's P2M_MODEL).
+    Every model call of a task (the probe, the context lookup, the session, the step pre-check) and every record of
+    which model ran goes through this one choice."""
+    m = spec.get("model") if spec is not None else None
+    return m if isinstance(m, str) and m else default
 
 
 def store(env: Mapping[str, str]) -> StoreConfig:

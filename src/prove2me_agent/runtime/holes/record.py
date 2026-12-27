@@ -17,6 +17,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
+from prove2me_agent.runtime import config
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime.holes import assemble as A
 from prove2me_agent.runtime.holes import extract as E
@@ -313,7 +314,7 @@ def record_hole(
         "steps": sum(int(r.get("steps") or 0) for r in rounds),
         "model_min": _minutes(rounds),
         **tokens(rounds),
-        "model": spec.get("model") or "agent",
+        "model": config.task_model(spec, "agent"),
         "scaffold": spec["scaffold"],
         "at": E.now(),
     }

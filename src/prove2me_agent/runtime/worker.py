@@ -628,8 +628,9 @@ def read_lane_table(path: Path, work: Path, log: Log = _stderr, harness_version:
 
 def pin_misses(spec: Mapping[str, Any], harness_version: str, runs: release.Runs | None = None) -> list[str]:
     """What of a claimed task's pins the release that runs it (`runs`: its lane's; default this one) cannot meet ([]:
-    all met): the spec version (the pins' is the spec's own), the scaffold and its kind, the harness minimum. The
-    statement index is the child's check (a host's missing index gives it back)."""
+    all met): the spec version (the pins' is the spec's own), the scaffold and its kind, the harness minimum, and for
+    a spec that names its model (`model`) the release's feature `task_model`, without which its child would run the
+    runner's model. The statement index is the child's check (a host's missing index gives it back)."""
     r = runs or release.runs()
     if spec.get("v") not in r.spec_versions:
         return [f"spec version {spec.get('v')!r} unknown to this release"]
@@ -647,6 +648,8 @@ def pin_misses(spec: Mapping[str, Any], harness_version: str, runs: release.Runs
         )
     if pins.get("spec") not in r.spec_versions or pins.get("spec") != spec.get("v"):
         out.append(f"spec version {pins.get('spec')!r} in the pins")
+    if spec.get("model") and "task_model" not in r.features:
+        out.append("the spec names its model; this release does not read it (no feature task_model)")
     try:
         if release.version(harness_version) < release.version(pins.get("harness_min")):
             out.append(f"harness {harness_version} is below the pinned {pins.get('harness_min')}")

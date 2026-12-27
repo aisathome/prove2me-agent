@@ -346,6 +346,24 @@ def test_a_spec_that_breaks_the_contract_is_refused_with_the_reason(
         spec.check(d)
 
 
+def test_a_spec_names_its_model_only_beside_its_release() -> None:
+    """`model` survives the check and every hole task's spec; without `release` a runtime from before the field would
+    run the runners' model, so the contract refuses it."""
+    d: dict[str, Any] = {**copy.deepcopy(SPECS["outline"]), "model": "new-model"}
+    with pytest.raises(spec.SpecError, match="'release' is a dependency of 'model'"):
+        spec.check(d)
+    d.update(v=3, release="rel-new", pins={**cast(dict[str, Any], d["pins"]), "spec": 3})
+    s = spec.check(json.loads(json.dumps(d)))
+    assert cast(dict[str, Any], s.raw)["model"] == "new-model"
+    from prove2me_agent.runtime.holes import tasks as HT
+
+    child = HT.child_spec(cast(Any, {**d, "task": TASK + "-s1", "date": "2000-01-02"}), "hole", TASK + "-h1", gen=1)
+    assert child["model"] == "new-model" and child["release"] == "rel-new"
+    for bad in ("", "has space", "-lead"):
+        with pytest.raises(spec.SpecError, match="model"):
+            spec.check({**d, "model": bad})
+
+
 def test_not_an_object_is_refused() -> None:
     assert spec.errors([]) != []
     with pytest.raises(spec.SpecError):
@@ -462,7 +480,6 @@ RUNTIME = Path(spec.__file__).parent
 SPEC_NAMES = {"spec", "dspec", "aspec"}  # the names the runtime gives a task spec
 # keys the code reads that no spec under the contract has, by file: each is a question for its module
 STRAY_KEYS = {
-    ("holes/record.py", "model"),
     ("submit.py", "bench"),
     ("submit.py", "not_before"),
     ("submit.py", "auto_retry"),

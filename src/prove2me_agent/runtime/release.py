@@ -24,7 +24,9 @@ RELEASE.json, `runs_at`, and runs their children from it, so two releases serve 
 `task_release` (a task's spec may name the release that runs it, `release`, spec version 3: the worker reads the
 runner's list of unpacked releases and runs the task's children from the tree it gives that id, worker.py) and
 `boot_switch` (an idle worker with no task held restarts on the runner's boot release when the runner's set-up switched
-it, P2M_BOOT_RELEASE: it exits with status 75 for the unit to start it again, worker.py).
+it, P2M_BOOT_RELEASE: it exits with status 75 for the unit to start it again, worker.py) and `task_model` (a task's
+spec may name the model its calls use, `model`, config.task_model: a worker gives such a task back from a release
+without the feature, worker.pin_misses, which a release from before the field would otherwise run on P2M_MODEL).
 
 Every run record carries `provenance()`: the release (RELEASE.json beside the code, else the git checkout's commit),
 the harness (version and, from an archive, its commit), the engine build the node reported, and the worker settings
@@ -59,7 +61,7 @@ LAYOUT = "package"
 SPEC_VERSION = 2  # what a task is posted with
 RELEASE_SPEC_VERSION = 3  # version 2 with `release`, the release that runs the task: an older worker gives it back
 SPEC_VERSIONS = (SPEC_VERSION, RELEASE_SPEC_VERSION)
-FEATURES = ("lane_table", "submit_switch", "lane_code", "task_release", "boot_switch")
+FEATURES = ("lane_table", "submit_switch", "lane_code", "task_release", "boot_switch", "task_model")
 # A spec's `release`: an opaque id, never parsed here. The runner's set-up decides what an id names (its list of
 # unpacked releases gives each id a tree).
 RELEASE_ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{2,62}")
@@ -228,6 +230,7 @@ class Runs:
     harness_min: str
     env_key: str | None = None
     bundles: int | None = None
+    features: tuple[str, ...] = ()  # RELEASE.json `features` (this release's: FEATURES)
 
 
 @cache
@@ -240,6 +243,7 @@ def runs() -> Runs:
         model_kinds=tuple(model_kinds()),
         opt_in_kinds=tuple(sorted(OPT_IN_KINDS)),
         harness_min=harness_min(),
+        features=FEATURES,
     )
 
 
@@ -294,6 +298,8 @@ def runs_at(tree: Path) -> Runs:
     hm = str(rel.get("harness_min") or "0.0.0")
     version(hm)
     commit, key, bundles = rel.get("commit"), rel.get("env_key"), el.get("bundles")
+    fs: object = rel.get("features")
+    feats = tuple(str(f) for f in cast(list[object], fs) if isinstance(f, str)) if isinstance(fs, list) else ()
     return Runs(
         commit=commit if isinstance(commit, str) else None,
         spec_versions=tuple(cast(list[int], vs)),
@@ -303,6 +309,7 @@ def runs_at(tree: Path) -> Runs:
         harness_min=hm,
         env_key=key if isinstance(key, str) and key else None,
         bundles=bundles if type(bundles) is int else None,
+        features=feats,
     )
 
 

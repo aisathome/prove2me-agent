@@ -12,15 +12,19 @@ too: the approval of a trial's proofs is not one of its disproofs.
 
 A paired run's bench `bench-t<N>-<scaffold>` (`paired_with` t<N>) is posted under trial N's settings file when its
 default lane names a pairing of benches (`lanes.default.paired`: `control`, the lane's scaffold, its candidate arms,
-`candidate` (one scaffold) or `candidates` (a list of one or more, no two the same), exactly one of the two, each
-another scaffold this runtime runs, and `benches`, exactly bench-t<N>-<control> and bench-t<N>-<each candidate>): the
-trial's approval covers every arm. Each arm's plan is the trial's `plan` settings but `submit` "off" (and no
-`submit_disproofs`), its own ledger
-(`ledger_isolate`), its arm's scaffold and pins (the lane's for the control, the candidate scaffold's own for a
-candidate), the lane's case cap as written (a token-capped scaffold reads it in its budget-minutes), no setting of its
-own (a block's neither), no calibration block, and the same blocks as every other arm's plan beside it
-(`plans/<other bench>.json`, each of which must be there and pass too), so all arms run the same leaves in the same
-orders. The poster refuses every other plan: a trial before 21, any other bench.
+`candidate` (one scaffold) or `candidates` (a list of one or more, no two the same), at most one of the two, each
+another scaffold this runtime runs, and `benches`, exactly bench-t<N>-<control> and bench-t<N>-<each other arm>): the
+trial's approval covers every arm. A pairing may name model arms as well or instead, `models` (arm -> model; an arm
+is 1-5 of a-z and 0-9, a letter first, not a scaffold's name, and its bench is bench-t<N>-<arm>): a model arm runs the
+control's scaffold and the lane's pins on its own model (its plan's `model`, which every task's spec carries; posted
+with --release), and the control is the arm on the runners' own model. A pairing needs at least one arm besides the
+control (a candidate or a model): a model bench without its control on the same leaves is refused. Each arm's plan is
+the trial's `plan` settings but `submit` "off" (and no `submit_disproofs`), its own ledger (`ledger_isolate`), its
+arm's scaffold and pins (the lane's for the control and a model arm, the candidate scaffold's own for a candidate),
+`model` for a model arm only, the lane's case cap as written (a token-capped scaffold reads it in its budget-minutes),
+no setting of its own (a block's neither), no calibration block, and the same blocks as every other arm's plan beside
+it (`plans/<other bench>.json`, each of which must be there and pass too), so all arms run the same leaves in the same
+orders. The poster refuses every other plan: a trial before 21, any other bench, a trial's plan that names a model.
 
 A refusal states a case cap as the settings write it, in GPU-h; under a scaffold that counts completion tokens
 (`budget_unit`) its tokens follow (`compute.token_note`), so the cap reads in the unit the leaves will spend. A
@@ -76,10 +80,11 @@ def _from_selection(d: Json) -> Json:
     }
 
 
-PAIRED_BENCH = re.compile(r"bench-t(?P<n>\d+)-(?P<arm>v\d+)")
+PAIRED_BENCH = re.compile(r"bench-t(?P<n>\d+)-(?P<arm>v\d+|[a-z][a-z0-9]{0,4})")
+MODEL_ARM = re.compile(r"(?!v\d+$)[a-z][a-z0-9]{0,4}")  # a pairing's model arm (`models`): never a scaffold's name
 # what a paired bench's plan may say besides the trial's `plan` settings (and `_` notes): no setting of its own
 PAIRED_KEYS = frozenset(
-    {"trial", "scaffold", "submit", "case_cap", "ledger_isolate", "paired_with", "pins", "text", "blocks"}
+    {"trial", "scaffold", "model", "submit", "case_cap", "ledger_isolate", "paired_with", "pins", "text", "blocks"}
 )
 # what a paired bench's block may say besides the trial's `plan` settings (and `_` notes): its leaves and their place,
 # a tighter case cap; no setting of its own (a probe, the thinking, the hole limits) the approval does not name
@@ -140,6 +145,8 @@ def plan_mismatch(plan: Json, d: Json) -> list[str]:
     out = [f"{k}: plan {plan.get(k)!r}, settings {v!r}" for k, v in settings.items() if _differs(k, plan.get(k), v)]
     if plan.get("submit_disproofs") is True and settings.get("submit_disproofs") is not True:
         out.append("submit_disproofs: plan True, but the settings do not approve submitting disproofs")
+    if plan.get("model") is not None:
+        out.append(f"model: plan {plan['model']!r}; a trial runs the runners' model (a model is a paired bench's arm)")
     lanes = cast(Json, d["lanes"])
     lane, mh = cast(Json, lanes["default"]), cast(Json, lanes["moderate_hard"])
     blocks = cast(list[Json], plan.get("blocks") or [])
@@ -235,10 +242,17 @@ def paired_candidates(pr: Json) -> list[str]:
     return [str(pr["candidate"])] if "candidate" in pr else []
 
 
+def paired_models(pr: Json) -> dict[str, str]:
+    """A pairing's model arms (`models`: arm -> model), in their order; {} when it names none."""
+    ms = pr.get("models")
+    return {str(k): str(v) for k, v in cast(Json, ms).items()} if isinstance(ms, dict) else {}
+
+
 def pairing_errors(d: Json) -> list[str]:
     """What is wrong with the settings' pairing of benches: the control must be the lane's scaffold, the candidates
-    (`candidate` or `candidates`, not both) other scaffolds this runtime runs, none twice, and `benches` exactly the
-    arms' ids."""
+    (`candidate` or `candidates`, not both) other scaffolds this runtime runs, none twice, the model arms (`models`)
+    named apart from every scaffold with no model twice, at least one arm besides the control, and `benches` exactly
+    the arms' ids."""
     pr = pairing(d)
     if pr is None:
         return ["no pairing of benches (lanes.default.paired with `control`, `candidate` or `candidates`, `benches`)"]
@@ -247,8 +261,11 @@ def pairing_errors(d: Json) -> list[str]:
     out: list[str] = []
     if ctl != lane["scaffold"]:
         out.append(f"lanes.default.paired.control: {ctl!r}, the lane's scaffold is {lane['scaffold']!r}")
-    if ("candidate" in pr) == ("candidates" in pr):
-        out.append("lanes.default.paired: exactly one of `candidate` (one scaffold) and `candidates` (a list)")
+    models = paired_models(pr)
+    if "candidate" in pr and "candidates" in pr:
+        out.append("lanes.default.paired: at most one of `candidate` (one scaffold) and `candidates` (a list)")
+    if "candidate" not in pr and "candidates" not in pr and not models:
+        out.append("lanes.default.paired: no arm besides the control (`candidate`, `candidates` or `models`)")
     cands = paired_candidates(pr)
     if "candidates" in pr and not cands:
         out.append(f"lanes.default.paired.candidates: {pr['candidates']!r}, not a list of one or more scaffolds")
@@ -259,7 +276,12 @@ def pairing_errors(d: Json) -> list[str]:
     dup = sorted({c for c in cands if cands.count(c) > 1})
     if dup:
         out.append(f"lanes.default.paired.candidates: {dup} named more than once")
-    arms = [str(ctl), *cands]
+    for arm, model in models.items():
+        if not MODEL_ARM.fullmatch(arm) or arm in cands:
+            out.append(f"lanes.default.paired.models: arm {arm!r}, not 1-5 of a-z and 0-9, a letter first, no scaffold")
+        if list(models.values()).count(model) > 1:
+            out.append(f"lanes.default.paired.models: model {model!r} on more than one arm")
+    arms = [str(ctl), *cands, *models]
     want = sorted(f"bench-t{d['trial']}-{x}" for x in arms)
     if not (
         isinstance(benches, list)
@@ -307,8 +329,12 @@ def _arm_mismatch(plan: Json, d: Json) -> list[str]:
         for k, v in settings.items()
         if k not in ("submit", "submit_disproofs") and plan.get(k) != v
     ]
+    model = paired_models(pr).get(str(sc))
+    if model is not None:  # a model arm: the control's scaffold and pins, on its own model
+        sc = pr["control"]
     want: Json = {
         "scaffold": sc,
+        "model": model,
         "pins": lane["pins"] if sc == pr["control"] else candidate_pins(str(sc)),
         "submit": "off",
         "ledger_isolate": True,

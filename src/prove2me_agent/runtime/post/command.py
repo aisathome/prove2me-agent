@@ -151,6 +151,11 @@ def run(o: Options, services: Services, out: Out = _print) -> int:
 
 def _run(o: Options, services: Services, out: Out) -> int:
     plan = P.load(o.plan)
+    if plan.get("model") is not None and o.release is None:
+        raise SystemExit(
+            f"post (nothing posted): the plan names a model ({plan['model']}): post it with --release, a release whose "
+            "RELEASE.json lists the feature task_model (a runtime from before the field would run the runners' model)"
+        )
     root = root_of(o)
     sf = own_sf = settings_file(o, root, plan)
     if o.policy is not None:
