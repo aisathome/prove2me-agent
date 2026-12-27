@@ -50,7 +50,7 @@
             },
             "paired": {
               "type": "object",
-              "description": "a paired run: each leaf on the control and on every candidate, one bench per arm (`control` the lane's scaffold; `candidate`, one scaffold, or `candidates`, a list of them, not both; `models`, model arms on the control scaffold; at least one arm besides the control; `benches`: the arms' ids; post/approval.py)",
+              "description": "a paired run: each leaf on the control and on every candidate, one bench per arm (`control` the lane's scaffold; `candidate`, one scaffold, or `candidates`, a list of them, not both; `models`, model arms on the control scaffold; at least one arm besides the control; `control_results`, a model bench's control from earlier trials in place of a control arm; `benches`: the arms' ids; post/approval.py)",
               "if": {"required": ["benches"]},
               "then": {
                 "properties": {
@@ -58,6 +58,7 @@
                   "candidate": {"type": "string", "pattern": "^v[0-9]+$"},
                   "candidates": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^v[0-9]+$"}},
                   "models": {"type": "object", "minProperties": 1, "propertyNames": {"pattern": "^[a-z][a-z0-9]{0,4}$"}, "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$"}, "description": "model arms: arm -> model; each runs the control scaffold on that model, its bench bench-t<N>-<arm>; the control is the arm on the runners' own model"},
+                  "control_results": {"type": "object", "minProperties": 1, "propertyNames": {"pattern": "^p2m-[0-9a-f]{6,8}$"}, "additionalProperties": {"oneOf": [{"type": "string", "pattern": "^t[0-9]+$"}, {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^t[0-9]+$"}}]}, "description": "a model bench whose control is earlier production results, not a posted arm: leaf -> the earlier trial (or trials) that ran it on the control scaffold on the runners' own model; `models` only, `benches` the model arms' alone; the poster checks each from the plans and the gateway's task list"},
                   "benches": {"type": "array", "items": {"type": "string"}}
                 }
               }

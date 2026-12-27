@@ -26,6 +26,15 @@ no setting of its own (a block's neither), no calibration block, and the same bl
 it (`plans/<other bench>.json`, each of which must be there and pass too), so all arms run the same leaves in the same
 orders. The poster refuses every other plan: a trial before 21, any other bench, a trial's plan that names a model.
 
+A model bench may take its control from earlier production results instead of a posted control arm:
+`control_results` (leaf -> the earlier trial t<M>, M below N, or a list of them) in place of the control's bench, with
+`models` and no candidate (a scaffold's candidate always needs its control posted beside it), and `benches` exactly
+the model arms' (`results_errors`). At the post (`baseline_errors`, called by the poster with its tasks and the
+gateway's public task list), every leaf of the arm needs an entry and every entry a leaf of the arm, and each named
+trial must have run the leaf on the control scaffold on the runners' own model: a plan of that trial beside it
+(`plans/t<M>.json` or `plans/t<M>-*.json`, its `trial` t<M>) that runs the leaf and names no model, and on the task
+list a finished task (`done`) of the trial and the leaf with the control's `scaffold` label and none of them open.
+
 A refusal states a case cap as the settings write it, in GPU-h; under a scaffold that counts completion tokens
 (`budget_unit`) its tokens follow (`compute.token_note`), so the cap reads in the unit the leaves will spend. A
 minute scaffold's wording is unchanged.
@@ -42,7 +51,9 @@ from typing import Any, cast
 
 from jsonschema import Draft202012Validator
 
+from prove2me_agent.replenish.trigger import is_submit
 from prove2me_agent.runtime import compute, scaffold
+from prove2me_agent.selection import tasklist
 
 Json = dict[str, Any]
 FIRST = 21  # trials before 21 have no settings file
@@ -281,15 +292,114 @@ def pairing_errors(d: Json) -> list[str]:
             out.append(f"lanes.default.paired.models: arm {arm!r}, not 1-5 of a-z and 0-9, a letter first, no scaffold")
         if list(models.values()).count(model) > 1:
             out.append(f"lanes.default.paired.models: model {model!r} on more than one arm")
-    arms = [str(ctl), *cands, *models]
+    results = "control_results" in pr
+    if results:
+        out += results_errors(pr, int(d["trial"]))
+    arms = [*([] if results else [str(ctl)]), *cands, *models]  # control_results: no control bench is posted
     want = sorted(f"bench-t{d['trial']}-{x}" for x in arms)
     if not (
         isinstance(benches, list)
         and sorted(map(str, cast(list[Any], benches))) == want
-        and len(set(want)) == len(arms) >= 2
+        and len(set(want)) == len(arms) >= (1 if results else 2)
     ):
         out.append(f"lanes.default.paired.benches: {benches!r}, not the arms {want}")
     return out
+
+
+def control_results(pr: Json) -> dict[str, list[str]]:
+    """A pairing's `control_results`: leaf -> the earlier trials named for it (one becomes a list of one)."""
+    raw = pr.get("control_results")
+    if not isinstance(raw, dict):
+        return {}
+    cr = cast(Json, raw)
+    return {str(k): [str(x) for x in cast(list[Any], v)] if isinstance(v, list) else [str(v)] for k, v in cr.items()}
+
+
+def results_errors(pr: Json, trial: int) -> list[str]:
+    """What is wrong with a pairing's `control_results`: only a model bench takes its control from earlier trials
+    (`models`, no candidate), and each named trial is a trial t<M> before this one."""
+    out: list[str] = []
+    if "candidate" in pr or "candidates" in pr or not paired_models(pr):
+        out.append(
+            "lanes.default.paired.control_results: only a model bench (`models`, no `candidate` or `candidates`) takes "
+            "its control from earlier trials; a scaffold's candidate needs its control arm posted beside it"
+        )
+    cr = control_results(pr)
+    if not cr:
+        out.append("lanes.default.paired.control_results: no leaf named")
+    for leaf, trials in cr.items():
+        for t in trials:
+            m = trial_number(t)
+            if m is None or not m < trial:
+                out.append(f"lanes.default.paired.control_results.{leaf}: {t!r}, not a trial t<M> before t{trial}")
+    return out
+
+
+def baseline_errors(pr: Json, leaves: list[str], listed: list[Json], plans_dir: Path | None) -> list[str]:
+    """Where a model arm's leaves (`leaves`, the poster's tasks') lack the earlier control results the pairing's
+    `control_results` names: an entry for every leaf and a leaf for every entry, and for each named trial a plan of it
+    in `plans_dir` that runs the leaf on no model and a finished task of it on the control scaffold in `listed` (the
+    gateway's public task list), none of them open."""
+    cr, ctl = control_results(pr), str(pr.get("control"))
+    out = [f"control_results: no entry for {leaf}, a leaf of the arm" for leaf in leaves if leaf not in cr]
+    out += [f"control_results: {leaf} is not a leaf of the arm" for leaf in cr if leaf not in leaves]
+    runs: dict[tuple[str, str], list[Json]] = {}
+    for t in listed:
+        key = tasklist.trial_and_leaf(t)
+        if key is not None and not is_submit(t):
+            runs.setdefault(key, []).append(t)
+    for leaf in (x for x in leaves if x in cr):
+        for trial in cr[leaf]:
+            out += _baseline_errors(leaf, trial, ctl, runs.get((trial, leaf), []), plans_dir)
+    return out
+
+
+def _baseline_errors(leaf: str, trial: str, ctl: str, ts: list[Json], plans_dir: Path | None) -> list[str]:
+    """Why `trial`'s run of `leaf` is not a finished control result on `ctl` and the runners' own model, else []."""
+    out: list[str] = []
+    plans = _trial_plans(trial, plans_dir)
+    runs_it = [p for p in plans if leaf in _plan_leaves(p)]
+    if not runs_it:
+        out.append(
+            f"{leaf} in {trial}: no plan of {trial} beside it (plans/{trial}.json, plans/{trial}-*.json) runs it"
+        )
+    elif any(p.get("model") is not None for p in runs_it):
+        out.append(f"{leaf} in {trial}: its plan names a model, not the runners' own")
+    if not ts:
+        return [*out, f"{leaf} in {trial}: no task of it on the gateway's task list"]
+    scaffolds = sorted({str(cast(Json, t.get("labels") or {}).get("scaffold")) for t in ts})
+    if scaffolds != [ctl]:
+        out.append(f"{leaf} in {trial}: ran on {scaffolds}, not the control {ctl} alone")
+    if any(tasklist.is_open(t) for t in ts):
+        out.append(f"{leaf} in {trial}: a task of it is still open (not a finished result)")
+    elif not any(t.get("state") == "done" for t in ts):
+        out.append(f"{leaf} in {trial}: no task of it finished (done)")
+    return out
+
+
+def _trial_plans(trial: str, plans_dir: Path | None) -> list[Json]:
+    """The plans of `trial` in `plans_dir`: `<trial>.json` and `<trial>-*.json` whose `trial` is `trial`."""
+    if plans_dir is None or trial_number(trial) is None:
+        return []
+    out: list[Json] = []
+    for f in sorted([*plans_dir.glob(f"{trial}.json"), *plans_dir.glob(f"{trial}-*.json")]):
+        try:
+            p: object = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(p, dict) and cast(Json, p).get("trial") == trial:
+            out.append(cast(Json, p))
+    return out
+
+
+def _plan_leaves(plan: Json) -> set[str]:
+    """The leaves a plan's blocks name."""
+    return {
+        str(x)
+        for b in cast(list[Any], plan.get("blocks") or [])
+        if isinstance(b, dict)
+        for x in cast(list[Any], cast(Json, b).get("leaves") or [])
+    }
 
 
 def paired_mismatch(plan: Json, d: Json, others: dict[str, Json | None]) -> list[str]:
@@ -426,3 +536,16 @@ def unapproved(plan: Json, settings_file: Path, plans_dir: Path | None = None) -
         if bad
         else None
     )
+
+
+def results_pairing(plan: Json, settings_file: Path) -> Json | None:
+    """The pairing that approves `plan`, a paired bench, when it takes its control from earlier trials
+    (`control_results`); None for every other plan, and for settings that do not read (`unapproved` says why)."""
+    m = PAIRED_BENCH.fullmatch(str(plan.get("trial") or ""))
+    if m is None:
+        return None
+    try:
+        pr = pairing(load(settings_file, int(m["n"])))
+    except ApprovalError:
+        return None
+    return pr if pr is not None and "control_results" in pr else None
