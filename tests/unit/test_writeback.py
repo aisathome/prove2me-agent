@@ -79,12 +79,16 @@ def selection(root: Path, name: str, lines: list[Json]) -> None:
         put(root / "raw" / name / "mirror" / "Theorems" / f"{x['alias']}.lean", f"theorem t_{x['alias']} : True\n")
 
 
-def make_root(root: Path, *, policy: bytes | None = None, trial_approved: str | None = None) -> Path:
+def make_root(
+    root: Path, *, policy: bytes | None = None, trial_approved: str | None = None, without: str | None = None
+) -> Path:
     put(root / "auto.json", json.dumps({"schema": "p2m-auto/1", "trial": "t7", "new": []}, indent=1) + "\n")
     put(root / "leaves.jsonl", jsonl(EARLIER + ADDED))
     put(root / "leaves.jsonl.lock", "")
     put(root / "plans" / "t7.json", json.dumps({"trial": 7, "blocks": [{"selection": OLD}]}) + "\n")
     put(root / "plans" / "t7-mh.json", json.dumps({"trial": 7, "blocks": [{"selection": NEW}]}) + "\n")
+    if without:
+        (root / "plans" / without).unlink()
     trial: Json = {
         "schema": "p2m-trial/1",
         "trial": 7,
@@ -138,7 +142,8 @@ def test_a_bundle_is_written_back(tmp_path: Path, records: Path) -> None:
     assert RP.standing_line(pol) == want_line
     trial = json.loads(got["trials/t7.json"])
     assert trial["approved"] == want_line
-    assert trial["decisions"] == []
+    # the entry the poster adds for the line (policy.apply), on the trial file's date without an approval label
+    assert trial["decisions"] == [{"on": "2000-01-05", "by": RP.STANDING, "text": want_line}]
     assert got["plans/t7.json"] == (tmp_path / "root" / "plans" / "t7.json").read_bytes()
     assert "plans/t7-mh.json" in got
     assert f"raw/{NEW}/selection.json" in got
@@ -226,6 +231,14 @@ def test_a_trial_file_with_another_approval_line_is_refused(tmp_path: Path, reco
     _, data = bundle(tmp_path, trial_approved="approved by hand")
     with pytest.raises(WB.WritebackError, match="another approval line"):
         WB.writeback(src(data), records, "t7", dry_run=False)
+
+
+@pytest.mark.parametrize("missing", ["t7.json", "t7-mh.json"])
+def test_a_bundle_without_one_of_the_trials_two_plans_is_refused(tmp_path: Path, records: Path, missing: str) -> None:
+    _, data = bundle(tmp_path, without=missing)
+    with pytest.raises(WB.WritebackError, match=re.escape(f"the bundle holds no plans/{missing}")):
+        WB.writeback(src(data), records, "t7", dry_run=False)
+    assert not (records / "trials").exists()
 
 
 def test_the_standing_line_is_the_policys_own() -> None:
@@ -503,3 +516,92 @@ def test_the_command_fetches_the_campaigns_bundle_from_the_store(
     api.camps[0]["labels"]["voided"] = "9"
     with pytest.raises(SystemExit, match="writeback: t7 was voided"):
         select_cli.main(["writeback", "--campaign", "t7", "--records", str(records)])
+
+
+# ------------------------------------------------------------------------------------------- the approving policy
+
+
+def sha12(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()[:12]
+
+
+def test_the_campaigns_approval_label_gives_the_entrys_day(tmp_path: Path, records: Path) -> None:
+    key, data = bundle(tmp_path)
+    pol = policy_bytes()
+    c = camp(key, plans_sha(tmp_path), approval=f"{sha12(pol)} 2000-01-06")
+    s = WB.from_gateway(Api([c]), lambda: Store({key: data}), "t7")
+    assert s.approval == (sha12(pol), "2000-01-06")
+    WB.writeback(s, records, "t7", dry_run=False)
+    trial = json.loads((records / "trials" / "t7.json").read_text())
+    assert trial["approved"] == RP.standing_line(pol)
+    assert trial["decisions"] == [{"on": "2000-01-06", "by": RP.STANDING, "text": RP.standing_line(pol)}]
+    assert not (records / "raw" / "2000-01-05" / "t7-selection" / WB.APPROVAL_POLICY).exists()
+
+
+def test_a_trial_resumed_under_a_later_policy_carries_that_policys_line(tmp_path: Path, records: Path) -> None:
+    key, data = bundle(tmp_path)
+    later = policy_bytes("Standing approval: renewed.")
+    c = camp(key, plans_sha(tmp_path), approval=f"{sha12(later)} 2000-01-09")
+    s = WB.from_gateway(Api([c]), lambda: Store({key: data}), "t7")
+    before = tree(records)
+    with pytest.raises(WB.WritebackError, match=f"approved under the policy {sha12(later)}.*give that policy"):
+        WB.writeback(s, records, "t7", dry_run=False)
+    with pytest.raises(WB.WritebackError, match=f"the one given is {sha12(policy_bytes())}"):
+        WB.writeback(s, records, "t7", dry_run=False, policy=policy_bytes())
+    assert tree(records) == before
+    WB.writeback(s, records, "t7", dry_run=False, policy=later)
+    trial = json.loads((records / "trials" / "t7.json").read_text())
+    assert trial["approved"] == RP.standing_line(later) != RP.standing_line(policy_bytes())
+    assert trial["decisions"] == [{"on": "2000-01-09", "by": RP.STANDING, "text": RP.standing_line(later)}]
+    record = records / "raw" / "2000-01-05" / "t7-selection"
+    assert (record / WB.APPROVAL_POLICY).read_bytes() == later
+    assert (record / R.POLICY_COPY).read_bytes() == policy_bytes()  # the copy the plans were checked against
+
+
+def test_a_policy_with_nothing_to_approve_or_a_bad_label_is_refused(tmp_path: Path, records: Path) -> None:
+    key, data = bundle(tmp_path)
+    with pytest.raises(WB.WritebackError, match="--policy: t7 names no approving policy"):
+        WB.writeback(src(data), records, "t7", dry_run=True, policy=policy_bytes())
+    for bad in ("someone 2000-01-06", f"{sha12(policy_bytes())} 2000-02-30"):
+        c = camp(key, plans_sha(tmp_path), approval=bad)
+        with pytest.raises(WB.WritebackError, match="its approval label"):
+            WB.from_gateway(Api([c]), lambda: Store({key: data}), "t7")
+    later = policy_bytes("Standing approval: renewed, ask jane.doe@example.org.")
+    f = tmp_path / "root.tar.gz"
+    f.write_bytes(data)
+    s = WB.from_file(f, f"{sha12(later)} 2000-01-09")
+    with pytest.raises(WB.WritebackError, match=r"--policy: it holds personal data \(email\)"):
+        WB.writeback(s, records, "t7", dry_run=True, policy=later)
+    assert not (records / "trials").exists()
+
+
+def test_a_local_bundle_takes_its_campaigns_label_with_approval(tmp_path: Path, records: Path) -> None:
+    _, data = bundle(tmp_path)
+    later = policy_bytes("Standing approval: renewed.")
+    f = tmp_path / "root.tar.gz"
+    f.write_bytes(data)
+    with pytest.raises(WB.WritebackError, match="--approval"):
+        WB.from_file(f, "not a label")
+    WB.writeback(WB.from_file(f, f"{sha12(later)} 2000-01-09"), records, "t7", dry_run=False, policy=later)
+    trial = json.loads((records / "trials" / "t7.json").read_text())
+    assert trial["decisions"] == [{"on": "2000-01-09", "by": RP.STANDING, "text": RP.standing_line(later)}]
+
+
+def test_the_command_takes_the_approving_policy(
+    tmp_path: Path, records: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    key, data = bundle(tmp_path)
+    later = policy_bytes("Standing approval: renewed.")
+    api = Api([camp(key, plans_sha(tmp_path), approval=f"{sha12(later)} 2000-01-09")])
+
+    def from_env(env: Mapping[str, str] | None = None) -> Api:
+        return api
+
+    monkeypatch.setattr(gw.Client, "from_env", staticmethod(from_env))
+    monkeypatch.setattr(auto_cli, "_open_store", lambda: Store({key: data}))
+    argv = ["writeback", "--campaign", "t7", "--records", str(records)]
+    with pytest.raises(SystemExit, match="give that policy with --policy"):
+        select_cli.main(argv)
+    (tmp_path / "later.json").write_bytes(later)
+    assert select_cli.main([*argv, "--policy", str(tmp_path / "later.json")]) == 0
+    assert "9 files written" in capsys.readouterr().out
