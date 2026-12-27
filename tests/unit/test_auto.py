@@ -734,6 +734,7 @@ def test_running_leaves_are_a_running_trials_and_a_submission_does_not_count() -
     assert tasklist.running_leaves(tasks) == {"p2m-0000a1": {"t40"}, "p2m-0000a2": {"t40"}}
     assert tasklist.open_leaves(tasks) == {"p2m-0000a2": {"t40"}, "p2m-0000b1": {"t41"}}
     assert tasklist.trial_numbers(tasks) == {40, 41}
+    assert tasklist.trial_numbers([*tasks, task("bench-t42-mu-p2m-0000c1-s1")]) == {40, 41, 42}
 
 
 def test_a_leafs_selection_is_its_earliest_tasks() -> None:

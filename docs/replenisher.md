@@ -36,7 +36,8 @@ p2m-replenish run --policy POLICY.json (--catalog CATALOG | --catalog-from-store
    A queue bound by capacity is reported, not a reason to post sooner.
    An explicit `science_slots: 0` is no science capacity (the total slots count only when the field is absent).
 5. **Select.** `p2m-select auto` in the same run, under the policy's rules, into `root-tN-<run id>`; a short selection
-   is `short`.
+   is `short`. N is one above every number a campaign id or a task's `trial` label names, a paired run's bench
+   (`bench-t<N>-<arm>`) included: a bench posted by hand has tasks but no campaign, and the records file it as trial N.
    With `--catalog-from-store` the run first fetches the store's current snapshot (docs/selection.md, "Automatic
    selection") into a folder of its own, removed once `auto` has read it; a missing pointer, a mismatch or an unsafe
    archive is `error`, and so is a snapshot published longer ago than `catalog_max_age_h` hours when the policy sets

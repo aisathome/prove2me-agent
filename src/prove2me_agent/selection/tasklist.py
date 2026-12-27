@@ -30,6 +30,7 @@ LIMIT = 500
 MAX_PAGES = 200
 USER_AGENT = "prove2me-selection/0.1 (task list, read-only)"
 TRIAL = re.compile(r"^t(\d+)$")
+NUMBERED = re.compile(r"^(?:t(\d+)|bench-t(\d+)-[a-z0-9]+)$")  # a trial, or a paired run's bench (filed as trial N)
 
 
 class TaskList(TypedDict):
@@ -117,9 +118,9 @@ def trial_numbers(tasks: Iterable[Mapping[str, Any]]) -> set[int]:
     out: set[int] = set()
     for t in tasks:
         tl = trial_and_leaf(t)
-        m = TRIAL.match(tl[0]) if tl else None
+        m = NUMBERED.match(tl[0]) if tl else None
         if m:
-            out.add(int(m[1]))
+            out.add(int(m[1] or m[2]))
     return out
 
 
