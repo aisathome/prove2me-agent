@@ -31,6 +31,8 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from prove2me_agent.common import pii
+
 from .. import catalog, rubric
 from ..state import State
 
@@ -86,27 +88,65 @@ def save_store(cat_dir: Path, store: Store, cat: catalog.Catalog) -> None:
             p.unlink()
 
 
+def screened(v: Any) -> tuple[Any, int]:
+    """`v` with every text the personal-data screen would stop (`pii.hits`) left out, at any depth (a reader's note,
+    a first reading's note), an object's key included (the key and its value go), and how many were left out. The
+    store is kept in a public repository."""
+    if isinstance(v, str):
+        return (None, 1) if pii.hits(v) else (v, 0)
+    if isinstance(v, dict):
+        out: Json = {}
+        n = 0
+        for k, x in v.items():  # pyright: ignore[reportUnknownVariableType]
+            if isinstance(k, str) and pii.hits(k):
+                n += 1
+                continue
+            y, m = screened(x)
+            n += m
+            if y is not None or x is None:
+                out[k] = y
+        return out, n
+    if isinstance(v, list):
+        items: list[Any] = []
+        n = 0
+        for x in v:  # pyright: ignore[reportUnknownVariableType]
+            y, m = screened(x)
+            n += m
+            if y is not None or x is None:
+                items.append(y)
+        return items, n
+    return v, 0
+
+
 def seed(cat_dir: Path, state_dir: Path) -> str:
     """The selection state's readings (by name) into the store (by id), where the name is one catalog theorem's and
-    the store has no entry for it yet."""
+    the store has no entry for it yet. A text in a reading that the personal-data screen would stop is left out
+    (`screened`); a reading whose signals or checker it would cut is not seeded (the state keeps it, and a run takes it
+    from there by name)."""
     cat, st = catalog.Catalog.load(cat_dir), State.load(state_dir)
     store = load_store(cat_dir)
     by_name: dict[str, list[str]] = collections.defaultdict(list)
     for tid, s in cat.status.items():
         by_name[s["theorem_name"]].append(tid)
-    added = ambiguous = 0
+    added = ambiguous = dropped = 0
     for name, rd in st.readings.items():
         ids = by_name.get(name, [])
         if len(ids) != 1:
             ambiguous += len(ids) > 1
             continue
         if ids[0] not in store and "signals" in rd:
-            store[ids[0]] = {"theorem_id": ids[0], "theorem_name": name, "reading": rd, "origin": "selection state"}
+            kept, n = screened(rd)
+            dropped += n
+            cut = not isinstance(kept.get("signals"), list) or len(kept["signals"]) != len(rd["signals"])
+            if cut or kept.get("checked_by") != rd.get("checked_by"):
+                continue
+            store[ids[0]] = {"theorem_id": ids[0], "theorem_name": name, "reading": kept, "origin": "selection state"}
             added += 1
     save_store(cat_dir, store, cat)
     return (
         f"seed: {added} readings from the state ({len(st.readings)} there; {ambiguous} names on several theorems "
-        f"left out); the store holds {len(store)} of {len(cat.status)} catalog theorems"
+        f"left out); {dropped} texts the personal-data screen would stop left out; the store holds {len(store)} of "
+        f"{len(cat.status)} catalog theorems"
     )
 
 
@@ -142,14 +182,17 @@ def mark_not_read(cat_dir: Path) -> str:
 
 def mark_computational(cat_dir: Path, name_regex: str, label: str) -> str:
     """Theorems whose name matches `name_regex` need a certified computation, not a proof by hand: an entry with no
-    reading and `not_read` "computational: <label>, not read", so they never count as read or as candidates."""
+    reading and `not_read` "computational: <label>, not read", so they never count as read or as candidates. An
+    entry the theorem already has keeps its `tried` mark and its live check."""
     rx = re.compile(name_regex)
     cat = catalog.Catalog.load(cat_dir)
     store = load_store(cat_dir)
     n = 0
     for tid, r in cat.rows.items():
         if rx.match(r.get("theorem_name") or "") and not store.get(tid, {}).get("computational"):
+            old = store.get(tid, {})
             store[tid] = {
+                **{k: old[k] for k in ("tried", "live_check") if k in old},
                 "theorem_id": tid,
                 "theorem_name": r["theorem_name"],
                 "origin": "mark-computational",

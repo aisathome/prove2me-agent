@@ -203,12 +203,12 @@ def cmd_run(a: argparse.Namespace, s: Settings, cfg: Config, st: State) -> None:
 def _from_catalog(
     a: argparse.Namespace, s: Settings, st: State
 ) -> tuple[frozenset[str], list[str], dict[str, Row], Readings]:
-    """What a run takes from the catalog: the theorems it knows are closed or marks tried, the backlog (kept in the
-    run folder, so a resumed run holds the same leaves), the rows of the backlog and of the leaves in hand that are
-    not in the pool, and the readings the backlog was taken with (the catalog's before the state's). A run folder
-    that holds a backlog keeps it even without the catalog, and a resumed run reads the catalog at any age (its
-    backlog is already chosen; the closed theorems only grow), less what a trial took since or the catalog, when
-    given, marks tried now. A selection from the catalog needs one."""
+    """What a run takes from the catalog: the theorems it knows are closed or marks tried or not read, the backlog (kept
+    in the run folder, so a resumed run holds the same leaves), the rows of the backlog and of the leaves in hand that
+    are not in the pool, and the readings the backlog was taken with (the catalog's before the state's). A run folder
+    that holds a backlog keeps it even without the catalog, and a resumed run reads the catalog at any age (its backlog
+    is already chosen; the closed theorems only grow), less what a trial took since or the catalog, when given, marks
+    tried now. A selection from the catalog needs one."""
     saved: catalog.SavedBacklog | None = cast("catalog.SavedBacklog | None", read_json(a.run / "backlog.json"))
     if saved is not None and bool(saved.get("disproof_lane")) != s.disproof_lane:
         raise SystemExit(
@@ -261,8 +261,9 @@ def _from_catalog(
         if s.disproof_lane:
             saved["disproof_lane"] = True
         write_json(a.run / "backlog.json", saved)
-    # never ranked: what the catalog knows is closed, and what it marks tried (a trial took it)
-    closed = cat.closed() | cat.tried if cat is not None else frozenset[str]()
+    # never ranked: what the catalog knows is closed, what it marks tried (a trial took it), and what it marks not read
+    # (a computation, or too wide to read: no reading in the state stands in for it)
+    closed = cat.closed() | cat.tried | cat.withheld if cat is not None else frozenset[str]()
     # a resumed run's saved backlog loses what a trial took since, or the catalog (when given) marks tried now
     gone = set(st.taken) | set(s.platform_broken) | (cat.tried if cat is not None else set[str]())
     held = [e["theorem_id"] for e in saved["entries"] if e["theorem_id"] not in gone]

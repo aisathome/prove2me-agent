@@ -496,6 +496,29 @@ def test_the_backlog_takes_the_catalogs_reading_before_the_states(tmp_path: Path
     assert catalog.reading_of(cat, state, rows[1]) == cat.readings["t0001"]
 
 
+def test_a_theorem_the_catalog_marks_not_read_takes_no_reading_from_the_state(tmp_path: Path) -> None:
+    rows = [row(k) for k in range(3)]
+    cat = catalog.Catalog(tmp_path)
+    cat.refresh(ListClient(newest_first(rows)), REV, T0, frozenset())
+    cat.save()
+    write_readings(
+        tmp_path,
+        [
+            entry(rows[0], computational=True, not_read="computational: x, not read"),
+            entry(rows[1], EASY, not_read="too wide to read"),
+            entry(rows[2], not_read="too wide to read"),
+            entry(rows[2], EASY, reading={**entry(rows[2], EASY)["reading"], "checked_by": "c"}),  # replaces the mark
+        ],
+    )
+    cat = catalog.Catalog.load(tmp_path)
+    easy = reading(EASY, checked_by="c")
+    state: Readings = {r["theorem_name"]: easy for r in rows}  # pyright: ignore[reportAssignmentType]
+    by_id = {r["theorem_id"]: r for r in rows}
+    assert cat.withheld == {"t0000", "t0001"}
+    assert catalog.reading_of(cat, state, rows[0]) is None and catalog.reading_of(cat, state, rows[1]) is None
+    assert [e["theorem_id"] for e in catalog.backlog(cat, state, by_id, set(), 10, max_closure=25)] == ["t0002"]
+
+
 D0 = {"definition_name": "D0", "mathlib_rev": REV, "deprecated_at": None, "definition": "import Mathlib\ndef d0 := 0"}
 
 
