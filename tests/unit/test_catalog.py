@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import urllib.parse
 from collections.abc import Callable
@@ -416,6 +417,46 @@ def test_the_readings_skip_not_read_and_shortened_entries_and_a_later_line_wins(
     (tmp_path / "readings" / "2030-03-1.jsonl").write_text("{not json\n")
     with pytest.raises(ValueError, match="not a readings file"):
         catalog.load_readings(tmp_path)
+
+
+def test_a_loaded_catalog_keeps_one_copy_of_each_field_name_and_short_text(tmp_path: Path) -> None:
+    """Rows, statuses and readings are read line by line, and json.loads makes new strings for each line: the catalog
+    keeps one object per field name and per short text instead (a selection's peak memory), with equal values."""
+    long_nl = "x" * (catalog.SHARE_MAX + 1)
+    rows = [row(k, natural_language_statement=long_nl) for k in range(3)]
+    cat = catalog.Catalog(tmp_path)
+    cat.refresh(ListClient(newest_first(rows)), REV, T0, frozenset())
+    cat.save()
+    deep: Any = "end"
+    for _ in range(2000):  # deeper than the recursion limit: kept as decoded, not refused
+        deep = [deep]
+    write_readings(
+        tmp_path, [entry(r, EASY, reading={**entry(r, EASY)["reading"], "reader": "reader-a"}) for r in rows]
+    )
+    write_readings(tmp_path, [{"theorem_id": "t0099", "meta": deep}], name="2030-02-1.jsonl")
+    files = {
+        str(x["theorem_id"]): x
+        for p in (tmp_path / "rows").iterdir()
+        for x in map(json.loads, gzip.decompress(p.read_bytes()).splitlines())
+    }
+    for keep in (None, catalog.RowKeep(ids=frozenset(files))):
+        got = catalog.Catalog.load(tmp_path, keep)
+        a, b = got.rows["t0000"], got.rows["t0001"]
+        assert got.rows == files and list(a) == list(files["t0000"])  # the same values, in the same order
+        assert all(ka is kb for ka, kb in zip(a, b, strict=True))
+        assert a["mathlib_rev"] is b["mathlib_rev"] and a["visibility"] is b["visibility"]
+        assert (
+            a["natural_language_statement"] == long_nl
+            and a["natural_language_statement"] is not b["natural_language_statement"]
+        )
+    lines = catalog.readings_lines(tmp_path)
+    assert [x["theorem_id"] for x in lines] == ["t0000", "t0001", "t0002", "t0099"] and lines[3]["meta"] == deep
+    ra, rb = lines[0]["reading"], lines[1]["reading"]
+    assert next(iter(lines[0])) is next(iter(lines[1])) and ra["reader"] is rb["reader"]
+    assert ra["signals"] == EASY and all(x is y for x, y in zip(ra["signals"], rb["signals"], strict=True))
+    whole = catalog.Catalog.load(tmp_path)
+    sa, sb = whole.status["t0000"], whole.status["t0001"]
+    assert all(ka is kb for ka, kb in zip(sa, sb, strict=True))
 
 
 def test_the_backlog_takes_the_catalogs_reading_before_the_states(tmp_path: Path) -> None:

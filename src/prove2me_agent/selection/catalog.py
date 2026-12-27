@@ -58,7 +58,7 @@ import sys
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict, cast
 
 from prove2me_agent.common import pii
 
@@ -141,12 +141,15 @@ class Catalog:
         f = Path(folder)
         cat = cls(f, slim=keep is not None)
         cat.readings, cat.tried, cat.false_checks = read_readings(f, readings)
+        memo: dict[str, str] = {}
         for p in sorted((f / "status").glob("*.jsonl")):
             for s in _read_lines(p):
                 tid = s["theorem_id"]
                 if keep is not None:
                     screen = s["screen"]
                     s = {"open": s["open"], "created_at": s["created_at"], "screen": screen and sys.intern(screen)}
+                else:
+                    s = _shared(s, memo)
                 cat.status[tid] = s  # pyright: ignore[reportArgumentType]
         m = f / "meta.json"
         cat.meta = json.loads(m.read_text()) if m.exists() else None  # for `open_now`: read again below
@@ -155,7 +158,7 @@ class Catalog:
             for r in _read_lines(p):
                 tid = r["theorem_id"]
                 if keep is None or tid in keep.ids or (tid in live and keep.wants(tid, r.get("theorem_name"), cat)):
-                    cat.rows[tid] = r
+                    cat.rows[tid] = _shared(r, memo)
         # The meta last, as a save writes it first (`_mark_writing`): a refresh begun while the files were read leaves
         # a meta no run takes, never an old finished one beside new files
         cat.meta = json.loads(m.read_text()) if m.exists() else None
@@ -372,9 +375,10 @@ def readings_lines(folder: str | Path) -> list[dict[str, Any]]:
     """The lines of `folder/readings/`, file by file in order (a later line for a theorem replaces an earlier one).
     Read once, they give both the catalog's readings (`read_readings`) and a selection's entries, so the two agree."""
     out: list[dict[str, Any]] = []
+    memo: dict[str, str] = {}
     for p in sorted(Path(folder, "readings").glob("*.jsonl")):
         try:
-            out += _read_lines(p)
+            out += (_shared(x, memo) for x in _read_lines(p))
         except ValueError as e:
             raise ValueError(f"{p}: not a readings file: {e}") from None
     return out
@@ -599,6 +603,26 @@ def _def_modules(r: Row) -> int:
 
 def _day(created_at: str) -> str:
     return created_at[:10]
+
+
+SHARE_MAX = 64  # texts up to this long are shared (field names, revisions, user names, signals); longer ones are not
+SHARE_DEPTH = 16  # nesting deeper than this is kept as decoded (a line json.loads accepts never fails here)
+
+
+def _shared(x: Any, memo: dict[str, str], depth: int = 0) -> Any:
+    """`x` (decoded JSON) with every dict key, and every text up to SHARE_MAX characters, taken from `memo`: one object
+    for each distinct text. `json.loads` makes new strings for every line it decodes, so a catalog read line by line
+    holds a copy of every field name per line it keeps. Equal values, the same order: only the memory differs. Below
+    SHARE_DEPTH levels a value is kept as it is, so no line is too deep for it."""
+    if depth > SHARE_DEPTH:
+        return x
+    if isinstance(x, dict):
+        return {memo.setdefault(k, k): _shared(v, memo, depth + 1) for k, v in cast(dict[str, Any], x).items()}
+    if isinstance(x, list):
+        return [_shared(v, memo, depth + 1) for v in cast(list[Any], x)]
+    if isinstance(x, str) and len(x) <= SHARE_MAX:
+        return memo.setdefault(x, x)
+    return x
 
 
 def _read_lines(p: Path) -> Iterable[dict[str, Any]]:
