@@ -190,6 +190,18 @@ def test_transient_errors_are_retried_then_given_up() -> None:
     assert clock.slept == [30.0]
 
 
+def test_a_content_refusal_skips_the_candidate_not_the_run() -> None:
+    pii = "This looks like personal data (a payment card number). Personal data isn't allowed in chats on AIs@home"
+    r = reader(Fake(http_error(400, pii), sse(GOOD)))
+    out = r.read("first", BATCH, ["P.a", "P.b"])
+    assert list(out) == ["P.b"] and r.unreadable["P.a"].startswith("refused by the gateway: HTTP 400: This looks")
+    assert r.refused == {"first": 1} and r.stats()["refused"] == {"first": 1}
+    r2 = reader(Fake(sse("no json"), http_error(400, pii), sse(GOOD)))  # refused on the repair re-ask
+    assert list(r2.read("first", BATCH, ["P.a", "P.b"])) == ["P.b"] and r2.refused == {"first": 1}
+    with pytest.raises(readers.ReaderUnavailable, match="HTTP 400"):
+        reader(Fake(http_error(400, "bad request"))).read("first", BATCH, ["P.a"])
+
+
 def test_a_refused_key_names_the_variable_not_the_key() -> None:
     r = reader(Fake(http_error(401, "invalid key")))
     with pytest.raises(readers.ReaderUnavailable) as e:
