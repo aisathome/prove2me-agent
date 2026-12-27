@@ -236,8 +236,19 @@ def mark_live_check(cat_dir: Path, recheck: Path, by: str) -> str:
 # ---------------------------------------------------------------------- the summary
 
 # The one way the catalog is shown: fixed sections, fixed rows in this order, zeros kept.
-CLASSES = ("trivial", "easy", "moderate", "moderate-hard", "hard", "research-level", "false_risk")
+CLASSES = (
+    "trivial",
+    "easy",
+    "moderate",
+    "moderate-hard",
+    "hard",
+    "very hard",
+    "extremely hard",
+    "research-level",
+    "false_risk",
+)
 NOT_READ = ("not read: too wide", "not read: computational", "unread: new since the last reading pass")
+UNREAD_ATTEMPTED = "unread"  # an attempted theorem with no refreshed reading (of any age)
 OUTCOMES = ("proved", "closed by reuse", "not proved", "running")
 
 
@@ -251,18 +262,34 @@ def in_lane(rd: Json) -> bool:
     return cl in ("easy", "moderate") or (cl == "moderate-hard" and hard == ["long_chain"])
 
 
+def grade(signals: Iterable[str]) -> str:
+    """The rubric's class, with its hard class split for the summary only (the rubric and the selection are
+    unchanged): hard = 2 hard signals and an easy marker, very hard = 2 hard signals and no easy marker, extremely
+    hard = all 3 hard signals."""
+    sig = list(signals)
+    cl = rubric.classify(sig)
+    if cl != "hard":
+        return cl
+    s = set(sig)
+    if len(s & set(rubric.HARD_SIGNALS)) == len(rubric.HARD_SIGNALS):
+        return "extremely hard"
+    return "hard" if s & set(rubric.EASY_MARKERS) else "very hard"
+
+
 def class_of(entry: Json | None) -> str:
     """A store entry's row in the summary: its class, why it has none, or unread (no entry: the theorem arrived in a
     refresh after the last reading pass)."""
     if not entry:
         return NOT_READ[2]
     rd = entry.get("reading")
+    if rd and entry.get("defs_shortened") and (entry.get("too_wide_to_reread") or entry.get("too_wide_to_check")):
+        return NOT_READ[0]  # a shortened-definition reading whose closure is too wide to read whole has no class
     if rd:
         if rd.get("trivial"):
             return "trivial"
         if rd.get("false_risk"):
             return "false_risk"
-        return rubric.classify(rd["signals"])
+        return grade(rd["signals"])
     why = entry.get("not_read") or ""
     return NOT_READ[1] if entry.get("computational") or why.startswith("computational") else NOT_READ[0]
 
@@ -347,7 +374,8 @@ def summary(cat_dir: Path) -> str:
         astore = load_store(att)
         by: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
         for o in outcomes:
-            k = class_of(astore.get(o["theorem_id"]))
+            e = astore.get(o["theorem_id"])
+            k = class_of(e) if e else UNREAD_ATTEMPTED
             by[k][o["outcome"]] += 1
             by[k]["tried"] += 1
             if o["outcome"] == "not proved" and o.get("platform_status") == "Proved":
@@ -367,7 +395,7 @@ def summary(cat_dir: Path) -> str:
             "",
             _table(
                 ("Class", "Tried", *OUTCOMES, "Our rate", "Others proved"),
-                [arow(k, by[k]) for k in CLASSES + NOT_READ[:2]] + [arow("**total**", total)],
+                [arow(k, by[k]) for k in (*CLASSES, *NOT_READ[:2], UNREAD_ATTEMPTED)] + [arow("**total**", total)],
             ),
             "",
             (
