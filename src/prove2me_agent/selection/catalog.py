@@ -26,8 +26,9 @@ one JSON object a line, one line a theorem,
 
 `reading` is a reading record as the selection keeps one (`shapes.ReadingRecord`). An entry without a `reading`, with
 `not_read` (the theorem counts as not read) or with `defs_shortened` (read from cut definitions: never a leaf) gives
-no reading. `tried` marks a theorem some trial already took: it is a retry, never a new leaf. An entry may also hold
-a check of a `false_risk` reading,
+no reading; with `not_read`, the selection state's reading for the theorem's name is not taken instead either.
+`tried` marks a theorem some trial already took: it is a retry, never a new leaf. An entry may also hold a check of a
+`false_risk` reading,
 
     "false_risk_check": {"reader": str, "at": str, "false": bool, "uncertain": bool, "counterexample": str,
                          "slip": bool, "note": str, "effort"?: "short" | "medium" | "long", "effort_note"?: str}
@@ -126,6 +127,7 @@ class Catalog:
     readings: dict[str, ReadingRecord] = field(default_factory=dict[str, ReadingRecord])  # by theorem id
     tried: frozenset[str] = frozenset()  # theorem ids a trial already took (`tried` in `readings/`)
     false_checks: dict[str, FalseRiskCheck] = field(default_factory=dict[str, FalseRiskCheck])  # by theorem id
+    withheld: frozenset[str] = frozenset()  # theorem ids marked `not_read` in `readings/` (`withheld_ids`)
     _new_days: set[str] = field(default_factory=set[str])
     slim: bool = False  # loaded with a RowKeep: not every row is here, so it is never saved
 
@@ -140,7 +142,9 @@ class Catalog:
         reads (`open`, `created_at`, `screen`: `open_now`, `closed` and the screens)."""
         f = Path(folder)
         cat = cls(f, slim=keep is not None)
-        cat.readings, cat.tried, cat.false_checks = read_readings(f, readings)
+        lines = readings_lines(f) if readings is None else readings
+        cat.readings, cat.tried, cat.false_checks = read_readings(f, lines)
+        cat.withheld = withheld_ids(lines)
         memo: dict[str, str] = {}
         for p in sorted((f / "status").glob("*.jsonl")):
             for s in _read_lines(p):
@@ -412,6 +416,22 @@ def read_readings(
     return out, frozenset(tried), checks
 
 
+def withheld_ids(lines: list[dict[str, Any]]) -> frozenset[str]:
+    """The theorem ids whose entry (the last line for the theorem) says the theorem is not read (`not_read`: too wide
+    to read, or a computation). A reading the selection state holds for such a theorem's name is not taken in its
+    place (`reading_of`). An entry with only `defs_shortened` withholds nothing: the state may have read it whole."""
+    out: set[str] = set()
+    for x in lines:
+        tid = x.get("theorem_id")
+        if not isinstance(tid, str):
+            continue
+        if x.get("not_read"):
+            out.add(tid)
+        else:
+            out.discard(tid)
+    return frozenset(out)
+
+
 # ---------------------------------------------------------------------- the read backlog
 
 
@@ -439,8 +459,13 @@ class SavedBacklog(TypedDict):
 
 
 def reading_of(cat: Catalog, readings: Readings, r: Row) -> ReadingRecord | None:
-    """A theorem's reading for the backlog: the catalog's (by id), else `readings`' (the state's, by name)."""
-    return cat.readings.get(r["theorem_id"]) or readings.get(r["theorem_name"])
+    """A theorem's reading for the backlog: the catalog's (by id), else `readings`' (the state's, by name), except for
+    a theorem the catalog marks not read (`withheld`): no reading in the state stands in for the catalog's "not read"
+    (a computation, or a theorem too wide to read)."""
+    tid = r["theorem_id"]
+    if tid in cat.withheld:
+        return None
+    return cat.readings.get(tid) or readings.get(r["theorem_name"])
 
 
 LENGTH_SCREEN = re.compile(r"statement over \d+ characters")

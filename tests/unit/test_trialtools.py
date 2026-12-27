@@ -254,6 +254,15 @@ def test_mark_computational_marks_matching_names_once(tmp_path: Path) -> None:
     assert C.mark_computational(cat, r"^Srca[.]", "x") == "mark-computational: 0 theorems marked"
 
 
+def test_mark_computational_keeps_a_tried_mark_and_a_live_check(tmp_path: Path) -> None:
+    old = {"reading": reading("standard"), "tried": {"leaf": "p2m-x"}, "live_check": {"status": "open"}}
+    cat = make_catalog(tmp_path, {"a": (True, None, old)})
+    C.mark_computational(cat, r"^Srca[.]", "x")
+    a = store_of(cat)["a"]
+    assert a["tried"] == {"leaf": "p2m-x"} and a["live_check"] == {"status": "open"}
+    assert "reading" not in a and a["not_read"] == "computational: x, not read"
+
+
 def test_fix_shortened_clears_the_flag_after_a_full_check(tmp_path: Path) -> None:
     cat = make_catalog(
         tmp_path,
@@ -313,6 +322,33 @@ def test_seed_takes_the_states_readings_by_unique_name(tmp_path: Path) -> None:
     s = store_of(cat)
     assert s["a"]["origin"] == "selection state" and s["a"]["reading"]["signals"] == ["standard", "short_chain"]
     assert s["b"]["reading"]["signals"] == ["analysis"]  # an entry the store has is kept
+
+
+def test_seed_leaves_out_texts_the_personal_data_screen_would_stop(tmp_path: Path) -> None:
+    cat = make_catalog(tmp_path, dict.fromkeys("abcd", (True, None, None)))
+    state = tmp_path / "state"
+    mail = "ask someone@example.org"
+    first = {"signals": ["analysis"], "note": mail, "reader": "r0"}
+    write_json(
+        state / "history.json.gz",
+        {
+            "readings": {
+                "Srca.thm": reading("standard", note=mail, first_reading=first, reader="r1"),
+                "Srcb.thm": reading("standard", mail),  # its signals would be cut: not seeded
+                "Srcc.thm": reading("standard", checked_by=mail),  # its checker would be cut: not seeded
+                "Srcd.thm": reading("standard", recursive_note={mail: "x", "ok": "y"}),
+            }
+        },
+        indent=None,
+    )
+    out = C.seed(cat, state)
+    assert out.startswith("seed: 2 readings from the state (4 there; 0 names on several theorems left out); 5 texts")
+    s = store_of(cat)
+    assert "b" not in s and "c" not in s
+    assert s["d"]["reading"]["recursive_note"] == {"ok": "y"}
+    rd = s["a"]["reading"]
+    assert "note" not in rd and "note" not in rd["first_reading"] and rd["first_reading"]["reader"] == "r0"
+    assert rd["signals"] == ["standard"] and rd["reader"] == "r1"
 
 
 # ---------------------------------------------------------------------- progress
