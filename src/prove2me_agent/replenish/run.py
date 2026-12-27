@@ -21,7 +21,8 @@
    policy's checks), and the campaigns read again for the post limits; nothing is written before. Then the campaign,
    `preparing`, labelled `posted_by`, `run`, `plan_sha256` and `bundle`, created with
    `If-None-Match: *` after a GET (a campaign that is there, or a 412, means the number is taken: the run stops with
-   `wait`, and the next run selects on fresh data). Its priority goes below every running trial's. Then the bundle
+   `wait`, and the next run selects on fresh data). Its priority is the default, as a hand-posted trial's: the
+   poster sets the class `trial` and no number, so trials run in posting order. Then the bundle
    (the whole root, plans included, content-addressed), then the tasks through the poster (`--policy`, the policy's
    kind), then the read-back (each posted task's own GET with a key, else the public list read again for up to 60 s;
    a task it does not find is `error`), then the items with
@@ -89,13 +90,11 @@ EXIT: dict[Decision, int] = {"post": 0, "wait": 0, "hold": 0, "resume": 0, "unap
 EXIT_SOFT: dict[Decision, int] = {**EXIT, "unapproved": 0}  # a dry or trigger-only run reports it
 SCHEMA = "p2m-replenish/1"
 POSTED_BY = "replenisher"
-PRIORITY_BY = "p2m-replenish"
 VOID_AFTER = dt.timedelta(hours=2)
 BUNDLE_PREFIX = "env/replenish/"
 ROOT_TAR = "root.tar.gz"
 MANIFEST = "manifest.json"
 EXIT_SHORT = 3  # p2m-select auto's
-MIN_PRIORITY = -1000
 TRIAL = re.compile(r"^t(\d+)$")
 MAX_CAMPAIGN_BODY = 120 << 10  # the gateway's 128 KB, with room
 MAX_CAMPAIGN_ITEMS = 200
@@ -606,7 +605,6 @@ class Run:
             # and changes the queue, so this selection is stale. No second selection in the same run.
             self.rep["post"]["taken"] = "by another poster"
             return "wait", f"trial {cid} was taken meanwhile; next run decides on fresh data", cid
-        self.set_priority(cid)
         self.upload(key, data, cid, sha)
         self.post_tasks(root, cid, plans, fresh=True)
         return "post", f"{cid} posted" + self._why(), cid
@@ -663,28 +661,6 @@ class Run:
             raise Stop("error", f"PUT campaign {cid}: HTTP {code} {body.get('error', '')}", cid)
         self.d.say(f"replenish: campaign {cid} created, preparing")
         return True
-
-    def set_priority(self, cid: str) -> None:
-        """Below every running trial's priority (a failure is logged: the trial's band orders it after them anyway)."""
-        api = self.d.api
-        prios: list[int] = []
-        try:
-            for c in self.camps:
-                rid = str(c.get("id"))
-                if c.get("status") != "running" or not TRIAL.match(rid) or rid == cid:
-                    continue
-                code, body = api.call("GET", f"/campaigns/{rid}/priority")
-                view = body.get("priority")
-                if code == 200 and isinstance(view, dict) and isinstance(cast(Json, view).get("priority"), int):
-                    prios.append(int(cast(Json, view)["priority"]))
-            if not prios:
-                return
-            p = max(MIN_PRIORITY, min(prios) - 1)
-            body_in: Json = {"priority": p, "class": "trial", "by": PRIORITY_BY, "reason": "below every running trial"}
-            code, body = api.call("PUT", f"/campaigns/{cid}/priority", body_in)
-            self.rep.setdefault("post", {})["priority"] = p if code == 200 else f"not set: HTTP {code}"
-        except OSError as e:
-            self.d.say(f"replenish: warning: {cid}: priority not set ({e})")
 
     def upload(self, key: str, data: bytes, cid: str, sha: str) -> None:
         from prove2me_agent.runtime.store import StoreError
