@@ -983,8 +983,8 @@ def _paired(change: Callable[[Json], None]) -> Callable[[Json], None]:
         (_paired(lambda p: p.update(candidates=["v27", "v27"])), r"\['v27'\] named more than once"),
         (_paired(lambda p: p.update(candidates=["v22", "v27"])), r"candidates: 'v22', not another scaffold"),
         (_paired(lambda p: p.update(candidates=["v27", "v99"])), r"candidates: 'v99', not another scaffold"),
-        (_paired(lambda p: p.update(candidate="v27")), "exactly one of `candidate` .* and `candidates`"),
-        (_paired(lambda p: p.pop("candidates")), "exactly one of `candidate` .* and `candidates`"),
+        (_paired(lambda p: p.update(candidate="v27")), "at most one of `candidate` .* and `candidates`"),
+        (_paired(lambda p: p.pop("candidates")), "no arm besides the control"),
         (_paired(lambda p: p.update(benches=p["benches"][:2])), r"benches: .*, not the arms"),
         (_paired(lambda p: p.update(benches=[*p["benches"], "bench-t35-v29"])), r"benches: .*, not the arms"),
         (_paired(lambda p: p.update(candidates=[])), r"paired/candidates: \[\] should be non-empty"),
@@ -1126,3 +1126,103 @@ def test_the_command_line_takes_allow_shared_leaves(monkeypatch: pytest.MonkeyPa
     with pytest.raises(PC.SharedLeaves):
         cli.main(["post", str(plan), "--dry-run", "--no-bundle"])
     assert cli.main(["post", str(plan), "--dry-run", "--no-bundle", "--allow-shared-leaves"]) == 0
+
+
+# ----------------------------------------------------------------------------- a paired run's model arm
+
+MODEL_BENCHES = ("bench-t35-v22", "bench-t35-mu")
+
+
+def model_root(tmp_path: Path) -> Path:
+    """Trial 35 paired with a model arm: the control (v22 on the runners' model) and `mu`, v22 with the lane's pins on
+    the model `new-model`, the same leaves."""
+    root = paired_root(tmp_path)
+    (root / "plans" / "bench-t35-v27.json").unlink()
+    pairing = {"control": "v22", "models": {"mu": "new-model"}, "benches": list(MODEL_BENCHES), "why": "synthetic"}
+    edit(root / "trials" / "t35.json", lambda d: d["lanes"]["default"].update(paired=pairing))
+    ctl = json.loads((root / "plans" / "bench-t35-v22.json").read_text())
+    arm = {**ctl, "trial": "bench-t35-mu", "model": "new-model", "text": "Trial 35's model arm."}
+    (root / "plans" / "bench-t35-mu.json").write_text(json.dumps(arm, indent=1) + "\n")
+    return root
+
+
+def test_a_model_arm_is_posted_with_its_control_under_the_trials_approval(tmp_path: Path) -> None:
+    root = model_root(tmp_path)
+    q, st, gw = FakeQueue(), DirStore(tmp_path / "store"), FakeCampaigns()
+    for bench in MODEL_BENCHES:
+        f = root / "plans" / f"{bench}.json"
+        assert A.unapproved(P.load(f), root / "trials" / "t35.json", root / "plans") is None
+        assert PC.run(opts(f, dry_run=False, release="rel-new"), services(q, st, gw), lambda _: None) == 0
+    arms = {b: [t for t in q.tasks.values() if t["spec"]["trial"] == b] for b in MODEL_BENCHES}
+    assert [len(ts) for ts in arms.values()] == [2, 2]
+    for t in arms["bench-t35-mu"]:
+        sp = t["spec"]
+        assert sp["model"] == "new-model" and sp["scaffold"] == "v22" and sp["release"] == "rel-new" and sp["v"] == 3
+    assert all("model" not in t["spec"] for t in arms["bench-t35-v22"])  # the control: the runners' own model
+    lane_pins = {t["spec"]["leaf_id"]: t["spec"]["pins"] for t in arms["bench-t35-v22"]}
+    assert {t["spec"]["leaf_id"]: t["spec"]["pins"] for t in arms["bench-t35-mu"]} == lane_pins
+
+
+def test_a_model_plan_is_posted_only_on_a_named_release(tmp_path: Path) -> None:
+    root = model_root(tmp_path)
+    with pytest.raises(SystemExit, match=r"names a model \(new-model\): post it with --release"):
+        PC.run(opts(root / "plans" / "bench-t35-mu.json"), no_services(), lambda _: None)
+
+
+def _model_pairing(change: Callable[[Json], None]) -> Callable[[Json], None]:
+    return lambda d: change(d["lanes"]["default"]["paired"])
+
+
+@pytest.mark.parametrize(
+    ("plan_change", "settings", "says"),
+    [
+        ({"model": "other-model"}, None, r"model: plan 'other-model', want 'new-model'"),
+        ({"model": None}, None, r"model: plan None, want 'new-model'"),
+        ({"scaffold": "v27", "pins": None}, None, r"scaffold: plan 'v27', want 'v22'"),
+        ({"trial": "bench-t35-xx"}, None, "does not name bench-t35-xx"),
+        (None, _model_pairing(lambda p: p.update(models={"v28": "new-model"})), r"arm 'v28', not 1-5 of a-z"),
+        (None, _model_pairing(lambda p: p.update(models={"mu": "a", "mv": "a"})), r"model 'a' on more than one arm"),
+        (None, _model_pairing(lambda p: p.update(benches=["bench-t35-mu"])), "not the arms"),
+    ],
+)
+def test_a_model_arm_is_refused_unless_the_trial_approved_it(
+    tmp_path: Path, plan_change: Json | None, settings: Callable[[Json], object] | None, says: str
+) -> None:
+    root = model_root(tmp_path)
+    if settings is not None:
+        edit(root / "trials" / "t35.json", settings)
+    if plan_change is not None:
+
+        def change(d: Json) -> None:  # None: the key left out
+            for k, v in plan_change.items():
+                d.pop(k, None) if v is None else d.update({k: v})
+
+        edit(root / "plans" / "bench-t35-mu.json", change)
+    with pytest.raises(SystemExit) as e:
+        PC.run(opts(root / "plans" / "bench-t35-mu.json", dry_run=False, release="rel-new"), no_services(), print)
+    assert re.search(says, str(e.value)), str(e.value)
+
+
+def test_a_control_arm_may_not_name_a_model(tmp_path: Path) -> None:
+    root = model_root(tmp_path)
+    edit(root / "plans" / "bench-t35-v22.json", lambda d: d.update(model="new-model"))
+    why = A.unapproved(P.load(root / "plans" / "bench-t35-v22.json"), root / "trials" / "t35.json", root / "plans")
+    assert why is not None and "model: plan 'new-model', want None" in why
+
+
+def test_a_trials_plan_may_not_name_a_model(tmp_path: Path) -> None:
+    root = copy_root(tmp_path)
+    plan = P.load(root / "plans" / "t35.json")
+    assert A.unapproved(plan, root / "trials" / "t35.json") is None
+    why = A.unapproved({**plan, "model": "new-model"}, root / "trials" / "t35.json")
+    assert why is not None and "a trial runs the runners' model" in why
+
+
+def test_a_plans_model_goes_into_every_spec_and_none_without_it() -> None:
+    root = FIXTURE / "root"
+    plan = P.load(root / "plans" / "t35.json")
+    plain = P.tasks(plan, root).tasks
+    assert all("model" not in t["spec"] for t in plain)
+    named = P.tasks({**plan, "model": "new-model"}, root).tasks
+    for a, b in zip(plain, named, strict=True):
+        assert b["spec"] == {**a["spec"], "model": "new-model"} and b["labels"] == a["labels"]

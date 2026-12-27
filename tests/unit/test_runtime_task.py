@@ -572,3 +572,52 @@ def test_a_task_that_names_its_release_runs_only_in_a_child_its_worker_started_f
     stages = FakeStages(after_run={"result": "open"})
     c = TK.Child({**ENV, "P2M_RELEASE_ID": key}, tmp_path / "work", None, stages, log=NOLOG, queue=None)
     assert TK.run_task(c, cast(Any, {**spec, "v5": {"role": "skeleton", "gen": 1}}))["outcome"] == "proved"
+
+
+# ----------------------------------------------------------------------------- a task on a model of its own
+
+
+class EndpointStages(FakeStages):
+    """The stages, keeping the endpoint each model step was given."""
+
+    def __init__(self, **a: Any) -> None:
+        super().__init__(**a)
+        self.eps: list[tuple[str, TK.Endpoint]] = []
+
+    def wait_for_gateway(self, ep: TK.Endpoint) -> None:
+        self.eps.append(("probe", ep))
+        super().wait_for_gateway(ep)
+
+    def run_rounds(
+        self, spec: ModelRun, lf: Json, raw: Path, ep: TK.Endpoint, room: Callable[[], object], log: Any
+    ) -> Json:
+        self.eps.append(("rounds", ep))
+        return super().run_rounds(spec, lf, raw, ep, room, log)
+
+    def after_run(
+        self, spec: ModelRun, lf: Json, raw: Path, state: Json, client: Any, ep: TK.Endpoint, log: Any
+    ) -> Any:
+        self.eps.append(("after", ep))
+        return super().after_run(spec, lf, raw, state, client, ep, log)
+
+
+@pytest.mark.parametrize(("named", "model"), [(None, "deep"), ("new-model", "new-model"), ("", "deep")])
+def test_a_task_names_its_own_model_in_every_call_else_the_runners(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: str | None, model: str
+) -> None:
+    asked: list[str] = []
+
+    def engine_build(_url: object, _key: object, m: str, *_a: object, **_k: object) -> dict[str, str]:
+        asked.append(m)
+        return {"system_fingerprint": "b1", "model": m}
+
+    monkeypatch.setattr(R, "engine_build", engine_build)
+    stages = EndpointStages(after_run={"result": "open"})
+    spec = spec_of(v5={"role": "skeleton", "gen": 1}, **({} if named is None else {"model": named}))
+    res = TK.run_task(child(tmp_path, stages), spec)
+    assert [w for w, _ in stages.eps] == ["probe", "rounds", "after"]
+    assert {ep.model for _, ep in stages.eps} == {model} and asked == [model]
+    assert res["score"]["provenance"]["model"] == model
+    c = child(tmp_path, stages)
+    assert c.endpoint(spec) == TK.Endpoint("https://gateway.invalid/v1", Path("/nonexistent/model.key"), model)
+    assert c.endpoint() == TK.Endpoint("https://gateway.invalid/v1", Path("/nonexistent/model.key"), "deep")

@@ -8,6 +8,7 @@ submit task keep. No gateway, no network."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import sys
@@ -926,3 +927,16 @@ def test_the_command_line_takes_release(capsys: pytest.CaptureFixture[str]) -> N
     assert cli.main(["post", str(plan), "--dry-run", "--no-bundle", "--release", KEY]) == 0
     added = [x for x in capsys.readouterr().out.splitlines() if x.startswith("would add ")]
     assert len(added) == 20 and all(x.endswith(f"  release {KEY}") for x in added)
+
+
+def test_a_task_that_names_its_model_runs_only_on_a_release_that_reads_it() -> None:
+    """A release without the feature `task_model` would ignore the spec's `model` and run the runner's model: the
+    worker gives such a task back at its pin check; a task without `model` is not asked for it."""
+    assert "task_model" in R.FEATURES and "task_model" in R.runs().features
+    sp = stamped(model="new-model")
+    assert W.pin_misses(sp, "0.4.2") == []
+    older = dataclasses.replace(R.runs(), features=tuple(f for f in R.FEATURES if f != "task_model"))
+    assert W.pin_misses(sp, "0.4.2", older) == [
+        "the spec names its model; this release does not read it (no feature task_model)"
+    ]
+    assert W.pin_misses(stamped(), "0.4.2", older) == []

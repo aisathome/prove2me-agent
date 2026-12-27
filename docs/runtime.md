@@ -283,6 +283,36 @@ a newer harness, another interpreter version or platform than the release's libr
 itself (claims, gates, checkpoints and give-backs are the running worker's), the submit step, a kind no lane of the
 runner claims, and spec fields or versions the worker's own release cannot read.
 
+## A task on a model of its own
+
+The runners name one model in every call (`P2M_MODEL`).
+A task's spec may name another, `model` (the gateway's model or role name), so a few leaves can run on a new model while
+every other task keeps the runners':
+
+- **The plan.** A plan's top-level `model` goes into every task's spec, and every later task of the leaf copies it.
+  The plan is posted with `--release ID`: the spec contract accepts `model` only beside `release`, and the poster
+  refuses such a plan without the option, because a runtime from before the field would ignore it and run the
+  runners' model.
+  The release must read the field: its `RELEASE.json` lists the feature `task_model`.
+  A worker from this change on gives a task with `model` back at its pin check when the release that would run it lacks
+  the feature; an older worker cannot tell, and the poster cannot see what an id names, so naming a release with the
+  feature is up to whoever posts.
+  A run on an older release is still visible afterwards: its result's provenance has no `model`.
+- **The runtime.** The child takes the spec's model in place of `P2M_MODEL` (`config.task_model`) for everything the
+  task asks the model: the probe before round 1, the context it reads from `/v1/models`, every session and fix round,
+  the step pre-check, and the records (the result's provenance `model`, the hole records). The choice is made in the
+  task's child, so it runs from the task's release; the worker that claims the task does not read the field.
+- **The probe waits.** As for the runners' model, the child waits for the model to answer for as long as it takes, and
+  holds the task meanwhile: a model no node serves keeps the worker's slot. Post such tasks only while the model is
+  served, and with `--kind` when only some runners should take them.
+- **The approval.** A trial's plan may not name a model. A paired run may (`lanes.default.paired.models` in the
+  trial's settings: arm -> model, an arm 1-5 of `a-z` and `0-9`, a letter first): each model arm is the bench
+  `bench-t<N>-<arm>`, runs the control's scaffold and pins on its model, and is posted with its control, the arm on the
+  runners' own model, on the same leaves (`post/approval.py`). Post every arm with the same `--release`, so the arms
+  differ only in the model: the approval reads the plans, not the option. For example, the settings' default lane
+  `"paired": {"control": "v28", "models": {"mu": "new-model"}, "benches": ["bench-t60-v28", "bench-t60-mu"]}` and the
+  arm's plan `{"trial": "bench-t60-mu", "scaffold": "v28", "model": "new-model", "paired_with": "t60", ...}`.
+
 ## Switching the boot release
 
 A runner's workers start from one release, the boot release.

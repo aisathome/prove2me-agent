@@ -31,6 +31,7 @@
         "index",
         "outline_min_holes"
       ],
+      "dependentRequired": {"model": ["release"]},
       "if": {"required": ["release"]},
       "then": {
         "properties": {"v": {"const": 3}, "pins": {"properties": {"spec": {"const": 3}}}}
@@ -47,6 +48,11 @@
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]{2,62}$",
           "description": "the release that runs the task and every later task of its leaf, in place of its lane's release: an opaque id (the runners' set-up decides what an id names, and lists the ones a runner has), also the task's public label `release`. A runner that does not have it passes the task over. Only with `v` 3"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$",
+          "description": "the model the task's calls name (the gateway's model or role name), in place of the runner's P2M_MODEL: the probe before round 1, the context lookup, every session and step pre-check, and the records. Every later task of its leaf keeps it. Only with `release`: a runtime from before this field would ignore it and run the runner's model, so the task names a release that reads it"
         },
         "trial": {
           "type": "string",
