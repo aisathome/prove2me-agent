@@ -88,3 +88,39 @@ the poster's dry run on it.
 `--recheck-from` is refused without `--dry-run`: a run that posts rechecks live.
 Environment: `P2M_GATEWAY`, `P2M_QUEUE_PROJECT`, `P2M_QUEUE_KEY` (the key file), `P2M_S3_BUCKET`, `P2M_S3_REGION`,
 `P2M_API_KEY` (the live recheck), `GITHUB_RUN_ID`, `GITHUB_STEP_SUMMARY`.
+
+## Writing a posted trial's records back
+
+`p2m-select writeback` writes a trial the replenisher posted into a trial records folder (the folder that holds
+`leaves.jsonl`, `plans/`, `trials/` and `raw/`, as a hand selection leaves it), from the trial's bundle. It is a
+command only: nothing schedules it, and it commits nothing.
+
+```sh
+p2m-select writeback --campaign tN --records DIR [--bundle root.tar.gz] [--dry-run]
+```
+
+- **The bundle.** `--bundle` names a local copy. Without it the campaign is read from the gateway's public campaign
+  list (no key) and must be the replenisher's (`posted_by=replenisher`), not voided and no longer `preparing`; its
+  `bundle` label names the key in the store (`P2M_S3_BUCKET` and `P2M_S3_REGION`, or `P2M_S3_DIR`), the bytes must
+  hash to that key, and the plans in it must be the campaign's (`plan_sha256`). It unpacks as a catalog snapshot does:
+  regular files and folders only, safe paths, bounded sizes.
+- **The register.** The bundle's `leaves.jsonl` lines whose leaf id `DIR/leaves.jsonl` does not have are appended in
+  the bundle's order, under the register's lock. No line is rewritten: a bundle line whose leaf id the register has
+  with another line, or whose theorem it has under another id, is refused. A line the selection rebuilt from an
+  earlier replenisher trial's campaign labels (`auto --campaigns`: no `origin`, no `first_seen`) is never written: it
+  must agree with the full line that trial's own writeback wrote, or, when that trial is not written back yet, is
+  left to it (the summary names those leaves). Trials can therefore be written back in any order.
+- **The files.** `plans/tN.json` and `plans/tN-*.json`; `trials/tN.json`, with `approved` set to the standing approval
+  line of the policy copy in the bundle (`replenish-policy.json`: `standing approval <sha256[:12]>: <approved>`, as the
+  poster wrote it; a copy without approval text is refused; a trial a later run resumed was posted under that run's
+  policy, and the record still carries the copy's line); every `raw/<selection>/` in the bundle (the trial's new
+  selection, and the earlier ones its retries and calibration leaf come from); and the selection's record, `auto.json`
+  and `replenish-policy.json`, under `raw/<date>/tN-selection/` (the trial file's date).
+- **Conflicts.** A file already there with the same bytes is skipped; one with other bytes is refused, naming it, and
+  then nothing is written. A second run writes nothing and says so. `--dry-run` lists what it would write.
+
+It prints each file written and a summary (files written, register lines added). The next steps stay separate
+commands: `p2m-select catalog-mark tried` marks the trial's leaves as tried in the catalog, and `p2m-select
+catalog-publish --catalog CATALOG --registry DIR/leaves.jsonl --selections DIR/raw [--taken-seed ...]` publishes the
+catalog with the updated register and selections for the next run (without `--registry` and `--selections` the new
+snapshot holds neither: [selection.md](selection.md), "Automatic selection"); then the records folder is committed.

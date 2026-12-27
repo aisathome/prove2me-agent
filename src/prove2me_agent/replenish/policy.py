@@ -118,7 +118,26 @@ class Policy:
 
     def line(self) -> str:
         """The approval line a trial posted under this policy carries."""
-        return f"{STANDING} {self.sha256[:12]}: {self.approved}"
+        return line_of(self.sha256, str(self.approved))
+
+
+def line_of(sha256: str, approved: str) -> str:
+    """The standing approval line: the policy's sha256 (its first 12 hex) and its approval text."""
+    return f"{STANDING} {sha256[:12]}: {approved}"
+
+
+def standing_line(data: bytes, name: str = "policy") -> str:
+    """The line `Policy.line` gives for the policy in `data`, read from its approval alone (a copy an older release
+    wrote still gives its line). PolicyError when it is not JSON or holds no approval text."""
+    try:
+        d: Any = json.loads(data)
+    except ValueError as e:
+        raise PolicyError(f"{name}: not JSON ({e})") from None
+    appr: object = cast(Json, d).get("approval") if isinstance(d, dict) else None
+    v: object = cast(Json, appr).get("approved") if isinstance(appr, dict) else None
+    if not isinstance(v, str) or not v.strip():
+        raise PolicyError(f"{name}: no approval text (approval.approved): the approval line cannot be computed")
+    return line_of(hashlib.sha256(data).hexdigest(), v)
 
 
 NO_APPROVAL: Json = {"approved": None, "by": None, "expires": None}

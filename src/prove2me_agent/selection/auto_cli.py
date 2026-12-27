@@ -8,6 +8,9 @@
                                [--taken-seed FILE | --state DIR] [--source TEXT] [--dry-run]
                                                      the catalog (and the selection's other inputs) as a snapshot
                                                      in the store (catalog_store.py)
+    p2m-select writeback --campaign tN --records DIR [--bundle FILE] [--dry-run]
+                                                     an automatic trial's records from its replenisher bundle
+                                                     (replenish/writeback.py)
     p2m-select fetch-tasks OUT [--gateway URL]       the gateway's public task list (no key), to OUT (.json or .json.gz)
     p2m-select export-taken --state DIR OUT          the old state's `taken`, as a seed file for --taken-seed
 
@@ -61,7 +64,7 @@ from .shapes import Defs, Readings
 from .store import read_json, utcnow, write_json
 
 EXIT_SHORT = 3
-COMMANDS = ("auto", "fetch-tasks", "fetch-campaigns", "export-taken", "catalog-publish")
+COMMANDS = ("auto", "fetch-tasks", "fetch-campaigns", "export-taken", "catalog-publish", "writeback")
 Json = dict[str, Any]
 
 
@@ -118,6 +121,15 @@ def _parser() -> argparse.ArgumentParser:
     seed.add_argument("--state", type=Path, help="the old selection state, read only: its taken, as the seed")
     p.add_argument("--source", help="free text for the pointer, such as the commit the catalog is at")
     p.add_argument("--dry-run", action="store_true", help="pack and print the pointer; write nothing")
+    wb = sub.add_parser("writeback")
+    wb.add_argument("--campaign", required=True, help="the trial the replenisher posted, tN")
+    wb.add_argument(
+        "--records", type=Path, required=True, help="the trial records folder (leaves.jsonl, plans/, trials/, raw/)"
+    )
+    wb.add_argument(
+        "--bundle", type=Path, help="the trial's bundle (root.tar.gz); default: the store's, by the campaign's label"
+    )
+    wb.add_argument("--dry-run", action="store_true", help="list what it would write; write nothing")
     return ap
 
 
@@ -150,6 +162,8 @@ def main(argv: Sequence[str]) -> int:
         return 0
     if cmd == "catalog-publish":
         return cmd_publish(a)
+    if cmd == "writeback":
+        return cmd_writeback(a)
     return cmd_auto(a)  # dispatch: ok (argparse allows only the COMMANDS)
 
 
@@ -373,6 +387,29 @@ def cmd_publish(a: argparse.Namespace) -> int:
         except _store_errors() as e:
             raise SystemExit(f"catalog-publish: {type(e).__name__}: {e}") from None
     print(json.dumps(ptr, indent=1, sort_keys=True))
+    return 0
+
+
+def cmd_writeback(a: argparse.Namespace) -> int:
+    """`writeback`: the bundle (the file given, or the store's by the campaign's label), then the records."""
+    from prove2me_agent.replenish import gw
+    from prove2me_agent.replenish import writeback as WB
+
+    cid = str(a.campaign)
+    try:
+        if a.bundle is not None:
+            src = WB.from_file(a.bundle)
+        else:
+            src = WB.from_gateway(gw.Client.from_env(), _open_store, cid)
+        plan = WB.writeback(src, a.records, cid, dry_run=a.dry_run)
+    except (OSError, ValueError) as e:  # a WritebackError is a ValueError; a local bundle needs no harness
+        raise SystemExit(f"writeback: {e}") from None
+    except _store_errors() as e:  # only the store's path loads them
+        raise SystemExit(f"writeback: {type(e).__name__}: {e}") from None
+    _say(f"writeback: {cid} from {src.where}")
+    print("\n".join(WB.summary(plan, dry_run=a.dry_run)))
+    if not plan.empty and not a.dry_run:
+        _say("writeback: next: p2m-select catalog-mark tried, then p2m-select catalog-publish (docs/replenisher.md)")
     return 0
 
 
