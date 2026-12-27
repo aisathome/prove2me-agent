@@ -96,6 +96,8 @@ ROOT_TAR = "root.tar.gz"
 MANIFEST = "manifest.json"
 EXIT_SHORT = 3  # p2m-select auto's
 TRIAL = re.compile(r"^t(\d+)$")
+# a number the records hold: a trial t<N>, or a paired run's bench bench-t<N>-<arm>, which is filed as trial N
+NUMBERED = re.compile(r"^(?:t(\d+)|bench-t(\d+)-[a-z0-9]+)$")
 MAX_CAMPAIGN_BODY = 120 << 10  # the gateway's 128 KB, with room
 MAX_CAMPAIGN_ITEMS = 200
 POLICY_COPY = "replenish-policy.json"  # the policy a trial was posted under, in its bundle (a resume checks against it)
@@ -190,9 +192,10 @@ def trial_tasks(tasks: Sequence[Mapping[str, Any]], cid: str) -> list[Mapping[st
 
 
 def next_trial(camps: Sequence[Mapping[str, Any]], tasks: Sequence[Mapping[str, Any]]) -> int:
-    """One above every trial number a campaign or a task names."""
-    ns = [int(m[1]) for c in camps if (m := TRIAL.match(str(c.get("id"))))]
-    ns += [int(m[1]) for t in tasks if (m := TRIAL.match(str(_labels(t).get("trial") or "")))]
+    """One above every trial number a campaign or a task names, a bench's (bench-t<N>-<arm>) included: a bench
+    posted by hand has tasks but no campaign, and its number is a trial in the records."""
+    names = [str(c.get("id")) for c in camps] + [str(_labels(t).get("trial") or "") for t in tasks]
+    ns = [int(m[1] or m[2]) for x in names if (m := NUMBERED.match(x))]
     return max(ns, default=0) + 1
 
 
@@ -612,6 +615,10 @@ class Run:
         if stale:
             self.rep["post"]["fresh_read"] = stale
             return "wait", f"{stale} on a fresh read before the create; nothing posted", cid
+        if next_trial(self.camps, gw.tasks(self.d.api, self.now.strftime("%Y-%m-%dT%H:%M:%SZ"))["tasks"]) > n:
+            # A bench posted by hand meanwhile has tasks but no campaign: the campaign GET below would not see it.
+            self.rep["post"]["taken"] = "by tasks posted meanwhile"
+            return "wait", f"trial {cid} was taken meanwhile; next run decides on fresh data", cid
         if not self.create_campaign(cid, sha, key):
             # Another poster took the number between the read and the create: its trial may hold the same leaves
             # and changes the queue, so this selection is stale. No second selection in the same run.

@@ -315,6 +315,8 @@ class FakeApi:
         self.taken_on_get: set[str] = set()  # another poster makes these between the list and the create
         self.taken_on_put: set[str] = set()  # ... or between the GET and the PUT (412)
         self.hide_tasks = False
+        self.later_tasks: list[Json] = []  # posted by hand after the first task list: in every later list
+        self.task_lists = 0
         self.fail_get: set[str] = set()  # campaigns whose GET answers 503
         self.fail_patch: set[str] = set()  # campaigns whose PATCH answers 503
         self._keyed = keyed
@@ -335,7 +337,9 @@ class FakeApi:
     def get(self, path: str) -> Json:
         self.gets.append(path)
         if path.startswith("/v1/tasks?"):
-            return {"tasks": [] if self.hide_tasks else list(self.tasks), "next": None}
+            self.task_lists += 1
+            later = self.later_tasks if self.task_lists > 1 else []
+            return {"tasks": [] if self.hide_tasks else [*self.tasks, *later], "next": None}
         if path.startswith("/v1/projects/prove2me/campaigns?"):
             return {"campaigns": sorted(self.campaigns.values(), key=lambda c: c["id"]), "next": None}
         if path.startswith("/v1/stats/pressure?"):
@@ -574,6 +578,15 @@ def test_a_trial_number_someone_else_took_waits_for_the_next_run(env: Env) -> No
     assert list(env.api.campaigns) == ["t36"] and env.store.get_or_none(rep["post"]["bundle"]) is None
     assert not [t for t in env.api.tasks if t["labels"].get("trial") in ("t36", "t37")]
     assert not (env.w.tmp / "run1" / "root-t37-run1").exists()  # no second selection in the run
+
+
+def test_a_bench_posted_by_hand_during_the_selection_takes_the_number(env: Env) -> None:
+    """A hand-posted bench has tasks but no campaign: the task list read again before the create sees it."""
+    env.api.later_tasks = [tk("bench-t36-mu-p2m-0000f1-s1", "bench-t36-mu", "p2m-0000f1", "queued")]
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "wait" and rep["reason"] == TAKEN and rep["trial"] == "t36"
+    assert rep["post"]["taken"] == "by tasks posted meanwhile"
+    assert "t36" not in env.api.campaigns and env.store.get_or_none(rep["post"]["bundle"]) is None
 
 
 def test_a_412_on_the_create_waits_for_the_next_run(env: Env) -> None:
@@ -847,7 +860,16 @@ def test_the_campaign_list_pages(tmp_path: Path) -> None:
     api = FakeApi([], {})
     api.get = lambda path: pages[path]
     assert [c["id"] for c in gw.campaigns(api)] == ["t2", "t1"]
-    assert R.next_trial([{"id": "t2"}, {"id": "bench-t9-v28"}], [{"labels": {"trial": "t5"}}]) == 6
+    assert R.next_trial([{"id": "t2"}, {"id": "bench-t9-v28"}], [{"labels": {"trial": "t5"}}]) == 10
+
+
+def test_a_hand_posted_bench_burns_its_trial_number() -> None:
+    """A bench posted by hand has tasks but no campaign; its number is a trial in the records."""
+    camps: list[Json] = [{"id": "t60"}, {"id": "t59"}]
+    bench = {"labels": {"trial": "bench-t61-mu", "leaf": "p2m-ed2003"}}
+    assert R.next_trial(camps, [{"labels": {"trial": "t60"}}]) == 61
+    assert R.next_trial(camps, [bench]) == 62
+    assert R.next_trial(camps, [{"labels": {"trial": "bench-t61"}}, {"labels": {"trial": "xt70"}}]) == 61
     assert NOW.startswith("2000-01-08")
 
 
