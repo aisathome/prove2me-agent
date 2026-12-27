@@ -357,6 +357,11 @@ class _Retry(Exception):
         self.after = after
 
 
+class _Refused(Exception):
+    """The gateway refused this candidate's request for its content (HTTP 400, personal data): asking again changes
+    nothing, but the other candidates are unaffected."""
+
+
 class _Busy(_Retry):
     """The gateway refused the request because every node is busy (it reached no node) and said to come back."""
 
@@ -386,6 +391,8 @@ class QwenReader:
       raises ReaderUnavailable. Other transient failures (429, 5xx, a broken stream) are retried `retries` times.
     - An answer that does not parse into a valid reading gets one repair re-ask; if that fails too the candidate is
       unreadable (`unreadable`), never given a default reading.
+    - A candidate the gateway refuses for its content (HTTP 400, it looks like personal data) is unreadable too
+      (`refused` counts them); the run goes on with the others.
     - `jobs` candidates are read at once.
 
     `requests` counts the requests that reached the gateway per role (repairs included, busy refusals not: those are
@@ -424,6 +431,7 @@ class QwenReader:
         self.requests: Counter[str] = Counter()
         self.busy: Counter[str] = Counter()
         self.repairs: Counter[str] = Counter()
+        self.refused: Counter[str] = Counter()
         self.errors: Counter[str] = Counter()
         self.usage: Counter[str] = Counter()
         self.busy_waited_s = 0.0
@@ -468,6 +476,8 @@ class QwenReader:
                 raise ReaderUnavailable(f"the gateway refused the request: {reason}") from None
             if e.code in RETRY_STATUS:
                 raise _Retry(f"HTTP {e.code}: {reason}", after) from None
+            if e.code == 400 and "personal data" in reason.lower():
+                raise _Refused(f"HTTP 400: {reason}") from None
             if e.code in (401, 403):
                 raise ReaderUnavailable(
                     f"the gateway refused the API key (HTTP {e.code}); check ${self.cfg.key_env}"
@@ -530,7 +540,12 @@ class QwenReader:
     def read_one(self, kind: Kind, name: str, block: str) -> tuple[ReadingRecord | None, str | None]:
         """(reading, None), or (None, why) when the answer and its one repair could not be read."""
         msgs = [{"role": "user", "content": one_prompt(kind, block)}]
-        ans, finish, _ = self.ask(kind, msgs)
+        try:
+            ans, finish, _ = self.ask(kind, msgs)
+        except _Refused as e:
+            with self._lock:
+                self.refused[kind] += 1
+            return None, f"refused by the gateway: {e}"
         try:
             return parse_one(ans, name), None
         except ReadingError as e:
@@ -544,7 +559,12 @@ class QwenReader:
                 {"role": "assistant", "content": shown[-6000:]},
                 {"role": "user", "content": REPAIR.format(why=why)},
             ]
-        ans2, finish2, _ = self.ask(kind, msgs)
+        try:
+            ans2, finish2, _ = self.ask(kind, msgs)
+        except _Refused as e:
+            with self._lock:
+                self.refused[kind] += 1
+            return None, f"refused by the gateway: {e}"
         try:
             return parse_one(ans2, name), None
         except ReadingError as e:
@@ -591,6 +611,7 @@ class QwenReader:
             "busy_refusals": dict(self.busy),
             "busy_waited_s": round(self.busy_waited_s, 1),
             "repairs": dict(self.repairs),
+            "refused": dict(self.refused),
             "errors": dict(self.errors),
             "usage": dict(self.usage),
         }
