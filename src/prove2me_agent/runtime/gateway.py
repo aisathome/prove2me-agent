@@ -4,9 +4,10 @@
 The queue client is the harness's (`aisathome_harness.queue.QueueClient`), at the address, project and key file of
 config part "gateway"; the key goes only into the Authorization header, never across a redirect. On top of it:
 
-- `create` answers a 409 for a task first posted in an older form (before its `budget_tokens` label, its `bundle`
-  label, its `selection` label, its spec's `selection_label`) by posting that form, so a task id posted again keeps
-  the labels it was created with; a 429 or 5xx to such a form is the answer (the gateway could not tell), not the 409;
+- `create` answers a 409 for a task first posted in an older form (before its `model` label, its `budget_tokens`
+  label, its `bundle` label, its `selection` label, its spec's `selection_label`) by posting that form, so a task id
+  posted again keeps the labels it was created with; a 429 or 5xx to such a form is the answer (the gateway could
+  not tell), not the 409;
 - `complete` sends a result's `closed_by` beside it (the gateway's typed field): what made the task's work unnecessary;
 - `typed_fields` and `task_record` are a task as the runtime creates it (the next tasks of a leaf, a submit task):
   its kind, role, relations and public labels. A model task's kind is its spec's pinned kind (`p2m-v17`, the
@@ -64,11 +65,15 @@ def role_name(role: SpecRole) -> str:
 
 
 def legacy_forms(task: Json) -> list[Json]:
-    """A task as older code posted it, newest form first: without its `budget_tokens` label, then also without its
-    trial bundle (label and spec field), then without the `selection` label, then also without its spec's
-    `selection_label`. [] for a task with none of them."""
+    """A task as older code posted it, newest form first: without its `model` label, then also without its
+    `budget_tokens` label, then also without its trial bundle (label and spec field), then without the `selection`
+    label, then also without its spec's `selection_label`. [] for a task with none of them."""
     out: list[Json] = []
     lab: Json = dict(task.get("labels") or {})
+    if "model" in lab:
+        lab = {k: v for k, v in lab.items() if k != "model"}
+        task = {**task, "labels": lab}
+        out.append(task)
     if BL.LABEL in lab:
         lab = {k: v for k, v in lab.items() if k != BL.LABEL}
         task = {**task, "labels": lab}
@@ -134,9 +139,10 @@ def bundle_label(bid: object) -> str | None:
 def labels(spec: T.Spec, gen: int | None = None, hole_index: int | None = None) -> dict[str, str]:
     """A task's public labels (strings; the gateway's checkLabels): trial, leaf id, alias, group, scaffold, lane,
     rubric class and id, the selection (a spec made with `selection_label`), the bundle's 12 hex, the release a spec
-    names (`release`: a worker without that release passes the task over from the label, without a claim), the outline
-    and hole numbers, `repair: assembly` for an assembly repair, and under a token scaffold the task's funded cap in
-    completion tokens (`budget_tokens`, `budget_label`)."""
+    names (`release`: a worker without that release passes the task over from the label, without a claim), the model a
+    spec names (`model`: the public list shows no spec), the outline and hole numbers, `repair: assembly` for an
+    assembly repair, and under a token scaffold the task's funded cap in completion tokens (`budget_tokens`,
+    `budget_label`). The `release` and `model` labels are the spec's own values, so they never disagree with it."""
     lab: dict[str, object] = {
         "trial": spec["trial"],
         "leaf": spec["leaf_id"],
@@ -149,6 +155,7 @@ def labels(spec: T.Spec, gen: int | None = None, hole_index: int | None = None) 
         "selection": spec.get("selection") if spec.get("selection_label") else None,
         "bundle": bundle_label(spec.get("bundle")),
         "release": spec.get("release"),
+        "model": spec.get("model"),
         BL.LABEL: BL.value(spec),
     }
     if gen is not None:

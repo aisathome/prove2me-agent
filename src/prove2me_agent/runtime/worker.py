@@ -562,13 +562,20 @@ def release_name(key: object, full: bool = False) -> str:
 
 def label_misses(task: Mapping[str, Any]) -> list[str]:
     """Why a claimed model task is a bad task ([]: it is not): its public label `release` and its spec's `release`
-    are set together, to the same id (the slot gate reads the label, the worker runs by the spec)."""
+    are set together, to the same id (the slot gate reads the label, the worker runs by the spec); a `model` label
+    names its spec's `model`. A spec's model without the label is a task from a release before the label (the leaf's
+    later tasks are made by the release its first task named), not a bad one."""
     spec: Mapping[str, Any] = task.get("spec") or {}
     labels: Mapping[str, Any] = task.get("labels") or {}
+    out: list[str] = []
     lab, named = labels.get("release"), spec.get("release")
-    if lab == named:
-        return []
-    return [f"a bad task: its label names release {release_name(lab)}, its spec {release_name(named)}"]
+    if lab != named:
+        out.append(f"a bad task: its label names release {release_name(lab)}, its spec {release_name(named)}")
+    lab_m, named_m = labels.get("model"), spec.get("model")
+    if lab_m is not None and lab_m != named_m:
+        what = HQ.safe_text(repr(named_m), 40) if named_m is not None else "none"
+        out.append(f"a bad task: its label names model {HQ.safe_text(repr(lab_m), 40)}, its spec {what}")
+    return out
 
 
 def release_misses(spec: Mapping[str, Any]) -> list[str]:
