@@ -16,7 +16,7 @@ import pytest
 from prove2me_agent.runtime import release
 from prove2me_agent.runtime.post import approval
 from prove2me_agent.runtime.post import trialwrite as TW
-from prove2me_agent.selection import api, auto, autorules, cli, recheck, retry, tasklist
+from prove2me_agent.selection import api, auto, autorules, catalog, cli, recheck, retry, tasklist
 from prove2me_agent.selection import taken as T
 from prove2me_agent.selection.cache import Cache
 from prove2me_agent.selection.failed_pool import ENDED
@@ -365,6 +365,92 @@ def test_every_exclusion_of_the_new_half_is_named(w: World) -> None:
         tid(25): "taken (catalog)",
         tid(28): "one of our own accounts",
     }
+
+
+def test_the_slim_catalog_chooses_what_the_whole_catalog_chooses(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A selection loads only the rows it can use (catalog.RowKeep): an open theorem without a reading, a closed one
+    and a not-read one sharing no name with a reading are left out, and every choice, exclusion and count stays."""
+    extra = [row(k, f"DemoY{k}") for k in range(40, 46)]
+    named = row(46, "DemoY46", theorem_name=extra[0]["theorem_name"])  # unread, its name has a reading
+    entries = [
+        entry(extra[0], EASY),
+        entry(extra[1], MODERATE),  # closed below
+        entry(extra[2], EASY, not_read=True),
+        {"theorem_id": extra[3]["theorem_id"], "theorem_name": extra[3]["theorem_name"]},  # no reading
+        entry(extra[4], MH),
+    ]  # extra[5]: no entry at all
+    shutil.rmtree(w.catalog)
+    closed = frozenset({extra[1]["theorem_id"], extra[4]["theorem_id"]})
+    write_catalog(w.catalog, [*w.new_rows, *extra, named], [*w.entries, *entries], closed=closed)
+    loads: list[catalog.Catalog] = []
+    real = catalog.Catalog.load.__func__
+
+    def spy(cls: type[catalog.Catalog], folder: Path, keep: catalog.RowKeep | None = None, rd: Any = None) -> Any:
+        loads.append(real(cls, folder, keep, rd))
+        return loads[-1]
+
+    monkeypatch.setattr(catalog.Catalog, "load", classmethod(spy))
+    assert cli.main(w.argv("--dry-run")) == 0
+    slim = w.report()
+    cat = next(c for c in loads if c.folder == w.catalog)
+    assert cat.slim and tid(40) in cat.rows and tid(46) in cat.rows
+    assert not {tid(41), tid(42), tid(43), tid(44), tid(45)} & cat.rows.keys()
+    assert set(cat.status) == {r["theorem_id"] for r in [*w.new_rows, *extra, named]}
+    assert set(cat.status[tid(41)]) == {"open", "created_at", "screen"} and not cat.status[tid(41)]["open"]
+    with pytest.raises(ValueError, match="never saved"):
+        cat.save()
+
+    def whole(cls: type[catalog.Catalog], folder: Path, keep: catalog.RowKeep | None = None, rd: Any = None) -> Any:
+        return real(cls, folder, None, rd)
+
+    monkeypatch.setattr(catalog.Catalog, "load", classmethod(whole))
+    shutil.rmtree(w.out)
+    assert cli.main(w.argv("--dry-run")) == 0
+    full = w.report()
+    assert {k: v for k, v in slim.items() if k != "asof"} == {k: v for k, v in full.items() if k != "asof"}
+
+
+def test_the_readings_are_read_once_for_the_catalog_and_the_entries(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A reader that marks a theorem not read while a selection loads changes neither half alone: the catalog's
+    readings and the selection's entries come from one read. A bad readings file is named."""
+    reads: list[Path] = []
+    real = catalog.readings_lines
+
+    def once(folder: str | Path) -> list[dict[str, Any]]:
+        reads.append(Path(folder))
+        got = real(folder)
+        f = w.catalog / "readings" / "2000-01-1.jsonl"  # a reader marks tid(1) not read right after
+        f.write_text(f.read_text() + json.dumps({**entry(w.new_rows[0], EASY), "not_read": "too wide"}) + "\n")
+        return got
+
+    monkeypatch.setattr(catalog, "readings_lines", once)
+    assert cli.main(w.argv("--dry-run")) == 0
+    assert reads == [w.catalog]
+    assert auto.leaf_of(tid(1)) in [x["leaf"] for x in w.report()["new"]]  # as the one read had it
+    monkeypatch.setattr(catalog, "readings_lines", real)
+    (w.catalog / "readings" / "2000-02-1.jsonl").write_text("{not json\n")
+    shutil.rmtree(w.out)
+    with pytest.raises(SystemExit, match=r"2000-02-1\.jsonl: not a readings file"):
+        cli.main(w.argv("--dry-run"))
+
+
+def test_a_refresh_begun_while_the_catalog_loads_is_seen(tmp_path: Path) -> None:
+    """The meta is read last, as a save writes it first: a refresh that starts while the rows are read leaves the
+    loaded catalog unfinished, which no run takes."""
+    rows = [row(1, "DemoA")]
+    write_catalog(tmp_path / "c", rows, [entry(rows[0], EASY)])
+    meta = tmp_path / "c" / "meta.json"
+    real = catalog._read_lines  # pyright: ignore[reportPrivateUsage]
+
+    def lines(p: Path) -> Any:
+        if p.parent.name == "rows":
+            meta.write_text(json.dumps({**json.loads(meta.read_text()), "complete": False}))
+        return real(p)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(catalog, "_read_lines", lines)
+        cat = catalog.Catalog.load(tmp_path / "c", catalog.RowKeep())
+    assert cat.meta is not None and cat.meta["complete"] is False
 
 
 def test_a_dry_run_asks_nothing_and_writes_only_the_record(w: World) -> None:

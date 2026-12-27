@@ -54,6 +54,7 @@ import datetime as dt
 import gzip
 import json
 import re
+import sys
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -100,6 +101,22 @@ class Meta(TypedDict):
     open: int
 
 
+@dataclass(frozen=True)
+class RowKeep:
+    """The rows a selection can use: those of `ids` (a retry's: the register's theorems, the attempted catalog's), and
+    of the theorems the last refresh listed open (`open_now`) those with a reading, by id (the catalog's) or by name
+    (`names`, a reading looked up by name). A new leaf is an open theorem with a reading; any other row a selection
+    reads only to leave it out again (no reading, or no longer open), and leaving it out without its row is the same.
+    Every status is kept all the same."""
+
+    ids: frozenset[str] = frozenset()
+    names: frozenset[str] = frozenset()
+
+    def wants(self, tid: str, name: object, cat: Catalog) -> bool:
+        """An open theorem's row: it has a reading (the catalog's, by id or by name) or a false-statement check."""
+        return tid in cat.readings or tid in cat.false_checks or name in self.names
+
+
 @dataclass
 class Catalog:
     folder: Path
@@ -110,25 +127,43 @@ class Catalog:
     tried: frozenset[str] = frozenset()  # theorem ids a trial already took (`tried` in `readings/`)
     false_checks: dict[str, FalseRiskCheck] = field(default_factory=dict[str, FalseRiskCheck])  # by theorem id
     _new_days: set[str] = field(default_factory=set[str])
+    slim: bool = False  # loaded with a RowKeep: not every row is here, so it is never saved
 
     # ------------------------------------------------------------------ files
 
     @classmethod
-    def load(cls, folder: str | Path) -> Catalog:
+    def load(
+        cls, folder: str | Path, keep: RowKeep | None = None, readings: list[dict[str, Any]] | None = None
+    ) -> Catalog:
+        """The catalog in `folder`. With `keep`, a slim catalog for a selection, never saved: only the rows a selection
+        can use (`RowKeep`; the rows' texts are most of a catalog's memory), and of every status only what a selection
+        reads (`open`, `created_at`, `screen`: `open_now`, `closed` and the screens)."""
         f = Path(folder)
-        cat = cls(f)
-        for p in sorted((f / "rows").glob("*.jsonl.gz")):
-            for r in _read_lines(p):
-                cat.rows[r["theorem_id"]] = r
+        cat = cls(f, slim=keep is not None)
+        cat.readings, cat.tried, cat.false_checks = read_readings(f, readings)
         for p in sorted((f / "status").glob("*.jsonl")):
             for s in _read_lines(p):
-                cat.status[s["theorem_id"]] = s  # pyright: ignore[reportArgumentType]
+                tid = s["theorem_id"]
+                if keep is not None:
+                    screen = s["screen"]
+                    s = {"open": s["open"], "created_at": s["created_at"], "screen": screen and sys.intern(screen)}
+                cat.status[tid] = s  # pyright: ignore[reportArgumentType]
         m = f / "meta.json"
+        cat.meta = json.loads(m.read_text()) if m.exists() else None  # for `open_now`: read again below
+        live = cat.open_now() if keep is not None else frozenset[str]()
+        for p in sorted((f / "rows").glob("*.jsonl.gz")):
+            for r in _read_lines(p):
+                tid = r["theorem_id"]
+                if keep is None or tid in keep.ids or (tid in live and keep.wants(tid, r.get("theorem_name"), cat)):
+                    cat.rows[tid] = r
+        # The meta last, as a save writes it first (`_mark_writing`): a refresh begun while the files were read leaves
+        # a meta no run takes, never an old finished one beside new files
         cat.meta = json.loads(m.read_text()) if m.exists() else None
-        cat.readings, cat.tried, cat.false_checks = read_readings(f)
         return cat
 
     def save(self) -> None:
+        if self.slim:
+            raise ValueError(f"{self.folder}: a slim catalog (loaded for a selection) is never saved")
         self._mark_writing()
         by_day: dict[str, list[Row]] = {}
         for r in self.rows.values():
@@ -333,41 +368,43 @@ def _clean(v: object) -> str | None:
     return v if isinstance(v, str) and not pii.hits(v) else None
 
 
+def readings_lines(folder: str | Path) -> list[dict[str, Any]]:
+    """The lines of `folder/readings/`, file by file in order (a later line for a theorem replaces an earlier one).
+    Read once, they give both the catalog's readings (`read_readings`) and a selection's entries, so the two agree."""
+    out: list[dict[str, Any]] = []
+    for p in sorted(Path(folder, "readings").glob("*.jsonl")):
+        try:
+            out += _read_lines(p)
+        except ValueError as e:
+            raise ValueError(f"{p}: not a readings file: {e}") from None
+    return out
+
+
 def read_readings(
-    folder: str | Path,
+    folder: str | Path, lines: list[dict[str, Any]] | None = None
 ) -> tuple[dict[str, ReadingRecord], frozenset[str], dict[str, FalseRiskCheck]]:
     """`load_readings`, and the checks of `false_risk` readings by theorem id (an entry's `false_risk_check`, kept
-    only beside a reading the entry gives)."""
+    only beside a reading the entry gives). From `lines` when given (`readings_lines`), else the folder's."""
     out: dict[str, ReadingRecord] = {}
     tried: set[str] = set()
     checks: dict[str, FalseRiskCheck] = {}
-    for p in sorted(Path(folder, "readings").glob("*.jsonl")):
-        try:
-            entries = list(_read_lines(p))
-        except ValueError as e:
-            raise ValueError(f"{p}: not a readings file: {e}") from None
-        for x in entries:
-            tid = x.get("theorem_id")
-            if not isinstance(tid, str):
-                continue
-            if x.get("tried"):
-                tried.add(tid)
-            rd = x.get("reading")
-            if (
-                x.get("not_read")
-                or x.get("defs_shortened")
-                or not is_obj(rd)
-                or not isinstance(rd.get("signals"), list)
-            ):
-                out.pop(tid, None)
-                checks.pop(tid, None)
-                continue
-            out[tid] = rd  # pyright: ignore[reportArgumentType]  a reading record, as the format says
-            check = false_check(x.get("false_risk_check"))
-            if check is None:
-                checks.pop(tid, None)
-            else:
-                checks[tid] = check
+    for x in readings_lines(folder) if lines is None else lines:
+        tid = x.get("theorem_id")
+        if not isinstance(tid, str):
+            continue
+        if x.get("tried"):
+            tried.add(tid)
+        rd = x.get("reading")
+        if x.get("not_read") or x.get("defs_shortened") or not is_obj(rd) or not isinstance(rd.get("signals"), list):
+            out.pop(tid, None)
+            checks.pop(tid, None)
+            continue
+        out[tid] = rd  # pyright: ignore[reportArgumentType]  a reading record, as the format says
+        check = false_check(x.get("false_risk_check"))
+        if check is None:
+            checks.pop(tid, None)
+        else:
+            checks[tid] = check
     return out, frozenset(tried), checks
 
 
@@ -565,11 +602,13 @@ def _day(created_at: str) -> str:
 
 
 def _read_lines(p: Path) -> Iterable[dict[str, Any]]:
-    data = p.read_bytes()
-    text = (gzip.decompress(data) if p.suffix == ".gz" else data).decode("utf-8")
-    for line in text.split("\n"):  # not splitlines: a statement may hold U+2028, which json.dumps keeps as it is
-        if line.strip():
-            yield json.loads(line)
+    # Line by line (a file whole would be a transient copy of it): binary lines end at b"\n" only, never at U+2028,
+    # which a statement may hold and json.dumps keeps as it is.
+    with gzip.open(p, "rb") if p.suffix == ".gz" else p.open("rb") as f:
+        for raw in f:
+            line = raw.decode("utf-8")
+            if line.strip():
+                yield json.loads(line)
 
 
 def _write_lines(p: Path, xs: Iterable[Mapping[str, Any]], zipped: bool = True) -> None:

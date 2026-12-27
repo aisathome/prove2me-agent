@@ -91,16 +91,14 @@ def source_of(name: str) -> str:
 # ---------------------------------------------------------------------- inputs
 
 
-def read_entries(folder: Path) -> dict[str, Json]:
+def read_entries(folder: Path, lines: list[Json] | None = None) -> dict[str, Json]:
     """A catalog folder's `readings/` as entries by theorem id, as written (not_read and shortened ones included: their
-    reason is recorded). A later line for a theorem replaces an earlier one."""
+    reason is recorded), from `lines` when given (`catalog.readings_lines`, read once for the catalog too). A later
+    line for a theorem replaces an earlier one."""
     out: dict[str, Json] = {}
-    for p in sorted((folder / "readings").glob("*.jsonl")):
-        for line in p.read_text(encoding="utf-8").split("\n"):
-            if line.strip():
-                x: object = json.loads(line)
-                if isinstance(x, dict) and isinstance(cast(Json, x).get("theorem_id"), str):
-                    out[str(cast(Json, x)["theorem_id"])] = cast(Json, x)
+    for x in catalog.readings_lines(folder) if lines is None else lines:
+        if isinstance(x, dict) and isinstance(x.get("theorem_id"), str):  # pyright: ignore[reportUnnecessaryIsInstance]
+            out[str(x["theorem_id"])] = x
     return out
 
 
