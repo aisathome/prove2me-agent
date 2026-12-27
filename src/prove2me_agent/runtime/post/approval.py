@@ -53,6 +53,7 @@ from jsonschema import Draft202012Validator
 
 from prove2me_agent.replenish.trigger import is_submit
 from prove2me_agent.runtime import compute, scaffold
+from prove2me_agent.runtime.post.registry import Registry, RegistryError
 from prove2me_agent.selection import tasklist
 
 Json = dict[str, Any]
@@ -335,11 +336,14 @@ def results_errors(pr: Json, trial: int) -> list[str]:
     return out
 
 
-def baseline_errors(pr: Json, leaves: list[str], listed: list[Json], plans_dir: Path | None) -> list[str]:
+def baseline_errors(
+    pr: Json, leaves: list[str], listed: list[Json], plans_dir: Path | None, registry: Registry | None = None
+) -> list[str]:
     """Where a model arm's leaves (`leaves`, the poster's tasks') lack the earlier control results the pairing's
     `control_results` names: an entry for every leaf and a leaf for every entry, and for each named trial a plan of it
     in `plans_dir` that runs the leaf on no model and a finished task of it on the control scaffold in `listed` (the
-    gateway's public task list), none of them open."""
+    gateway's public task list), none of them open. A plan that names a leaf by its alias in a block's selection runs
+    it too (`registry`, the leaf registry beside the plans)."""
     cr, ctl = control_results(pr), str(pr.get("control"))
     out = [f"control_results: no entry for {leaf}, a leaf of the arm" for leaf in leaves if leaf not in cr]
     out += [f"control_results: {leaf} is not a leaf of the arm" for leaf in cr if leaf not in leaves]
@@ -350,15 +354,17 @@ def baseline_errors(pr: Json, leaves: list[str], listed: list[Json], plans_dir: 
             runs.setdefault(key, []).append(t)
     for leaf in (x for x in leaves if x in cr):
         for trial in cr[leaf]:
-            out += _baseline_errors(leaf, trial, ctl, runs.get((trial, leaf), []), plans_dir)
+            out += _baseline_errors(leaf, trial, ctl, runs.get((trial, leaf), []), plans_dir, registry)
     return out
 
 
-def _baseline_errors(leaf: str, trial: str, ctl: str, ts: list[Json], plans_dir: Path | None) -> list[str]:
+def _baseline_errors(
+    leaf: str, trial: str, ctl: str, ts: list[Json], plans_dir: Path | None, registry: Registry | None
+) -> list[str]:
     """Why `trial`'s run of `leaf` is not a finished control result on `ctl` and the runners' own model, else []."""
     out: list[str] = []
     plans = _trial_plans(trial, plans_dir)
-    runs_it = [p for p in plans if leaf in _plan_leaves(p)]
+    runs_it = [p for p in plans if _runs(p, leaf, registry)]
     if not runs_it:
         out.append(
             f"{leaf} in {trial}: no plan of {trial} beside it (plans/{trial}.json, plans/{trial}-*.json) runs it"
@@ -392,14 +398,22 @@ def _trial_plans(trial: str, plans_dir: Path | None) -> list[Json]:
     return out
 
 
-def _plan_leaves(plan: Json) -> set[str]:
-    """The leaves a plan's blocks name."""
-    return {
-        str(x)
-        for b in cast(list[Any], plan.get("blocks") or [])
-        if isinstance(b, dict)
-        for x in cast(list[Any], cast(Json, b).get("leaves") or [])
-    }
+def _runs(plan: Json, leaf: str, registry: Registry | None) -> bool:
+    """Whether a plan's blocks name `leaf`: by its id, or by the alias the registry gives it in the block's selection
+    (a plan may name its leaves either way)."""
+    for b in cast(list[Any], plan.get("blocks") or []):
+        if not isinstance(b, dict):
+            continue
+        names = {str(x) for x in cast(list[Any], cast(Json, b).get("leaves") or [])}
+        if leaf in names:
+            return True
+        if registry is not None:
+            try:
+                if registry.alias_in(leaf, str(cast(Json, b).get("selection"))) in names:
+                    return True
+            except RegistryError:
+                continue
+    return False
 
 
 def paired_mismatch(plan: Json, d: Json, others: dict[str, Json | None]) -> list[str]:

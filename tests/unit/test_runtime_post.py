@@ -1428,3 +1428,17 @@ def test_a_task_list_that_cannot_be_read_refuses_a_model_bench_on_earlier_result
     lines: list[str] = []
     assert PC.run(opts(f, release="rel-new"), sv, lines.append) == 0
     assert any("so the control results are unknown; a real post refuses" in x for x in lines)
+
+
+def test_an_earlier_plan_that_names_its_leaves_by_alias_runs_them(tmp_path: Path) -> None:
+    root = results_root(tmp_path)
+    reg = Registry(root / "leaves.jsonl")
+
+    def by_alias(d: Json) -> None:
+        for b in d["blocks"]:
+            b["leaves"] = [reg.alias_in(x, b["selection"]) for x in b["leaves"]]
+
+    edit(root / "plans" / "t30.json", by_alias)
+    named = [x for b in json.loads((root / "plans" / "t30.json").read_text())["blocks"] for x in b["leaves"]]
+    assert named and not any(x.startswith("p2m-") for x in named)
+    assert len(post_results(root, baselines())[0].tasks) == 2
