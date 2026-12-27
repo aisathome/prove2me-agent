@@ -1172,7 +1172,11 @@ def test_a_model_plan_is_posted_only_on_a_named_release(tmp_path: Path) -> None:
 def test_a_model_that_reads_like_a_key_is_refused_before_anything_is_posted(tmp_path: Path) -> None:
     root = model_root(tmp_path)
     edit(root / "plans" / "bench-t35-mu.json", lambda d: d.update(model="sk-model"))
-    with pytest.raises(SystemExit, match=r"model 'sk-model' reads like a key"):
+    with pytest.raises(SystemExit, match=r"the plan's model reads like a key") as e:
+        PC.run(opts(root / "plans" / "bench-t35-mu.json", release="rel-new"), no_services(), lambda _: None)
+    assert "sk-model" not in str(e.value)
+    edit(root / "plans" / "bench-t35-mu.json", lambda d: d.update(model="xnt-n-0123abcd.x"))
+    with pytest.raises(SystemExit, match=r"the plan's model reads like a key"):
         PC.run(opts(root / "plans" / "bench-t35-mu.json", release="rel-new"), no_services(), lambda _: None)
 
 

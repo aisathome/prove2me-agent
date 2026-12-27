@@ -572,9 +572,8 @@ def label_misses(task: Mapping[str, Any]) -> list[str]:
     if lab != named:
         out.append(f"a bad task: its label names release {release_name(lab)}, its spec {release_name(named)}")
     lab_m, named_m = labels.get("model"), spec.get("model")
-    if lab_m is not None and lab_m != named_m:
-        what = HQ.safe_text(repr(named_m), 40) if named_m is not None else "none"
-        out.append(f"a bad task: its label names model {HQ.safe_text(repr(lab_m), 40)}, its spec {what}")
+    if lab_m is not None and lab_m != named_m:  # no values in the reason: they are the task's, not checked text
+        out.append(f"a bad task: its label names a model, its spec {'another' if named_m is not None else 'none'}")
     return out
 
 
