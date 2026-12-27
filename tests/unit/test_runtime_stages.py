@@ -712,3 +712,33 @@ def test_a_pre_check_flag_reaches_the_patch_round_under_v27(tmp_path: Path, monk
     assert "Step 1 was flagged before any task tried it" in p and f"rated this step false: {why}" in p
     patch = next(ln for ln in RL.lines(w.stages.ledger(v27_spec()), TRIAL, LEAF_ID) if ln["rule"] == "precheck_patch")
     assert patch["outcome"]["patched"] and patch["outcome"]["holes"] == [0]
+
+
+def test_the_capacity_names_the_tasks_model_only_to_a_harness_that_counts_per_model(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A harness with per-model counts gets the spec's model and the runner's default role; an older one (the
+    runners' today) is called as before, without them."""
+    from aisathome_harness import slotgate as SG
+
+    seen: list[dict[str, Any]] = []
+
+    def newer(client: Any, stats: Any, *, model: str | None = None, default_model: str | None = None, **kw: Any) -> Any:
+        seen.append({"model": model, "default_model": default_model, **kw})
+        return {"free": 1, "queued": 0, "slots": 1}
+
+    def older(client: Any, stats: Any, **kw: Any) -> Any:
+        assert "model" not in kw and "default_model" not in kw
+        seen.append(kw)
+        return {"free": 1, "queued": 0, "slots": 1}
+
+    st = dataclasses.replace(world.stages, env={**world.stages.env, "P2M_MODEL": "agent"})
+    sp = cast(Any, {**outline_spec(), "model": "agent-muse"})
+    monkeypatch.setattr(SG, "spare_capacity", newer)
+    assert st.capacity(world.queue)(sp) is not None
+    assert (seen[-1]["model"], seen[-1]["default_model"]) == ("agent-muse", "agent")
+    assert st.capacity(world.queue)(outline_spec()) is not None
+    assert seen[-1]["model"] is None
+    monkeypatch.setattr(SG, "spare_capacity", older)
+    assert st.capacity(world.queue)(sp) is not None
+    assert "model" not in seen[-1]

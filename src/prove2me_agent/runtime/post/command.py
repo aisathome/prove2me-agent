@@ -41,6 +41,7 @@ import functools
 import http.client
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -147,6 +148,10 @@ def settings_file(o: Options, root: Path, plan: Json) -> Path:
     return root / "trials" / (f"t{n}.json" if n is not None else "none.json")
 
 
+# a node token inside a word, which the gateway refuses in a label as well (LABEL_BAD needs `nt-` at a word's start)
+NODE_TOKEN = re.compile(r"(?i)nt-[an]-[0-9a-f]{8}\.")
+
+
 def run(o: Options, services: Services, out: Out = _print) -> int:
     """Post (or with `dry_run`, show) the plan's tasks; SystemExit for a refusal (nothing posted)."""
     try:
@@ -162,10 +167,11 @@ def _run(o: Options, services: Services, out: Out) -> int:
             f"post (nothing posted): the plan names a model ({plan['model']}): post it with --release, a release whose "
             "RELEASE.json lists the feature task_model (a runtime from before the field would run the runners' model)"
         )
-    if isinstance(plan.get("model"), str) and LABEL_BAD.search(plan["model"]):  # the model is a public label too
-        raise SystemExit(
-            f"post (nothing posted): the plan's model {plan['model'][:80]!r} reads like a key (a prefix such as sk- or "
-            "nt-), and the gateway refuses such a public label: name it otherwise"
+    m = plan.get("model")
+    if isinstance(m, str) and (LABEL_BAD.search(m) or NODE_TOKEN.search(m)):  # the model is a public label too
+        raise SystemExit(  # without the value: it may be a pasted key
+            "post (nothing posted): the plan's model reads like a key (a prefix such as sk- or nt-), and the gateway "
+            "refuses such a public label: name it otherwise"
         )
     root = root_of(o)
     sf = own_sf = settings_file(o, root, plan)

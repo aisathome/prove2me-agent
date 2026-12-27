@@ -222,6 +222,7 @@ class RunnerStages:
                 startup_s=wc.slot_startup_s if idle is not None else SG.STARTUP_S,
                 uses_model=G.uses_model,
                 exclude=str(spec.get("task") or "") or None,
+                **G.harness_kwargs(SG.spare_capacity, model=spec.get("model"), default_model=G.default_model(self.env)),
             )
             return dict(got) if got is not None else None
 
