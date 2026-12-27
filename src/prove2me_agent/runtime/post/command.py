@@ -214,7 +214,7 @@ def _run(o: Options, services: Services, out: Out) -> int:
     services = dataclasses.replace(services, tasks=functools.cache(services.tasks))  # one read for both checks
     pr = A.results_pairing(plan, sf)
     if pr is not None and tasks:  # a model bench whose control is earlier trials' results: each must be there
-        control_baselines(o, pr, tasks, services, out)
+        control_baselines(o, pr, tasks, services, out, Registry(root / "leaves.jsonl"))
     if tasks:  # the last check, right before the first write (a bundle upload): leaves other open trials hold
         shared_leaves(o, str(plan["trial"]), tasks, services, out)
     if bundles:
@@ -265,7 +265,9 @@ def _run(o: Options, services: Services, out: Out) -> int:
     return 0
 
 
-def control_baselines(o: Options, pr: Json, tasks: list[Json], services: Services, out: Out) -> None:
+def control_baselines(
+    o: Options, pr: Json, tasks: list[Json], services: Services, out: Out, registry: Registry
+) -> None:
     """Refuse a model bench whose earlier control results (`control_results`) are not all there
     (`approval.baseline_errors`); a dry run says so in a note. A task list that cannot be read refuses a real post."""
     try:
@@ -277,7 +279,7 @@ def control_baselines(o: Options, pr: Json, tasks: list[Json], services: Service
         out(f"note: {why}; a real post refuses")
         return
     leaves, _ = BZ.plan_leaves(tasks)
-    bad = A.baseline_errors(pr, leaves, listed, o.plan.resolve().parent)
+    bad = A.baseline_errors(pr, leaves, listed, o.plan.resolve().parent, registry)
     if not bad:
         return
     why = "the model bench's control results (lanes.default.paired.control_results) are not all there: " + "; ".join(
