@@ -100,7 +100,7 @@ MAX_CAMPAIGN_BODY = 120 << 10  # the gateway's 128 KB, with room
 MAX_CAMPAIGN_ITEMS = 200
 POLICY_COPY = "replenish-policy.json"  # the policy a trial was posted under, in its bundle (a resume checks against it)
 # The campaign label naming the policy whose approval posted the trial, and the day: `<sha256[:12]> <YYYY-MM-DD>`.
-# A resume posts under the current policy's approval, which may not be the bundle's copy; the writeback reads it here.
+# Written when the campaign is created and kept; a campaign an older release created gets the resuming run's.
 APPROVAL_LABEL = "approval"
 APPROVAL_VALUE = re.compile(r"([0-9a-f]{12}) (\d{4}-\d{2}-\d{2})")
 READBACK_WAIT_S = 60.0  # the public task list is a cached snapshot (15 s): without a key, the read-back retries
@@ -663,6 +663,8 @@ class Run:
                 "run": self.run_id,
                 "plan_sha256": sha,
                 "bundle": key,
+                # the policy whose approval posts it (the bytes the bundle keeps) and the day, before any task exists
+                APPROVAL_LABEL: f"{self.pol.sha256[:12]} {self.d.now().date().isoformat()}",
             },
             "items": [],
         }
@@ -856,10 +858,11 @@ class Run:
         put: Json = {
             "title": camp.get("title") or C.title_of(cid),
             "status": C_PREPARING,
-            # the approving policy (this run's: a resume's too) and the day, for the writeback's approval line
+            # the approving policy and the day, for the writeback's approval line: as the campaign was created with it
+            # (a campaign an older release created has none: the run that finishes it labels its own)
             "labels": {
-                **(camp.get("labels") or {}),
                 APPROVAL_LABEL: f"{self.pol.sha256[:12]} {approved_on.isoformat()}",
+                **(camp.get("labels") or {}),
             },
             "items": items,
             **{k: camp[k] for k in ("text", "started_at") if camp.get(k)},

@@ -117,11 +117,13 @@ p2m-select writeback --campaign tN --records DIR [--bundle root.tar.gz [--approv
   approval`); every `raw/<selection>/` in the bundle (the trial's new selection, and the earlier ones its retries and
   calibration leaf come from); and the selection's record, `auto.json` and `replenish-policy.json`, under
   `raw/<date>/tN-selection/` (the trial file's date).
-- **The approving policy.** When the poster labels a campaign's items it also labels the campaign `approval=<policy
-  sha256[:12]> <YYYY-MM-DD>`: the policy whose approval posted it and the day (a resume writes its own run's). The line
-  is that policy's: the bundle's copy (`replenish-policy.json`) when the label names it; otherwise (a trial a later
-  run resumed under another policy) the policy given with `--policy`, which must hash to the label, must pass the
-  personal-data screen, and is kept as `raw/<date>/tN-selection/approval-policy.json`. The decisions entry takes the
+- **The approving policy.** The run that creates a campaign labels it `approval=<policy sha256[:12]> <YYYY-MM-DD>`,
+  before any task exists: the policy whose approval posts it (the bytes its bundle keeps) and the day. The label is
+  kept; a campaign an older release created, without it, gets the label of the run that finishes it. The line is that
+  policy's: the bundle's copy (`replenish-policy.json`) when the label names it; otherwise (an older campaign finished
+  under another policy) the policy given with `--policy`, which must hash to the label and is kept as
+  `raw/<date>/tN-selection/approval-policy.json`. Both pass the personal-data screen, as written and as JSON decodes
+  them, since the approval text goes into the trial file. The decisions entry takes the
   label's day. With a local `--bundle`, `--approval` gives the campaign's label as the gateway shows it. A campaign
   without the label (posted before it was written) and a local bundle without `--approval` take the copy's line and
   the trial file's date, and refuse `--policy`.

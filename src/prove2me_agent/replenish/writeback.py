@@ -16,10 +16,11 @@ writes that trial into a records folder laid out as the hand selections' (the fo
   its `decisions` given the entry the poster adds for it
   (`policy.apply`; the bundle was packed before the poster wrote either). The line is that of the policy the
   campaign's `approval` label names (`<sha256[:12]> <day>`; the day is the entry's): the bundle's copy
-  (`replenish-policy.json`), or, for a trial a later run resumed under another policy, that policy given with
-  `--policy` (screened for personal data), which is then kept beside the selection's record as `approval-policy.json`.
-  A local bundle takes the label given with `--approval`; a campaign without the label (posted before it was written)
-  and a local bundle without `--approval` take the copy's line and the trial file's date;
+  (`replenish-policy.json`), or, for a campaign an older release created and a later run finished under another
+  policy, that policy given with `--policy`, which is then kept beside the selection's record as
+  `approval-policy.json` (both screened for personal data). A local bundle takes the label given with `--approval`; a
+  campaign without the label (posted before it was written) and a local bundle without `--approval` take the copy's
+  line and the trial file's date;
 - every `raw/<selection>/` the bundle holds: the trial's new selection, and the earlier ones its retries and its
   calibration leaf come from (already in the folder, so checked and skipped);
 - the selection's record, `auto.json` and `replenish-policy.json`, under `raw/<date>/<trial>-selection/` (the trial
@@ -226,6 +227,29 @@ def _dump(x: Json) -> str:
     return json.dumps(x, ensure_ascii=False) + "\n"
 
 
+def _strings(x: object) -> list[str]:
+    """Every key and string in a decoded JSON value."""
+    if isinstance(x, str):
+        return [x]
+    if isinstance(x, dict):
+        return [s for k, v in cast(Json, x).items() for s in (k, *_strings(v))]
+    if isinstance(x, list):
+        return [s for v in cast(list[Any], x) for s in _strings(v)]
+    return []
+
+
+def _screen(data: bytes, what: str) -> None:
+    """A policy that goes into the records (its approval text into the trial file) through the personal-data screen,
+    as written and as JSON decodes it: each string alone, so an escaped `@` or newline hides nothing."""
+    parts = [data.decode("utf-8", errors="replace")]
+    with contextlib.suppress(ValueError):
+        parts += _strings(json.loads(data))
+    found = [h for p in parts for h in pii.hits(p)]
+    if found:
+        kinds = ", ".join(sorted({h.get("kind", "?") for h in found}))
+        raise WritebackError(f"{what}: it holds personal data ({kinds}): not written into the records")
+
+
 def _approval(
     cid: str, copy: bytes, approval: tuple[str, str] | None, policy: bytes | None, date: str
 ) -> tuple[str, str, bytes | None]:
@@ -246,13 +270,10 @@ def _approval(
         if policy is None or given != want:
             raise WritebackError(
                 f"{cid} was approved under the policy {want} (its campaign's approval label), not its bundle's copy "
-                f"({hashlib.sha256(copy).hexdigest()[:12]}; a resume under a later policy): give that policy with "
+                f"({hashlib.sha256(copy).hexdigest()[:12]}; finished under a later policy): give that policy with "
                 f"--policy{f' (the one given is {given})' if given else ''}"
             )
-        found = pii.hits(policy.decode("utf-8", errors="replace"))
-        if found:  # it goes into the records as it is: screened as the bundle's copy was (run.screen_root)
-            kinds = ", ".join(sorted({h.get("kind", "?") for h in found}))
-            raise WritebackError(f"--policy: it holds personal data ({kinds}): not written into the records")
+        _screen(policy, "--policy")
         return RP.standing_line(policy, "--policy"), on, policy
     except RP.PolicyError as e:
         raise WritebackError(str(e)) from None
@@ -277,6 +298,7 @@ def _files(
     if not pol.is_file():
         raise WritebackError(f"the bundle holds no {R.POLICY_COPY}: the approval line cannot be computed")
     pol_bytes = pol.read_bytes()
+    _screen(pol_bytes, f"the bundle's {R.POLICY_COPY}")
     line, on, approving = _approval(cid, pol_bytes, approval, policy, date)
     if doc.get("approved") not in (None, line):
         raise WritebackError(f"the bundle's {trial_rel} already has another approval line: {doc.get('approved')!r}")

@@ -137,7 +137,7 @@ def _parser() -> argparse.ArgumentParser:
         "--policy",
         type=Path,
         help="the policy that approved the trial, when the campaign's approval label names another than the "
-        "bundle's copy (a resume under a later policy)",
+        "bundle's copy (an older campaign finished under a later policy)",
     )
     wb.add_argument("--dry-run", action="store_true", help="list what it would write; write nothing")
     return ap
