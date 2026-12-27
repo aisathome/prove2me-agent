@@ -309,6 +309,7 @@ class FakeApi:
         self.press = press
         self.campaigns: dict[str, Json] = {}
         self.priority: dict[str, int] = {}
+        self.priority_puts: dict[str, list[Json]] = {}
         self.calls: list[tuple[str, str]] = []
         self.gets: list[str] = []
         self.taken_on_get: set[str] = set()  # another poster makes these between the list and the create
@@ -363,6 +364,7 @@ class FakeApi:
             if method == "GET":
                 p = self.priority.get(cid)
                 return 200, {"priority": {"priority": p if p is not None else 0, "source": "p2m" if p else "none"}}
+            self.priority_puts.setdefault(cid, []).append(dict(body or {}))
             self.priority[cid] = int((body or {}).get("priority") or 0)
             return 200, {"priority": {"priority": self.priority[cid], "source": "p2m"}}
         if method == "GET":
@@ -506,6 +508,19 @@ def test_a_run_posts_the_next_trial_campaign_first(env: Env, tmp_path: Path) -> 
     assert data is not None
     R.unpack_root(data, tmp_path / "x")
     assert R.plan_sha256(tmp_path / "x", R.plans_of(tmp_path / "x", "t36")) == lb["plan_sha256"]
+
+
+def test_a_posted_trial_keeps_the_default_priority_like_a_hand_posted_one(env: Env) -> None:
+    """No number below the running trials: an automatic trial runs in posting order, as a hand-posted one does."""
+    env.api.campaigns["t35"] = {"id": "t35", "status": "running", "labels": {"kind": "trial"}, "created_at": z(T0)}
+    env.api.priority["t35"] = 0
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "post" and rep["trial"] == "t36", rep
+    assert env.api.priority.get("t36", 0) == 0 and "priority" not in rep["post"]
+    # the poster's own record, as for a hand-posted trial: the class trial, no number
+    puts = env.api.priority_puts["t36"]
+    assert puts and all(p["class"] == "trial" and p.get("priority") is None for p in puts), puts
+    assert ("GET", "/campaigns/t35/priority") not in env.api.calls
 
 
 def test_a_run_with_a_release_stamps_every_task_it_posts(env: Env) -> None:

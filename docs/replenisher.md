@@ -53,7 +53,8 @@ p2m-replenish run --policy POLICY.json (--catalog CATALOG | --catalog-from-store
    `max_open_trials`.
    Then the campaign, `preparing`, labelled with the run, the plans' sha256 and the bundle's key, created after a GET
    and with `If-None-Match: *` (a number another poster took ends the run with `wait`: the next run selects on fresh
-   data); its priority below every running trial's; then the bundle (the whole root, plans included, by content, under
+   data); the default priority, as a hand-posted trial's (the poster's class `trial`, no number: posting order);
+   then the bundle (the whole root, plans included, by content, under
    `env/replenish/`); then the tasks through `p2m-runtime post --policy`, which checks the plans against the policy
    (every block: its lane, group, selection, one leaf, its class's case cap, no key the rules never write such as
    `probe`; and the rules' sha256 in `auto.json` and the settings file must be the policy's) and writes the trial file's
