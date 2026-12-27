@@ -16,6 +16,7 @@
                                                         DIR/leaf-runs.json from a saved task list, offline
     p2m-select auto --rules RULES.json --catalog DIR --tasks FILE --out ROOT [...]
                                                         a whole trial from the catalog, in one step (auto_cli.py)
+    p2m-select writeback --campaign tN --records DIR    a replenisher trial's records from its bundle (auto_cli.py)
     p2m-select fetch-tasks OUT                          the gateway's public task list, saved (no key)
     p2m-select export-taken --state DIR OUT             the state's taken, frozen for `auto --taken-seed`
     p2m-select catalog-summary | catalog-seed | catalog-mark ... | progress ...
