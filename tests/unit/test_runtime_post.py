@@ -1226,3 +1226,205 @@ def test_a_plans_model_goes_into_every_spec_and_none_without_it() -> None:
     named = P.tasks({**plan, "model": "new-model"}, root).tasks
     for a, b in zip(plain, named, strict=True):
         assert b["spec"] == {**a["spec"], "model": "new-model"} and b["labels"] == a["labels"]
+
+
+# ----------------------------------------------------------------------------- a model bench on earlier control results
+
+RESULTS = {"p2m-35ed0b": "t30", "p2m-2ae16f": ["t30", "t31"]}  # the model arm's two leaves
+
+
+def results_root(tmp_path: Path) -> Path:
+    """Trial 35's model arm alone: its control the leaves' earlier runs on v22 (t30, t31), whose plans are beside it."""
+    root = model_root(tmp_path)
+    (root / "plans" / "bench-t35-v22.json").unlink()
+    pairing = {
+        "control": "v22",
+        "control_results": RESULTS,
+        "models": {"mu": "new-model"},
+        "benches": ["bench-t35-mu"],
+        "why": "synthetic",
+    }
+    edit(root / "trials" / "t35.json", lambda d: d["lanes"]["default"].update(paired=pairing))
+    mh = json.loads((root / "plans" / "t35-mh.json").read_text())
+    for n in (30, 31):
+        earlier = {**mh, "trial": f"t{n}", "scaffold": "v22"}
+        name = f"t{n}.json" if n == 30 else f"t{n}-mh.json"
+        (root / "plans" / name).write_text(json.dumps(earlier, indent=1) + "\n")
+    return root
+
+
+def ran(trial: str, leaf: str, state: str = "done", scaffold: str = "v22", suffix: str = "-s1") -> Json:
+    return {
+        "id": f"{trial}-{leaf}{suffix}",
+        "state": state,
+        "outcome": "unfinished" if state == "done" else None,
+        "labels": {"trial": trial, "leaf": leaf, "scaffold": scaffold},
+    }
+
+
+def baselines() -> list[Json]:
+    return [ran("t30", "p2m-35ed0b"), ran("t30", "p2m-2ae16f"), ran("t31", "p2m-2ae16f")]
+
+
+def post_results(root: Path, tasks: list[Json], dry_run: bool = False) -> tuple[FakeQueue, list[str]]:
+    q, st, gw = FakeQueue(), DirStore(root.parent / "store"), FakeCampaigns()
+    sv = PC.Services(queue=lambda: q, store=lambda: st, campaigns=lambda: gw, tasks=lambda: list(tasks))
+    lines: list[str] = []
+    # a dry run lets a still-open earlier leaf through the shared-leaves check, to show the control results' note
+    o = opts(root / "plans" / "bench-t35-mu.json", dry_run=dry_run, release="rel-new", allow_shared_leaves=dry_run)
+    PC.run(o, sv, lines.append)
+    return q, lines
+
+
+def test_a_model_bench_on_earlier_control_results_is_posted_alone(tmp_path: Path) -> None:
+    root = results_root(tmp_path)
+    f = root / "plans" / "bench-t35-mu.json"
+    assert A.unapproved(P.load(f), root / "trials" / "t35.json", root / "plans") is None
+    q, _ = post_results(root, baselines())
+    assert sorted(t["spec"]["leaf_id"] for t in q.tasks.values()) == ["p2m-2ae16f", "p2m-35ed0b"]
+    for t in q.tasks.values():
+        sp = t["spec"]
+        assert sp["model"] == "new-model" and sp["scaffold"] == "v22" and "submit" not in sp
+        assert sp["ledger_isolate"] is True
+    # a submit task of the earlier run is no run of ours; a retried outline beside a finished one is the same leaf
+    extra = [*baselines(), ran("t30", "p2m-35ed0b", "done", suffix="-submit-0a1b"), ran("t31", "p2m-2ae16f", "failed")]
+    assert len(post_results(results_root(tmp_path / "again"), extra)[0].tasks) == 2
+
+
+def _drop(leaf: str) -> Callable[[list[Json]], list[Json]]:
+    return lambda ts: [t for t in ts if not (t["labels"]["leaf"] == leaf and t["labels"]["trial"] == "t31")]
+
+
+def _same(ts: list[Json]) -> list[Json]:
+    return ts
+
+
+def _still_open(ts: list[Json]) -> list[Json]:
+    return [*ts[:2], ran("t31", "p2m-2ae16f", "leased")]
+
+
+def _cancelled(ts: list[Json]) -> list[Json]:
+    return [*ts[:2], ran("t31", "p2m-2ae16f", "cancelled")]
+
+
+def _other_scaffold(ts: list[Json]) -> list[Json]:
+    return [ran("t30", "p2m-35ed0b", scaffold="v27"), *ts[1:]]
+
+
+@pytest.mark.parametrize(
+    ("settings", "tasks", "plans", "says"),
+    [
+        (None, _drop("p2m-2ae16f"), None, r"p2m-2ae16f in t31: no task of it on the gateway's task list"),
+        (
+            None,
+            _still_open,
+            None,
+            r"p2m-2ae16f in t31: a task of it is still open",
+        ),
+        (
+            None,
+            _cancelled,
+            None,
+            r"p2m-2ae16f in t31: no task of it finished \(done\)",
+        ),
+        (
+            None,
+            _other_scaffold,
+            None,
+            r"p2m-35ed0b in t30: ran on \['v27'\], not the control v22 alone",
+        ),
+        (None, _same, "t31-mh.json", r"p2m-2ae16f in t31: no plan of t31 beside it"),
+        (None, _same, "model", r"p2m-35ed0b in t30: its plan names a model"),
+        (
+            _model_pairing(lambda p: p["control_results"].pop("p2m-35ed0b")),
+            _same,
+            None,
+            r"control_results: no entry for p2m-35ed0b, a leaf of the arm",
+        ),
+        (
+            _model_pairing(lambda p: p["control_results"].update({"p2m-0a0a0a": "t30"})),
+            _same,
+            None,
+            r"control_results: p2m-0a0a0a is not a leaf of the arm",
+        ),
+    ],
+)
+def test_a_model_bench_is_refused_when_a_control_result_is_missing(
+    tmp_path: Path,
+    settings: Callable[[Json], object] | None,
+    tasks: Callable[[list[Json]], list[Json]],
+    plans: str | None,
+    says: str,
+) -> None:
+    root = results_root(tmp_path)
+    if settings is not None:
+        edit(root / "trials" / "t35.json", settings)
+    if plans == "model":
+        edit(root / "plans" / "t30.json", lambda d: d.update(model="other-model"))
+    elif plans is not None:
+        (root / "plans" / plans).unlink()
+    listed_tasks = tasks(baselines())
+    with pytest.raises(SystemExit) as e:
+        post_results(root, listed_tasks)
+    msg = str(e.value)
+    assert msg.startswith("post (nothing posted): the model bench's control results"), msg
+    assert re.search(says, msg), msg
+    _, lines = post_results(root, listed_tasks, dry_run=True)  # a dry run says the same in a note
+    assert any(x.startswith("note: the model bench's control results") and re.search(says, x) for x in lines)
+
+
+@pytest.mark.parametrize(
+    ("settings", "says"),
+    [
+        (  # a scaffold bench still posts its control arm
+            _model_pairing(lambda p: p.update(candidate="v27", benches=["bench-t35-mu", "bench-t35-v27"])),
+            r"control_results: only a model bench",
+        ),
+        (_model_pairing(lambda p: p.pop("models")), r"control_results: only a model bench"),
+        (
+            _model_pairing(lambda p: p["control_results"].update({"p2m-35ed0b": "t35"})),
+            r"'t35', not a trial t<M> before",
+        ),
+        (
+            _model_pairing(lambda p: p.update(benches=["bench-t35-v22", "bench-t35-mu"])),
+            r"not the arms \['bench-t35-mu'\]",
+        ),
+        (
+            _model_pairing(lambda p: p["control_results"].update({"p2m-35ed0b": []})),
+            r"control_results/p2m-35ed0b: \[\] is not valid",
+        ),
+    ],
+)
+def test_control_results_are_for_model_benches_only(
+    tmp_path: Path, settings: Callable[[Json], object], says: str
+) -> None:
+    root = results_root(tmp_path)
+    edit(root / "trials" / "t35.json", settings)
+    with pytest.raises(SystemExit) as e:
+        post_results(root, baselines())
+    assert re.search(says, str(e.value)), str(e.value)
+
+
+def test_a_scaffold_bench_with_control_results_is_refused(tmp_path: Path) -> None:
+    root = paired_root(tmp_path)  # control v22 and candidate v27, both posted
+    edit(
+        root / "trials" / "t35.json",
+        lambda d: d["lanes"]["default"]["paired"].update(control_results={"p2m-35ed0b": "t30"}),
+    )
+    with pytest.raises(SystemExit, match=r"control_results: only a model bench"):
+        PC.run(opts(root / "plans" / "bench-t35-v27.json", dry_run=False), no_services(), lambda _: None)
+
+
+def test_a_task_list_that_cannot_be_read_refuses_a_model_bench_on_earlier_results(tmp_path: Path) -> None:
+    root = results_root(tmp_path)
+
+    def down() -> list[Json]:
+        raise OSError("gateway down")
+
+    sv = dataclasses.replace(no_services(), tasks=down)
+    f = root / "plans" / "bench-t35-mu.json"
+    with pytest.raises(SystemExit, match=r"task list was not read .* so the control results are unknown"):
+        PC.run(opts(f, dry_run=False, release="rel-new"), sv, lambda _: None)
+    lines: list[str] = []
+    assert PC.run(opts(f, release="rel-new"), sv, lines.append) == 0
+    assert any("so the control results are unknown; a real post refuses" in x for x in lines)

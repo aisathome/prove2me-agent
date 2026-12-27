@@ -312,6 +312,17 @@ every other task keeps the runners':
   differ only in the model: the approval reads the plans, not the option. For example, the settings' default lane
   `"paired": {"control": "v28", "models": {"mu": "new-model"}, "benches": ["bench-t60-v28", "bench-t60-mu"]}` and the
   arm's plan `{"trial": "bench-t60-mu", "scaffold": "v28", "model": "new-model", "paired_with": "t60", ...}`.
+- **A control from earlier trials.** A model bench may skip the control arm and compare with the leaves' earlier
+  production runs: the pairing names `control_results` (leaf -> the earlier trial `t<M>`, or a list of them) and
+  `benches` lists only the model arms, for example
+  `"paired": {"control": "v28", "control_results": {"p2m-0a1b2c": "t52", "p2m-3d4e5f": ["t49", "t54"]},
+  "models": {"mu": "new-model"}, "benches": ["bench-t60-mu"]}`. Only a model bench may do this: a pairing with a
+  candidate scaffold still posts its control beside it, and each named trial must come before trial N. Before anything
+  is written the poster checks, from the plans beside the arm's and the gateway's public task list (the list it reads for
+  shared leaves), that every leaf of the arm has an entry and every entry is a leaf of the arm, and that each named trial
+  has a plan (`plans/t<M>.json` or `plans/t<M>-*.json`) that runs the leaf and names no model, and a finished task of
+  the leaf on the control scaffold, none of them still open. A missing result refuses the post; a dry run says so in a
+  note. The arm is a bench like any other: submit off, its own ledger, the still-open exemption.
 
 ## Switching the boot release
 

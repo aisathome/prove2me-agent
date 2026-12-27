@@ -28,10 +28,16 @@ bundle, no task, no campaign: no trial with holes), naming each leaf and the tri
 dry run reads the same public task list and refuses the same way; a list it cannot read is a note there (a real post
 refuses). `--allow-shared-leaves` posts them anyway, for a paired design that runs a leaf in two trials on purpose,
 and says so in a `note:` line for each.
+
+A model bench whose control is earlier trials' results (`lanes.default.paired.control_results`) is checked against
+the same task list and the plans beside it (`approval.baseline_errors`) before anything is written: a result that is
+not there refuses a real post and is a note in a dry run, as is a list that cannot be read.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import functools
 import http.client
 import json
 import os
@@ -205,6 +211,10 @@ def _run(o: Options, services: Services, out: Out) -> int:
             bad.append(f"{t['id']}: {e}")
     if bad:
         raise SystemExit("post (nothing posted): a task breaks the spec contract\n" + "\n".join(bad))
+    services = dataclasses.replace(services, tasks=functools.cache(services.tasks))  # one read for both checks
+    pr = A.results_pairing(plan, sf)
+    if pr is not None and tasks:  # a model bench whose control is earlier trials' results: each must be there
+        control_baselines(o, pr, tasks, services, out)
     if tasks:  # the last check, right before the first write (a bundle upload): leaves other open trials hold
         shared_leaves(o, str(plan["trial"]), tasks, services, out)
     if bundles:
@@ -253,6 +263,29 @@ def _run(o: Options, services: Services, out: Out) -> int:
     if tasks and not o.dry_run and o.campaign:
         C.after_post(plan, tasks, _open(services.campaigns, "the campaigns"), Registry(root / "leaves.jsonl"), root)
     return 0
+
+
+def control_baselines(o: Options, pr: Json, tasks: list[Json], services: Services, out: Out) -> None:
+    """Refuse a model bench whose earlier control results (`control_results`) are not all there
+    (`approval.baseline_errors`); a dry run says so in a note. A task list that cannot be read refuses a real post."""
+    try:
+        listed = services.tasks()
+    except (OSError, ValueError, http.client.HTTPException) as e:  # a response cut short is HTTPException
+        why = f"the gateway's task list was not read ({type(e).__name__}: {e}), so the control results are unknown"
+        if not o.dry_run:
+            raise SystemExit(f"post (nothing posted): {why}") from None
+        out(f"note: {why}; a real post refuses")
+        return
+    leaves, _ = BZ.plan_leaves(tasks)
+    bad = A.baseline_errors(pr, leaves, listed, o.plan.resolve().parent)
+    if not bad:
+        return
+    why = "the model bench's control results (lanes.default.paired.control_results) are not all there: " + "; ".join(
+        bad
+    )
+    if not o.dry_run:
+        raise SystemExit(f"post (nothing posted): {why}")
+    out(f"note: {why}; a real post refuses")
 
 
 def shared_leaves(o: Options, trial: str, tasks: list[Json], services: Services, out: Out) -> None:
