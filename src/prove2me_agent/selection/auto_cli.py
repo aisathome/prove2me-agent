@@ -190,9 +190,12 @@ def _checker(a: argparse.Namespace, rules: Rules, defs: Defs, by_name: Readings,
     return Live(client, cache, defs, by_name, rev, rules.rule, rules.platform_broken, rules.max_closure)
 
 
-def check_catalog(folder: Path, what: str = "auto") -> catalog.Catalog:
-    """The catalog in `folder`, when it is a finished refresh of the runners' environment; SystemExit otherwise."""
-    cat = catalog.Catalog.load(folder)
+def check_catalog(
+    folder: Path, what: str = "auto", keep: catalog.RowKeep | None = None, readings: list[Json] | None = None
+) -> catalog.Catalog:
+    """The catalog in `folder` (slim with `keep`, its readings from `readings` when given: `Catalog.load`), when it is
+    a finished refresh of the runners' environment; SystemExit otherwise."""
+    cat = catalog.Catalog.load(folder, keep, readings)
     env_rev = str(environment()["mathlib_rev"])
     if cat.meta is None or not cat.meta["complete"]:
         raise SystemExit(f"{what}: the catalog in {folder} has no finished refresh")
@@ -201,12 +204,24 @@ def check_catalog(folder: Path, what: str = "auto") -> catalog.Catalog:
     return cat
 
 
+def _register_ids(reg: Registry | None) -> frozenset[str]:
+    """The theorem ids the register's leaves came from (a retry's row is looked up by them)."""
+    if reg is None:
+        return frozenset()
+    return frozenset(str(x["theorem_id"]) for x in reg.lines if x.get("theorem_id"))
+
+
 def load_inputs(a: argparse.Namespace, rules: Rules) -> tuple[auto.Inputs, list[str], dict[str, set[str]]]:
     """Everything a run reads, checked: the catalog (a finished refresh of the runners' environment), the task list,
     the register, the old state's taken. Returns the inputs, the old state's taken ids and the task list's leaves."""
-    cat = check_catalog(a.catalog)
     att_dir = a.catalog / "attempted"
     att = catalog.Catalog.load(att_dir) if att_dir.is_dir() else catalog.Catalog(att_dir)
+    try:  # the readings read once: the catalog's readings and the entries agree (a reader may write meanwhile)
+        lines = catalog.readings_lines(a.catalog)
+        entries = auto.read_entries(a.catalog, lines)
+        attempted = auto.read_entries(att_dir) if att_dir.is_dir() else {}
+    except ValueError as e:
+        raise SystemExit(f"auto: {e}") from None
     try:
         tl: object = read_json(a.tasks)
         tasks = failed_pool.tasks_of(tl)
@@ -229,6 +244,12 @@ def load_inputs(a: argparse.Namespace, rules: Rules) -> tuple[auto.Inputs, list[
             reg = Registry(tmp)
     except (OSError, ValueError, RegistryError) as e:
         raise SystemExit(f"auto: the register {a.registry or a.campaigns}: {e}") from None
+    # Only the rows a selection can use: the catalog's texts are most of its memory (Catalog.load, RowKeep)
+    keep = catalog.RowKeep(
+        ids=frozenset(attempted) | frozenset(att.rows) | _register_ids(reg),
+        names=frozenset(auto.readings_by_name(entries)),
+    )
+    cat = check_catalog(a.catalog, keep=keep, readings=lines)
     state_taken: list[str] = []
     try:
         if a.state is not None:
@@ -245,8 +266,8 @@ def load_inputs(a: argparse.Namespace, rules: Rules) -> tuple[auto.Inputs, list[
     inp = auto.Inputs(
         rules=rules,
         cat=cat,
-        entries=auto.read_entries(a.catalog),
-        attempted=auto.read_entries(att_dir) if att_dir.is_dir() else {},
+        entries=entries,
+        attempted=attempted,
         attempted_rows=att.rows,
         attempted_closed=att.closed(),
         tasks=tasks,

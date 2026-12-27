@@ -161,6 +161,10 @@ Each candidate is rechecked live in order (`P2M_API_KEY`), and one that fails is
 `--recheck-from` uses recorded results instead and writes only `auto.json`, unless `--replay` asks for the root too (a
 replay of an earlier selection); `--dry-run` asks nothing and writes only `auto.json`.
 Choosing needs no harness (`--dry-run` runs after a plain `uv sync`); writing the root does.
+`auto` loads the catalog slim (`catalog.RowKeep`): every theorem's status, but only the rows it can use, those of the
+open theorems with a reading (by id or by name) and the register's. The rows' statements are most of a catalog's
+memory: on a catalog of 85,000 theorems, 10,500 of them read, a dry run peaks at about 270 MB instead of about 960 MB,
+with the same choice.
 
 A half the candidates cannot fill is a failure, not a smaller trial: `auto` exits 3 and writes only `auto.json`, with
 the reason and the supply left.
