@@ -8,7 +8,7 @@
                                [--taken-seed FILE | --state DIR] [--source TEXT] [--dry-run]
                                                      the catalog (and the selection's other inputs) as a snapshot
                                                      in the store (catalog_store.py)
-    p2m-select writeback --campaign tN --records DIR [--bundle FILE] [--dry-run]
+    p2m-select writeback --campaign tN --records DIR [--bundle FILE [--approval LABEL]] [--policy FILE] [--dry-run]
                                                      an automatic trial's records from its replenisher bundle
                                                      (replenish/writeback.py)
     p2m-select fetch-tasks OUT [--gateway URL]       the gateway's public task list (no key), to OUT (.json or .json.gz)
@@ -128,6 +128,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     wb.add_argument(
         "--bundle", type=Path, help="the trial's bundle (root.tar.gz); default: the store's, by the campaign's label"
+    )
+    wb.add_argument(
+        "--approval",
+        help="with --bundle: the campaign's approval label ('<policy sha256[:12]> <YYYY-MM-DD>') from the gateway",
+    )
+    wb.add_argument(
+        "--policy",
+        type=Path,
+        help="the policy that approved the trial, when the campaign's approval label names another than the "
+        "bundle's copy (a resume under a later policy)",
     )
     wb.add_argument("--dry-run", action="store_true", help="list what it would write; write nothing")
     return ap
@@ -398,10 +408,13 @@ def cmd_writeback(a: argparse.Namespace) -> int:
     cid = str(a.campaign)
     try:
         if a.bundle is not None:
-            src = WB.from_file(a.bundle)
+            src = WB.from_file(a.bundle, a.approval)
+        elif a.approval is not None:
+            raise SystemExit("writeback: --approval goes with --bundle (the gateway's campaign has its own label)")
         else:
             src = WB.from_gateway(gw.Client.from_env(), _open_store, cid)
-        plan = WB.writeback(src, a.records, cid, dry_run=a.dry_run)
+        pol = a.policy.read_bytes() if a.policy is not None else None
+        plan = WB.writeback(src, a.records, cid, dry_run=a.dry_run, policy=pol)
     except (OSError, ValueError) as e:  # a WritebackError is a ValueError; a local bundle needs no harness
         raise SystemExit(f"writeback: {e}") from None
     except _store_errors() as e:  # only the store's path loads them

@@ -68,7 +68,7 @@ import time
 import uuid
 import zlib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import EllipsisType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
@@ -99,6 +99,10 @@ TRIAL = re.compile(r"^t(\d+)$")
 MAX_CAMPAIGN_BODY = 120 << 10  # the gateway's 128 KB, with room
 MAX_CAMPAIGN_ITEMS = 200
 POLICY_COPY = "replenish-policy.json"  # the policy a trial was posted under, in its bundle (a resume checks against it)
+# The campaign label naming the policy whose approval posted the trial, and the day: `<sha256[:12]> <YYYY-MM-DD>`.
+# A resume posts under the current policy's approval, which may not be the bundle's copy; the writeback reads it here.
+APPROVAL_LABEL = "approval"
+APPROVAL_VALUE = re.compile(r"([0-9a-f]{12}) (\d{4}-\d{2}-\d{2})")
 READBACK_WAIT_S = 60.0  # the public task list is a cached snapshot (15 s): without a key, the read-back retries
 READBACK_STEP_S = 10.0
 C_PREPARING = "preparing"
@@ -292,8 +296,13 @@ class Run:
         if h is not None:
             self.rep["hold"] = {"reason": h.reason, "until": h.until.isoformat() if h.until else None}
             return "hold", h.reason + (f" (until {h.until:%Y-%m-%dT%H:%MZ})" if h.until else ""), None
+        # The policy is read once: its bytes are what the run checks, the bundle keeps, the poster approves with and the
+        # campaign's approval label names (a deploy may replace the file while a run is active).
         try:
-            self.pol = RP.load(a.policy)
+            data = a.policy.read_bytes()
+            self.pol = RP.from_bytes(data, a.policy.name)
+        except OSError as e:
+            return "error", f"{a.policy}: {e.strerror or e}", None
         except RP.PolicyError as e:
             return "error", str(e), None
         pol = self.pol
@@ -309,6 +318,9 @@ class Run:
         if why and not (a.dry_run or a.trigger_only):
             return "unapproved", why, None
         a.out.mkdir(parents=True, exist_ok=True)
+        frozen = a.out / POLICY_COPY
+        frozen.write_bytes(data)
+        self.a = a = replace(a, policy=frozen)
         self.camps = gw.campaigns(d.api)
         self.read_tasks()
         mine = ours(self.camps)
@@ -696,6 +708,7 @@ class Run:
 
         assert self.pol is not None
         dry = dry or self.a.dry_run
+        approved_on = self.d.now().date()  # the day the poster checks the approval on (its first plan, next)
         posted: dict[Path, list[Json]] = {}
         for p in plans:
             js = self.a.out / f"tasks-{p.stem}{'-dry' if dry else ''}.json"
@@ -740,7 +753,7 @@ class Run:
         for p, ts in posted.items():
             plan = cast(Json, json.loads(p.read_text(encoding="utf-8")))
             C.after_post(plan, ts, self.d.api, reg, root, self.d.say, status=C_PREPARING)
-        self.label_items(root, cid, plans, reg)
+        self.label_items(root, cid, plans, reg, approved_on)
         code, body = self.d.api.call("PATCH", "/campaigns/" + cid, {"status": "running"})
         if code != 200:
             raise Stop("error", f"PATCH campaign {cid} running: HTTP {code} {body.get('error', '')}", cid)
@@ -799,7 +812,7 @@ class Run:
             self.d.sleep(READBACK_STEP_S)
             waited += READBACK_STEP_S
 
-    def label_items(self, root: Path, cid: str, plans: list[Path], reg: Registry) -> None:
+    def label_items(self, root: Path, cid: str, plans: list[Path], reg: Registry, approved_on: dt.date) -> None:
         """Each campaign item's register fields in its labels (campaignreg.py): the record a later selection reads
         the leaf's register line from, as no git file has it. Written while the campaign is still preparing; a write
         that fails, or leaves a posted leaf without its labels, is `error` (the next run's resume writes them)."""
@@ -839,10 +852,15 @@ class Run:
                 f"({', '.join(missing[:5])}); the campaign stays preparing",
                 cid,
             )
+        assert self.pol is not None
         put: Json = {
             "title": camp.get("title") or C.title_of(cid),
             "status": C_PREPARING,
-            "labels": camp.get("labels") or {},
+            # the approving policy (this run's: a resume's too) and the day, for the writeback's approval line
+            "labels": {
+                **(camp.get("labels") or {}),
+                APPROVAL_LABEL: f"{self.pol.sha256[:12]} {approved_on.isoformat()}",
+            },
             "items": items,
             **{k: camp[k] for k in ("text", "started_at") if camp.get(k)},
         }

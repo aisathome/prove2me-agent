@@ -486,6 +486,8 @@ def test_a_run_posts_the_next_trial_campaign_first(env: Env, tmp_path: Path) -> 
     assert c["status"] == "running" and c["title"] == "Trial 36"
     lb = c["labels"]
     assert lb["posted_by"] == "replenisher" and lb["run"] == "run1" and lb["plan_sha256"] == rep["post"]["plan_sha256"]
+    # the approving policy and the day, for the writeback's approval line
+    assert lb["approval"] == f"{hashlib.sha256(env.policy.read_bytes()).hexdigest()[:12]} 2000-01-08"
     key = lb["bundle"]
     assert key.startswith("env/replenish/sha256-") and env.store.get_or_none(key) is not None
     puts = [p for m, p in env.api.calls if m == "PUT" and p == "/campaigns/t36"]
@@ -727,17 +729,46 @@ def test_two_jobs_voiding_the_same_campaign_never_touch_a_replacement(env: Env, 
     assert not [c for c in env.api.calls if c[0] in ("DELETE", "PATCH")]
 
 
+def test_a_run_works_from_the_policy_it_read_when_the_file_changes_under_it(env: Env, tmp_path: Path) -> None:
+    read = env.policy.read_bytes()
+
+    def deploy(_o: PC.Options) -> None:  # a deploy replaces the file between the selection and the post
+        write_policy(env.policy.parent, approved="Standing approval: renewed.")
+
+    env.before_post = deploy
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "post", rep
+    assert env.policy.read_bytes() != read
+    lb = env.api.campaigns["t36"]["labels"]
+    assert lb["approval"] == f"{hashlib.sha256(read).hexdigest()[:12]} 2000-01-08"
+    data = env.store.get_or_none(lb["bundle"])
+    assert data is not None
+    R.unpack_root(data, tmp_path / "x")
+    assert (tmp_path / "x" / R.POLICY_COPY).read_bytes() == read
+    trial = json.loads((env.w.out.parent / "run1" / "root-t36-run1" / "trials" / "t36.json").read_text())
+    assert trial["approved"] == RP.standing_line(read)
+
+
 def test_a_half_posted_trial_is_finished_from_its_bundle(env: Env) -> None:
     env.queue = Queue(env.api, fail_after=2)
     code, rep = env.run()
     assert code == 1 and rep["decision"] == "error" and env.api.campaigns["t36"]["status"] == "preparing"
     assert len([t for t in env.api.tasks if t["labels"].get("trial") == "t36"]) == 2
+    first = env.api.campaigns["t36"]["labels"].get("approval")
+    assert first is None  # labelled with the items, once every task is posted
     env.queue = Queue(env.api)
+    copy = env.policy.read_bytes()
+    # a later policy: its approval posts the rest
+    write_policy(env.policy.parent, approved="Standing approval: renewed.")
+    assert env.policy.read_bytes() != copy
     code, rep = env.run()  # no selection: the plans come from the bundle
     assert code == 0 and rep["decision"] == "resume" and rep["trial"] == "t36", rep
     assert env.api.campaigns["t36"]["status"] == "running"
     assert len([t for t in env.api.tasks if t["labels"].get("trial") == "t36"]) == 5
     assert not (env.w.tmp / "run2" / "root-t37-run2").exists()
+    # the resume labels the policy whose approval posted the rest (the current one, not the bundle's copy)
+    want = hashlib.sha256(env.policy.read_bytes()).hexdigest()[:12]
+    assert env.api.campaigns["t36"]["labels"]["approval"] == f"{want} 2000-01-08"
 
 
 def test_a_preparing_trial_whose_bundle_is_gone_is_an_error(env: Env) -> None:

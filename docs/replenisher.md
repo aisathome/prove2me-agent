@@ -96,7 +96,7 @@ Environment: `P2M_GATEWAY`, `P2M_QUEUE_PROJECT`, `P2M_QUEUE_KEY` (the key file),
 command only: nothing schedules it, and it commits nothing.
 
 ```sh
-p2m-select writeback --campaign tN --records DIR [--bundle root.tar.gz] [--dry-run]
+p2m-select writeback --campaign tN --records DIR [--bundle root.tar.gz [--approval LABEL]] [--policy FILE] [--dry-run]
 ```
 
 - **The bundle.** `--bundle` names a local copy. Without it the campaign is read from the gateway's public campaign
@@ -110,12 +110,24 @@ p2m-select writeback --campaign tN --records DIR [--bundle root.tar.gz] [--dry-r
   earlier replenisher trial's campaign labels (`auto --campaigns`: no `origin`, no `first_seen`) is never written: it
   must agree with the full line that trial's own writeback wrote, or, when that trial is not written back yet, is
   left to it (the summary names those leaves). Trials can therefore be written back in any order.
-- **The files.** `plans/tN.json` and `plans/tN-*.json`; `trials/tN.json`, with `approved` set to the standing approval
-  line of the policy copy in the bundle (`replenish-policy.json`: `standing approval <sha256[:12]>: <approved>`, as the
-  poster wrote it; a copy without approval text is refused; a trial a later run resumed was posted under that run's
-  policy, and the record still carries the copy's line); every `raw/<selection>/` in the bundle (the trial's new
-  selection, and the earlier ones its retries and calibration leaf come from); and the selection's record, `auto.json`
-  and `replenish-policy.json`, under `raw/<date>/tN-selection/` (the trial file's date).
+- **The files.** `plans/tN-mh.json` and `plans/tN.json` (a bundle without either is refused), and other
+  `plans/tN-*.json`; `trials/tN.json`, with
+  `approved` set to the standing approval line (`standing approval <sha256[:12]>: <approved>`, as the poster wrote it;
+  a policy without approval text is refused) and the `decisions` entry the poster adds for it (`by: standing
+  approval`); every `raw/<selection>/` in the bundle (the trial's new selection, and the earlier ones its retries and
+  calibration leaf come from); and the selection's record, `auto.json` and `replenish-policy.json`, under
+  `raw/<date>/tN-selection/` (the trial file's date).
+- **The approving policy.** When the poster labels a campaign's items it also labels the campaign `approval=<policy
+  sha256[:12]> <YYYY-MM-DD>`: the policy whose approval posted it and the day (a resume writes its own run's). The line
+  is that policy's: the bundle's copy (`replenish-policy.json`) when the label names it; otherwise (a trial a later
+  run resumed under another policy) the policy given with `--policy`, which must hash to the label, must pass the
+  personal-data screen, and is kept as `raw/<date>/tN-selection/approval-policy.json`. The decisions entry takes the
+  label's day. With a local `--bundle`, `--approval` gives the campaign's label as the gateway shows it. A campaign
+  without the label (posted before it was written) and a local bundle without `--approval` take the copy's line and
+  the trial file's date, and refuse `--policy`.
+- **The poster's policy.** A run reads its policy file once and works from that copy (`replenish-policy.json` in its
+  output folder): the checks, the bundle's copy, the poster's approval and the label all name the same bytes, even when
+  a deploy replaces the file during the run.
 - **Conflicts.** A file already there with the same bytes is skipped; one with other bytes is refused, naming it, and
   then nothing is written. A second run writes nothing and says so. `--dry-run` lists what it would write.
 
