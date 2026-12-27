@@ -996,7 +996,17 @@ def test_a_claimed_task_whose_model_label_and_spec_disagree_is_given_back(
     why = W.label_misses({**t, "spec": sp, "labels": lab})
     assert bool(why) == bad
     if bad:
-        assert why == [f"a bad task: its label names model {label!r}, its spec {repr(named) if named else 'none'}"]
+        assert why == [f"a bad task: its label names a model, its spec {'another' if named else 'none'}"]
+
+
+def test_a_claimed_task_whose_model_label_disagrees_is_given_back_and_passed_over(tmp_path: Path) -> None:
+    w, c, gate = gated(tmp_path, listing(tmp_path, {}))
+    w.execute = lambda rec: pytest.fail("the task ran")
+    w.start({**task("t-model", stamped()), "labels": {"release": KEY, "model": "other-model"}}, "l1")
+    assert gate.skip == {"t-model": 1000.0 + W.SKIP_SELECTION_S}
+    (reason,) = [x[3] for x in c.fails]
+    assert "a bad task: its label names a model, its spec none" in reason and "other-model" not in reason
+    assert all(x[-1] == {"requeue": True} for x in c.fails) and c.done == []
 
 
 def test_a_409_tries_the_form_without_the_model_label_first(tmp_path: Path) -> None:

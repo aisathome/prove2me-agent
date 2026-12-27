@@ -118,6 +118,16 @@ def test_create_retries_older_forms_on_409(queue: G.Queue, fake: F.FakeGateway) 
     assert "selection" not in sent[2]["labels"]
 
 
+def test_create_retries_the_form_without_the_model_label_on_409(queue: G.Queue, fake: F.FakeGateway) -> None:
+    rec = G.task_record({**SPEC, "model": "new-model", "release": "rel-new", "v": 3}, "t90-a", "outline", 1, "skeleton")
+    assert rec["labels"]["model"] == "new-model"
+    fake.answers["/tasks"] = [(409, {"error": "labels differ"})]
+    code, _body = queue.create(rec)
+    assert code == 201
+    sent = [c[2] for c in fake.calls]
+    assert "model" in sent[0]["labels"] and "model" not in sent[1]["labels"]
+
+
 def test_create_unreachable_is_logged(queue: G.Queue) -> None:
     def down(_req: urllib.request.Request, timeout: float | None = None) -> Any:
         raise OSError("down")
