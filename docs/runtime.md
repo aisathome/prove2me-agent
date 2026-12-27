@@ -298,10 +298,18 @@ every other task keeps the runners':
   the feature; an older worker cannot tell, and the poster cannot see what an id names, so naming a release with the
   feature is up to whoever posts.
   A run on an older release is still visible afterwards: its result's provenance has no `model`.
+- **The label.** The gateway's public task list shows a task's labels, not its spec, so every model task whose spec
+  names a model also gets the public label `model`, the spec's value (`gateway.labels`, the one place both come from);
+  a task without a model gets none, and a submit task, which runs no model, gets none either.
+  A worker gives back a claimed task whose `model` label names another model than its spec, or a model its spec does
+  not name (`worker.label_misses`, as for `release`); a spec's model without the label is a task made by a release from
+  before the label, and runs.
+  The poster refuses a model the gateway would take for a key (a prefix such as `sk-` or `nt-`).
 - **The runtime.** The child takes the spec's model in place of `P2M_MODEL` (`config.task_model`) for everything the
   task asks the model: the probe before round 1, the context it reads from `/v1/models`, every session and fix round,
   the step pre-check, and the records (the result's provenance `model`, the hole records). The choice is made in the
-  task's child, so it runs from the task's release; the worker that claims the task does not read the field.
+  task's child, so it runs from the task's release; the worker that claims the task only checks the field
+  against the task's label (below).
 - **The probe waits.** As for the runners' model, the child waits for the model to answer for as long as it takes, and
   holds the task meanwhile: a model no node serves keeps the worker's slot. Post such tasks only while the model is
   served, and with `--kind` when only some runners should take them.

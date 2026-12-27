@@ -162,6 +162,11 @@ def _run(o: Options, services: Services, out: Out) -> int:
             f"post (nothing posted): the plan names a model ({plan['model']}): post it with --release, a release whose "
             "RELEASE.json lists the feature task_model (a runtime from before the field would run the runners' model)"
         )
+    if isinstance(plan.get("model"), str) and LABEL_BAD.search(plan["model"]):  # the model is a public label too
+        raise SystemExit(
+            f"post (nothing posted): the plan's model {plan['model'][:80]!r} reads like a key (a prefix such as sk- or "
+            "nt-), and the gateway refuses such a public label: name it otherwise"
+        )
     root = root_of(o)
     sf = own_sf = settings_file(o, root, plan)
     if o.policy is not None:

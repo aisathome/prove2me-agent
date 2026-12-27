@@ -857,7 +857,8 @@ def test_post_release_stamps_every_task_and_its_follow_ups_and_submit_task_keep_
 
 
 def test_the_fullest_task_keeps_within_the_gateways_label_limit(tmp_path: Path) -> None:
-    """The gateway takes 16 labels. With every optional label a task can have, the release makes 15, which leaves
+    """The gateway takes 16 labels. With every optional label a spec can give, the release and the model make 16; a
+    real task is never both a hole and an assembly repair, so the fullest real one, a hole task, makes 15, which leaves
     the outline's `hole_states` its place."""
     from prove2me_agent.runtime import budget_label as BL
 
@@ -870,6 +871,7 @@ def test_the_fullest_task_keeps_within_the_gateways_label_limit(tmp_path: Path) 
         "selection_label": True,
         "bundle": "sha256-" + "0" * 64,
         "v5": {"role": "asm", "gen": 3, "task": "t35-p2m-35ed0b-a3", "asm_repair": True},
+        "model": "new-model",
     }
     labels = G.labels(cast(Any, full), gen=3, hole_index=2)
     labels.setdefault(BL.LABEL, "1")  # a token scaffold's funded cap, whatever this spec's scaffold is
@@ -886,14 +888,18 @@ def test_the_fullest_task_keeps_within_the_gateways_label_limit(tmp_path: Path) 
             "selection",
             "bundle",
             "release",
+            "model",
             BL.LABEL,
             "outline",
             "hole",
             "repair",
         ]
     )
-    assert len(labels) == 15 and len({**labels, TK.HOLE_STATES: "x"}) == 16 == TK.LABELS_MAX
-    assert labels["release"] == KEY
+    assert len(labels) == 16 == TK.LABELS_MAX
+    assert labels["release"] == KEY and labels["model"] == "new-model"
+    hole = G.labels(cast(Any, {**full, "v5": {}}), gen=3, hole_index=2)
+    hole.setdefault(BL.LABEL, "1")
+    assert len(hole) == 15 and len({**hole, TK.HOLE_STATES: "x"}) == 16
 
 
 def test_the_contract_ties_the_release_to_version_3_and_takes_any_id(tmp_path: Path) -> None:
@@ -940,3 +946,63 @@ def test_a_task_that_names_its_model_runs_only_on_a_release_that_reads_it() -> N
         "the spec names its model; this release does not read it (no feature task_model)"
     ]
     assert W.pin_misses(stamped(), "0.4.2", older) == []
+
+
+# ----------------------------------------------------------------------------- the model label
+
+
+def test_a_task_that_names_a_model_carries_it_as_a_label_and_its_follow_ups_too(tmp_path: Path) -> None:
+    tasks, _ = post(tmp_path, release=KEY)
+    assert all("model" not in t["labels"] for t in tasks)  # no model in the spec: no label
+    named: list[Json] = [{**t, "spec": {**t["spec"], "model": "agent-muse"}} for t in tasks]
+    for t in named:
+        rec = G.task_record(t["spec"], t["id"], t["title"], t["order"], "skeleton", gen=1)
+        assert rec["labels"] == {**t["labels"], "model": "agent-muse"} == G.labels(rec["spec"], gen=1)
+        assert W.label_misses(rec) == []
+        spec.check(rec["spec"])
+    ran: Json = {**named[0]["spec"], "task": named[0]["id"], "date": "2030-01-01", "worker": "w-1"}
+    child = TK.child_spec(
+        cast(Any, ran), "hole", "t35-p2m-35ed0b-h1", gen=1, index=0, attempt=1, key="a" * 64, parent=named[0]["id"]
+    )
+    follow = G.task_record(child, "t35-p2m-35ed0b-h1", "a hole", 1, "hole", gen=1, parent=named[0]["id"])
+    assert follow["spec"]["model"] == "agent-muse" == follow["labels"]["model"]
+    assert W.label_misses(follow) == []
+    # the submit task runs no model: no model label, as before
+    proof = tmp_path / "proof"
+    proof.mkdir()
+    (proof / "solution.lean").write_text("theorem x : True := trivial\n")
+    (proof / "explanation.md").write_text("By trivial.")
+    sub = SU.task_record({**ran, "task": named[0]["id"]}, proof, proof)
+    assert "model" not in sub["labels"] and "model" not in sub["spec"]
+
+
+@pytest.mark.parametrize(
+    ("label", "named", "bad"),
+    [
+        ("agent-muse", "agent-muse", False),
+        (None, None, False),
+        (None, "agent-muse", False),  # made by a release from before the label
+        ("agent-muse", "other-model", True),
+        ("agent-muse", None, True),
+    ],
+)
+def test_a_claimed_task_whose_model_label_and_spec_disagree_is_given_back(
+    tmp_path: Path, label: str | None, named: str | None, bad: bool
+) -> None:
+    tasks, _ = post(tmp_path, release=KEY)
+    t = tasks[0]
+    sp = {**t["spec"], **({"model": named} if named else {})}
+    lab = {**t["labels"], **({"model": label} if label else {})}
+    why = W.label_misses({**t, "spec": sp, "labels": lab})
+    assert bool(why) == bad
+    if bad:
+        assert why == [f"a bad task: its label names model {label!r}, its spec {repr(named) if named else 'none'}"]
+
+
+def test_a_409_tries_the_form_without_the_model_label_first(tmp_path: Path) -> None:
+    tasks, _ = post(tmp_path, release=KEY)
+    rec = G.task_record({**tasks[0]["spec"], "model": "agent-muse"}, tasks[0]["id"], "t", 1, "skeleton", gen=1)
+    forms = G.legacy_forms(rec)
+    assert forms[0]["labels"] == {k: v for k, v in rec["labels"].items() if k != "model"}
+    assert all("model" not in f["labels"] for f in forms)
+    assert forms[1:] == G.legacy_forms(forms[0])

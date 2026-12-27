@@ -1169,6 +1169,13 @@ def test_a_model_plan_is_posted_only_on_a_named_release(tmp_path: Path) -> None:
         PC.run(opts(root / "plans" / "bench-t35-mu.json"), no_services(), lambda _: None)
 
 
+def test_a_model_that_reads_like_a_key_is_refused_before_anything_is_posted(tmp_path: Path) -> None:
+    root = model_root(tmp_path)
+    edit(root / "plans" / "bench-t35-mu.json", lambda d: d.update(model="sk-model"))
+    with pytest.raises(SystemExit, match=r"model 'sk-model' reads like a key"):
+        PC.run(opts(root / "plans" / "bench-t35-mu.json", release="rel-new"), no_services(), lambda _: None)
+
+
 def _model_pairing(change: Callable[[Json], None]) -> Callable[[Json], None]:
     return lambda d: change(d["lanes"]["default"]["paired"])
 
@@ -1225,7 +1232,8 @@ def test_a_plans_model_goes_into_every_spec_and_none_without_it() -> None:
     assert all("model" not in t["spec"] for t in plain)
     named = P.tasks({**plan, "model": "new-model"}, root).tasks
     for a, b in zip(plain, named, strict=True):
-        assert b["spec"] == {**a["spec"], "model": "new-model"} and b["labels"] == a["labels"]
+        assert b["spec"] == {**a["spec"], "model": "new-model"} and b["labels"] == {**a["labels"], "model": "new-model"}
+        assert "model" not in a["labels"]
 
 
 # ----------------------------------------------------------------------------- a model bench on earlier control results
