@@ -68,7 +68,19 @@ SUMMARY_ENTRIES: dict[str, tuple[bool, str | None, Json | None]] = {
     "b": (True, None, {"reading": reading()}),  # moderate, in the lane
     "c": (True, None, {"reading": reading("long_chain")}),  # moderate-hard, in the lane
     "d": (True, None, {"reading": reading("analysis")}),  # moderate-hard, out of the lane
-    "e": (True, None, {"reading": reading("analysis", "structure")}),
+    "e": (True, None, {"reading": reading("analysis", "structure")}),  # very hard: 2 hard signals, no easy marker
+    "g": (True, None, {"reading": reading("analysis", "long_chain", "finite")}),  # hard: 2 and an easy marker
+    "h": (True, None, {"reading": reading("analysis", "structure", "long_chain", "standard")}),  # extremely hard
+    "i": (  # too wide to read whole: not read, whatever its shortened reading says
+        True,
+        None,
+        {"reading": reading("standard", "short_chain"), "defs_shortened": True, "too_wide_to_reread": {"modules": 60}},
+    ),
+    "j": (  # too wide to check: the same
+        True,
+        None,
+        {"reading": reading("standard", "short_chain"), "defs_shortened": True, "too_wide_to_check": {"modules": 60}},
+    ),
     "f": (True, None, {"reading": reading("research")}),
     "1": (True, None, {"reading": reading("standard", "short_chain", trivial=True)}),
     "2": (True, None, {"reading": reading(false_risk=True)}),
@@ -86,7 +98,7 @@ SUMMARY = """## prove2me catalog: refresh 2025-01-03T10:00:00 UTC
 
 | Theorems | Count |
 |---|---:|
-| Open now | 15 |
+| Open now | 19 |
 | Closed since the catalog began | 1 |
 | New in the last refresh | 2 |
 | Closed in the last refresh | 1 |
@@ -95,9 +107,9 @@ SUMMARY = """## prove2me catalog: refresh 2025-01-03T10:00:00 UTC
 
 | Screen | Count | Share |
 |---|---:|---:|
-| passes | 12 | 80.0% |
-| research-level word | 2 | 13.3% |
-| statement over 600 characters | 1 | 6.7% |
+| passes | 16 | 84.2% |
+| research-level word | 2 | 10.5% |
+| statement over 600 characters | 1 | 5.3% |
 
 ### Readings (open, screen-passing theorems)
 
@@ -108,12 +120,14 @@ SUMMARY = """## prove2me catalog: refresh 2025-01-03T10:00:00 UTC
 | moderate | 1 | 1 | 0 | 1 |
 | moderate-hard | 2 | 1 | 0 | 1 |
 | hard | 1 | 0 | 0 | 0 |
+| very hard | 1 | 0 | 0 | 0 |
+| extremely hard | 1 | 0 | 0 | 0 |
 | research-level | 1 | 0 | 0 | 0 |
 | false_risk | 1 | 0 | 0 | 0 |
-| not read: too wide | 1 | 0 | 0 | 0 |
+| not read: too wide | 3 | 0 | 0 | 0 |
 | not read: computational | 1 | 0 | 0 | 0 |
 | unread: new since the last reading pass | 1 | 0 | 0 | 0 |
-| **total** | 12 | 3 | 1 | 2 |
+| **total** | 16 | 3 | 1 | 2 |
 """
 
 ATTEMPTED = """### Our results by refreshed class (attempted/, statuses 2025-01-04T00:00:00 UTC)
@@ -125,10 +139,13 @@ ATTEMPTED = """### Our results by refreshed class (attempted/, statuses 2025-01-
 | moderate | 2 | 0 | 1 | 0 | 1 | 100% | 0 |
 | moderate-hard | 0 | 0 | 0 | 0 | 0 | – | 0 |
 | hard | 0 | 0 | 0 | 0 | 0 | – | 0 |
+| very hard | 0 | 0 | 0 | 0 | 0 | – | 0 |
+| extremely hard | 0 | 0 | 0 | 0 | 0 | – | 0 |
 | research-level | 0 | 0 | 0 | 0 | 0 | – | 0 |
 | false_risk | 0 | 0 | 0 | 0 | 0 | – | 0 |
 | not read: too wide | 0 | 0 | 0 | 0 | 0 | – | 0 |
 | not read: computational | 0 | 0 | 0 | 0 | 0 | – | 0 |
+| unread | 1 | 0 | 0 | 1 | 0 | 0% | 0 |
 | **total** | 5 | 1 | 1 | 2 | 1 | 50% | 1 |
 
 Our rate: proved or closed by reuse, of the finished ones. Others proved: not proved by us, Proved on prove2me now.
@@ -156,7 +173,7 @@ def test_the_summary_adds_our_results_when_the_attempted_catalog_has_outcomes(tm
         {"theorem_id": "o2", "outcome": "not proved", "platform_status": "Proved"},
         {"theorem_id": "o3", "outcome": "running"},
         {"theorem_id": "o4", "outcome": "closed by reuse"},
-        {"theorem_id": "o5", "outcome": "not proved"},  # no reading: counted in the total only
+        {"theorem_id": "o5", "outcome": "not proved"},  # no reading: the unread row
     ]
     (att / "outcomes.jsonl").write_text("".join(json.dumps(x) + "\n" for x in outcomes))
     (att / "meta.json").write_text(json.dumps({"asof": "2025-01-04T00:00:00"}))
