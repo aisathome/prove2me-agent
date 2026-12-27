@@ -24,7 +24,6 @@ class QueueClient:
     key_file: Path | None
     timeout: float
     user_agent: str
-    hold_refused: bool
     def __init__(
         self,
         gateway: str,
