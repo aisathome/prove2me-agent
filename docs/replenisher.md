@@ -34,6 +34,10 @@ p2m-replenish run --policy POLICY.json (--catalog CATALOG | --catalog-from-store
    `lead_h` (with no rate at all: when fewer than `fallback_factor` x the slots online, at least 1, are open; with no
    open leaf, always), never above `max_open_trials` unfinished trials or `max_posts_per_day` posts in 24 hours.
    A queue bound by capacity is reported, not a reason to post sooner.
+   Tasks the runners' pool does not serve count neither as open nor as finished leaves: a task whose labels name a
+   `model`, and a model arm's bench (`bench-t<N>-<arm>` with an arm other than a scaffold's `v<N>`; a scaffold arm's
+   bench runs on the runners' model and counts). The reason then adds how many open leaves were left out
+   (`outside_pool` in `replenish.json`).
    An explicit `science_slots: 0` is no science capacity (the total slots count only when the field is absent).
 5. **Select.** `p2m-select auto` in the same run, under the policy's rules, into `root-tN-<run id>`; a short selection
    is `short`. N is one above every number a campaign id or a task's `trial` label names, a paired run's bench

@@ -4,7 +4,11 @@
 A leaf is a (campaign, leaf) pair by the tasks' labels (`trial`, else `campaign`; and `leaf`), not by task id: an
 outline that is tried again (`-s2`) is the same leaf. A leaf is open while any of its tasks is (queued or leased); it
 finished when its last task ended (the latest `finished_at`, else `updated_at`). A submit task (`p2m-submit`) is no
-leaf's: it waits on prove2me, not on a GPU.
+leaf's: it waits on prove2me, not on a GPU. A task the runners' pool does not serve is no leaf either, open or finished
+(`outside_pool`): one whose labels name a `model` (the poster labels only a task whose spec names one; the pool's
+tasks run on the runners' default model and name none), and a model arm's bench (`bench-t<N>-<arm>`, an arm other
+than a scaffold's `v<N>`: posted before tasks carried the label, it may name none). A scaffold arm's bench
+(`bench-t<N>-v<N>`) runs on the runners' model and counts.
 
 - unfinished: the open leaves.
 - measured rate: the leaves that finished in the last MEASURE_H hours, per hour.
@@ -39,6 +43,8 @@ MIN_SLOT_HOURS = 12.0
 MIN_LEAVES = 3
 QUEUE_EMPTY = "queue_empty"
 TRIAL = re.compile(r"^t(\d+)$")
+BENCH_PREFIX = "bench-"
+SCAFFOLD_BENCH = re.compile(r"^bench-t\d+-v\d+$")  # a scaffold arm's bench: the runners' model
 SUBMIT_KIND = "p2m-submit"  # runtime.submit's (that module needs the harness; a trigger-only run imports none)
 SUBMIT_ROLE = "submit"
 _FRAC = re.compile(r"(\.\d{1,6})\d*")
@@ -84,11 +90,18 @@ def is_submit(t: Mapping[str, Any]) -> bool:
     return t.get("kind") == SUBMIT_KIND or t.get("role") == SUBMIT_ROLE or "-submit-" in str(t.get("id") or "")
 
 
+def outside_pool(t: Mapping[str, Any]) -> bool:
+    """A task the runners' pool does not serve (see the module text): it names a model, or it is a model arm's bench."""
+    lb = _labels(t)
+    camp = str(lb.get("trial") or lb.get("campaign") or "")
+    return bool(lb.get("model")) or (camp.startswith(BENCH_PREFIX) and not SCAFFOLD_BENCH.match(camp))
+
+
 def leaves(tasks: Iterable[Mapping[str, Any]]) -> dict[Key, Leaf]:
     out: dict[Key, Leaf] = {}
     for t in tasks:
         k = leaf_key(t)
-        if k is None or is_submit(t):
+        if k is None or is_submit(t) or outside_pool(t):
             continue
         lf = out.setdefault(k, Leaf())
         if is_open(t):
@@ -174,6 +187,7 @@ class Trigger:
     posts_24h: int = 0
     limit: str | None = None
     limit_reason: str | None = None
+    outside_pool: int = 0  # open leaves left out: a model's or a bench's (`outside_pool`)
 
     def as_json(self) -> Json:
         return asdict(self)
@@ -192,6 +206,7 @@ def compute(
     replenisher campaigns made in the last 24 hours."""
     lv = leaves(tasks)
     unfinished = sum(1 for x in lv.values() if x.open)
+    left_out = {k for t in tasks if is_open(t) and not is_submit(t) and outside_pool(t) and (k := leaf_key(t))}
     measured = finished_in(lv, now - dt.timedelta(hours=MEASURE_H), now + dt.timedelta(seconds=1)) / MEASURE_H
     raw_now = pressure.get("now")
     pnow = cast(Mapping[str, Any], raw_now if isinstance(raw_now, Mapping) else {})
@@ -220,6 +235,7 @@ def compute(
         per_slot_source=f"{ps.source} ({ps.leaves} leaves / {ps.slot_hours} slot-hours)",
         lead_h=round(lead, 2) if lead is not None else None,
         open_trials=trials,
+        outside_pool=len(left_out),
         preparing=prep,
         posts_24h=posts_24h,
         limit=limit,
@@ -244,4 +260,6 @@ def compute(
             t.decision, t.reason = "post", f"no rate; {unfinished} open leaves < {floor:g}" + bound
         else:
             t.reason = f"no rate; {unfinished} open leaves >= {floor:g}" + bound
+    if left_out:
+        t.reason += f"; {len(left_out)} open leaves of a model or a bench left out"
     return t
