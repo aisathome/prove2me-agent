@@ -20,6 +20,7 @@ fields (kind `other`, `spec.task_fields`) are not here.
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import time
@@ -37,6 +38,7 @@ from prove2me_agent.runtime.release import NO_MODEL_ROLES, SUBMIT_KIND, model_ki
 
 MAX_NEEDS = 64  # the gateway's maxTaskNeeds
 HOLE_KEY = re.compile(r"^[0-9a-f]{12,64}$")
+ROLE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")  # a role name, as the gateway's public role and `model_slots` keys
 USER_AGENT = "prove2me-agent-queue"
 STATS_USER_AGENT = "aisathome-prove2me"
 
@@ -229,6 +231,23 @@ def task_record(
 def uses_model(t: Mapping[str, Any]) -> bool:
     """Whether a task (a list entry) takes a model slot: not a submit task, not an assembly."""
     return t.get("kind") != SUBMIT_KIND and t.get("role") not in NO_MODEL_ROLES
+
+
+def default_model(env: Mapping[str, str]) -> str | None:
+    """The model a task without a `model` label runs on, for the slot gate's per-model count: P2M_MODEL when it is a
+    role name (e.g. `agent`), else None (a model name no role list holds: the gate counts every model slot)."""
+    m = env.get("P2M_MODEL", "").strip()
+    return m if ROLE_RE.fullmatch(m) else None
+
+
+def harness_kwargs(fn: Callable[..., object], **kw: Any) -> dict[str, Any]:
+    """Of `kw`, the keyword arguments the installed harness's `fn` takes: the per-model ones (`default_model`,
+    `model`) only from a harness that has them, so a runner with an older harness runs as before."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return {}
+    return {k: v for k, v in kw.items() if k in params}
 
 
 # ----------------------------------------------------------------------------- the slot log

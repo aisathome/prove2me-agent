@@ -9,6 +9,7 @@ submit task keep. No gateway, no network."""
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import json
 import os
 import sys
@@ -1016,3 +1017,51 @@ def test_a_409_tries_the_form_without_the_model_label_first(tmp_path: Path) -> N
     assert forms[0]["labels"] == {k: v for k, v in rec["labels"].items() if k != "model"}
     assert all("model" not in f["labels"] for f in forms)
     assert forms[1:] == G.legacy_forms(forms[0])
+
+
+# ----------------------------------------------------------------------------- the per-model slot gate
+
+
+def test_the_default_model_is_the_runners_model_when_it_is_a_role() -> None:
+    assert G.default_model({"P2M_MODEL": "agent"}) == "agent"
+    assert G.default_model({"P2M_MODEL": " agent-muse "}) == "agent-muse"
+    assert G.default_model({"P2M_MODEL": "Qwen/Qwen3-8B"}) is None
+    assert G.default_model({}) is None
+
+
+def test_the_per_model_arguments_go_only_to_a_harness_that_takes_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aisathome_harness import slotgate as SG
+
+    from prove2me_agent.runtime import config
+
+    def old(a: int, b: int = 0) -> None: ...
+
+    def new(a: int, default_model: str | None = None, model: str | None = None) -> None: ...
+
+    assert G.harness_kwargs(old, default_model="agent", model="m") == {}
+    assert G.harness_kwargs(new, default_model="agent", model=None) == {"default_model": "agent", "model": None}
+    t = lanes(tmp_path)
+    wc = config.worker({}, "h")
+    # the installed harness, whichever it is: the gate is built either way
+    gate: Any = W.slot_gate(cast(Any, Client()), wc, "w-1", list(t.kinds), tmp_path, None, t, None, "agent")
+    takes = "default_model" in inspect.signature(SG.SlotGate).parameters
+    assert getattr(gate, "default_model", None) == ("agent" if takes else None)
+    seen: list[dict[str, Any]] = []
+
+    class Newer:
+        def __init__(self, *a: Any, default_model: str | None = None, **kw: Any) -> None:
+            seen.append({"default_model": default_model})
+
+    class Older:
+        def __init__(self, *a: Any, uses_model: Any = None, **kw: Any) -> None:
+            assert "default_model" not in kw
+            seen.append(kw)
+
+    monkeypatch.setattr(SG, "SlotGate", Newer)
+    W.slot_gate(cast(Any, Client()), wc, "w-1", list(t.kinds), tmp_path, None, t, None, "agent")
+    assert seen[-1] == {"default_model": "agent"}
+    monkeypatch.setattr(SG, "SlotGate", Older)
+    W.slot_gate(cast(Any, Client()), wc, "w-1", list(t.kinds), tmp_path, None, t, None, "agent")
+    assert "default_model" not in seen[-1]

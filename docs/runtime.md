@@ -305,6 +305,12 @@ every other task keeps the runners':
   not name (`worker.label_misses`, as for `release`); a spec's model without the label is a task made by a release from
   before the label, and runs.
   The poster refuses a model the gateway would take for a key (a prefix such as `sk-` or `nt-`).
+- **The slot gate.** With a harness whose slot gate counts slots per model (the gateway's `model_slots`), the worker's
+  gate counts a task against the slots of the model its label names, and a task without the label against the
+  runners' default model: `P2M_MODEL` when it is a role name (`a-z` first, then `a-z`, `0-9`, `_`, `-`; e.g.
+  `agent`), else none (every model slot). The capacity an outline's first tasks would meet is counted the same way,
+  for the spec's model. With an older harness both count every model slot, as before; the worker passes the new
+  arguments only to a harness that takes them.
 - **The runtime.** The child takes the spec's model in place of `P2M_MODEL` (`config.task_model`) for everything the
   task asks the model: the probe before round 1, the context it reads from `/v1/models`, every session and fix round,
   the step pre-check, and the records (the result's provenance `model`, the hole records). The choice is made in the
