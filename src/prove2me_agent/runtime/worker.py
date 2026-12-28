@@ -785,7 +785,10 @@ def slot_gate(
     memory: Callable[[], str | None] | None,
     lanes: LaneTable | None = None,
     releases: Releases | None = None,
+    default_model: str | None = None,
 ) -> SG.SlotGate:
+    """The harness's slot gate as this worker uses it; `default_model` (the role a task without a `model` label runs
+    on, `gateway.default_model`) only to a harness whose gate counts slots per model."""
     idle = wc.slot_idle_s
     return SG.SlotGate(
         client,
@@ -799,6 +802,7 @@ def slot_gate(
         max_per_slot=wc.slot_max_per_slot if idle is not None else 2,
         startup_s=wc.slot_startup_s if idle is not None else SG.STARTUP_S,
         uses_model=G.uses_model,
+        **G.harness_kwargs(SG.SlotGate, default_model=default_model),
     )
 
 
@@ -1431,7 +1435,8 @@ def build(
     gate: Callable[[], str | None] | None = None
     if not submit and lanes is not None:
         memory = SG.MemoryGate(wc.session_gb, wc.cache_reserve_gb)
-        gate = slot_gate(client, wc, wc.name, list(lanes.kinds), S.raw_root(host.work), memory, lanes, releases)
+        root = S.raw_root(host.work)
+        gate = slot_gate(client, wc, wc.name, list(lanes.kinds), root, memory, lanes, releases, G.default_model(env))
     spot = wc.spot_watch if wc.spot_watch is not None else bool(env.get("P2M_S3_BUCKET", "").strip())
     name = wc.name
     w = Worker(
