@@ -102,6 +102,29 @@ def test_a_draining_trial_posts_once_its_lead_is_short() -> None:
     assert short.decision == "post" and short.lead_h == pytest.approx(10.0)
 
 
+def test_a_models_and_a_benchs_leaves_do_not_count_toward_the_lead() -> None:
+    """Tasks the runners' pool does not serve (a `model` label, a model arm's bench) are no leaves: neither open nor
+    finished. A scaffold arm's bench runs on the runners' model and counts."""
+    bs = buckets(72, 4)
+    base = draining(10, 1)
+    muse = tk("bench-t9-mu-p2m-b00001-s1", "bench-t9-mu", "p2m-b00001", "leased")
+    arm = tk("bench-t9-mub-p2m-b00002-s1", "bench-t9-mub", "p2m-b00002", "queued")
+    labelled = tk("t9-p2m-m00001-s1", "t9", "p2m-m00001", "queued")
+    labelled["labels"]["model"] = "agent-muse"
+    done = tk("bench-t9-mu-p2m-b00003-s1", "bench-t9-mu", "p2m-b00003", "done", T0 - dt.timedelta(minutes=10))
+    extra = [muse, *(dict(muse, id=f"{muse['id']}-h0{i}") for i in range(3)), arm, labelled, done]
+    without = T.compute(base, pressure(4, bs), now=T0, limits=LIMITS)
+    t = T.compute([*base, *extra], pressure(4, bs), now=T0, limits=LIMITS)
+    assert (t.unfinished, t.rate_measured, t.lead_h) == (without.unfinished, without.rate_measured, without.lead_h)
+    assert t.decision == "post" and t.outside_pool == 3  # three leaves: the bench's (four tasks), the arm, the model's
+    assert t.reason == without.reason + "; 3 open leaves of a model or a bench left out"
+    assert without.outside_pool == 0 and "left out" not in without.reason
+    assert T.open_trials([*base, *extra]) == ["t9"]
+    scaffold = tk("bench-t9-v28-p2m-b00004-s1", "bench-t9-v28", "p2m-b00004", "queued")
+    with_arm = T.compute([*base, *extra, scaffold], pressure(4, bs), now=T0, limits=LIMITS)
+    assert with_arm.unfinished == without.unfinished + 1 and with_arm.outside_pool == 3
+
+
 def test_doubled_nodes_raise_the_rate_at_once() -> None:
     bs = buckets(72, 4)
     before = T.compute(draining(20, 1), pressure(4, bs), now=T0, limits=LIMITS)
