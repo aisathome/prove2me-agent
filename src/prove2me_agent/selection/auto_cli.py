@@ -34,8 +34,11 @@ an object), packs them, writes the tarballs and their manifests, then the pointe
 packs the state's `taken` as the seed. `--dry-run` packs and prints it without writing. Both use the store that
 P2M_S3_BUCKET and P2M_S3_REGION (or P2M_S3_DIR) name, and need the harness.
 
-Exit status: 0 a trial written (or, dry, chosen); 1 refused (the message says why; nothing written); 2 a usage error;
-EXIT_SHORT (3) a half the candidates cannot fill: only `auto.json` is written, with the reason and the supply left.
+Exit status: 0 a trial written (or, dry, chosen), a short one included: a new half the candidates cannot fill is
+filled with more retries, and the trial is written when it has a new leaf and at least half the rules' size
+(`auto.json`: `short`, and `reason` says how short); 1 refused (the message says why; nothing written); 2 a usage
+error; EXIT_SHORT (3) no trial can be written (no new leaf, or fewer leaves than half the size): only `auto.json` is
+written, with the reason, the supply left and where the new half's candidates went (`new_half`).
 """
 
 from __future__ import annotations
@@ -496,13 +499,16 @@ def _auto(a: argparse.Namespace, from_store: Json | None) -> int:
         rep["catalog_store"] = from_store
     rep["plans"] = auto.plans(inp, ch)
     a.out.mkdir(parents=True, exist_ok=True)
-    short = {k: v for k, v in ch.shortfall.items() if v}
-    if short:
+    sh = auto.short(rules, ch)
+    if sh is not None and not sh["posts"]:
         rep["decision"] = "short"
-        rep["reason"] = "; ".join(f"the {k} half is {v} short" for k, v in short.items())
+        rep["reason"] = sh["text"]
         write_json(a.out / "auto.json", rep)
         _say(f"auto: short: {rep['reason']}; nothing to post ({a.out / 'auto.json'})")
         return EXIT_SHORT
+    if sh is not None:
+        rep["reason"] = sh["text"]
+        _say(f"auto: short, written all the same: {sh['text']}")
     if not writes:
         what = "dry run" if a.dry_run else "recorded rechecks, no root: give --replay to write one"
         rep["decision"] = f"chosen ({what})"
@@ -527,5 +533,8 @@ def _auto(a: argparse.Namespace, from_store: Json | None) -> int:
         rep["reason"] = str(e)
         write_json(a.out / "auto.json", rep)
         raise SystemExit(f"auto: the root could not be written: {e}") from None
-    print(f"auto: trial t{inp.trial}: {len(ch.new)} new + {len(ch.retries)} retries; {len(files)} files in {a.out}")
+    note = f" (short: {sh['text']})" if sh is not None else ""
+    print(
+        f"auto: trial t{inp.trial}: {len(ch.new)} new + {len(ch.retries)} retries{note}; {len(files)} files in {a.out}"
+    )
     return 0

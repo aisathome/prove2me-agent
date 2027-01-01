@@ -306,12 +306,121 @@ def test_a_candidate_that_fails_the_recheck_is_replaced_by_the_next(w: World) ->
     assert rep["recheck_out"][gone] == ["status Proved"]
 
 
-def test_a_short_new_half_writes_nothing_but_the_record(w: World) -> None:
-    p = rules(w.tmp, size=12, new=10, retries=2)
-    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()), rules_path=p)) == auto_cli_short()
+def gone(*ks: int) -> frozenset[str]:
+    return frozenset(auto.leaf_of(tid(k)) for k in ks)
+
+
+def test_a_short_new_half_is_filled_with_retries_and_written(w: World) -> None:
+    p = rules(w.tmp, size=4, new=3, retries=1)
+    argv = w.argv("--replay", "--recheck-from", str(w.recorded(failed=gone(4, 5, 6))), rules_path=p)
+    assert cli.main(argv) == 0
     rep = w.report()
-    assert rep["decision"] == "short" and "the new half is" in rep["reason"]
+    assert rep["decision"] == "written"
+    assert rep["reason"] == "the new half is 1 short (2 of 3), 1 more retry fills it: 4 of 4 leaves"
+    assert len(rep["new"]) == 2 and len(rep["retries"]) == 2 and len(rep["retry_reserves"]) == 1
+    assert rep["shortfall"] == {"new": 1, "retries": 0, "trial": 0}
+    assert rep["short"] | {"text": ""} == {
+        "new": 1,
+        "retries": 0,
+        "retries_for_new": 1,
+        "leaves": 4,
+        "size": 4,
+        "min_leaves": 2,
+        "posts": True,
+        "text": "",
+    }
+    main = cast(Json, json.loads((w.out / "plans" / "t36-mh.json").read_text()))
+    assert [b["lane"] for b in main["blocks"]] == ["default", "default", "continuation", "continuation"]
+    assert "Short of the rules' 3 new and 1 retries: the new half is 1 short (2 of 3)" in main["text"]
+    settings = cast(Json, json.loads((w.out / "trials" / "t36.json").read_text()))
+    assert settings["selection"]["chosen"] == {"new": 2, "retries": 2} and settings["selection"]["new"] == 3
+
+
+def test_a_full_trial_names_no_shortage(w: World) -> None:
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()))) == 0
+    rep = w.report()
+    assert rep["short"] is None and "reason" not in rep and rep["shortfall"] == {"new": 0, "retries": 0, "trial": 0}
+    main = cast(Json, json.loads((w.out / "plans" / "t36-mh.json").read_text()))
+    assert "Short" not in main["text"]
+    assert "chosen" not in json.loads((w.out / "trials" / "t36.json").read_text())["selection"]
+
+
+def test_too_few_retries_as_well_writes_a_smaller_trial(w: World) -> None:
+    p = rules(w.tmp, size=10, new=6, retries=4)  # the world has four retries: the four places more stay open
+    argv = w.argv("--replay", "--recheck-from", str(w.recorded(failed=gone(4, 5, 6))), rules_path=p)
+    assert cli.main(argv) == 0
+    rep = w.report()
+    assert rep["reason"] == "the new half is 4 short (2 of 6): 6 of 10 leaves"
+    assert rep["short"]["posts"] and rep["shortfall"] == {"new": 4, "retries": 0, "trial": 4}
+    assert (w.out / "plans" / "t36-mh.json").is_file()
+
+
+def test_a_trial_under_half_its_size_writes_nothing_but_the_record(w: World) -> None:
+    p = rules(w.tmp, size=12, new=10, retries=2)
+    argv = w.argv("--replay", "--recheck-from", str(w.recorded(failed=gone(2, 3, 4, 5, 6))), rules_path=p)
+    assert cli.main(argv) == auto_cli_short()
+    rep = w.report()
+    assert rep["decision"] == "short" and not rep["short"]["posts"]
+    assert rep["reason"] == (
+        "the new half is 9 short (1 of 10), 2 more retries fill part of it: 5 of 12 leaves; "
+        "under the 6 a trial is written with"
+    )
     assert sorted(p.name for p in w.out.iterdir()) == ["auto.json"]
+
+
+def test_no_new_leaf_writes_nothing_but_the_record(w: World) -> None:
+    p = rules(w.tmp, size=4, new=2, retries=2)
+    argv = w.argv("--replay", "--recheck-from", str(w.recorded(failed=gone(1, 2, 3, 4, 5, 6))), rules_path=p)
+    assert cli.main(argv) == auto_cli_short()
+    rep = w.report()
+    assert rep["decision"] == "short" and rep["new"] == [] and len(rep["retries"]) == 4
+    assert rep["reason"].startswith("the new half is 2 short (0 of 2)") and "no new leaf" in rep["reason"]
+    assert sorted(p.name for p in w.out.iterdir()) == ["auto.json"]
+
+
+def test_the_record_counts_where_the_new_halfs_candidates_went(w: World) -> None:
+    p = rules(w.tmp, size=6, new=4, retries=2)
+    argv = w.argv("--replay", "--recheck-from", str(w.recorded(failed=gone(4, 5))), rules_path=p)
+    assert cli.main(argv) == 0
+    assert w.report()["new_half"] == {
+        "wanted": 4,
+        "pool": {"easy": 3, "moderate": 1, "moderate-hard": 2},
+        "rechecked": 6,
+        "failed": 2,
+        "failed_by_cause": {"no longer open": 2},
+        "passed": 4,
+        "passed_orphans": 0,
+        "chosen": 3,
+        "reserves": 0,
+        "passed_not_taken": {"its source gave its leaves already (per_source)": 1},
+        "not_rechecked": {"no answer (budget spent, or no recorded result)": 0, "never reached": 0},
+        "stopped": "every candidate was rechecked",
+    }
+
+
+def test_a_failed_candidate_has_one_cause() -> None:
+    proved = ["status Proved", "status now Proved", "closure: closure of 5 definition modules (max 4)"]
+    assert auto.cause(proved) == "no longer open"
+    assert auto.cause(["closure: definition X not resolved"]) == "definitions closure"
+    assert auto.cause(["1 accepted or pending submission(s) on prove2me"]) == "a submission on prove2me"
+    assert auto.cause(["parent A.b is proved", "likely proved by reuse (proved siblings)"]) == (
+        "parent proved or not checked"
+    )
+    assert auto.cause(["likely proved by reuse (proved siblings)"]) == "likely proved by reuse"
+    assert auto.cause(["statement changed or not read"]) == "statement changed or not read"
+    assert auto.cause(["a reviewer flagged the statement"]) == auto.OTHER_CAUSE
+    assert auto.cause(["status None", "statement changed or not read"]) == "status not read"
+
+
+def test_the_recheck_that_stops_at_new_max_says_so_and_counts_what_it_never_reached(w: World) -> None:
+    p = rules(w.tmp, size=8, new=6, retries=2)
+    r = cast(Json, json.loads(p.read_text()))
+    r["recheck"] |= {"new_window": 1, "new_max": 1}
+    p.write_text(json.dumps(r))
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()), rules_path=p)) == 0
+    half = w.report()["new_half"]
+    assert half["stopped"] == "the recheck's 1 moderate-hard candidates (new_max)"
+    assert half["rechecked"] == 5 and half["not_rechecked"]["never reached"] == 1
 
 
 def auto_cli_short() -> int:
@@ -880,11 +989,12 @@ def test_a_retry_whose_earlier_selection_is_missing_is_passed_over(w: World) -> 
     shutil.rmtree(raw / RETRY_SEL)
     argv = w.argv("--replay", "--recheck-from", str(w.recorded()))
     argv[argv.index("--selections") + 1] = str(raw)
-    assert cli.main(argv) == auto_cli_short()  # both t35 retries are passed over: the half is short
+    assert cli.main(argv) == 0  # both t35 retries are passed over: the retry half is short, the trial smaller
     rep = w.report()
     lids = [lid for lid, x in first_lines(w.root).items() if x["selection"] == RETRY_SEL]
     assert rep["retry_skipped"][lids[0]].startswith("earlier selection not found")
-    assert sorted(p.name for p in w.out.iterdir()) == ["auto.json"]
+    assert rep["reason"] == "the retry half is 2 short (0 of 2): 2 of 4 leaves" and rep["retries"] == []
+    assert rep["decision"] == "written" and (w.out / "plans" / "t36-mh.json").is_file()
 
 
 def test_a_failed_write_leaves_no_half_root(w: World) -> None:

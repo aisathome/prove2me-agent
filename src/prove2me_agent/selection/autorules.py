@@ -97,6 +97,13 @@ class Rules:
         return int(self.raw["size"])
 
     @property
+    def min_leaves(self) -> int:
+        """The fewest leaves a trial is written with: half its size, rounded up. Below that, a trial's fixed costs
+        (its number, its calibration leaf, one of the day's posts and of the open trials) buy less than half a
+        trial."""
+        return (self.size + 1) // 2
+
+    @property
     def new(self) -> int:
         return int(self.raw["new"])
 

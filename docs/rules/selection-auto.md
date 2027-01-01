@@ -54,10 +54,28 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
   Why: one source should not fill the trial
 
-- a half that cannot be filled ends the run with exit 3 and writes only `auto.json`; nothing is widened, lowered or
-  filled from the other half
+- a new half that cannot be filled is filled with retries: the next ones in the retry order, under the same recheck
+  windows and `retry_max`, the 5-trial cap and the one-per-source pass, up to the trial's size; a retry half that
+  cannot be filled leaves the trial smaller (never more new leaves than `new`). The trial is written when it has a new
+  leaf and at least half the size (rounded up); `auto.json` (`short`, `shortfall`, `reason`), the main plan's text and
+  the settings file (`selection.chosen`) say how short it is
 
-  Why: a smaller or different trial than the rules say needs a person's decision
+  Why: a short new half used to end every run with nothing, and the queue ran empty while retries were in supply; a
+  mostly-retry trial keeps the network working, and every record says it is not the rules' mix
+
+- with no new leaf, or fewer leaves than half the size, the run ends with exit 3 and writes only `auto.json`; nothing
+  else is widened or lowered
+
+  Why: the trial's own selection holds its new leaves, and a retries-only trial has none to write; under half the
+  size, the trial's fixed costs (its number, the calibration leaf, one of the day's posts and of the open trials) buy
+  less than half a trial, and the supply needs a person
+
+- `auto.json` counts where the new half's candidates went (`new_half`): the pool by class, the ones rechecked, the
+  failures by cause (no longer open, a changed statement, the definitions closure, a submission, the parent, a likely
+  reuse), the ones that passed and were not taken, the ones never reached, and why the recheck stopped
+
+  Why: the run's folder does not outlive a scheduled run; without the counts a short half cannot be told apart from a
+  stale catalog, a spent budget or a recheck that stopped at `new_max`
 
 - the root is written all or nothing: built beside `--out`, its `auto.json` written into it, and renamed into place when
   every step succeeded; a symbolic link under an earlier selection it copies is refused

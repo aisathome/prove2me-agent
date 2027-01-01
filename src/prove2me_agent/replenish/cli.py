@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """`p2m-replenish run`: post the next trial when the queue needs one (run.py has the steps).
 
-Exit 0 for post, wait, hold and resume; 2 for unapproved (0 in a dry or trigger-only run); 3 for short; 1 for error.
+Exit 0 for post (a short trial, its new half filled with retries, included), wait, hold and resume; 2 for unapproved
+(0 in a dry or trigger-only run); 3 for short (the selection made no trial at all); 1 for error.
 The one decision line goes to stdout (and $GITHUB_STEP_SUMMARY); replenish.json to --out.
 
 Environment: P2M_GATEWAY, P2M_QUEUE_PROJECT, P2M_QUEUE_KEY (the gateway, gw.py: the key file, needed to write);

@@ -12,7 +12,12 @@
    (`resume`; the poster answers `exists` for the tasks already there; nothing is rechecked).
 4. Trigger (trigger.py): `post` or `wait`. `--trigger-only` stops here and needs no key.
 5. Select: `p2m-select auto` in the run, under the policy's selection rules, into a root of the run's own
-   (`root-tN-<run id>`); a short selection is `short`. With `--catalog-from-store` the catalog is the store's current
+   (`root-tN-<run id>`). A new half the candidates cannot fill is filled with retries and posted all the same: the
+   reason, the line, replenish.json (`short`) and the heartbeat's decision (`post (new half N short)`) say how short,
+   every time. `short` (exit 3) is only a selection that made no trial at all: no new leaf, or fewer leaves than half
+   the rules' size; it needs a person (the catalog's supply). replenish.json keeps the selection's counts either way
+   (`selection`: `new_half`, where the new half's candidates went, `pool`, `recheck`, `shortfall`, `supply`).
+   With `--catalog-from-store` the catalog is the store's current
    snapshot (selection/catalog_store.py), fetched and checked first: a missing pointer, a mismatch or an unsafe
    archive is `error`, and so is a snapshot older than the policy's `catalog_max_age_h` when it sets one. When the
    snapshot holds the register, the earlier selections or the taken seed, each one the run was not given comes from
@@ -95,6 +100,8 @@ BUNDLE_PREFIX = "env/replenish/"
 ROOT_TAR = "root.tar.gz"
 MANIFEST = "manifest.json"
 EXIT_SHORT = 3  # p2m-select auto's
+# What replenish.json keeps of the selection's record (auto.json, which is removed with the run's work folder).
+SELECTION_KEYS = ("decision", "reason", "trial", "supply", "recheck", "shortfall", "new_half", "rules_sha256")
 TRIAL = re.compile(r"^t(\d+)$")
 # a number the records hold: a trial t<N>, or a paired run's bench bench-t<N>-<arm>, which is filed as trial N
 NUMBERED = re.compile(r"^(?:t(\d+)|bench-t(\d+)-[a-z0-9]+)$")
@@ -291,6 +298,7 @@ class Run:
         self.camps: list[Json] = []
         self.cat: CS.Fetched | None = None
         self.from_snapshot: dict[str, Path] = {}  # the selection inputs the store's snapshot gave (not given here)
+        self.short: Json | None = None  # the selection's `short` when the trial it wrote is short of the rules'
 
     # 1-4 -----------------------------------------------------------------------------------------------------------
     def steps(self) -> tuple[Decision, str, str | None]:
@@ -512,9 +520,15 @@ class Run:
         except SystemExit as e:
             raise Stop("error", f"select: {e.code}", f"t{n}") from None
         rep = _read(root / "auto.json")
-        self.rep["selection"] = {
-            k: rep.get(k) for k in ("decision", "reason", "trial", "supply", "requests", "rules_sha256") if k in rep
-        }
+        # The work folder is removed after the run: the record keeps the counts a short run is read by.
+        self.rep["selection"] = {k: rep.get(k) for k in SELECTION_KEYS if k in rep}
+        pool = rep.get("pool")
+        if isinstance(pool, dict):  # the counts, not the list of every easy and moderate theorem left out
+            self.rep["selection"]["pool"] = {k: v for k, v in cast(Json, pool).items() if k != "easy_moderate_out"}
+        sh = rep.get("short")
+        if isinstance(sh, dict):
+            self.short = cast(Json, sh)
+            self.rep["short"] = self.short
         if rc == EXIT_SHORT:
             raise Stop("short", str(rep.get("reason") or "the selection is short"), f"t{n}")
         if rc != 0:
@@ -598,7 +612,7 @@ class Run:
         root = self.select(n)
         plans = plans_of(root, cid)
         if not plans:  # a dry run without recorded rechecks: chosen, not written
-            return "post", f"{cid} chosen (dry run, not rechecked; nothing written)", cid
+            return "post", f"{cid} chosen (dry run, not rechecked; nothing written){self._short()}", cid
         (root / POLICY_COPY).write_bytes(self.a.policy.read_bytes())  # the policy it is posted under, in its bundle
         sha = plan_sha256(root, plans)
         key, data = pack_root(root)
@@ -610,7 +624,7 @@ class Run:
             raise Stop("error", f"{cid}: the root holds what looks like personal data: {'; '.join(hits[:3])}", cid)
         self.post_tasks(root, cid, plans, dry=True)
         if self.a.dry_run:
-            return "post", f"{cid} would be posted (dry run)" + self._why(), cid
+            return "post", f"{cid} would be posted (dry run){self._short()}" + self._why(), cid
         stale = self.limits_now()
         if stale:
             self.rep["post"]["fresh_read"] = stale
@@ -626,10 +640,14 @@ class Run:
             return "wait", f"trial {cid} was taken meanwhile; next run decides on fresh data", cid
         self.upload(key, data, cid, sha)
         self.post_tasks(root, cid, plans, fresh=True)
-        return "post", f"{cid} posted" + self._why(), cid
+        return "post", f"{cid} posted{self._short()}" + self._why(), cid
 
     def _why(self) -> str:
         return f": {self.trig.reason}" if self.trig else ""
+
+    def _short(self) -> str:
+        """The words a short trial's reason carries, right after the trial (so a cut reason keeps them)."""
+        return f", SHORT ({self.short.get('text')})" if self.short else ""
 
     def limits_now(self) -> str | None:
         """The campaigns read again right before the create: why the post limits now refuse it, else None. A campaign
@@ -919,9 +937,14 @@ class Run:
         # heartbeat, even when a key is set.
         if self.a.dry_run or self.a.trigger_only or not api.keyed:
             return
+        said: str = decision
+        if self.short and decision == "post":  # the watch's mails quote the decision: a short trial says so there
+            said = f"post (new half {self.short.get('new')} short)"
+            if not self.short.get("new"):
+                said = f"post ({self.short.get('size', 0) - self.short.get('leaves', 0)} leaves short)"
         body: Json = {
             "name": POSTED_BY,
-            "decision": decision,
+            "decision": said,
             "reason": reason[:200],
             "lead_h": t.lead_h if t else None,
             "next_check_s": self.a.next_check_s,
