@@ -476,6 +476,61 @@ def test_every_exclusion_of_the_new_half_is_named(w: World) -> None:
     }
 
 
+def test_a_live_check_that_failed_only_for_good_keeps_a_theorem_out(w: World) -> None:
+    extra = [row(k, f"DemoL{k}") for k in range(30, 36)]
+
+    def mark(*out: str) -> Json:
+        check = {"at": "2000-01-02T00:00:00", "by": "a check", "status": "Open", "out": list(out), "defs_failed": []}
+        return {"live_check": check}
+
+    entries = [
+        entry(extra[0], EASY, **mark("closure: definition Demo_Defs not resolved")),
+        entry(extra[1], EASY, **mark("closure: closure of 6 definition modules (max 4)")),
+        entry(extra[2], EASY, **mark("closure: closure of 5 definition modules (max 4)")),  # the rules allow 5
+        entry(extra[3], EASY, **mark("closure: definition Demo_Defs not resolved", "status now Proved")),
+        entry(extra[4], EASY, **mark("1 accepted or pending submission(s) on prove2me")),
+        entry(extra[5], EASY, **mark()),  # passed
+    ]
+    shutil.rmtree(w.catalog)
+    write_catalog(w.catalog, [*w.new_rows, *extra], [*w.entries, *entries])
+    assert cli.main(w.argv("--dry-run", rules_path=rules(w.tmp, max_closure=5))) == 0
+    pool = w.report()["pool"]
+    assert {k: v for k, v in pool["easy_moderate_out"].items() if k in {tid(k) for k in range(30, 36)}} == {
+        tid(30): auto.PERMANENT_UNRESOLVED,
+        tid(31): auto.PERMANENT_CLOSURE,
+    }
+    assert pool["out_by_reason"][auto.PERMANENT_UNRESOLVED] == 1 and pool["out_by_reason"][auto.PERMANENT_CLOSURE] == 1
+
+
+@pytest.mark.parametrize(
+    ("out", "failed", "limit", "why"),
+    [
+        (["closure: closure of more than 4 definition modules"], [], 4, auto.PERMANENT_CLOSURE),
+        (["closure: closure of more than 4 definition modules"], [], 5, None),
+        (["closure: closure of 6 definition modules (max 4)"], None, 4, auto.PERMANENT_CLOSURE),
+        (["closure: definition X not resolved"], [], 4, auto.PERMANENT_UNRESOLVED),
+        (["closure: definition X not resolved"], ["X"], 4, None),  # its lookup failed: it may resolve later
+        (["closure: definition X not resolved"], None, 4, None),  # a mark that does not say
+        (
+            ["closure: definition X not resolved; closure of 5 definition modules (max 4)"],
+            [],
+            4,
+            auto.PERMANENT_UNRESOLVED,
+        ),
+        (["closure: definition X not resolved; closure of 5 definition modules (max 4)"], [], 5, None),
+        (["closure: definition X not resolved; closure of 5 definition modu"], [], 4, None),  # cut: unread part
+        (["closure: import cycle at X"], [], 4, None),
+        ([], [], 4, None),
+    ],
+)
+def test_permanent_recheck_out_reads_the_flags(
+    out: list[str], failed: list[str] | None, limit: int, why: str | None
+) -> None:
+    mark: Json = {"out": out} | ({} if failed is None else {"defs_failed": failed})
+    assert auto.permanent_recheck_out(mark, limit) == why
+    assert auto.permanent_recheck_out(None, limit) is None
+
+
 def test_the_slim_catalog_chooses_what_the_whole_catalog_chooses(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """A selection loads only the rows it can use (catalog.RowKeep): an open theorem without a reading, a closed one
     and a not-read one sharing no name with a reading are left out, and every choice, exclusion and count stays."""
