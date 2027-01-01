@@ -23,7 +23,7 @@ from typing import Any, cast
 
 import pytest
 from aisathome_harness.queue import Reply
-from test_auto import NOW, World, rules, tid
+from test_auto import NOW, World, gone, rules, tid
 
 from prove2me_agent.replenish import cli as rcli
 from prove2me_agent.replenish import gw
@@ -342,6 +342,7 @@ class FakeApi:
         self.task_lists = 0
         self.fail_get: set[str] = set()  # campaigns whose GET answers 503
         self.fail_patch: set[str] = set()  # campaigns whose PATCH answers 503
+        self.heartbeats: list[Json] = []  # the bodies sent
         self._keyed = keyed
         self.clock = T0
 
@@ -382,6 +383,7 @@ class FakeApi:
     ) -> tuple[int, Json]:
         self.calls.append((method, path))
         if path == "/heartbeat":
+            self.heartbeats.append(dict(body or {}))
             return 404, {"error": "no such route"}
         if path.startswith("/tasks/"):  # the project's own task GET (with the key, not cached)
             t = next((t for t in self.tasks if t["id"] == path[len("/tasks/") :]), None)
@@ -702,11 +704,52 @@ def test_a_hold_reads_nothing(env: Env) -> None:
     )
 
 
-def test_a_short_selection_is_short_not_a_crash(env: Env, tmp_path: Path) -> None:
+SHORT_9 = "the new half is 5 short (5 of 10), 2 more retries fill part of it: 9 of 12 leaves"
+
+
+def test_a_short_new_half_is_posted_with_retries_and_every_record_says_so(env: Env, tmp_path: Path) -> None:
     env.policy = write_policy(tmp_path, size=12, new=10, retries=2)
     code, rep = env.run()
-    assert code == 3 and rep["decision"] == "short" and "the new half is" in rep["reason"]
+    assert code == 0 and rep["decision"] == "post" and rep["exit"] == 0, rep
+    assert rep["reason"].startswith(f"t36 posted, SHORT ({SHORT_9}): ")
+    assert f'reason="t36 posted, SHORT ({SHORT_9}): ' in rep["line"] and rep["line"] in env.lines
+    assert rep["short"] | {"text": ""} == {
+        "new": 5,
+        "retries": 0,
+        "retries_for_new": 2,
+        "leaves": 9,
+        "size": 12,
+        "min_leaves": 6,
+        "posts": True,
+        "text": "",
+    }
+    # the poster took the plan under the policy: more retries than the retry half, in the new half's places
+    posted = [t for t in env.api.tasks if t["labels"].get("trial") == "t36"]
+    assert len(posted) == rep["post"]["tasks"] == 10 and env.api.campaigns["t36"]["status"] == "running"
+    beat = env.api.heartbeats[-1]
+    assert beat["decision"] == "post (new half 5 short)" and beat["reason"].startswith("t36 posted, SHORT (the new")
+    # the counts a later reader needs, with the run's folder gone
+    sel = rep["selection"]
+    assert sel["new_half"]["chosen"] == 5 and sel["new_half"]["wanted"] == 10 and sel["shortfall"]["new"] == 5
+    assert sel["recheck"]["request_budget"] == 100 and "easy_moderate_out" not in sel["pool"]
+    assert sel["pool"]["moderate_hard"] == 2 and "supply" in sel
+
+
+def test_a_full_trial_says_nothing_of_a_shortage(env: Env) -> None:
+    code, rep = env.run()
+    assert code == 0 and rep["decision"] == "post" and "short" not in rep and "SHORT" not in rep["line"]
+    assert env.api.heartbeats[-1]["decision"] == "post" and rep["selection"]["new_half"]["chosen"] == 2
+
+
+def test_a_selection_that_makes_no_trial_is_short_not_a_crash(env: Env, tmp_path: Path) -> None:
+    env.policy = write_policy(tmp_path, size=12, new=10, retries=2)
+    env.recorded = [env.w.recorded(failed=gone(2, 3, 4, 5, 6))]  # one new leaf and four retries: under half of 12
+    code, rep = env.run()
+    assert code == 3 and rep["decision"] == "short" and rep["reason"].startswith("the new half is 9 short (1 of 10)")
+    assert "under the 6 a trial is written with" in rep["reason"] and rep["short"]["posts"] is False
     assert env.api.campaigns == {} and "supply" in rep["selection"]
+    assert rep["selection"]["new_half"]["failed_by_cause"] == {"no longer open": 5}
+    assert env.api.heartbeats[-1]["decision"] == "short"
 
 
 def test_trigger_only_reads_the_public_endpoints_only(w: World, tmp_path: Path) -> None:
@@ -1175,6 +1218,13 @@ def test_the_standing_approval_checks_every_block_and_who_wrote_the_plans(w: Wor
     bad = RP.plan_problems({**main, "blocks": [*main["blocks"], probe]}, pol, None)
     assert "block key 'probe': the policy's rules never write it" in bad
     assert any("retries, the policy's are" in x for x in bad)
+    # what the selection never writes is refused too: no new leaf, or under half the size
+    only_retries = [b for b in main["blocks"] if b["lane"] == "continuation"]
+    assert any(
+        "a new leaf and at least 2 leaves" in x for x in RP.plan_problems({**main, "blocks": only_retries}, pol, None)
+    )
+    one = [b for b in main["blocks"] if b["lane"] == "default"][:1]
+    assert any("1 new of 1 leaves" in x for x in RP.plan_problems({**main, "blocks": one}, pol, None))
     moved = [{**b, "lane": "hard"} if b["lane"] == "default" else b for b in main["blocks"]]
     assert any("not the rules' hard lane" in x for x in RP.plan_problems({**main, "blocks": moved}, pol, None))
     assert any("plan key 'probe'" in x for x in RP.plan_problems({**main, "probe": True}, pol, None))
@@ -1256,9 +1306,10 @@ def test_a_short_run_leaves_nothing_that_blocks_the_next(env: Env, tmp_path: Pat
     out = tmp_path / "same-out"
     good = env.policy
     env.policy = write_policy(subdir(tmp_path, "s"), size=12, new=10)
+    env.recorded = [env.w.recorded(failed=gone(1, 2, 3, 4, 5, 6))]  # no new leaf: no trial
     code, rep = env.run(out=out)
     assert code == 3 and rep["decision"] == "short" and (out / "root-t36-run1" / "auto.json").is_file()
-    env.policy = good
+    env.policy, env.recorded = good, [env.w.recorded()]
     code, rep = env.run(out=out)
     assert code == 0 and rep["decision"] == "post" and (out / "root-t36-run2" / "plans").is_dir(), rep
 

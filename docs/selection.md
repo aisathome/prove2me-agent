@@ -166,8 +166,10 @@ open theorems with a reading (by id or by name) and the register's. The rows' st
 memory: on a catalog of 85,000 theorems, 10,500 of them read, a dry run peaks at about 270 MB instead of about 960 MB,
 with the same choice.
 
-A half the candidates cannot fill is a failure, not a smaller trial: `auto` exits 3 and writes only `auto.json`, with
-the reason and the supply left.
+A new half the candidates cannot fill is filled with more retries, and a retry half that is short leaves the trial
+smaller: the trial is written (exit 0) when it has a new leaf and at least half the rules' size, and `auto.json` says
+how short it is (`short`, `reason`). With no new leaf, or fewer leaves, `auto` exits 3 and writes only `auto.json`,
+with the reason and the supply left. Either way `auto.json` counts where the new half's candidates went (`new_half`).
 `auto.json` also records the picks, the reserves, every exclusion and its reason, each retry's class source, the
 requests and the rules file's sha256.
 The settings file it writes has no approval line unless `--approved` gives one.

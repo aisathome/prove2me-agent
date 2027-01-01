@@ -39,8 +39,14 @@ p2m-replenish run --policy POLICY.json (--catalog CATALOG | --catalog-from-store
    bench runs on the runners' model and counts). The reason then adds how many open leaves were left out
    (`outside_pool` in `replenish.json`).
    An explicit `science_slots: 0` is no science capacity (the total slots count only when the field is absent).
-5. **Select.** `p2m-select auto` in the same run, under the policy's rules, into `root-tN-<run id>`; a short selection
-   is `short`. N is one above every number a campaign id or a task's `trial` label names, a paired run's bench
+5. **Select.** `p2m-select auto` in the same run, under the policy's rules, into `root-tN-<run id>`.
+   A new half the candidates cannot fill is filled with retries, and the trial is posted all the same when it has a
+   new leaf and at least half the rules' size (docs/rules/selection-auto.md): the decision stays `post`, the reason
+   starts `tN posted, SHORT (the new half is K short (n of N), ...)`, `replenish.json` has `short`, and the heartbeat's
+   decision is `post (new half K short)`, every time. `short` is only a selection that made no trial: no new leaf, or
+   fewer leaves than half the size. Either way `replenish.json` keeps the selection's counts (`selection`:
+   `new_half`, where the new half's candidates went by cause, `pool`, `recheck`, `shortfall`, `supply`), since the
+   run's work folder is not kept. N is one above every number a campaign id or a task's `trial` label names, a paired run's bench
    (`bench-t<N>-<arm>`) included: a bench posted by hand has tasks but no campaign, and the records file it as trial N.
    With `--catalog-from-store` the run first fetches the store's current snapshot (docs/selection.md, "Automatic
    selection") into a folder of its own, removed once `auto` has read it; a missing pointer, a mismatch or an unsafe
@@ -79,7 +85,8 @@ p2m-replenish run --policy POLICY.json (--catalog CATALOG | --catalog-from-store
    snapshot's, `-` when the run fetched none), `replenish.json` in `--out`, and a heartbeat to the gateway when a key is
    set (not from a dry or trigger-only run).
    A bundle under `env/replenish/` that does not unpack is `error`.
-   Exit 0 for post, wait, hold and resume; 2 for unapproved; 3 for short; 1 for error.
+   Exit 0 for post (a short trial included), wait, hold and resume; 2 for unapproved; 3 for short (no trial could
+   be made: the catalog's supply needs a person); 1 for error.
 
 No git file is written, so the gateway keeps the register of what the replenisher posted: `p2m-select auto --campaigns
 FILE` (a saved `p2m-select fetch-campaigns`) adds the items' register lines to `--registry` where it has no line for

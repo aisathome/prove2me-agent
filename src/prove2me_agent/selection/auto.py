@@ -22,8 +22,12 @@ failed, plus the calibration leaf on its own scaffold in its own plan.
    moderate-hard, non-orphans first within a class, at most `per_source` easy/moderate leaves a source and one
    moderate-hard), then its reserves; the retries in order, passing over one that failed the recheck, has an open
    task or whose source (the name's first part) the trial already has, then their reserves.
-6. **Short**: a half the candidates cannot fill is a failure (`Short`): nothing is written but `auto.json`, which says
-   why and how much supply is left. The rules are the established ones; nothing is widened or refilled.
+6. **Short**: a new half the candidates cannot fill is filled with more retries, in the same order and under the same
+   recheck limits, up to the trial's size; a retry half that is short leaves the trial smaller. The trial is written
+   all the same when it has a new leaf and at least `min_leaves` leaves (half the size, rounded up), and `auto.json`
+   says how short each half is (`shortfall`, `short`). Otherwise nothing is written but `auto.json`, which says why
+   and how much supply is left. `auto.json` also counts where the new half's candidates went (`new_half`: the pool,
+   the rechecked ones, the failures by cause, the ones never reached and why the recheck stopped).
 7. **The root** (`write_root`): the new leaves' selections (`raw/<date>-t<N>` for easy/moderate, `raw/<date>-t<N>mh`
    for moderate-hard, by `post/trialwrite`, which also appends them to `leaves.jsonl`), the earlier selections the
    retries and the calibration leaf come from (copied), `trials/t<N>.json` (the settings the poster checks the plans
@@ -62,7 +66,7 @@ TRIAL_OF_SELECTION = re.compile(r"-t(\d+)(?:mh)?$")
 
 
 class Short(RuntimeError):
-    """A half the candidates cannot fill: nothing to post."""
+    """A trial the candidates cannot make: nothing to post."""
 
 
 def leaf_of(tid: str) -> str:
@@ -382,6 +386,7 @@ class Choice:
     rechecked_mh: int = 0
     rechecked_retries: int = 0
     shortfall: dict[str, int] = field(default_factory=dict[str, int])
+    new_stopped: str = ""  # why the new half's recheck stopped (`new_half` in the record)
 
 
 def _check(ch: Choice, checker: Checker, row: Row, lid: str, half: str) -> Item | None:
@@ -417,7 +422,14 @@ def choose_new(inp: Inputs, pool: NewPool, checker: Checker, ch: Choice) -> None
         f = choose.fill(_passed(ch), r.new, r.reserves["new"], r.per_source)
         chosen = f["default"] + f["moderate_hard"]
         full = len(chosen) + len(f["reserves"]) >= want
-        if (full and not any(x["orphan"] for x in chosen)) or k >= min(len(mh), r.recheck["new_max"]):
+        if full and not any(x["orphan"] for x in chosen):
+            ch.new_stopped = "the half and its reserves are full, without an orphan"
+            break
+        if k >= len(mh):
+            ch.new_stopped = "every candidate was rechecked"
+            break
+        if k >= r.recheck["new_max"]:
+            ch.new_stopped = f"the recheck's {r.recheck['new_max']} moderate-hard candidates (new_max)"
             break
         stop = min(k + r.recheck["new_window"], len(mh), r.recheck["new_max"])
         for tid in mh[k:stop]:
@@ -425,7 +437,10 @@ def choose_new(inp: Inputs, pool: NewPool, checker: Checker, ch: Choice) -> None
         ch.rechecked_mh = stop
         k = stop
         if getattr(checker, "spent", False):
+            ch.new_stopped = "the request budget is spent"
             break
+    if getattr(checker, "spent", False):  # also when it ran out in the easy and moderate pass
+        ch.new_stopped = "the request budget is spent"
     f = choose.fill(_passed(ch), r.new, r.reserves["new"], r.per_source)
     ch.new = f["default"] + f["moderate_hard"]
     ch.new_reserves = f["reserves"]
@@ -443,7 +458,10 @@ def _selection_missing(inp: Inputs, lid: str) -> str | None:
 def choose_retries(
     inp: Inputs, order: list[Ranked], prog: Mapping[str, Progress], checker: Checker, ch: Choice
 ) -> None:
+    """The retries, in order: the retry half, then as many more as the new half is short (the trial's size is the
+    limit), then the reserves. The recheck's windows and `retry_max` bound them all."""
     r = inp.rules
+    want = r.retries + ch.shortfall.get("new", 0)  # the places a short new half (`choose_new`) left open as well
     used = {source_of(x["theorem_name"]) for x in ch.new}
     win, cap = r.recheck["retry_window"], r.recheck["retry_max"]
     # Passed over before the windows, so they spend no request and no place under `retry_max`: a retry whose earlier
@@ -459,7 +477,7 @@ def choose_retries(
             eligible.append((place, o))
     checked_to = 0
     for i, (place, o) in enumerate(eligible, 1):
-        if len(ch.retries) >= r.retries and len(ch.retry_reserves) >= r.reserves["retries"]:
+        if len(ch.retries) >= want and len(ch.retry_reserves) >= r.reserves["retries"]:
             break
         lid = o["leaf"]
         if i > checked_to:
@@ -510,8 +528,111 @@ def choose_retries(
             "best": p["best"] if p else "no run in the task list",
             "gpu_h": p["gpu_h"] if p else 0.0,
         }
-        (ch.retries if len(ch.retries) < r.retries else ch.retry_reserves).append(rec)
+        (ch.retries if len(ch.retries) < want else ch.retry_reserves).append(rec)
     ch.shortfall["retries"] = max(0, r.retries - len(ch.retries))
+    ch.shortfall["trial"] = max(0, r.size - len(ch.new) - len(ch.retries))
+
+
+def short(rules: Rules, ch: Choice) -> Json | None:
+    """How the choice is short of the rules' trial (None: it is not): the numbers, whether it is written all the same
+    (`posts`: a new leaf, and at least `min_leaves` leaves) and the one sentence every record of the run carries."""
+    n_new, n_retries = len(ch.new), len(ch.retries)
+    n = n_new + n_retries
+    k_new, k_all = max(0, rules.new - n_new), max(0, rules.size - n)
+    if not k_new and not k_all:
+        return None
+    floor = rules.min_leaves
+    parts: list[str] = []
+    if k_new:
+        parts.append(f"the new half is {k_new} short ({n_new} of {rules.new})")
+        extra = max(0, n_retries - rules.retries)
+        if extra:
+            more = "1 more retry fills" if extra == 1 else f"{extra} more retries fill"
+            parts.append(f"{more} {'it' if extra == k_new else 'part of it'}")
+    if n_retries < rules.retries:
+        parts.append(f"the retry half is {rules.retries - n_retries} short ({n_retries} of {rules.retries})")
+    text = ", ".join(parts) + f": {n} of {rules.size} leaves"
+    posts = n_new > 0 and n >= floor
+    if not n_new:
+        text += "; no new leaf, so there is no selection to write"
+    elif n < floor:
+        text += f"; under the {floor} a trial is written with"
+    return {
+        "new": k_new,
+        "retries": max(0, rules.retries - n_retries),
+        "retries_for_new": max(0, n_retries - rules.retries),
+        "leaves": n,
+        "size": rules.size,
+        "min_leaves": floor,
+        "posts": posts,
+        "text": text,
+    }
+
+
+# ---------------------------------------------------------------------- where the new half's candidates went
+
+OTHER_CAUSE = "another flag"
+
+
+def cause(why: Iterable[str]) -> str:
+    """One cause for a candidate the live recheck failed (`recheck.failed` gives every reason; the first of these
+    that applies), so that the causes add up to the failures."""
+    reasons = list(why)
+    if "status None" in reasons:  # the theorem's detail was not read (a failed request), not a closed theorem
+        return "status not read"
+    if any(w.startswith("status ") for w in reasons):
+        return "no longer open"
+    if any(w.startswith("statement changed") for w in reasons):
+        return "statement changed or not read"
+    if any(w.startswith("closure:") for w in reasons):
+        return "definitions closure"
+    if any("submission(s) on prove2me" in w for w in reasons):
+        return "a submission on prove2me"
+    if any(w.startswith("parent ") for w in reasons):
+        return "parent proved or not checked"
+    if any(w.startswith("likely proved by reuse") for w in reasons):
+        return "likely proved by reuse"
+    return OTHER_CAUSE
+
+
+def new_half(inp: Inputs, pool: NewPool, ch: Choice) -> Json:
+    """Where the new half's candidates went, as counts (the record a short run is read by, with no work folder
+    left): the pool by class, the ones rechecked, failed (by cause), passed, chosen and kept as reserves, the ones
+    that passed and were not taken (by reason), the ones never rechecked, and why the recheck stopped."""
+    lids = {inp.leaf(tid): cl for tid, cl in pool.order()}
+    checked = [lid for lid in lids if lid in ch.items]
+    failed_ = [lid for lid in checked if lid in ch.recheck_out]
+    passed = _passed(ch)
+    taken = {x["theorem_id"] for x in [*ch.new, *ch.new_reserves]}
+    usable = {x["theorem_id"] for x in choose.fill_order(passed)}
+    left: Counter[str] = Counter()
+    for x in passed:
+        if x["theorem_id"] in taken:
+            continue
+        if x["theorem_id"] not in usable:
+            left["not usable by the fill"] += 1
+        elif len(ch.new) >= inp.rules.new and len(ch.new_reserves) >= inp.rules.reserves["new"]:
+            left["the half and its reserves were full"] += 1
+        else:
+            left["its source gave its leaves already (per_source)"] += 1
+    no_answer = sum(1 for lid in ch.not_rechecked if lid in lids)
+    return {
+        "wanted": inp.rules.new,
+        "pool": {"easy": len(pool.easy), "moderate": len(pool.moderate), "moderate-hard": len(pool.moderate_hard)},
+        "rechecked": len(checked),
+        "failed": len(failed_),
+        "failed_by_cause": dict(sorted(Counter(cause(ch.recheck_out[lid]) for lid in failed_).items())),
+        "passed": len(passed),
+        "passed_orphans": sum(1 for x in passed if x["orphan"]),
+        "chosen": len(ch.new),
+        "reserves": len(ch.new_reserves),
+        "passed_not_taken": dict(sorted(left.items())),
+        "not_rechecked": {
+            "no answer (budget spent, or no recorded result)": no_answer,
+            "never reached": len(lids) - len(checked) - no_answer,
+        },
+        "stopped": ch.new_stopped,
+    }
 
 
 # ---------------------------------------------------------------------- supply
@@ -612,6 +733,7 @@ def plans(inp: Inputs, ch: Choice) -> dict[str, Json]:
         )
     n = len(ch.new) + len(ch.retries)
     trial = f"t{inp.trial}"
+    sh = short(r, ch)
     main: Json = {
         "trial": trial,
         "scaffold": r.scaffold,
@@ -624,6 +746,7 @@ def plans(inp: Inputs, ch: Choice) -> dict[str, Json]:
             f"catalog, filled easy first, then moderate, then moderate-hard, and {len(ch.retries)} leaves an earlier "
             f"trial failed, still open, retried with carry in the continuation lane. Case caps: {n_em} easy or "
             f"moderate at {r.cap('easy')} GPU-h, the others at {r.plan_cap} GPU-h."
+            + (f" Short of the rules' {r.new} new and {r.retries} retries: {sh['text']}." if sh else "")
         ),
         "_notes": [
             f"Selected by p2m-select auto under rules sha256 {r.sha256[:12]} (claim kind {r.kind}).",
@@ -685,6 +808,8 @@ def settings_file(inp: Inputs, ch: Choice, approved: str | None) -> Json:
             "mh_in_hand": {x["theorem_id"]: x["theorem_name"] for x in mh},
             "submissions_out": r.rule,
             "rules_sha256": r.sha256,
+            # only a short trial names what it holds: a full one's file is as it always was
+            **({"chosen": {"new": len(ch.new), "retries": len(ch.retries)}} if short(r, ch) else {}),
         },
         "lanes": {
             "default": {
@@ -902,6 +1027,8 @@ def report(
         "retries": ch.retries,
         "retry_reserves": ch.retry_reserves,
         "shortfall": ch.shortfall,
+        "short": short(r, ch),
+        "new_half": new_half(inp, pool, ch),
         "pool": {
             "easy": len(pool.easy),
             "moderate": len(pool.moderate),

@@ -308,10 +308,19 @@ def plan_problems(plan: Json, pol: Policy, kind: str | None) -> list[str]:
     n = new + retries
     if n == 0:
         bad.append("the plan has no leaves")
+    elif new < 1 or n < r.min_leaves:  # what the selection never writes, short or not
+        bad.append(
+            f"{new} new of {n} leaves: the rules write a trial with a new leaf and at least {r.min_leaves} leaves"
+        )
     if n > r.size:
         bad.append(f"{n} leaves, the policy's size is {r.size}")
-    if new > r.new or retries > r.retries:
-        bad.append(f"{new} new and {retries} retries, the policy's are {r.new} and {r.retries}")
+    # A short new half is filled with retries (selection/auto.py): more retries than the retry half only in the
+    # places the new half left open, so never more than the size in all (above) and never more new leaves.
+    if new > r.new or retries > r.retries + (r.new - new):
+        bad.append(
+            f"{new} new and {retries} retries, the policy's are {r.new} and {r.retries} "
+            "(retries may fill only the places a short new half leaves)"
+        )
     return bad
 
 
