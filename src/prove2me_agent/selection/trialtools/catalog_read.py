@@ -29,11 +29,11 @@ import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from prove2me_agent.common import pii
 
-from .. import catalog, rubric
+from .. import catalog, lean, rubric
 from ..state import State
 
 Json = dict[str, Any]
@@ -245,8 +245,10 @@ def fix_shortened(cat_dir: Path) -> str:
 def mark_live_check(cat_dir: Path, recheck: Path, by: str) -> str:
     """Record a selection's live recheck (a recheck file: {"asof", "items": [...]}) in the catalog: each rechecked
     theorem's store entry gets "live_check": {"at", "by", "status", "out" (the flags that put it out, empty when it
-    passed), "orphan", "closure_modules"}; a theorem prove2me no longer lists Open is closed in the statuses
-    (closed_seen = the check's time), as the next refresh would do. A later check of a theorem replaces the earlier."""
+    passed), "orphan", "closure_modules", "closure_limit" (the limit a closure-size flag failed against, when there
+    is one) and "defs_failed" (when the recheck gives it: definitions whose lookup failed)}; a theorem prove2me no
+    longer lists Open is closed in the statuses (closed_seen = the check's time), as the next refresh would do. A
+    later check of a theorem replaces the earlier."""
     cat = catalog.Catalog.load(cat_dir)
     store = load_store(cat_dir)
     d = json.loads(recheck.read_text())
@@ -263,6 +265,13 @@ def mark_live_check(cat_dir: Path, recheck: Path, by: str) -> str:
             "orphan": bool(it.get("orphan")),
             "closure_modules": len(it.get("closure_now") or []),
         }
+        flags = [str(f) for f in cast(list[object], it.get("flags") or [])]
+        parts = [p for f in flags if f.startswith("closure: ") for p in f.removeprefix("closure: ").split("; ")]
+        limits = [n[1] for p in parts if (n := lean.closure_need(p)) and n[1] is not None]
+        if limits:
+            check["closure_limit"] = limits[0]  # the limit a closure-size flag failed against
+        if "defs_failed" in it:  # definitions whose lookup failed: their "not resolved" may not be final
+            check["defs_failed"] = [str(x) for x in cast(list[object], it["defs_failed"] or [])]
         if t in store:
             store[t]["live_check"] = check
             marked += 1

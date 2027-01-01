@@ -277,6 +277,17 @@ def test_fix_shortened_clears_the_flag_after_a_full_check(tmp_path: Path) -> Non
     assert s["b"]["defs_shortened"] is True
 
 
+def test_mark_live_check_records_the_limit_a_closure_failed_against(tmp_path: Path) -> None:
+    cat = make_catalog(tmp_path, {"a": (True, None, {"reading": reading()})})
+    rc = tmp_path / "recheck.json"
+    flag = "closure: definition B not resolved; closure of 6 definition modules (max 4)"
+    item = {"theorem_id": tid("a"), "status": "Open", "flags": [flag], "defs_failed": ["C"]}
+    rc.write_text(json.dumps({"asof": "2025-01-05T00:00:00", "items": [item]}))
+    C.mark_live_check(cat, rc, "t9 selection")
+    mark = store_of(cat)["a"]["live_check"]
+    assert mark["out"] == [flag] and mark["closure_limit"] == 4 and mark["defs_failed"] == ["C"]
+
+
 def test_mark_live_check_records_the_check_and_closes_what_is_no_longer_open(tmp_path: Path) -> None:
     cat = make_catalog(tmp_path, {"a": (True, None, {"reading": reading()}), "b": (True, None, None)})
     rc = tmp_path / "recheck.json"

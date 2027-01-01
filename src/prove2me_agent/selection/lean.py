@@ -131,6 +131,22 @@ def closure(row: Row, defs: Mapping[str, Definition | None], *, max_closure: int
     return order, problems
 
 
+CLOSURE_FLAG_RE = re.compile(r"closure of (more than )?(\d+) definition modules(?: \(max (\d+)\))?")
+UNRESOLVED_FLAG_RE = re.compile(r"definition (\S+) not resolved")
+
+
+def closure_need(problem: str) -> tuple[int, int | None] | None:
+    """(the fewest modules the closure needs, the limit it failed against) for a closure-size problem (either form:
+    `closure`'s "closure of N definition modules (max M)" or `closure_out`'s "closure of more than M definition
+    modules"), else None."""
+    m = CLOSURE_FLAG_RE.fullmatch(problem)
+    if m is None:
+        return None
+    if m[1]:
+        return int(m[2]) + 1, int(m[2])
+    return int(m[2]), int(m[3]) if m[3] else None
+
+
 def closure_out(row: Row, defs: Mapping[str, Definition | None], *, max_closure: int) -> str | None:
     """Why the definitions known so far already put a row out, whatever further lookups find: more than `max_closure`
     modules, a definition that was asked for and does not exist (`defs[slug] is None`), a platform-theorem import.

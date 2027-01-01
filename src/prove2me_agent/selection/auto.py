@@ -10,7 +10,9 @@ failed, plus the calibration leaf on its own scaffold in its own plan.
    never a new leaf.
 2. **The new half's pool** (`new_pool`): every open theorem of the catalog with a reading, out with the first reason
    that applies: the catalog's static screen, not read, read from shortened definitions, trivial, a false-statement
-   risk, taken, in the rules' `platform_broken`, its statement declares its own definitions. Easy and moderate also
+   risk, taken, in the rules' `platform_broken`, its statement declares its own definitions, a catalog live-check
+   mark that failed only for good (`permanent_recheck_out`: unresolved definitions, a closure over the rules'
+   `max_closure`). Easy and moderate also
    need a check reading; they are ordered not-uncertain first, then fewer definition modules, then the id.
    Moderate-hard: the catalog's backlog order (`catalog.backlog`: `long_chain` the only hard signal).
 3. **The retry half's order** (`retry.rank`): the leaf register's leaves, by the chance that a retry proves them.
@@ -177,7 +179,43 @@ def _why_out(inp: Inputs, tid: str, e: Mapping[str, Any]) -> str | None:
         return "trivial"
     if rd.get("false_risk"):
         return "false-statement risk"
-    return _why_out_row(inp, tid)
+    w = _why_out_row(inp, tid)
+    return w if w is not None else permanent_recheck_out(e.get("live_check"), inp.rules.max_closure)
+
+
+PERMANENT_UNRESOLVED = "live recheck: unresolved definitions"
+PERMANENT_CLOSURE = "live recheck: closure over the module limit"
+
+
+def permanent_recheck_out(mark: Mapping[str, Any] | None, max_closure: int) -> str | None:
+    """Why a catalog `live_check` mark keeps a theorem out for good, or None. Only a mark whose every flag is a
+    permanent cause counts: a definition that does not exist (its lookup answered, and the mark's `defs_failed`
+    does not name it: a failed lookup may succeed later), or a closure larger than the rules' `max_closure` (the flag
+    names the module count, so a limit raised to it or above lets the theorem back in). The live check joins all
+    closure problems into one "closure: a; b" flag, cut at 120 characters; every part must be one of the two, and a
+    part it cannot read counts as a cause that may change. Any other flag (a status, a submission, a parent) excludes
+    nothing; so does a mark that passed, and an unresolved definition in a mark without `defs_failed`."""
+    m = mark or {}
+    flags = [str(f) for f in cast(list[object], m.get("out") or [])]
+    if not flags:
+        return None
+    lookup_failed = m.get("defs_failed")
+    causes: set[str] = set()
+    for f in flags:
+        if not f.startswith("closure: "):
+            return None
+        for part in f.removeprefix("closure: ").split("; "):
+            u = lean.UNRESOLVED_FLAG_RE.fullmatch(part)
+            if u is not None:
+                if not isinstance(lookup_failed, list) or u[1] in cast(list[object], lookup_failed):
+                    return None
+                causes.add(PERMANENT_UNRESOLVED)
+                continue
+            need = lean.closure_need(part)
+            if need is None or need[0] <= max_closure:
+                return None
+            causes.add(PERMANENT_CLOSURE)
+    return PERMANENT_UNRESOLVED if PERMANENT_UNRESOLVED in causes else PERMANENT_CLOSURE
 
 
 def _why_out_row(inp: Inputs, tid: str) -> str | None:
