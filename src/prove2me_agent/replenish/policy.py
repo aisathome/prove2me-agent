@@ -299,6 +299,8 @@ def plan_problems(plan: Json, pol: Policy, kind: str | None) -> list[str]:
                 new += 1
                 if cls in EM or group != "open-hard" or not (mh_f and re.match(mh_f, sel)):
                     bad.append(f"{where}: group {group!r}, selection {sel!r} are not the rules' hard lane")
+                if cls == "hard" and not r.hard_fallback:
+                    bad.append(f"{where}: a new hard leaf, and the policy's rules have no hard_fallback")
             elif lane == "continuation":
                 retries += 1
                 if group != "open-hard" or (lane_f and re.match(lane_f, sel)) or (mh_f and re.match(mh_f, sel)):
