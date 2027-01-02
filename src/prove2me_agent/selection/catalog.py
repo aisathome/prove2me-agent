@@ -525,7 +525,7 @@ def backlog(
                 continue
         elif cl not in rubric.DEFAULT_CLASSES or not x.get("checked_by"):
             continue  # an easy or moderate leaf needs a check reading, and a leaf in hand is not read again
-        if _closure_over(r, known, max_closure):
+        if closure_over(r, known, max_closure):
             continue  # its recheck would flag the closure: the place goes to a theorem that can be a leaf
         out.append(
             {
@@ -578,7 +578,7 @@ def disproof_backlog(
             cl = rubric.classify(x["signals"])
         except ValueError:
             continue
-        if cl not in rubric.DISPROOF_CLASSES or _closure_over(r, known, max_closure):
+        if cl not in rubric.DISPROOF_CLASSES or closure_over(r, known, max_closure):
             continue
         out.append(
             {
@@ -612,7 +612,7 @@ def _may_hold(cat: Catalog, tid: str, r: Row, excluded: Collection[str], own_acc
     return (r.get("created_by_username") or "") not in own_accounts
 
 
-def _closure_over(r: Row, known: Mapping[str, Definition | None], max_closure: int) -> bool:
+def closure_over(r: Row, known: Mapping[str, Definition | None], max_closure: int) -> bool:
     """Its direct definition imports, or its closure as far as `known` resolves it, are over `max_closure`."""
     imps = imports(r.get("preamble") or "")
     over = sum(m.startswith(lean.DEF_PREFIX) for m in imps) > max_closure

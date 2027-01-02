@@ -54,6 +54,19 @@ Part of the [rules](../../RULES.md), which list every area's file.
 
   Why: one source should not fill the trial
 
+- with the rules' `hard_fallback` true (off when absent or false), hard is the last class of the new half, after
+  moderate-hard and before the retries: the catalog summary's grade "hard" (two hard signals and an easy marker; not
+  very hard, extremely hard or research-level), check-read, under the same exclusions as every class (so never from
+  shortened definitions), not trivial, no false-statement risk, not too wide to check or re-read, in the backlog's
+  moderate-hard order. It follows the moderate-hard rules: its candidates continue the moderate-hard recheck (the same
+  windows, one `new_max` for both), the fill takes them after the moderate-hard ones with the same test and order, one
+  a source and only from a source that gives no other leaf, and they run in the hard lane at the rules' `hard` cap.
+  `auto.json` counts them as one more class (`pool.hard`, `new_half.pool.hard`, `new_half.chosen_hard`,
+  `recheck.hard_rechecked`, `supply.hard`); a standing policy whose rules lack the flag covers no new hard leaf
+
+  Why: the moderate-hard supply runs out; a check-read hard leaf is a better use of a new place than a further retry,
+  and without the flag a run writes what it always wrote
+
 - a new half that cannot be filled is filled with retries: the next ones in the retry order, under the same recheck
   windows and `retry_max`, the 5-trial cap and the one-per-source pass, up to the trial's size; a retry half that
   cannot be filled leaves the trial smaller (never more new leaves than `new`). The trial is written when it has a new

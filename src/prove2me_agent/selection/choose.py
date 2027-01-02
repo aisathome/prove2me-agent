@@ -12,6 +12,10 @@ Moderate-hard leaves: readings whose only hard signal is `long_chain` (no analys
 false-statement risk, not trivial, no likely proof by reuse, and a complete parent check. Their order within the
 class: check-read, not uncertain, a small closure, few definitions, lookup order.
 
+Hard leaves, only when the caller asks for them (`hard`: the automatic selection's `hard_fallback`): the class after
+moderate-hard, under the same rules (one a source, only from a source that gives no other leaf, the same test and
+order), for check-read readings of the catalog summary's grade "hard" (two hard signals and an easy marker).
+
 The disproof lane (`selection.disproof_lane`) is a choice of its own, never mixed with the fill above, which leaves
 out every reading with false-statement risk: `disproof_fill` takes only candidates whose reading has that risk and
 carries a check that judged the statement false with a counterexample (`disproof_usable`), by the check's effort
@@ -23,6 +27,7 @@ class. Its easy and moderate leaves run in the default lane, its moderate-hard a
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from typing import TypedDict
 
 from . import rubric
@@ -41,13 +46,29 @@ class Fill(TypedDict):
     shortfall: int
 
 
-def mh_candidates(items: list[Candidate]) -> list[Candidate]:
+def _graded_hard(rd: Reading) -> bool:
+    from .trialtools.catalog_read import grade  # the summary's split of the rubric's hard class
+
+    return bool(rd["checked_by"]) and grade(rd["signals"]) == "hard"
+
+
+def _long_chain_only(rd: Reading) -> bool:
+    return set(rd["signals"]) & set(rubric.HARD_SIGNALS) == {"long_chain"}
+
+
+# the hard-lane classes the fill takes, each with its own test (a class not here has no lane in the fill)
+_OF_CLASS: dict[ReadingClass, Callable[[Reading], bool]] = {"moderate-hard": _long_chain_only, "hard": _graded_hard}
+
+
+def mh_candidates(items: list[Candidate], cls: ReadingClass = "moderate-hard") -> list[Candidate]:
+    """The usable leaves of a hard-lane class, in their order: moderate-hard (`long_chain` the only hard signal), or
+    with `cls` "hard" the check-read grade-"hard" ones."""
     out: list[tuple[Candidate, Reading]] = []
     for x in items:
         rd = x["reading"]
-        if not rd or rd["class"] != "moderate-hard" or rd["false_risk"] or rd["trivial"] or x["flags"]:
+        if not rd or rd["class"] != cls or rd["false_risk"] or rd["trivial"] or x["flags"] or x["reuse_likely"]:
             continue
-        if set(rd["signals"]) & set(rubric.HARD_SIGNALS) != {"long_chain"} or x["reuse_likely"]:
+        if not _OF_CLASS[cls](rd):
             continue
         out.append((x, rd))
     out.sort(
@@ -62,29 +83,33 @@ def mh_candidates(items: list[Candidate]) -> list[Candidate]:
     return [x for x, _ in out]
 
 
-def fill_order(cands: list[Candidate]) -> list[Candidate]:
-    """Every candidate a trial may take, in the order it takes them: class by class (`FILL_ORDER`), non-orphans
-    before orphans within a class, and within those the candidates' own order (moderate-hard: `mh_candidates`)."""
+def fill_order(cands: list[Candidate], *, hard: bool = False) -> list[Candidate]:
+    """Every candidate a trial may take, in the order it takes them: class by class (`FILL_ORDER`, then hard with
+    `hard`), non-orphans before orphans within a class, and within those the candidates' own order (moderate-hard and
+    hard: `mh_candidates`)."""
     by_class: dict[ReadingClass, list[Candidate]] = {
         c: [x for x in cands if usable(x) and (rd := x["reading"]) and rd["class"] == c] for c in rubric.DEFAULT_CLASSES
     }
-    by_class["moderate-hard"] = [x for x in mh_candidates(cands) if x["parent_checked"]]
+    classes: tuple[ReadingClass, ...] = (*FILL_ORDER, "hard") if hard else FILL_ORDER
+    for c in classes[len(rubric.DEFAULT_CLASSES) :]:
+        by_class[c] = [x for x in mh_candidates(cands, c) if x["parent_checked"]]
     out: list[Candidate] = []
-    for c in FILL_ORDER:
+    for c in classes:
         out += [x for x in by_class[c] if not x["orphan"]] + [x for x in by_class[c] if x["orphan"]]
     return out
 
 
-def fill(cands: list[Candidate], size: int, reserves: int, per_source: int) -> Fill:
+def fill(cands: list[Candidate], size: int, reserves: int, per_source: int, *, hard: bool = False) -> Fill:
     """The trial's leaves and reserves: `size` leaves in fill order, then `reserves` more. A source gives at most
-    `per_source` easy and moderate leaves to both together, and a moderate-hard leaf only when it gives no other.
-    `cands` are in candidate order: the leaves in hand, then the lookups; a theorem that is in both is one leaf."""
+    `per_source` easy and moderate leaves to both together, and a moderate-hard (or, with `hard`, hard) leaf only when
+    it gives no other. `cands` are in candidate order: the leaves in hand, then the lookups; a theorem that is in both
+    is one leaf. `moderate_hard` holds the hard leaves too (the hard lane runs both)."""
     chosen: list[Candidate] = []
     res: list[Candidate] = []
     given: Counter[str] = Counter()
     seen: set[str] = set()
-    for x in fill_order(cands):
-        if x["theorem_id"] in seen or given[x["source"]] >= (1 if is_mh(x) else per_source):
+    for x in fill_order(cands, hard=hard):
+        if x["theorem_id"] in seen or given[x["source"]] >= (1 if runs_hard(x) else per_source):
             continue
         if len(chosen) < size:
             chosen.append(x)
@@ -95,8 +120,8 @@ def fill(cands: list[Candidate], size: int, reserves: int, per_source: int) -> F
         given[x["source"]] += 1
         seen.add(x["theorem_id"])
     return {
-        "default": [x for x in chosen if not is_mh(x)],
-        "moderate_hard": [x for x in chosen if is_mh(x)],
+        "default": [x for x in chosen if not runs_hard(x)],
+        "moderate_hard": [x for x in chosen if runs_hard(x)],
         "reserves": res,
         "shortfall": max(0, size - len(chosen)),
     }

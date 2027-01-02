@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The rules of an automatic selection (`p2m-select auto --rules RULES.json`): one JSON file, checked against
 `data/auto-rules.schema.json` (`p2m-auto-rules/1`). Every key is required; nothing has a default, but
-`plan/submit_disproofs` (off when absent or false: then neither the plans nor the settings file name it).
+`plan/submit_disproofs` (off when absent or false: then neither the plans nor the settings file name it) and
+`hard_fallback` (off when absent or false: the new half takes no hard leaf).
 
 Checked beyond the schema, before anything is read or asked: `new + retries == size`; the scaffold's and the
 calibration leaf's `pins` are exactly what this package's scaffold declarations pin (a stale pin would queue tasks no
@@ -158,6 +159,12 @@ class Rules:
     @property
     def recheck(self) -> RecheckRules:
         return cast(RecheckRules, self.raw["recheck"])
+
+    @property
+    def hard_fallback(self) -> bool:
+        """Whether hard is the new half's last class, after moderate-hard and under its rules (`auto.hard_pool`,
+        `choose.fill`'s `hard`); off when absent."""
+        return self.raw.get("hard_fallback") is True
 
     @property
     def max_closure(self) -> int:

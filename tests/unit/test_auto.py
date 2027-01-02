@@ -1224,3 +1224,176 @@ def test_fix_steps_and_minutes_of_zero_are_refused_before_any_recheck(key: str) 
     r["plan"] = {**r["plan"], "fix_rounds": 0, key: 0}
     with pytest.raises(autorules.RulesError, match="0 is less than the minimum of 1"):
         autorules.from_bytes(json.dumps(r).encode())
+
+
+# ---------------------------------------------------------------------- hard, the last class (`hard_fallback`)
+
+HARD = ["analysis", "long_chain", "standard"]  # two hard signals and an easy marker: the summary's grade "hard"
+
+
+def with_hard(w: World) -> None:
+    """The world plus hard candidates: DemoH's, DemoI's and two of DemoK's qualify; DemoA's shares a source with the
+    easy leaves; DemoV's is very hard; DemoS's was read from shortened definitions (checked with the full ones)."""
+    extra = [row(50, "DemoH"), row(51, "DemoA"), row(52, "DemoV"), row(53, "DemoI")]
+    extra += [row(55, "DemoK"), row(56, "DemoK"), row(57, "DemoS")]
+    w.new_rows += extra
+    w.entries += [
+        entry(extra[0], HARD),
+        entry(extra[1], HARD),
+        entry(extra[2], ["analysis", "long_chain"]),
+        entry(extra[3], HARD),
+        entry(extra[4], HARD),
+        entry(extra[5], HARD),
+        entry(extra[6], HARD, defs_shortened=True, checked_full_defs=True),
+    ]
+    shutil.rmtree(w.catalog)
+    write_catalog(w.catalog, w.new_rows, w.entries)
+
+
+def hard_rules(w: World, **over: Any) -> Path:
+    p = rules(w.tmp, hard_fallback=True, **{k: v for k, v in over.items() if k != "recheck"})
+    if "recheck" in over:
+        r = cast(Json, json.loads(p.read_text()))
+        r["recheck"] |= over["recheck"]
+        p.write_text(json.dumps(r))
+    return p
+
+
+def test_no_hard_leaf_is_rechecked_or_taken_while_the_lane_fills_the_half(w: World) -> None:
+    with_hard(w)
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()), rules_path=hard_rules(w))) == 0
+    rep = w.report()
+    assert [x["leaf"] for x in rep["new"]] == [auto.leaf_of(tid(1)), auto.leaf_of(tid(2))]
+    assert all(x["class"] != "hard" for x in [*rep["new"], *rep["new_reserves"]])
+    assert rep["recheck"]["hard_rechecked"] == 0 and rep["new_half"]["chosen_hard"] == 0
+    assert rep["pool"]["hard"] == 5 and rep["new_half"]["pool"]["hard"] == 5
+    assert rep["supply"]["hard"] == {"non_orphan": 0, "orphan": 0, "unknown": 5}
+
+
+@pytest.mark.parametrize(("new_max", "hard_rechecked"), [(2, 0), (3, 1)])
+def test_hard_candidates_share_the_moderate_hard_windows_and_new_max(
+    w: World, new_max: int, hard_rechecked: int
+) -> None:
+    with_hard(w)
+    p = hard_rules(w, size=8, new=6, retries=2, recheck={"new_window": 1, "new_max": new_max})
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()), rules_path=p)) == 0
+    rep = w.report()
+    assert rep["recheck"]["moderate_hard_rechecked"] == 2  # both moderate-hard ones first
+    assert rep["recheck"]["hard_rechecked"] == hard_rechecked
+    assert rep["new_half"]["stopped"] == f"the recheck's {new_max} moderate-hard and hard candidates (new_max)"
+    assert rep["new_half"]["chosen_hard"] == hard_rechecked  # DemoH's, when it was reached
+
+
+def test_hard_leaves_come_after_moderate_hard_under_its_rules(w: World) -> None:
+    with_hard(w)
+    p = hard_rules(w, size=5, new=4, retries=1, reserves={"new": 2, "retries": 1}, recheck={"new_max": 10})
+    argv = w.argv("--replay", "--recheck-from", str(w.recorded(failed=gone(4, 5, 6))), rules_path=p)
+    assert cli.main(argv) == 0
+    rep = w.report()
+    assert rep["decision"] == "written" and rep["short"] is None
+    assert [(x["leaf"], x["class"]) for x in rep["new"]] == [
+        (auto.leaf_of(tid(1)), "easy"),
+        (auto.leaf_of(tid(2)), "easy"),
+        (auto.leaf_of(tid(50)), "hard"),
+        (auto.leaf_of(tid(53)), "hard"),
+    ]
+    # one a source, only from a source that gives no other leaf: DemoA's and DemoK's second are passed over
+    assert [x["leaf"] for x in rep["new_reserves"]] == [auto.leaf_of(tid(55))]
+    half = rep["new_half"]
+    assert half["passed_not_taken"] == {"its source gave its leaves already (per_source)": 3}  # 3rd DemoA, 51, 56
+    assert half["pool"]["hard"] == 5 and half["chosen_hard"] == 2 and rep["pool"]["chosen_hard"] == 2
+    assert rep["recheck"]["moderate_hard_rechecked"] == 2 and rep["recheck"]["hard_rechecked"] == 5
+    assert half["stopped"] == "every candidate was rechecked"
+    assert len(rep["retries"]) == 1
+
+    # the hard leaves run in the hard lane, from the trial's moderate-hard selection, at the rules' hard cap
+    main = cast(Json, json.loads((w.out / "plans" / "t36-mh.json").read_text()))
+    hard = [b for b in main["blocks"] if b["lane"] == "hard"]
+    assert [b["leaves"] for b in hard] == [[auto.leaf_of(tid(50))], [auto.leaf_of(tid(53))]]
+    assert all(b["selection"] == "2000-01-08-t36mh" and b["group"] == "open-hard" for b in hard)
+    assert all(next(iter(b["classes"].values())) == "hard" and "case_cap" not in b for b in hard)
+    assert main["case_cap"] == {"gpu_h": 2.5} and ", then hard (2)" in main["text"]
+    sel = cast(Json, json.loads((w.out / "raw" / "2000-01-08-t36mh" / "selection.json").read_text()))
+    assert {(x["lane"], x["reading"]["class"]) for x in sel["leaves"]} == {("hard", "hard")}
+    settings = w.out / "trials" / "t36.json"
+    d = cast(Json, json.loads(settings.read_text()))
+    assert set(d["selection"]["mh_in_hand"]) == {tid(50), tid(53)}
+    d["approved"] = "a test approval"
+    settings.write_text(json.dumps(d))
+    assert approval.unapproved(main, settings) is None
+    from prove2me_agent.replenish import policy as RP
+
+    doc: Json = {
+        "schema": RP.SCHEMA,
+        "approval": {"approved": "a test approval", "by": "the maintainer", "expires": "2999-12-31"},
+        "limits": {"lead_h": 12, "max_open_trials": 2, "max_posts_per_day": 2},
+        "selection": json.loads(p.read_text()),
+    }
+    assert RP.plan_problems(main, RP.from_bytes(json.dumps(doc).encode()), "p2m-v17") == []
+    cast(Json, doc["selection"]).pop("hard_fallback")  # rules without the flag never write a new hard leaf
+    bad = RP.plan_problems(main, RP.from_bytes(json.dumps(doc).encode()), "p2m-v17")
+    assert len(bad) == 2 and all("have no hard_fallback" in x for x in bad)
+
+
+def test_a_hard_reading_another_entry_shadows_by_name_is_not_a_candidate(w: World) -> None:
+    with_hard(w)
+    twin = row(54, "DemoJ", theorem_name=w.new_rows[8]["theorem_name"])  # DemoH's name, a very hard reading
+    w.new_rows.append(twin)
+    w.entries.append(entry(twin, ["analysis", "long_chain"]))
+    shutil.rmtree(w.catalog)
+    write_catalog(w.catalog, w.new_rows, w.entries)
+    assert cli.main(w.argv("--dry-run", rules_path=hard_rules(w))) == 0
+    assert w.report()["pool"]["hard"] == 4  # the recheck would read DemoH's as very hard
+
+
+@pytest.mark.parametrize(
+    ("kw", "ok"),
+    [
+        ({}, True),
+        ({"defs_shortened": True}, False),
+        ({"defs_shortened": True, "checked_full_defs": True}, False),  # as for every class (`_why_out`)
+        ({"reading": {"checked_by": None}}, False),
+        ({"too_wide_to_check": {"modules": 9, "chars": 1}}, False),
+        ({"too_wide_to_reread": {"modules": 9, "chars": 1}}, False),
+        ({"not_read": "too wide"}, False),
+        ({"reading": {"trivial": True}}, False),
+        ({"reading": {"false_risk": True}}, False),
+        ({"reading": {"signals": ["analysis", "long_chain"]}}, False),  # very hard
+        ({"reading": {"signals": ["analysis", "long_chain", "structure", "standard"]}}, False),  # extremely hard
+        ({"reading": {"signals": ["research", "standard"]}}, False),
+        ({"reading": {"signals": MH}}, False),
+    ],
+)
+def test_only_a_check_read_hard_grade_is_a_hard_candidate(kw: Json, ok: bool) -> None:
+    assert auto.hard_ready(entry(row(60, "DemoR"), HARD, **kw)) is ok
+
+
+def test_the_fill_takes_a_hard_leaf_only_when_asked() -> None:
+    from prove2me_agent.selection import choose
+
+    r = row(70, "DemoZ")
+    readings = auto.readings_by_name({r["theorem_id"]: entry(r, HARD)})
+    x = recheck.Unchecked({}, readings, "accepted_or_pending", frozenset(), 4).check(r, "p2m-x", "new hard")
+    cand = cast(Json, x)["candidate"]
+    assert choose.fill([cand], 1, 0, 2)["moderate_hard"] == []
+    assert choose.fill([cand], 1, 0, 2, hard=True)["moderate_hard"] == [cand]
+
+
+def test_without_the_flag_no_hard_leaf_is_taken_and_the_record_is_as_before(w: World) -> None:
+    recorded = str(w.recorded(failed=gone(4, 5, 6)))
+    p = rules(w.tmp, size=5, new=4, retries=1)
+    assert cli.main(w.argv("--replay", "--recheck-from", recorded, rules_path=p)) == 0
+    before = {k: v for k, v in w.report().items() if k not in ("asof", "files")}
+    shutil.rmtree(w.out)
+    with_hard(w)
+    recorded = str(w.recorded(failed=gone(4, 5, 6)))
+    for flag in ({}, {"hard_fallback": False}):
+        p = rules(w.tmp, size=5, new=4, retries=1, **flag)
+        assert cli.main(w.argv("--replay", "--recheck-from", recorded, rules_path=p)) == 0
+        rep = w.report()
+        assert [x["class"] for x in rep["new"]] == ["easy", "easy"] and len(rep["retries"]) == 3
+        assert "hard" not in rep["pool"] and "chosen_hard" not in rep["new_half"]
+        assert "hard" not in rep["supply"] and "hard_rechecked" not in rep["recheck"]
+        assert rep["new_half"] == before["new_half"] and rep["short"] == before["short"]
+        shutil.rmtree(w.out)
+    assert autorules.from_bytes(EXAMPLE.read_bytes()).hard_fallback is False

@@ -14,16 +14,20 @@ failed, plus the calibration leaf on its own scaffold in its own plan.
    mark that failed only for good (`permanent_recheck_out`: unresolved definitions, a closure over the rules'
    `max_closure`). Easy and moderate also
    need a check reading; they are ordered not-uncertain first, then fewer definition modules, then the id.
-   Moderate-hard: the catalog's backlog order (`catalog.backlog`: `long_chain` the only hard signal).
+   Moderate-hard: the catalog's backlog order (`catalog.backlog`: `long_chain` the only hard signal). Hard, the last
+   class, only with the rules' `hard_fallback` (`hard_pool`): the summary's grade "hard" (two hard signals and an easy
+   marker), check-read, in the backlog's order for moderate-hard.
 3. **The retry half's order** (`retry.rank`): the leaf register's leaves, by the chance that a retry proves them.
 4. **The live recheck** (`recheck.py`) of the candidates in order: every eligible easy and moderate one, then the
-   moderate-hard ones `recheck.new_window` at a time while the half or its reserves are short or a chosen leaf is an
-   orphan (a non-orphan may come later), up to `recheck.new_max`; the retries `recheck.retry_window` at a time as the
-   picks need them, up to `recheck.retry_max`. A candidate that fails is replaced by the next.
+   moderate-hard ones, then the hard ones (the same list, `new_max` counting both), `recheck.new_window` at a time
+   while the half or its reserves are short or a chosen leaf is an orphan (a non-orphan may come later), up to
+   `recheck.new_max`; the retries `recheck.retry_window` at a time as the picks need them, up to `recheck.retry_max`.
+   A candidate that fails is replaced by the next.
 5. **The picks**: the new half by the package's fill (`choose.fill`: every usable easy leaf, then moderate, then
-   moderate-hard, non-orphans first within a class, at most `per_source` easy/moderate leaves a source and one
-   moderate-hard), then its reserves; the retries in order, passing over one that failed the recheck, has an open
-   task or whose source (the name's first part) the trial already has, then their reserves.
+   moderate-hard, then hard with `hard_fallback`, non-orphans first within a class, at most `per_source`
+   easy/moderate leaves a source and one moderate-hard or hard, only from a source that gives no other), then its
+   reserves; the retries in order, passing over one that failed the recheck, has an open task or whose source (the
+   name's first part) the trial already has, then their reserves.
 6. **Short**: a new half the candidates cannot fill is filled with more retries, in the same order and under the same
    recheck limits, up to the trial's size; a retry half that is short leaves the trial smaller. The trial is written
    all the same when it has a new leaf and at least `min_leaves` leaves (half the size, rounded up), and `auto.json`
@@ -60,6 +64,7 @@ from .recheck import Checker, Item, failed, is_new
 from .retry import ClassSource, Progress, Ranked, class_of, declares_definitions, rank
 from .shapes import Candidate, Readings, Row
 from .taken import Taken
+from .trialtools.catalog_read import grade
 
 Json = dict[str, Any]
 SCHEMA = "p2m-auto/1"
@@ -154,6 +159,7 @@ class NewPool:
     easy: list[str] = field(default_factory=list[str])
     moderate: list[str] = field(default_factory=list[str])
     moderate_hard: list[str] = field(default_factory=list[str])
+    hard: list[str] = field(default_factory=list[str])  # the last class (`hard_pool`; only with `hard_fallback`)
     out: dict[str, str] = field(default_factory=dict[str, str])  # theorem id -> why it is out (an easy/moderate one)
     reasons: Counter[str] = field(default_factory=Counter[str])  # every class: why out, counted
     only_state: list[str] = field(default_factory=list[str])  # refused only because the old state marks them taken
@@ -163,6 +169,7 @@ class NewPool:
             [(t, "easy") for t in self.easy]
             + [(t, "moderate") for t in self.moderate]
             + [(t, "moderate-hard") for t in self.moderate_hard]
+            + [(t, "hard") for t in self.hard]
         )
 
 
@@ -286,7 +293,54 @@ def new_pool(inp: Inputs) -> NewPool:
         own_accounts=inp.rules.own_accounts,
     )
     pool.moderate_hard = [x["theorem_id"] for x in bl if x["reading_class"] == "moderate-hard"]
+    if inp.rules.hard_fallback:
+        pool.hard = hard_pool(inp)
     return pool
+
+
+def hard_ready(e: Mapping[str, Any]) -> bool:
+    """A catalog entry of the hard class, by its reading alone: the summary's grade "hard" (two hard signals and an
+    easy marker: `catalog_read.grade`), check-read (`checked_by`), not from shortened definitions (as for every class:
+    `_why_out`), never too wide to check or re-read, not trivial, no false-statement risk."""
+    rd: Mapping[str, Any] | None = e.get("reading")
+    if not rd or e.get("not_read") or e.get("too_wide_to_check") or e.get("too_wide_to_reread"):
+        return False
+    if not rd.get("checked_by") or rd.get("trivial") or rd.get("false_risk"):
+        return False
+    if e.get("defs_shortened"):
+        return False
+    signals = rd.get("signals")
+    if not isinstance(signals, list):
+        return False
+    try:
+        return grade(cast(list[str], signals)) == "hard"
+    except ValueError:
+        return False
+
+
+def hard_pool(inp: Inputs) -> list[str]:
+    """The hard class's candidates, in order: the open theorems whose entry is `hard_ready`, through the new
+    half's exclusions (`_why_out`: the screen, taken, `platform_broken`, own definitions, our accounts, a live-check
+    mark that failed for good) and the backlog's (the screen now, a closure already known to be over `max_closure`);
+    ordered as the backlog orders the moderate-hard ones: not uncertain first, then fewer definition modules, then the
+    id. The recheck looks a reading up by name (`readings_by_name`): a theorem whose name gives another entry's reading
+    is left out, so the reading the fill sees is the one qualified here."""
+    r = inp.rules
+    by_name = readings_by_name(inp.entries)
+    out: list[tuple[bool, int, str]] = []
+    for tid in sorted(inp.cat.open_now()):
+        e = inp.entries.get(tid)
+        row = inp.cat.rows.get(tid)
+        if e is None or row is None or not hard_ready(e) or _why_out(inp, tid, e) is not None:
+            continue
+        if by_name.get(str(e["theorem_name"])) is not e["reading"]:
+            continue
+        if catalog.current_screen(inp.cat, row, r.own_accounts) or catalog.closure_over(row, {}, r.max_closure):
+            continue
+        rd = cast(Json, e["reading"])
+        defs = sum(m.startswith("Definitions.") for m in lean.imports(row.get("preamble") or ""))
+        out.append((bool(rd.get("uncertain")), defs, tid))
+    return [t for _, _, t in sorted(out)]
 
 
 def candidate_row(r: Row) -> Row:
@@ -422,6 +476,8 @@ class Choice:
     not_rechecked: list[str] = field(default_factory=list[str])  # candidates the recheck could not check
     items: dict[str, Item] = field(default_factory=dict[str, Item])
     rechecked_mh: int = 0
+    rechecked_hard: int = 0
+    hard_chosen: int = 0  # hard new leaves taken (the rules' `hard_fallback`)
     rechecked_retries: int = 0
     shortfall: dict[str, int] = field(default_factory=dict[str, int])
     new_stopped: str = ""  # why the new half's recheck stopped (`new_half` in the record)
@@ -452,12 +508,17 @@ def choose_new(inp: Inputs, pool: NewPool, checker: Checker, ch: Choice) -> None
     want = r.new + r.reserves["new"]
     rows = inp.cat.rows
     for tid, cl in pool.order():
-        if cl != "moderate-hard":
+        if cl in EM:
             _check(ch, checker, candidate_row(rows[tid]), inp.leaf(tid), f"new {cl}")
-    mh = pool.moderate_hard
+    # the hard candidates (only with `hard_fallback`) continue the moderate-hard ones: the same windows, `new_max`
+    # counting both, so a hard one is rechecked only once every moderate-hard one was
+    hard = r.hard_fallback
+    n_mh = len(pool.moderate_hard)
+    mh = [*pool.moderate_hard, *pool.hard]
+    what = "moderate-hard and hard" if hard else "moderate-hard"
     k = 0
     while True:
-        f = choose.fill(_passed(ch), r.new, r.reserves["new"], r.per_source)
+        f = choose.fill(_passed(ch), r.new, r.reserves["new"], r.per_source, hard=hard)
         chosen = f["default"] + f["moderate_hard"]
         full = len(chosen) + len(f["reserves"]) >= want
         if full and not any(x["orphan"] for x in chosen):
@@ -467,21 +528,23 @@ def choose_new(inp: Inputs, pool: NewPool, checker: Checker, ch: Choice) -> None
             ch.new_stopped = "every candidate was rechecked"
             break
         if k >= r.recheck["new_max"]:
-            ch.new_stopped = f"the recheck's {r.recheck['new_max']} moderate-hard candidates (new_max)"
+            ch.new_stopped = f"the recheck's {r.recheck['new_max']} {what} candidates (new_max)"
             break
         stop = min(k + r.recheck["new_window"], len(mh), r.recheck["new_max"])
-        for tid in mh[k:stop]:
-            _check(ch, checker, candidate_row(rows[tid]), inp.leaf(tid), "new moderate-hard")
-        ch.rechecked_mh = stop
+        for i in range(k, stop):
+            cl = "moderate-hard" if i < n_mh else "hard"
+            _check(ch, checker, candidate_row(rows[mh[i]]), inp.leaf(mh[i]), f"new {cl}")
+        ch.rechecked_mh, ch.rechecked_hard = min(stop, n_mh), max(0, stop - n_mh)
         k = stop
         if getattr(checker, "spent", False):
             ch.new_stopped = "the request budget is spent"
             break
     if getattr(checker, "spent", False):  # also when it ran out in the easy and moderate pass
         ch.new_stopped = "the request budget is spent"
-    f = choose.fill(_passed(ch), r.new, r.reserves["new"], r.per_source)
+    f = choose.fill(_passed(ch), r.new, r.reserves["new"], r.per_source, hard=hard)
     ch.new = f["default"] + f["moderate_hard"]
     ch.new_reserves = f["reserves"]
+    ch.hard_chosen = sum(1 for x in ch.new if (rd := x["reading"]) and rd["class"] == "hard")
     ch.shortfall["new"] = max(0, r.new - len(ch.new))
 
 
@@ -642,7 +705,7 @@ def new_half(inp: Inputs, pool: NewPool, ch: Choice) -> Json:
     failed_ = [lid for lid in checked if lid in ch.recheck_out]
     passed = _passed(ch)
     taken = {x["theorem_id"] for x in [*ch.new, *ch.new_reserves]}
-    usable = {x["theorem_id"] for x in choose.fill_order(passed)}
+    usable = {x["theorem_id"] for x in choose.fill_order(passed, hard=inp.rules.hard_fallback)}
     left: Counter[str] = Counter()
     for x in passed:
         if x["theorem_id"] in taken:
@@ -654,9 +717,14 @@ def new_half(inp: Inputs, pool: NewPool, ch: Choice) -> Json:
         else:
             left["its source gave its leaves already (per_source)"] += 1
     no_answer = sum(1 for lid in ch.not_rechecked if lid in lids)
+    by_class = {"easy": len(pool.easy), "moderate": len(pool.moderate), "moderate-hard": len(pool.moderate_hard)}
+    hard: Json = {}
+    if inp.rules.hard_fallback:  # a run without the flag writes the record it always wrote
+        by_class["hard"] = len(pool.hard)
+        hard = {"chosen_hard": ch.hard_chosen}
     return {
         "wanted": inp.rules.new,
-        "pool": {"easy": len(pool.easy), "moderate": len(pool.moderate), "moderate-hard": len(pool.moderate_hard)},
+        "pool": by_class,
         "rechecked": len(checked),
         "failed": len(failed_),
         "failed_by_cause": dict(sorted(Counter(cause(ch.recheck_out[lid]) for lid in failed_).items())),
@@ -670,6 +738,7 @@ def new_half(inp: Inputs, pool: NewPool, ch: Choice) -> Json:
             "never reached": len(lids) - len(checked) - no_answer,
         },
         "stopped": ch.new_stopped,
+        **hard,
     }
 
 
@@ -683,7 +752,10 @@ def supply(inp: Inputs, pool: NewPool, ch: Choice, order: list[Ranked], *, reche
     one."""
     taken = {x["theorem_id"] for x in ch.new}
     out: Json = {}
-    for cl, ids in (("easy", pool.easy), ("moderate", pool.moderate), ("moderate-hard", pool.moderate_hard)):
+    classes = [("easy", pool.easy), ("moderate", pool.moderate), ("moderate-hard", pool.moderate_hard)]
+    if inp.rules.hard_fallback:  # a run without the flag writes the record it always wrote
+        classes.append(("hard", pool.hard))
+    for cl, ids in classes:
         c: Counter[str] = Counter()
         for tid in ids:
             lid = inp.leaf(tid)
@@ -692,11 +764,7 @@ def supply(inp: Inputs, pool: NewPool, ch: Choice, order: list[Ranked], *, reche
             x = ch.items.get(lid) if rechecked else None
             c["unknown" if x is None else "orphan" if x.get("orphan") else "non_orphan"] += 1
         out[cl] = {"non_orphan": c["non_orphan"], "orphan": c["orphan"], "unknown": c["unknown"]}
-    out["new_total"] = sum(
-        cast(Json, out[k])[s]
-        for k in ("easy", "moderate", "moderate-hard")
-        for s in ("non_orphan", "orphan", "unknown")
-    )
+    out["new_total"] = sum(cast(Json, out[k])[s] for k, _ in classes for s in ("non_orphan", "orphan", "unknown"))
     picked = {x["leaf"] for x in ch.retries}
     never = ("earlier selection not found", "class trivial")  # passed over before any recheck: not supply
     out["retries"] = sum(
@@ -781,7 +849,9 @@ def plans(inp: Inputs, ch: Choice) -> dict[str, Json]:
         "pins": dict(r.pins),
         "text": (
             f"Trial {inp.trial} runs {n} leaves on scaffold {r.scaffold}: {len(ch.new)} new leaves from the theorem "
-            f"catalog, filled easy first, then moderate, then moderate-hard, and {len(ch.retries)} leaves an earlier "
+            f"catalog, filled easy first, then moderate, then moderate-hard"
+            + (f", then hard ({ch.hard_chosen})" if ch.hard_chosen else "")
+            + f", and {len(ch.retries)} leaves an earlier "
             f"trial failed, still open, retried with carry in the continuation lane. Case caps: {n_em} easy or "
             f"moderate at {r.cap('easy')} GPU-h, the others at {r.plan_cap} GPU-h."
             + (f" Short of the rules' {r.new} new and {r.retries} retries: {sh['text']}." if sh else "")
@@ -1043,7 +1113,7 @@ def report(
 ) -> Json:
     """`auto.json`: what was chosen, from what, and why the rest was not (see the module text)."""
     r = inp.rules
-    considered = [*pool.easy, *pool.moderate, *pool.moderate_hard, *pool.out]
+    considered = [*pool.easy, *pool.moderate, *pool.moderate_hard, *pool.hard, *pool.out]
     return {
         "schema": SCHEMA,
         "trial": f"t{inp.trial}",
@@ -1057,6 +1127,7 @@ def report(
             "requests": requests,
             "request_budget": r.recheck["request_budget"],
             "moderate_hard_rechecked": ch.rechecked_mh,
+            **({"hard_rechecked": ch.rechecked_hard} if r.hard_fallback else {}),
             "retries_rechecked": ch.rechecked_retries,
             "not_rechecked": ch.not_rechecked,
         },
@@ -1071,6 +1142,7 @@ def report(
             "easy": len(pool.easy),
             "moderate": len(pool.moderate),
             "moderate_hard": len(pool.moderate_hard),
+            **({"hard": len(pool.hard), "chosen_hard": ch.hard_chosen} if r.hard_fallback else {}),
             "out_by_reason": dict(sorted(pool.reasons.items())),
             "easy_moderate_out": dict(sorted(pool.out.items())),
         },
