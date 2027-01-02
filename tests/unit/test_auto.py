@@ -5,15 +5,17 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
-from prove2me_agent.runtime import release
+from prove2me_agent.runtime import compute, release
 from prove2me_agent.runtime.post import approval
 from prove2me_agent.runtime.post import trialwrite as TW
 from prove2me_agent.selection import api, auto, autorules, catalog, cli, recheck, retry, tasklist
@@ -1374,7 +1376,11 @@ def test_a_lower_hard_cap_is_named_in_the_plan_text(w: World) -> None:
     p = hard_rules(w, size=5, new=4, retries=1, case_cap_gpu_h=caps, recheck={"new_max": 10})
     assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded(failed=gone(4, 5, 6))), rules_path=p)) == 0
     main = cast(Json, json.loads((w.out / "plans" / "t36-mh.json").read_text()))
-    assert "the others at 2.5 GPU-h (2 hard at 2.0 GPU-h)." in main["text"]
+    # easy, moderate-hard (the retry) and hard leaves: hard is named apart, at its own cap
+    assert (
+        "Case caps: 2 easy or moderate with a hard cap of 360,000 completion tokens a leaf and 1 moderate-hard with "
+        "a hard cap of 450,000 and 2 hard with a hard cap of 360,000."
+    ) in main["text"]
     assert all(b.get("case_cap") == {"gpu_h": 2.0} for b in main["blocks"] if b["lane"] == "hard")
 
 
@@ -1440,3 +1446,88 @@ def test_without_the_flag_no_hard_leaf_is_taken_and_the_record_is_as_before(w: W
         assert rep["new_half"] == before["new_half"] and rep["short"] == before["short"]
         shutil.rmtree(w.out)
     assert autorules.from_bytes(EXAMPLE.read_bytes()).hard_fallback is False
+
+
+# ---------------------------------------------------------------------- the plan text's case caps (`caps_text`)
+
+
+def cap_blocks(*leaves: tuple[str, float | None]) -> list[Json]:
+    """A plan's blocks, one a leaf: its class and its block cap in GPU-h (None: the plan's)."""
+    return [
+        {"leaves": [f"p2m-{i:06x}"], "classes": {f"p2m-{i:06x}": cls}, **({"case_cap": {"gpu_h": cap}} if cap else {})}
+        for i, (cls, cap) in enumerate(leaves)
+    ]
+
+
+def tokens_of(name: str, gpu_h: float) -> str:
+    """What the runtime's own arithmetic makes of a cap under scaffold `name` (`runtime/compute.py`)."""
+    t = compute.leaf_cap(name, gpu_h).tokens()
+    assert t is not None
+    return f"{t:,}"
+
+
+def test_one_cap_for_every_leaf_is_said_once_in_tokens() -> None:
+    text = auto.caps_text("v28", 2.5, cap_blocks(("moderate-hard", None), ("hard", None), ("moderate-hard", None)))
+    assert tokens_of("v28", 2.5) == "450,000"
+    assert text.startswith("Case cap: all 3 leaves, each with a hard cap of 450,000 completion tokens.")
+    assert "GPU-h" not in text and "easy" not in text and not re.search(r"\b0 ", text)
+    one = auto.caps_text("v28", 2.5, cap_blocks(("moderate-hard", None)))
+    assert one.startswith("Case cap: the leaf with a hard cap of 450,000 completion tokens.")
+
+
+def test_caps_that_differ_by_class_get_a_clause_each() -> None:
+    blocks = cap_blocks(("easy", 2.0), ("moderate", 2.0), ("moderate-hard", None), ("research-level", None))
+    text = auto.caps_text("v28", 2.5, blocks)
+    low, high = tokens_of("v28", 2.0), tokens_of("v28", 2.5)
+    assert (low, high) == ("360,000", "450,000")
+    assert text.startswith(
+        f"Case caps: 2 easy or moderate with a hard cap of {low} completion tokens a leaf and 2 moderate-hard with a "
+        f"hard cap of {high}."
+    )
+    # hard leaves at the moderate-hard cap are counted with them
+    text = auto.caps_text("v28", 2.5, [*blocks, *cap_blocks(("hard", None))])
+    assert f"and 3 moderate-hard or hard with a hard cap of {high}." in text
+
+
+def test_a_class_without_a_leaf_is_not_named() -> None:
+    # the rules cap easy and moderate lower, but the trial holds none: one cap, and no "0 easy or moderate"
+    text = auto.caps_text("v28", 2.5, cap_blocks(("moderate-hard", None), ("moderate-hard", None)))
+    assert text.startswith("Case cap: all 2 leaves, each with a hard cap of 450,000 completion tokens.")
+    assert "easy" not in text and "moderate " not in text
+    only_low = auto.caps_text("v28", 2.5, cap_blocks(("easy", 2.0)))
+    assert only_low.startswith("Case cap: the leaf with a hard cap of 360,000 completion tokens.")
+    assert "moderate-hard" not in only_low
+    assert auto.caps_text("v28", 2.5, []) == ""
+
+
+def test_the_extension_past_the_cap_is_named_from_the_scaffold() -> None:
+    c = compute.leaf_cap("v28", 2.5)
+    assert c.ext_gpu_h is not None
+    text = auto.caps_text("v28", 2.5, cap_blocks(("easy", 2.0), ("moderate-hard", None)))
+    assert text.endswith(f" A leaf close to a full proof may go on past its cap, to {c.tokens(c.ext_gpu_h):,} in all.")
+    assert "go on past" not in auto.caps_text("v22", 2.5, cap_blocks(("moderate-hard", None)))  # v22 has none
+
+
+def test_a_minute_scaffold_keeps_its_caps_in_gpu_h() -> None:
+    assert compute.leaf_cap("v22", 2.5).tokens() is None
+    assert auto.caps_text("v22", 2.5, cap_blocks(("moderate-hard", None), ("hard", None))) == (
+        "Case cap: all 2 leaves, each with a hard 2.5 GPU-h cap."
+    )
+    assert auto.caps_text("v22", 2.5, cap_blocks(("easy", 2.0), ("moderate-hard", None))) == (
+        "Case caps: 1 easy or moderate with a hard 2.0 GPU-h per-leaf cap and 1 moderate-hard with a hard 2.5 GPU-h "
+        "cap."
+    )
+
+
+def test_the_written_plan_states_the_caps_its_blocks_apply(w: World) -> None:
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded()))) == 0
+    main = cast(Json, json.loads((w.out / "plans" / "t36-mh.json").read_text()))
+    caps = Counter(float(b.get("case_cap", main["case_cap"])["gpu_h"]) for b in main["blocks"])
+    assert set(caps) == {2.0, 2.5}
+    assert (
+        f"Case caps: {caps[2.0]} easy or moderate with a hard cap of {tokens_of(main['scaffold'], 2.0)} completion "
+        f"tokens a leaf and {caps[2.5]} moderate-hard with a hard cap of {tokens_of(main['scaffold'], 2.5)}."
+    ) in main["text"]
+    assert "GPU-h" not in main["text"]
+    cal = cast(Json, json.loads((w.out / "plans" / "t36.json").read_text()))
+    assert cal["scaffold"] == "v22" and " at 1.5 GPU-h, the control across trials." in cal["text"]

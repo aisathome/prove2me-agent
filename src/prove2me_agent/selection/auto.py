@@ -51,11 +51,12 @@ import os
 import re
 import shutil
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from prove2me_agent.runtime import compute
 from prove2me_agent.runtime.post.registry import Registry, leaf_id
 
 from . import catalog, choose, lean, rubric
@@ -798,12 +799,67 @@ def folders(inp: Inputs) -> tuple[str, str]:
     return f"{inp.folder_date}-t{inp.trial}", f"{inp.folder_date}-t{inp.trial}mh"
 
 
+def _class_groups(n: Mapping[tuple[str, float], int]) -> list[tuple[str, float, int]]:
+    """The leaves by class and cap as the text names them: (label, cap in GPU-h, leaves). Easy and moderate are one
+    group when they share a cap, and so are moderate-hard and hard; a class without a leaf is in no group."""
+    out: list[tuple[str, float, int]] = []
+    for pair in (EM, ("moderate-hard", "hard")):
+        held = sorted((k for k in n if k[0] in pair), key=lambda k: (pair.index(k[0]), k[1]))
+        caps = {cap for _, cap in held}
+        if len(caps) != 1:
+            out += [(cls, cap, n[cls, cap]) for cls, cap in held]
+            continue
+        both = pair == EM or {cls for cls, _ in held} == set(pair)
+        out.append((" or ".join(pair) if both else held[0][0], caps.pop(), sum(n[k] for k in held)))
+    return out
+
+
+def caps_text(name: str, plan_cap: float, blocks: Sequence[Mapping[str, Any]]) -> str:
+    """The case caps of a plan's leaves in a sentence, read from the plan's own blocks (a block's cap, else the
+    plan's) and worded in the unit scaffold `name` counts (`runtime/compute.py`): completion tokens under a token
+    scaffold, else GPU-h. One cap for every leaf is said once; caps that differ by class get a clause for each class
+    that has a leaf. The scaffold's extension past the cap, when it has one, is named after them."""
+    n: Counter[tuple[str, float]] = Counter()
+    for b in blocks:
+        cap = float(cast(Mapping[str, Any], b.get("case_cap") or {}).get("gpu_h", plan_cap))
+        for lid in b["leaves"]:
+            cls = str(cast(Mapping[str, Any], b.get("classes") or {}).get(lid))
+            # a class outside the four runs at the plan's cap, the moderate-hard one (`Rules.cap`)
+            n[cls if cls in (*EM, "hard") else "moderate-hard", cap] += 1
+    groups = _class_groups(n)
+    if not groups:
+        return ""
+    caps = {cap: compute.leaf_cap(name, cap) for _, cap, _ in groups}
+    tokens = all(c.tokens() is not None for c in caps.values())
+
+    def amount(gpu_h: float, c: compute.LeafCap) -> str:
+        return f"{c.tokens(gpu_h):,}" if tokens else compute.gpu_h_text(gpu_h)
+
+    total = sum(k for _, _, k in groups)
+    if len(caps) == 1:
+        (cap, c), leaves = next(iter(caps.items())), "the leaf" if total == 1 else f"all {total} leaves, each"
+        how = f"a hard cap of {amount(cap, c)} completion tokens" if tokens else f"a hard {amount(cap, c)} GPU-h cap"
+        text = f"Case cap: {leaves} with {how}."
+    else:
+        clauses = [
+            f"{k} {label} with a hard cap of {amount(cap, caps[cap])}" + ("" if i else " completion tokens a leaf")
+            if tokens
+            else f"{k} {label} with a hard {amount(cap, caps[cap])} GPU-h" + (" cap" if i else " per-leaf cap")
+            for i, (label, cap, k) in enumerate(groups)
+        ]
+        text = "Case caps: " + " and ".join(clauses) + "."
+    ext = sorted({amount(c.ext_gpu_h, c) for c in caps.values() if c.ext_gpu_h is not None})
+    if ext:
+        unit = "" if tokens else " GPU-h"
+        text += f" A leaf close to a full proof may go on past its cap, to {' or '.join(ext)}{unit} in all."
+    return text
+
+
 def plans(inp: Inputs, ch: Choice) -> dict[str, Json]:
     r = inp.rules
     lane_f, mh_f = folders(inp)
     base = dict(r.plan)
     blocks: list[Json] = []
-    n_em = 0
 
     def cap_of(cls: str) -> Json:
         return {"case_cap": {"gpu_h": r.cap(cls)}} if r.cap(cls) != r.plan_cap else {}
@@ -814,7 +870,6 @@ def plans(inp: Inputs, ch: Choice) -> dict[str, Json]:
         lid = inp.leaf(x["theorem_id"])
         orph = {"orphans": {lid: orphan_main(cast(Any, x["orphan_parents"]))}} if x["orphan"] else {}
         em = cls in EM
-        n_em += em
         blocks.append(
             {
                 "group": "open" if em else "open-hard",
@@ -832,7 +887,6 @@ def plans(inp: Inputs, ch: Choice) -> dict[str, Json]:
     for y in ch.retries:
         lid = str(y["leaf"])
         orph = {"orphans": {lid: orphan_main(y["orphan_parents"])}} if y["orphan"] else {}
-        n_em += y["class"] in EM
         blocks.append(
             {
                 "group": "open-hard",
@@ -860,14 +914,8 @@ def plans(inp: Inputs, ch: Choice) -> dict[str, Json]:
             f"catalog, filled easy first, then moderate, then moderate-hard"
             + (f", then hard ({ch.hard_chosen})" if ch.hard_chosen else "")
             + f", and {len(ch.retries)} leaves an earlier "
-            f"trial failed, still open, retried with carry in the continuation lane. Case caps: {n_em} easy or "
-            f"moderate at {r.cap('easy')} GPU-h, the others at {r.plan_cap} GPU-h"
-            + (
-                f" ({ch.hard_chosen} hard at {r.cap('hard')} GPU-h)"
-                if ch.hard_chosen and r.cap("hard") != r.plan_cap
-                else ""
-            )
-            + "."
+            f"trial failed, still open, retried with carry in the continuation lane. "
+            + caps_text(r.scaffold, r.plan_cap, blocks)
             + (f" Short of the rules' {r.new} new and {r.retries} retries: {sh['text']}." if sh else "")
         ),
         "_notes": [
@@ -892,7 +940,7 @@ def plans(inp: Inputs, ch: Choice) -> dict[str, Json]:
         "campaign_part": "calibration leaf",
         "text": (
             f"Trial {inp.trial} also runs the calibration leaf on scaffold {cal['scaffold']} at "
-            f"{cal['case_cap_gpu_h']} GPU-h, the control across trials."
+            f"{compute.cap_text(cal['scaffold'], cal['case_cap_gpu_h'])}, the control across trials."
         ),
         "_notes": [f"Selected by p2m-select auto under rules sha256 {r.sha256[:12]}."],
         "blocks": [
