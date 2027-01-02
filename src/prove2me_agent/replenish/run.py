@@ -38,6 +38,12 @@
    catalog records the snapshot (`catalog_store` in replenish.json, `catalog=<sha12> catalog_age_h=<n>` in the line;
    `-` when it fetched none).
 
+After each phase the run says one line of its memory, `replenish: mem phase=<name> rss_mb= hwm_mb= cg_anon_mb=
+cg_file_mb= cg_peak_mb=` (common/mem.py; the numbers that can be read, none off Linux): `trigger`, `catalog-fetch`,
+`selected`, `packed-screened`, `uploaded`, `posted`. The selection runs in the same process and says its own between
+`catalog-fetch` and `selected`, as `auto: mem ...` on stderr: `inputs`, `caches` (with the two cache files' sizes),
+`new-half`, `retries`, `root-written` (the cache save included).
+
 A bundle under BUNDLE_PREFIX that the store gives but that does not unpack (not gzip, cut short, not a tar) ends the
 run with `error`, naming its key: a content-addressed bundle that is damaged needs a look, it is not a gap to skip.
 
@@ -78,6 +84,7 @@ from pathlib import Path
 from types import EllipsisType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
+from prove2me_agent.common import mem
 from prove2me_agent.replenish import gw, trigger
 from prove2me_agent.replenish import policy as RP
 from prove2me_agent.runtime.post import campaign as C
@@ -123,6 +130,12 @@ class Blobs(Protocol):
     def get_or_none(self, key: str) -> bytes | None: ...
 
     def put_new(self, key: str, data: bytes) -> bool: ...
+
+
+class Store(Blobs, Protocol):
+    """The store a run opens: `Blobs`, and a read into a file for the catalog snapshot (`catalog_store.Reader`)."""
+
+    def get_file_or_none(self, key: str, path: Path) -> bool: ...
 
 
 class Stop(Exception):
@@ -180,7 +193,7 @@ class Args:
 @dataclass(frozen=True, kw_only=True)
 class Deps:
     api: gw.Api
-    store: Callable[[], Blobs]
+    store: Callable[[], Store]
     select: Callable[[list[str]], int]
     post: Callable[[PC.Options], int]
     now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC)
@@ -357,10 +370,16 @@ class Run:
             posts_24h=posts,
         )
         self.rep["trigger"] = self.trig.as_json()
+        self.mem("trigger")
         if a.trigger_only or self.trig.decision == "wait":
             note = " (trigger only)" if a.trigger_only else ""
             return self.trig.decision, self.trig.reason + note, None
         return self.select_and_post()
+
+    def mem(self, phase: str) -> None:
+        """`replenish: mem phase=<phase> ...` (common/mem.py): the process's memory after a phase of the run. The
+        selection's own phases are `auto: mem ...` lines, from the same process."""
+        mem.log(self.d.say, "replenish", phase)
 
     def read_tasks(self) -> None:
         tl = gw.tasks(self.d.api, self.now.strftime("%Y-%m-%dT%H:%M:%SZ"))
@@ -467,6 +486,7 @@ class Run:
         except (OSError, ValueError, ConfigError, StoreError, CS.CatalogStoreError) as e:
             shutil.rmtree(dest.parent, ignore_errors=True)
             raise Stop("error", f"the catalog from the store: {e}", f"t{n}") from None
+        self.mem("catalog-fetch")
         self.cat = got
         self.rep["catalog_store"] = got.record()
         (a.out / "catalog-pointer.json").write_text(json.dumps(got.pointer, indent=1, sort_keys=True) + "\n")
@@ -610,6 +630,7 @@ class Run:
         n = next_trial(self.camps, self.tasks)
         cid = f"t{n}"
         root = self.select(n)
+        self.mem("selected")
         plans = plans_of(root, cid)
         if not plans:  # a dry run without recorded rechecks: chosen, not written
             return "post", f"{cid} chosen (dry run, not rechecked; nothing written){self._short()}", cid
@@ -622,6 +643,7 @@ class Run:
         if hits:
             self.rep["post"]["personal_data"] = hits[:20]
             raise Stop("error", f"{cid}: the root holds what looks like personal data: {'; '.join(hits[:3])}", cid)
+        self.mem("packed-screened")
         self.post_tasks(root, cid, plans, dry=True)
         if self.a.dry_run:
             return "post", f"{cid} would be posted (dry run){self._short()}" + self._why(), cid
@@ -639,7 +661,9 @@ class Run:
             self.rep["post"]["taken"] = "by another poster"
             return "wait", f"trial {cid} was taken meanwhile; next run decides on fresh data", cid
         self.upload(key, data, cid, sha)
+        self.mem("uploaded")
         self.post_tasks(root, cid, plans, fresh=True)
+        self.mem("posted")
         return "post", f"{cid} posted{self._short()}" + self._why(), cid
 
     def _why(self) -> str:

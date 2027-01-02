@@ -23,7 +23,9 @@ pointer therefore always finds its tarballs.
 sha256, and unpacks it into a new folder: regular files and directories only, relative paths without `..`, at most
 `MAX_UNPACKED_BYTES` and `MAX_FILES`; the inputs tarball the same way, into a folder of its own, and only at the
 paths above. Anything else is a `CatalogStoreError`: a missing pointer, a mismatch or an unsafe archive is never read
-as a catalog.
+as a catalog. A tarball is never held in memory, packed or unpacked: the store writes it to a file beside the folder
+it unpacks into (removed afterwards), and it is hashed, measured, checked and unpacked from that file a piece at a
+time, so a fetch costs the reader's memory little whatever the snapshot's size.
 
 The store is the runtime's (`runtime.store.open_store`: P2M_S3_BUCKET and P2M_S3_REGION, or P2M_S3_DIR); this module
 takes it as an argument and imports nothing of the harness.
@@ -31,17 +33,21 @@ takes it as an argument and imports nothing of the harness.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import gzip
 import hashlib
 import io
 import json
+import os
 import re
+import shutil
 import tarfile
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import IO, Any, Protocol, cast
 
 Json = dict[str, Any]
 POINTER_SCHEMA = "p2m-catalog-pointer/1"
@@ -62,6 +68,7 @@ MAX_UNPACKED_BYTES = 1 << 30
 MAX_FILES = 20_000
 MAX_SOURCE = 200
 HEX = re.compile(r"[0-9a-f]{64}")
+CHUNK = 1 << 20  # a tarball is read, hashed and unpacked this many bytes at a time
 TIME = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -71,6 +78,10 @@ class CatalogStoreError(Exception):
 
 class Reader(Protocol):
     def get_or_none(self, key: str) -> bytes | None: ...
+
+    def get_file_or_none(self, key: str, path: Path) -> bool:
+        """The object into the file `path`, without holding it in memory; False when there is none."""
+        ...
 
 
 class Writer(Reader, Protocol):
@@ -414,34 +425,64 @@ def unpack(
     """A snapshot into the new folder `dest`: regular files and directories only, relative paths without `.`, `..`
     or backslashes, no name twice, at most `max_bytes` unpacked and `max_files` files, and a layout `layout` takes
     when it is given. Every member is checked before anything is written. Returns the files' paths."""
+    return _unpack(lambda: io.BytesIO(data), dest, max_bytes, max_files, layout)
+
+
+def unpack_file(
+    path: Path,
+    dest: Path,
+    max_bytes: int = MAX_UNPACKED_BYTES,
+    max_files: int = MAX_FILES,
+    layout: Callable[[list[str], list[str]], None] | None = None,
+) -> list[str]:
+    """`unpack`, of the snapshot in the file `path`."""
+    return _unpack(lambda: path.open("rb"), dest, max_bytes, max_files, layout)
+
+
+def _unpack(
+    source: Callable[[], IO[bytes]],
+    dest: Path,
+    max_bytes: int,
+    max_files: int,
+    layout: Callable[[list[str], list[str]], None] | None,
+) -> list[str]:
+    """`unpack`, of the archive `source` opens (twice: once to measure it, once to read it), CHUNK bytes at a time:
+    neither the archive nor a member is ever whole in memory."""
+    total = 0
     try:
-        with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
-            tar = gz.read(max_bytes + 1)
+        with source() as raw, gzip.GzipFile(fileobj=raw) as gz:  # all of it, or up to one byte over the limit
+            while total <= max_bytes:
+                chunk = gz.read(min(CHUNK, max_bytes + 1 - total))
+                if not chunk:
+                    break
+                total += len(chunk)
     except (OSError, EOFError) as e:
         raise CatalogStoreError(f"not a gzip archive ({e})") from None
-    if len(tar) > max_bytes:
+    if total > max_bytes:
         raise CatalogStoreError(f"the archive unpacks to more than {max_bytes} bytes")
-    try:
-        with tarfile.open(fileobj=io.BytesIO(tar), mode="r:") as tf:
+    with contextlib.ExitStack() as stack:
+        try:
+            tf = stack.enter_context(tarfile.open(fileobj=stack.enter_context(source()), mode="r:gz"))
             members = tf.getmembers()
-    except tarfile.TarError as e:
-        raise CatalogStoreError(f"not a tar archive ({e})") from None
-    files = _checked(members, max_bytes, max_files)
-    if layout is not None:
-        layout([m.name for m in members], [m.name for m in files])
-    try:
-        dest.mkdir(parents=True)
-        with tarfile.open(fileobj=io.BytesIO(tar), mode="r:") as tf:
-            for m in tf.getmembers():
+        except tarfile.TarError as e:
+            raise CatalogStoreError(f"not a tar archive ({e})") from None
+        files = _checked(members, max_bytes, max_files)
+        if layout is not None:
+            layout([m.name for m in members], [m.name for m in files])
+        try:
+            dest.mkdir(parents=True)
+            for m in members:  # the members checked, from the archive they were read from
                 if m.isdir():
                     (dest / m.name).mkdir(parents=True, exist_ok=True)
                     continue
                 f = dest / m.name
                 f.parent.mkdir(parents=True, exist_ok=True)
                 src = tf.extractfile(m)
-                f.write_bytes(src.read() if src else b"")
-    except (OSError, tarfile.TarError) as e:  # a file where a later path needs a folder, say
-        raise CatalogStoreError(f"the archive could not be unpacked ({type(e).__name__}: {e})") from None
+                with f.open("wb") as out:
+                    if src is not None:
+                        shutil.copyfileobj(src, out, CHUNK)
+        except (OSError, EOFError, tarfile.TarError) as e:  # a file where a later path needs a folder, say
+            raise CatalogStoreError(f"the archive could not be unpacked ({type(e).__name__}: {e})") from None
     return [m.name for m in files]
 
 
@@ -516,16 +557,40 @@ def age_hours(ptr: Json, now: dt.datetime) -> float:
     return round(max(0.0, (now - published).total_seconds() / 3600), 1)
 
 
-def _object(st: Reader, x: Json) -> bytes:
-    """The tarball `x` (the pointer, or its `inputs`) names, once its size and sha256 are the pointer's."""
-    data = st.get_or_none(str(x["key"]))
-    if data is None:
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(CHUNK):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _object(st: Reader, x: Json, path: Path) -> None:
+    """The tarball `x` (the pointer, or its `inputs`) names, into the file `path`, once its size and sha256 are the
+    pointer's. It goes from the store to the file and is hashed from the file, never whole in memory."""
+    if not st.get_file_or_none(str(x["key"]), path):
         raise CatalogStoreError(f"{x['key']}: named by {POINTER_KEY} but not in the store")
-    if len(data) != x["bytes"]:
-        raise CatalogStoreError(f"{x['key']}: {len(data)} bytes, the pointer says {x['bytes']}")
-    if hashlib.sha256(data).hexdigest() != x["sha256"]:
+    size = path.stat().st_size
+    if size != x["bytes"]:
+        raise CatalogStoreError(f"{x['key']}: {size} bytes, the pointer says {x['bytes']}")
+    if _sha256_file(path) != x["sha256"]:
         raise CatalogStoreError(f"{x['key']}: its sha256 is not the pointer's")
-    return data
+
+
+def _unpacked(
+    st: Reader, x: Json, dest: Path, layout: Callable[[list[str], list[str]], None] | None = None
+) -> list[str]:
+    """The tarball `x` names, checked (`_object`) and unpacked into the new folder `dest` (`unpack_file`); its files'
+    paths. The tarball is a file beside `dest` meanwhile, removed whatever happens."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=f".{dest.name}-", suffix=".tar.gz.part", dir=dest.parent)
+    os.close(fd)
+    path = Path(name)
+    try:
+        _object(st, x, path)
+        return unpack_file(path, dest, MAX_UNPACKED_BYTES, MAX_FILES, layout)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def fetch(st: Reader, dest: Path, now: dt.datetime, inputs_dest: Path | None = None) -> Fetched:
@@ -536,13 +601,13 @@ def fetch(st: Reader, dest: Path, now: dt.datetime, inputs_dest: Path | None = N
     if raw is None:
         raise CatalogStoreError(f"no {POINTER_KEY} in the store: publish one with p2m-select catalog-publish")
     ptr = check_pointer(raw)
-    got = unpack(_object(st, ptr), dest)
+    got = _unpacked(st, ptr, dest)
     if len(got) != ptr["files"]:
         raise CatalogStoreError(f"{ptr['key']}: {len(got)} files, the pointer says {ptr['files']}")
     inp = cast(Json | None, ptr.get("inputs"))
     if inp is None or inputs_dest is None:
         return Fetched(dest, ptr, age_hours(ptr, now))
-    names = unpack(_object(st, inp), inputs_dest, layout=check_input_layout)
+    names = _unpacked(st, inp, inputs_dest, layout=check_input_layout)
     if len(names) != inp["files"]:
         raise CatalogStoreError(f"{inp['key']}: {len(names)} files, the pointer says {inp['files']}")
     if parts_of(names) != inp["parts"]:

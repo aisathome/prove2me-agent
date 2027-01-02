@@ -319,6 +319,7 @@ src/prove2me_agent/replenish/
 src/prove2me_agent/common/
   prove2me.py   the prove2me client the selection and the submit task share (two retry policies)
   pii.py        the personal-data filter (the selection's texts, a task's prompt and definitions)
+  mem.py        one line of the process's memory at a phase boundary (the replenisher's run)
 ```
 
 ## License

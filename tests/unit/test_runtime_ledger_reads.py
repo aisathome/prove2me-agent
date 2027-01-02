@@ -125,6 +125,9 @@ class FakeS3(S.S3Store):
             return LISTING.format("".join(f"<Contents><Key>{k}</Key></Contents>" for k in self.listed)).encode()
         if isinstance(self.answer, str):
             raise StoreError(f"{method} {key}: {self.answer}")
+        if out is not None:  # the harness's streamed GET: into the file, nothing returned
+            out.write_bytes(self.answer)
+            return b""
         return self.answer
 
 
@@ -161,6 +164,50 @@ def test_s3_a_key_written_between_the_read_and_the_listing_is_read_again() -> No
 
     st = Late(b"data", listed=["k"])
     assert st.get_or_none("k") == b"data" and st.sent == ["get", "list", "get"]
+
+
+def test_s3_reads_into_a_file_as_it_reads_into_memory(tmp_path: Path) -> None:
+    """`get_file_or_none` is `get_or_none` with the object in a file: the same answers, and no file left behind by a
+    read that found nothing or failed."""
+    f = tmp_path / "object"
+    st = FakeS3(b"data")
+    assert st.get_file_or_none("k", f) is True and f.read_bytes() == b"data" and st.sent == ["get"]
+    f.write_bytes(b"left by an earlier try")
+    st = FakeS3("HTTP 404 NoSuchKey The specified key does not exist.")
+    assert st.get_file_or_none("k", f) is False and st.sent == ["get"]
+    denied = "HTTP 403 AccessDenied Access Denied"
+    st = FakeS3(denied, listed=["k2", "kk"])
+    assert st.get_file_or_none("k", f) is False and st.sent == ["get", "list"]
+    for store in (FakeS3(denied, listed=["k", "k2"]), FakeS3(denied), FakeS3("HTTP 503 SlowDown", listed=[])):
+        f.write_bytes(b"half an object")
+        with pytest.raises(StoreError):
+            store.get_file_or_none("k", f)
+        assert not f.exists()  # what a failed read left is removed
+
+    class Late(FakeS3):
+        """The first GET is refused (the key is not there yet); the key is listed, and the second GET has it."""
+
+        def get_file(self, key: str, path: Path) -> None:
+            if "get" not in self.sent:
+                self.sent.append("get")
+                raise StoreError(f"GET {key}: HTTP 403 AccessDenied Access Denied")
+            super().get_file(key, path)
+
+    late = Late(b"data", listed=["k"])
+    assert late.get_file_or_none("k", f) is True and f.read_bytes() == b"data" and late.sent == ["get", "list", "get"]
+
+
+def test_the_folder_store_reads_into_a_file(tmp_path: Path) -> None:
+    st = S.DirStore(tmp_path / "store")
+    st.put("a/b", b"data")
+    f = tmp_path / "object"
+    assert st.get_file_or_none("a/b", f) is True and f.read_bytes() == b"data"
+    assert st.get_file_or_none("a/none", tmp_path / "x") is False and not (tmp_path / "x").exists()
+    assert st.get_file_or_none("a/b/c", tmp_path / "x") is False  # a file where the key has a folder
+    with pytest.raises(StoreError, match="bad key"):
+        st.get_file_or_none("../x", tmp_path / "x")
+    with pytest.raises(FileNotFoundError):  # a file that cannot be written is not a missing key
+        st.get_file_or_none("a/b", tmp_path / "no-folder" / "x")
 
 
 def test_s3_any_other_failure_of_a_read_raises() -> None:

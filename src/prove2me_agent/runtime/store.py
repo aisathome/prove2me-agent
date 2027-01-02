@@ -18,7 +18,8 @@ the instance role's credentials); this module gives the layout and the keys.
 The hole ledger's write-once objects (`holes/ledger.py`) are written with `put_new`, which both stores here add to
 the harness's: S3's conditional put (`If-None-Match: *`), a folder's exclusive create. Its reads use `get_or_none`,
 one GET where S3 names the missing key (404 NoSuchKey); a role that may only list by prefix reads a missing key as
-403, as it reads a refusal, so there a listing says which of the two it was.
+403, as it reads a refusal, so there a listing says which of the two it was. `get_file_or_none` is the same read
+into a file (the harness's `get_file`), for an object too large to hold in memory.
 
 The store's address is configuration: P2M_S3_BUCKET and P2M_S3_REGION (config part "store"), P2M_S3_ENDPOINT, or
 P2M_S3_DIR, a directory that stands in for the bucket (dry runs). The local layout is under P2M_WORK: `raw/` (the
@@ -83,6 +84,29 @@ class S3Store(HA.S3Store):
             return None
         return self.get(key)
 
+    def get_file_or_none(self, key: str, path: Path) -> bool:
+        """`get_or_none`, with the object written to the file `path` as it arrives (the harness's `get_file`), so an
+        object of any size costs no memory: True when it is there, False for a missing key. A file a refused or
+        failed read left is removed."""
+        try:
+            try:
+                self.get_file(key, path)
+                return True
+            except StoreError as e:
+                said = str(e)
+                if said.startswith(f"GET {key}: HTTP 404 NoSuchKey"):
+                    return False
+                if not said.startswith((f"GET {key}: HTTP 403", f"GET {key}: HTTP 404")):
+                    raise
+            if key not in self.list(key):
+                return False
+            self.get_file(key, path)
+            return True
+        except BaseException:
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+            raise
+
     def put_new(self, key: str, data: bytes) -> bool:
         """PUT with `If-None-Match: *`: S3 writes the object only if there is none (412 when there is: False). A PUT
         that reached S3 but whose answer was lost is retried by the harness and then meets its own object: False too,
@@ -118,6 +142,16 @@ class DirStore(K.DirStore):
             return self._file(key).read_bytes()
         except (FileNotFoundError, NotADirectoryError):  # no such file, or a file where the key has a folder
             return None
+
+    def get_file_or_none(self, key: str, path: Path) -> bool:
+        self.calls.append(("get", key))
+        try:
+            src = self._file(key).open("rb")
+        except (FileNotFoundError, NotADirectoryError):  # as get_or_none
+            return False
+        with src, path.open("wb") as out:  # a file that cannot be written is the caller's error, not a missing key
+            shutil.copyfileobj(src, out, 1 << 20)
+        return True
 
     def put_new(self, key: str, data: bytes) -> bool:
         self.calls.append(("put_new", key))

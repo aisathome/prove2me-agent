@@ -47,6 +47,7 @@ class FakeS3(S.S3Store):
         super().__init__("example-bucket", "xx-north-1")
         self.objects: dict[str, bytes] = {}
         self.log: list[tuple[str, str, dict[str, str]]] = []
+        self.to_file: list[str] = []  # the keys read into a file
 
     def _request(
         self,
@@ -67,6 +68,10 @@ class FakeS3(S.S3Store):
         if method == "GET":
             if key not in self.objects:
                 raise StoreError(f"GET {key}: HTTP 404 NoSuchKey")
+            if out is not None:  # the harness's streamed GET: into the file, nothing returned
+                out.write_bytes(self.objects[key])
+                self.to_file.append(key)
+                return b""
             return self.objects[key]
         raise AssertionError((method, key))
 
@@ -240,6 +245,94 @@ def test_a_published_catalog_reads_back_the_same(w: World, tmp_path: Path) -> No
         }
 
 
+def leftovers(folder: Path) -> list[str]:
+    """The downloads a fetch left beside the folders it unpacked into (none, whatever happened)."""
+    return sorted(p.name for p in folder.rglob("*.part"))
+
+
+def test_a_tarball_goes_from_the_store_to_a_file_never_into_memory(w: World, tmp_path: Path) -> None:
+    """The fetch asks the store for the pointer's bytes only: each tarball is read into a file beside the folder it
+    unpacks into, hashed and unpacked from there in pieces, and the file is removed."""
+
+    class Dir(DirStore):
+        def get_or_none(self, key: str) -> bytes | None:
+            assert key == CS.POINTER_KEY, f"{key} was read into memory"
+            return super().get_or_none(key)
+
+    class S3(FakeS3):
+        def get(self, key: str) -> bytes:
+            assert key == CS.POINTER_KEY, f"{key} was read into memory"
+            return super().get(key)
+
+    for st in (S3(), Dir(tmp_path / "store")):
+        inputs = CS.packed_inputs(b"", None, ["t1"])
+        ptr = CS.publish(st, CS.packed(w.catalog), None, PUBLISHED, None, lambda _m: None, inputs)
+        out = tmp_path / type(st).__name__
+        got = CS.fetch(st, out / "catalog", T0, out / "inputs")
+        assert CS.files_of(out / "catalog") == CS.files_of(w.catalog)
+        assert got.inputs == out / "inputs" and (out / "inputs" / CS.TAKEN_SEED).read_bytes() == CS.seed_bytes(["t1"])
+        assert sorted(p.name for p in out.iterdir()) == ["catalog", "inputs"] and leftovers(tmp_path) == []
+        if isinstance(st, FakeS3):
+            assert st.to_file == [ptr["key"], ptr["inputs"]["key"]]
+
+
+def test_a_snapshot_is_unpacked_a_piece_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Members larger than a piece, and the size limit met exactly, through both forms of unpack."""
+    monkeypatch.setattr(CS, "CHUNK", 7)
+    body = bytes(range(256)) * 3
+    data = tar_of([reg("rows/a", body), ("rows/deep", tarfile.DIRTYPE, "", b""), reg("rows/deep/b", b""), reg("c")])
+    size = len(gzip.decompress(data))
+    f = tmp_path / "snapshot.tar.gz"
+    f.write_bytes(data)
+    for n, names in enumerate((CS.unpack(data, tmp_path / "a", size), CS.unpack_file(f, tmp_path / "b", size))):
+        dest = tmp_path / "ab"[n]
+        assert names == ["rows/a", "rows/deep/b", "c"]
+        assert (dest / "rows" / "a").read_bytes() == body and (dest / "rows" / "deep" / "b").read_bytes() == b""
+        assert (dest / "c").read_bytes() == b"x"
+    with pytest.raises(CS.CatalogStoreError, match=f"unpacks to more than {size - 1} bytes"):
+        CS.unpack_file(f, tmp_path / "over", size - 1)
+    assert not (tmp_path / "over").exists()
+
+
+def test_a_fetched_tarball_meets_the_same_checks(w: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tarball the pointer names truly (its size and sha256) is still refused when it is unsafe, too large or holds
+    too many files, and a fetch that is refused leaves neither a folder nor its download."""
+    st, out = DirStore(tmp_path / "store"), tmp_path / "out"
+
+    def point_at(data: bytes) -> None:
+        sha = hashlib.sha256(data).hexdigest()
+        st.put(CS.tar_key(sha), data)
+        ptr = {"schema": CS.POINTER_SCHEMA, "sha256": sha, "key": CS.tar_key(sha), "bytes": len(data), "files": 1}
+        st.put(CS.POINTER_KEY, json.dumps({**ptr, "published_at": PUBLISHED}).encode())
+
+    for n, (members, said) in enumerate(
+        (
+            ([reg("rows/../../x")], "unsafe path"),
+            ([("rows/link", tarfile.SYMTYPE, "/etc/passwd", b"")], "not a regular file"),
+            ([reg("meta.json"), reg("meta.json")], "in the archive twice"),
+        )
+    ):
+        point_at(tar_of(members))
+        with pytest.raises(CS.CatalogStoreError, match=said):
+            CS.fetch(st, out / f"bad{n}" / "catalog", T0)
+        assert list((out / f"bad{n}").iterdir()) == []
+    point_at(b"not gzip at all")
+    with pytest.raises(CS.CatalogStoreError, match="not a gzip archive"):
+        CS.fetch(st, out / "plain" / "catalog", T0)
+    point_at(gzip.compress(b"gzip, but no tar inside" * 40, mtime=0))
+    with pytest.raises(CS.CatalogStoreError, match="not a tar archive"):
+        CS.fetch(st, out / "notar" / "catalog", T0)
+    point_at(tar_of([reg("rows/big", b"\0" * 100_000)]))
+    monkeypatch.setattr(CS, "MAX_UNPACKED_BYTES", 50_000)
+    monkeypatch.setattr(CS, "MAX_FILES", 4)
+    with pytest.raises(CS.CatalogStoreError, match="unpacks to more than 50000 bytes"):
+        CS.fetch(st, out / "big" / "catalog", T0)
+    point_at(tar_of([reg(f"f{i}") for i in range(5)]))
+    with pytest.raises(CS.CatalogStoreError, match="holds 5 files, over 4"):
+        CS.fetch(st, out / "many" / "catalog", T0)
+    assert leftovers(tmp_path) == [] and not list(out.glob("*/catalog"))
+
+
 def test_a_missing_pointer_or_tarball_is_a_loud_failure(w: World, tmp_path: Path) -> None:
     st = DirStore(tmp_path / "store")
     with pytest.raises(CS.CatalogStoreError, match=r"no catalog/latest\.json in the store"):
@@ -248,7 +341,7 @@ def test_a_missing_pointer_or_tarball_is_a_loud_failure(w: World, tmp_path: Path
     (st.root / ptr["key"]).unlink()
     with pytest.raises(CS.CatalogStoreError, match=r"named by catalog/latest\.json but not in the store"):
         CS.fetch(st, tmp_path / "b", T0)
-    assert not (tmp_path / "a").exists() and not (tmp_path / "b").exists()
+    assert not (tmp_path / "a").exists() and not (tmp_path / "b").exists() and leftovers(tmp_path) == []
 
 
 def test_a_tarball_that_is_not_the_pointers_is_refused(w: World, tmp_path: Path) -> None:
@@ -277,6 +370,7 @@ def test_a_tarball_that_is_not_the_pointers_is_refused(w: World, tmp_path: Path)
     st.put("catalog/latest.json", b"[1]")
     with pytest.raises(CS.CatalogStoreError, match="not an object"):
         CS.fetch(st, tmp_path / "d", T0)
+    assert leftovers(tmp_path) == []  # a refused download is removed, like one that was unpacked
 
 
 Member = tuple[str, bytes, str, bytes]  # name, type, link target, data
@@ -316,6 +410,9 @@ def test_an_unsafe_archive_is_refused_before_anything_is_written(
 ) -> None:
     with pytest.raises(CS.CatalogStoreError, match=said):
         CS.unpack(tar_of(members), tmp_path / "x")
+    (tmp_path / "snapshot.tar.gz").write_bytes(tar_of(members))
+    with pytest.raises(CS.CatalogStoreError, match=said):  # and from a file, as a fetch unpacks it
+        CS.unpack_file(tmp_path / "snapshot.tar.gz", tmp_path / "x")
     assert not (tmp_path / "x").exists()
 
 
@@ -412,6 +509,35 @@ def test_a_run_selects_from_the_stores_catalog_and_records_it(env: Env) -> None:
     assert auto_json["catalog_store"] == rep["catalog_store"]  # the selection records the same snapshot
     assert not [d for d in run.glob("catalog-*") if d.is_dir()]  # the fetched folder is gone once auto read it
     assert json.loads((run / "catalog-pointer.json").read_text()) == ptr
+
+
+@pytest.mark.skipif(not Path("/proc/self/status").is_file(), reason="the memory line reads /proc")
+def test_a_run_says_its_memory_after_each_phase(env: Env, capsys: pytest.CaptureFixture[str]) -> None:
+    publish_to(env.store, env.w.catalog)
+    cache = env.w.tmp / "cache"
+    cache.mkdir()
+    code, rep = env.run(catalog=None, catalog_from_store=True, cache=cache)
+    assert code == 0 and rep["decision"] == "post", rep
+
+    def phases(lines: list[str], who: str) -> list[str]:
+        mine = [ln for ln in lines if ln.startswith(f"{who}: mem phase=")]
+        assert all(" rss_mb=" in ln and " hwm_mb=" in ln for ln in mine), mine
+        return [ln.split()[2].removeprefix("phase=") for ln in mine]
+
+    assert phases(env.lines, "replenish") == [
+        "trigger",
+        "catalog-fetch",
+        "selected",
+        "packed-screened",
+        "uploaded",
+        "posted",
+    ]
+    err = capsys.readouterr().err.splitlines()
+    assert phases(err, "auto") == ["inputs", "caches", "new-half", "retries", "root-written"]
+    caches = next(ln for ln in err if ln.startswith("auto: mem phase=caches "))
+    assert " lookup_cache_bytes=" not in caches  # no cache file yet: no size to say
+    code, rep = env.run(trigger_only=True)  # a run that only decides says the one line
+    assert code == 0 and phases(env.lines, "replenish")[6:] == ["trigger"]
 
 
 def test_a_run_with_no_snapshot_or_a_bad_one_is_an_error(env: Env) -> None:

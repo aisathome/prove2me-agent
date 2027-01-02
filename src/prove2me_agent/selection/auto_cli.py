@@ -52,6 +52,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
+from prove2me_agent.common import mem
 from prove2me_agent.runtime.leanenv import environment
 from prove2me_agent.runtime.post.registry import Registry, RegistryError
 
@@ -60,6 +61,7 @@ from . import catalog_store as CS
 from . import taken as T
 from .autorules import Rules, RulesError
 from .autorules import load as load_rules
+from .cache import FILE as CACHE_FILE
 from .cache import Cache
 from .config import Config
 from .recheck import Checker, Live, Recorded, Unchecked
@@ -67,12 +69,18 @@ from .shapes import Defs, Readings
 from .store import read_json, utcnow, write_json
 
 EXIT_SHORT = 3
+DEFS_FILE = "definitions.json.gz"  # the definitions, in the state folder and the cache folder
 COMMANDS = ("auto", "fetch-tasks", "fetch-campaigns", "export-taken", "catalog-publish", "writeback")
 Json = dict[str, Any]
 
 
 def _say(m: str) -> None:
     print(m, file=sys.stderr, flush=True)
+
+
+def _mem(phase: str, **extra: int | str | None) -> None:
+    """`auto: mem phase=<phase> ...` on stderr (common/mem.py): the process's memory after a phase of the run."""
+    mem.log(_say, "auto", phase, extra)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -184,7 +192,7 @@ def _defs(a: argparse.Namespace) -> Defs:
     out: Defs = {}
     for d in (a.state, a.cache):
         if d is not None:
-            out.update(read_json(d / "definitions.json.gz", {}) or {})
+            out.update(read_json(d / DEFS_FILE, {}) or {})
     return out
 
 
@@ -445,6 +453,7 @@ def cmd_auto(a: argparse.Namespace) -> int:
             got = CS.fetch(_open_store(), Path(t) / "catalog", _now(a), Path(t) / "inputs")
         except _store_errors() as e:
             raise SystemExit(f"auto: the catalog from the store: {type(e).__name__}: {e}") from None
+        _mem("catalog-fetch")
         when = got.pointer["published_at"]
         _say(f"auto: catalog sha256-{got.label} from the store, published {when} ({got.age_h:g} h ago)")
         a.catalog = got.folder
@@ -482,8 +491,14 @@ def _auto(a: argparse.Namespace, from_store: Json | None) -> int:
             "auto: give --registry (leaves.jsonl): the plans name the retries and the calibration leaf by it"
         )
     inp, _state_taken, task_leaves = load_inputs(a, rules)
+    _mem("inputs")
     defs = _defs(a)
     cache = Cache.load(a.cache, rules.rule) if a.cache is not None else Cache(rules.rule)
+    _mem(
+        "caches",
+        lookup_cache_bytes=mem.size(a.cache / CACHE_FILE) if a.cache is not None else None,
+        definitions_bytes=mem.size(a.cache / DEFS_FILE) if a.cache is not None else None,
+    )
     checker = _checker(a, rules, defs, auto.readings_by_name(inp.entries), cache)
     trials = auto.counted_trials(task_leaves, rules.retry["first_trial"])
     runs = failed_pool.leaf_runs(inp.tasks, trials) if trials else []
@@ -492,7 +507,9 @@ def _auto(a: argparse.Namespace, from_store: Json | None) -> int:
     prog = retry.progress(inp.tasks, [o["leaf"] for o in order])
     ch = auto.Choice()
     auto.choose_new(inp, pool, checker, ch)
+    _mem("new-half")
     auto.choose_retries(inp, order, prog, checker, ch)
+    _mem("retries")
     mode = "recorded" if a.recheck_from else "dry run (not rechecked)" if a.dry_run else "live"
     rep = auto.report(inp, pool, ch, order, out, checker.requests, mode)
     if from_store is not None:
@@ -522,8 +539,10 @@ def _auto(a: argparse.Namespace, from_store: Json | None) -> int:
     def seal(tmp: Path, files: list[str]) -> None:
         """Before the root is renamed into place: the caches, then its record (`auto.json`), inside it."""
         if a.cache is not None and not a.recheck_from:
-            cache.save()
-            write_json(a.cache / "definitions.json.gz", {k: v for k, v in defs.items() if v}, indent=None)
+            # pruned at the earlier of the run's clock and the wall clock (the lookups stamp and age by the wall
+            # clock; a replay's --now may be either side of it): an entry dropped here is expired by both
+            cache.save(prune_at=min(inp.now[:19], utcnow()))
+            write_json(a.cache / DEFS_FILE, {k: v for k, v in defs.items() if v}, indent=None)
         write_json(tmp / "auto.json", {**rep, "decision": "written", "files": files})
 
     try:
@@ -533,6 +552,7 @@ def _auto(a: argparse.Namespace, from_store: Json | None) -> int:
         rep["reason"] = str(e)
         write_json(a.out / "auto.json", rep)
         raise SystemExit(f"auto: the root could not be written: {e}") from None
+    _mem("root-written")
     note = f" (short: {sh['text']})" if sh is not None else ""
     print(
         f"auto: trial t{inp.trial}: {len(ch.new)} new + {len(ch.retries)} retries{note}; {len(files)} files in {a.out}"
