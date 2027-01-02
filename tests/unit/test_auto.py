@@ -1451,11 +1451,12 @@ def test_without_the_flag_no_hard_leaf_is_taken_and_the_record_is_as_before(w: W
 # ---------------------------------------------------------------------- the plan text's case caps (`caps_text`)
 
 
-def cap_blocks(*leaves: tuple[str, float | None]) -> list[Json]:
-    """A plan's blocks, one a leaf: its class and its block cap in GPU-h (None: the plan's)."""
+def cap_blocks(*leaves: tuple[str, float | None], first: int = 0) -> list[Json]:
+    """A plan's blocks, one a leaf: its class and its block cap in GPU-h (None: the plan's). The leaves are numbered
+    from `first`, so that blocks of two calls name different leaves."""
     return [
         {"leaves": [f"p2m-{i:06x}"], "classes": {f"p2m-{i:06x}": cls}, **({"case_cap": {"gpu_h": cap}} if cap else {})}
-        for i, (cls, cap) in enumerate(leaves)
+        for i, (cls, cap) in enumerate(leaves, first)
     ]
 
 
@@ -1485,7 +1486,9 @@ def test_caps_that_differ_by_class_get_a_clause_each() -> None:
         f"hard cap of {high}."
     )
     # hard leaves at the moderate-hard cap are counted with them
-    text = auto.caps_text("v28", 2.5, [*blocks, *cap_blocks(("hard", None))])
+    more = [*blocks, *cap_blocks(("hard", None), first=len(blocks))]
+    assert len({lid for b in more for lid in b["leaves"]}) == 5
+    text = auto.caps_text("v28", 2.5, more)
     assert f"and 3 moderate-hard or hard with a hard cap of {high}." in text
 
 
