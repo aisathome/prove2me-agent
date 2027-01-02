@@ -347,6 +347,53 @@ def provenance_problems(pol: Policy, settings: Json, root: Path | None) -> list[
     return bad
 
 
+def selection_problems(plan: Json, pol: Policy, root: Path | None) -> list[str]:
+    """Where a new leaf's class in the plan is not the one its trial selection's saved reading gives: the rubric's
+    class of the reading's signals; a hard one also only under rules with `hard_fallback` and of the grade "hard"
+    (what the selection takes). The plan's label alone is not trusted: a hard leaf labelled moderate-hard would get
+    past the rules' hard check. The retries' classes come from earlier selections and are not checked here."""
+    from prove2me_agent.selection import rubric
+    from prove2me_agent.selection.trialtools.catalog_read import grade
+
+    if root is None or is_calibration(plan):
+        return []
+    bad: list[str] = []
+    saved: dict[str, dict[str, Json] | None] = {}
+    for b in blocks(plan):
+        if b.get("lane") not in ("default", "hard"):
+            continue
+        sel = str(b.get("selection") or "")
+        if sel not in saved:
+            try:
+                d: Any = json.loads((root / "raw" / sel / "selection.json").read_text(encoding="utf-8"))
+                xs = cast(list[Any], cast(Json, d).get("leaves") or [])
+                saved[sel] = {
+                    str(cast(Json, x)["leaf_id"]): cast(Json, x) for x in xs if isinstance(x, dict) and "leaf_id" in x
+                }
+            except (OSError, ValueError, TypeError, AttributeError):
+                saved[sel] = None
+        by_leaf = saved[sel]
+        raw_classes = b.get("classes")
+        classes = cast(Mapping[str, Any], raw_classes if isinstance(raw_classes, Mapping) else {})
+        for leaf in leaves(b):
+            x = by_leaf.get(leaf) if by_leaf is not None else None
+            rd: Any = x.get("reading") if x is not None else None
+            signals: Any = cast(Json, rd).get("signals") if isinstance(rd, dict) else None
+            if not isinstance(signals, list):
+                bad.append(f"{leaf}: no saved reading in selection {sel!r}")
+                continue
+            try:
+                want = rubric.classify(cast(list[str], signals))
+            except ValueError:
+                bad.append(f"{leaf}: its saved reading in {sel!r} has no class")
+                continue
+            if classes.get(leaf) != want:
+                bad.append(f"{leaf}: class {classes.get(leaf)!r} in the plan, its saved reading's is {want!r}")
+            elif want == "hard" and not (pol.rules.hard_fallback and grade(cast(list[str], signals)) == "hard"):
+                bad.append(f"{leaf}: a new hard leaf the policy's rules do not take")
+    return bad
+
+
 def apply(
     policy_file: Path,
     plan: Json,
@@ -371,7 +418,8 @@ def apply(
         d = cast(Json, json.loads(settings_file.read_text(encoding="utf-8")))
     except (OSError, ValueError) as e:
         raise PolicyError(f"{settings_file.name}: {e}") from None
-    bad = plan_problems(plan, pol, kind) + provenance_problems(pol, d, root or settings_file.parent.parent)
+    where = root or settings_file.parent.parent
+    bad = plan_problems(plan, pol, kind) + provenance_problems(pol, d, where) + selection_problems(plan, pol, where)
     if bad:
         raise PolicyError(f"the plan is not covered by {policy_file.name}: " + "; ".join(bad))
     why = ok.approval_problem(today or dt.datetime.now(dt.UTC).date())

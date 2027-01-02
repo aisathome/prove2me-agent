@@ -503,6 +503,13 @@ def _passed(ch: Choice) -> list[Candidate]:
     ]
 
 
+def _fillable(ch: Choice, pool: NewPool) -> list[Candidate]:
+    """The passed candidates the fill may take: a hard one only when its theorem is in the hard pool (`hard_pool`
+    qualified it by id; the recheck reads a reading by name, and another theorem of the name may have given it)."""
+    hard = set(pool.hard)
+    return [x for x in _passed(ch) if not ((rd := x["reading"]) and rd["class"] == "hard") or x["theorem_id"] in hard]
+
+
 def choose_new(inp: Inputs, pool: NewPool, checker: Checker, ch: Choice) -> None:
     r = inp.rules
     want = r.new + r.reserves["new"]
@@ -518,7 +525,7 @@ def choose_new(inp: Inputs, pool: NewPool, checker: Checker, ch: Choice) -> None
     what = "moderate-hard and hard" if hard else "moderate-hard"
     k = 0
     while True:
-        f = choose.fill(_passed(ch), r.new, r.reserves["new"], r.per_source, hard=hard)
+        f = choose.fill(_fillable(ch, pool), r.new, r.reserves["new"], r.per_source, hard=hard)
         chosen = f["default"] + f["moderate_hard"]
         full = len(chosen) + len(f["reserves"]) >= want
         if full and not any(x["orphan"] for x in chosen):
@@ -534,14 +541,15 @@ def choose_new(inp: Inputs, pool: NewPool, checker: Checker, ch: Choice) -> None
         for i in range(k, stop):
             cl = "moderate-hard" if i < n_mh else "hard"
             _check(ch, checker, candidate_row(rows[mh[i]]), inp.leaf(mh[i]), f"new {cl}")
-        ch.rechecked_mh, ch.rechecked_hard = min(stop, n_mh), max(0, stop - n_mh)
+        ch.rechecked_mh = min(stop, n_mh)
+        ch.rechecked_hard = sum(1 for t in pool.hard if inp.leaf(t) in ch.items)  # answered, not only scheduled
         k = stop
         if getattr(checker, "spent", False):
             ch.new_stopped = "the request budget is spent"
             break
     if getattr(checker, "spent", False):  # also when it ran out in the easy and moderate pass
         ch.new_stopped = "the request budget is spent"
-    f = choose.fill(_passed(ch), r.new, r.reserves["new"], r.per_source, hard=hard)
+    f = choose.fill(_fillable(ch, pool), r.new, r.reserves["new"], r.per_source, hard=hard)
     ch.new = f["default"] + f["moderate_hard"]
     ch.new_reserves = f["reserves"]
     ch.hard_chosen = sum(1 for x in ch.new if (rd := x["reading"]) and rd["class"] == "hard")
@@ -705,7 +713,7 @@ def new_half(inp: Inputs, pool: NewPool, ch: Choice) -> Json:
     failed_ = [lid for lid in checked if lid in ch.recheck_out]
     passed = _passed(ch)
     taken = {x["theorem_id"] for x in [*ch.new, *ch.new_reserves]}
-    usable = {x["theorem_id"] for x in choose.fill_order(passed, hard=inp.rules.hard_fallback)}
+    usable = {x["theorem_id"] for x in choose.fill_order(_fillable(ch, pool), hard=inp.rules.hard_fallback)}
     left: Counter[str] = Counter()
     for x in passed:
         if x["theorem_id"] in taken:
@@ -853,7 +861,13 @@ def plans(inp: Inputs, ch: Choice) -> dict[str, Json]:
             + (f", then hard ({ch.hard_chosen})" if ch.hard_chosen else "")
             + f", and {len(ch.retries)} leaves an earlier "
             f"trial failed, still open, retried with carry in the continuation lane. Case caps: {n_em} easy or "
-            f"moderate at {r.cap('easy')} GPU-h, the others at {r.plan_cap} GPU-h."
+            f"moderate at {r.cap('easy')} GPU-h, the others at {r.plan_cap} GPU-h"
+            + (
+                f" ({ch.hard_chosen} hard at {r.cap('hard')} GPU-h)"
+                if ch.hard_chosen and r.cap("hard") != r.plan_cap
+                else ""
+            )
+            + "."
             + (f" Short of the rules' {r.new} new and {r.retries} retries: {sh['text']}." if sh else "")
         ),
         "_notes": [
@@ -986,7 +1000,7 @@ def write_files(inp: Inputs, ch: Choice, approved: str | None, defs: Mapping[str
                     "rubric": rubric.rubric_id(),
                     "rules": {
                         "source": "catalog",
-                        "fill_order": list(choose.FILL_ORDER),
+                        "fill_order": [*choose.FILL_ORDER, *(["hard"] if r.hard_fallback else [])],
                         "per_source": r.per_source,
                         "max_closure": r.max_closure,
                         "submissions_out": r.rule,

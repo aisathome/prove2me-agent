@@ -1315,6 +1315,7 @@ def test_hard_leaves_come_after_moderate_hard_under_its_rules(w: World) -> None:
     assert main["case_cap"] == {"gpu_h": 2.5} and ", then hard (2)" in main["text"]
     sel = cast(Json, json.loads((w.out / "raw" / "2000-01-08-t36mh" / "selection.json").read_text()))
     assert {(x["lane"], x["reading"]["class"]) for x in sel["leaves"]} == {("hard", "hard")}
+    assert sel["rules"]["fill_order"] == ["easy", "moderate", "moderate-hard", "hard"]
     settings = w.out / "trials" / "t36.json"
     d = cast(Json, json.loads(settings.read_text()))
     assert set(d["selection"]["mh_in_hand"]) == {tid(50), tid(53)}
@@ -1333,6 +1334,48 @@ def test_hard_leaves_come_after_moderate_hard_under_its_rules(w: World) -> None:
     cast(Json, doc["selection"]).pop("hard_fallback")  # rules without the flag never write a new hard leaf
     bad = RP.plan_problems(main, RP.from_bytes(json.dumps(doc).encode()), "p2m-v17")
     assert len(bad) == 2 and all("have no hard_fallback" in x for x in bad)
+    # the class is checked against the saved selection's reading, not only the plan's label
+    on = RP.from_bytes(json.dumps({**doc, "selection": json.loads(p.read_text())}).encode())
+    off = RP.from_bytes(json.dumps(doc).encode())
+    assert RP.selection_problems(main, on, w.out) == []
+    assert len(RP.selection_problems(main, off, w.out)) == 2
+    relabelled = {
+        **main,
+        "blocks": [
+            {**b, "classes": dict.fromkeys(b["classes"], "moderate-hard")} if b["lane"] == "hard" else b
+            for b in main["blocks"]
+        ],
+    }
+    assert RP.plan_problems(relabelled, off, "p2m-v17") == []  # the label alone would pass
+    got = RP.selection_problems(relabelled, off, w.out)
+    assert len(got) == 2 and all("its saved reading's is 'hard'" in x for x in got)
+
+
+def test_a_hard_reading_borrowed_by_name_is_not_a_hard_leaf(w: World) -> None:
+    """A theorem the pool holds as easy whose name gives the recheck another entry's hard reading (one the hard pool
+    refused: read from shortened definitions) is not taken as hard."""
+    with_hard(w)
+    easy = row(58, "DemoQ")
+    twin = row(59, "DemoQ", theorem_name=easy["theorem_name"])
+    w.new_rows += [easy, twin]
+    w.entries += [entry(easy, EASY), entry(twin, HARD, defs_shortened=True)]  # the later one wins by name
+    shutil.rmtree(w.catalog)
+    write_catalog(w.catalog, w.new_rows, w.entries)
+    p = hard_rules(w, size=5, new=4, retries=1, recheck={"new_max": 10})
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded(failed=gone(4, 5, 6))), rules_path=p)) == 0
+    rep = w.report()
+    assert auto.leaf_of(tid(58)) not in [x["leaf"] for x in [*rep["new"], *rep["new_reserves"]]]
+    assert [x["class"] for x in rep["new"]] == ["easy", "easy", "hard", "hard"]
+
+
+def test_a_lower_hard_cap_is_named_in_the_plan_text(w: World) -> None:
+    with_hard(w)
+    caps = {"easy": 2.0, "moderate": 2.0, "moderate-hard": 2.5, "hard": 2.0}
+    p = hard_rules(w, size=5, new=4, retries=1, case_cap_gpu_h=caps, recheck={"new_max": 10})
+    assert cli.main(w.argv("--replay", "--recheck-from", str(w.recorded(failed=gone(4, 5, 6))), rules_path=p)) == 0
+    main = cast(Json, json.loads((w.out / "plans" / "t36-mh.json").read_text()))
+    assert "the others at 2.5 GPU-h (2 hard at 2.0 GPU-h)." in main["text"]
+    assert all(b.get("case_cap") == {"gpu_h": 2.0} for b in main["blocks"] if b["lane"] == "hard")
 
 
 def test_a_hard_reading_another_entry_shadows_by_name_is_not_a_candidate(w: World) -> None:
