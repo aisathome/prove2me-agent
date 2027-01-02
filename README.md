@@ -173,6 +173,7 @@ never ignored):
 | `P2M_BUSY_FILE` | none | holds the task id while a child runs |
 | `P2M_RELEASES` | none | the runner's list of unpacked releases, for tasks that name their release (below) |
 | `P2M_BOOT_RELEASE` | none | the runner's boot release file: an idle worker with no task held exits with status 75 when it names another commit as current, for the unit to start it on that release ([docs/runtime.md](docs/runtime.md)) |
+| `P2M_MODEL_EITHER` | off | model roles (comma-separated, two or more, e.g. `agent,agent-muse`) that a task whose spec names no model may run on: the role with the most free slots is chosen at the task's first start and kept by it and every later task of its leaf (`runtime/model_pick.py`) |
 | `P2M_WORKERS_PER_SLOT` | no limit | model tasks per model slot online (the slot gate) |
 | `P2M_SLOT_IDLE_S`, `P2M_SLOT_STARTUP_S`, `P2M_SLOT_MAX_PER_SLOT` | off, 300, 2 | the slot gate's idle release |
 | `P2M_SESSION_GB`, `P2M_CACHE_RESERVE_GB` | 0 (off), 6 | the memory gate |

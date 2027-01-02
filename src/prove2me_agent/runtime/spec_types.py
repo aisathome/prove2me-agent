@@ -182,7 +182,8 @@ class _ModelFields(TypedDict):
     worker: NotRequired[str]
     task_fields: NotRequired[AnyJson]
     release: NotRequired[str]  # the release that runs the leaf's tasks: an opaque id (spec version 3)
-    model: NotRequired[str]  # the model the leaf's tasks name in place of P2M_MODEL (only with `release`)
+    model: NotRequired[str]  # the model the leaf's tasks name in place of P2M_MODEL (with `release` or `model_chosen`)
+    model_chosen: NotRequired[Literal[True]]  # `model` was chosen at the leaf's first start (model_pick), not posted
 
 
 class ModelSpec(_ModelFields):

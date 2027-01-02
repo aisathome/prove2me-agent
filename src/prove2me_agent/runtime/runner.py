@@ -47,6 +47,7 @@ from prove2me_agent.runtime import (
     compactions,
     lean_text,
     meter,
+    model_pick,
     prepare,
     prompts,
     rounds,
@@ -82,7 +83,7 @@ TRIAL_JSON = "trial.json"
 CHECK_JSON = "check.json"
 SKELETON_JSON = "skeleton.json"
 # what a round-1 try moved aside after the endpoint consumed it leaves in place (rounds.json is the engine's own)
-KEEP_ON_RETRY = ("leaf.json", TRIAL_JSON, "prepare.log")
+KEEP_ON_RETRY = ("leaf.json", TRIAL_JSON, "prepare.log", model_pick.FILE)  # model_pick.FILE: the chosen role
 # the gateway's answer when its personal-data filter keeps a request from untrusted nodes: the round is not scored
 PII_REFUSAL = pii.REFUSAL
 PII_REFUSED = "gateway_refused_pii"

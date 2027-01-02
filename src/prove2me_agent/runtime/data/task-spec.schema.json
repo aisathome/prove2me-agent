@@ -31,7 +31,8 @@
         "index",
         "outline_min_holes"
       ],
-      "dependentRequired": {"model": ["release"]},
+      "dependentRequired": {"model_chosen": ["model"]},
+      "dependentSchemas": {"model": {"if": {"not": {"required": ["model_chosen"]}}, "then": {"required": ["release"]}}},
       "if": {"required": ["release"]},
       "then": {
         "properties": {"v": {"const": 3}, "pins": {"properties": {"spec": {"const": 3}}}}
@@ -52,7 +53,11 @@
         "model": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$",
-          "description": "the model the task's calls name (the gateway's model or role name), in place of the runner's P2M_MODEL: the probe before round 1, the context lookup, every session and step pre-check, and the records. Every later task of its leaf keeps it. Only with `release`: a runtime from before this field would ignore it and run the runner's model, so the task names a release that reads it. Also the task's public label `model`, the same value"
+          "description": "the model the task's calls name (the gateway's model or role name), in place of the runner's P2M_MODEL: the probe before round 1, the context lookup, every session and step pre-check, and the records. Every later task of its leaf keeps it. Only with `release` (a runtime from before this field would ignore it and run the runner's model, so the task names a release that reads it), or with `model_chosen`. Also the task's public label `model`, the same value"
+        },
+        "model_chosen": {
+          "const": true,
+          "description": "the `model` was chosen by the runtime at the first start of a task of the leaf that named none (the runner's P2M_MODEL_EITHER lists the roles it may run on), not posted: every later task of the leaf keeps it, and it needs no `release` (the task may run on any of those roles)"
         },
         "trial": {
           "type": "string",

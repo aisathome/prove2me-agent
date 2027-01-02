@@ -338,6 +338,31 @@ every other task keeps the runners':
   the leaf on the control scaffold, none of them still open. A missing result refuses the post; a dry run says so in a
   note. The arm is a bench like any other: submit off, its own ledger, the still-open exemption.
 
+## A task on either model
+
+A runner may let a task whose spec names no model run on any of several interchangeable roles:
+`P2M_MODEL_EITHER=agent,agent-muse` (two or more role names; unset, it is off and nothing above changes).
+The child chooses at the task's first start, after its checkpoint is restored and before any model call or child task
+(`runtime/model_pick.py`):
+
+- **The choice.** The role of the list with the most free slots in the gateway's `/v1/stats` `model_slots` (slots minus
+  busy); a tie, or stats that cannot be read, the first role listed. One function reads the counts, so the harness's
+  own per-model count can take its place.
+- **Kept.** The choice is written to `model-pick.json` in the task's evidence folder (every checkpoint and evidence
+  sync carries it) and, write-once, to the store's `ckpt/<trial>/<task>/model-pick.json`, so a task given back before
+  its first checkpoint reads the same role on another runner; of two writers the first stands. A resumed task reads it
+  back and never chooses again, also on a runner without the setting. A store that cannot read or keep the choice
+  gives the task back (as a failed checkpoint restore does) rather than risk a second choice.
+- **The leaf's later tasks.** The run's spec names the role as `model`, with `model_chosen: true` (the contract accepts
+  such a `model` without `release`). Each child's spec is its parent's, so every fix round, hole, rest and assembly
+  repair of the leaf names the same role, in its spec and its public `model` label, and the slot gate counts it there.
+  A worker whose release lacks the feature `task_model` gives those tasks back, as for any spec that names a model.
+- **The records.** The result's provenance has `model` (the role) and `model_chosen`; the hole records have the role;
+  `model-pick.json` has the choice and the free slots it was made on, a line per start with the model the gateway
+  served (the engine's answer to the probe) and a line per round with the role its calls named. The gateway does not
+  say which node served a call; its usage log has node and model per request with the task id each request named
+  (`X-Aisathome-Task`), so a round joins it by the task id and the round's times.
+
 ## Switching the boot release
 
 A runner's workers start from one release, the boot release.
