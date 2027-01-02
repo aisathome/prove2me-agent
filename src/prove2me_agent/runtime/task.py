@@ -47,6 +47,7 @@ from aisathome_harness import worker as HW
 from prove2me_agent.runtime import config, release
 from prove2me_agent.runtime import gateway as G
 from prove2me_agent.runtime import leaf_open as LO
+from prove2me_agent.runtime import model_pick as MP
 from prove2me_agent.runtime import results as R
 from prove2me_agent.runtime import spec_types as T
 from prove2me_agent.runtime import store as S
@@ -548,6 +549,7 @@ def run_task(c: Child, spec: T.RunSpec, submit: Callable[[Json], Json] | None = 
             sync_evidence(c, spec, "closed")  # the evidence the result's raw_ref names
             return res
     restore_task(c, spec)
+    spec, chosen = pick_model(c, spec)  # after the restore (its evidence holds the choice), before any model call
     lf = c.stages.leaf(spec, True)
     raw = c.paths(spec).raw
     raw.mkdir(parents=True, exist_ok=True)
@@ -575,8 +577,19 @@ def run_task(c: Child, spec: T.RunSpec, submit: Callable[[Json], Json] | None = 
     c.stages.wait_for_gateway(ep)
     prov["engine"] = release.engine_build(ep.base_url, ep.key_file, ep.model)
     prov["model"] = ep.model  # the model the task asked for (the engine's `model` is the node's own name for it)
+    if spec.get("model_chosen"):
+        prov["model_chosen"] = True  # a role of P2M_MODEL_EITHER, chosen at the leaf's first start (model_pick)
+        MP.note(raw, "runs", {"task": spec["task"], "role": ep.model, "served": (prov["engine"] or {}).get("model")})
     write_provenance(raw, prov)  # before the run: every checkpoint and evidence sync carries it
-    state = c.stages.run_rounds(spec, lf, raw, ep, lambda: save_task(c, spec, "round"), c.log)
+
+    def room() -> Json | None:
+        if chosen:  # the round's line before its checkpoint, which carries it
+            MP.note(raw, "rounds", {"round": S.progress(raw)[0], "role": ep.model})
+        return save_task(c, spec, "round")
+
+    state = c.stages.run_rounds(spec, lf, raw, ep, room, c.log)
+    if chosen:  # the last round: `room` runs only between rounds
+        MP.note(raw, "rounds", {"round": S.progress(raw)[0], "role": ep.model, "last": True})
     v5 = c.stages.after_run(spec, lf, raw, state, c.queue, ep, c.log)
     G.log_slots(raw, "end", c.queue, _stats(c))
     save_task(c, spec, "final")
@@ -604,6 +617,27 @@ def run_task(c: Child, spec: T.RunSpec, submit: Callable[[Json], Json] | None = 
     if fp.get("hits") is not None:
         res["score"]["formalpedia_leaf"] = {"hits": fp["hits"], "imports": len(fp.get("imports") or [])}
     return stamp(res, prov, raw)
+
+
+def pick_model(c: Child, spec: T.ModelRun) -> tuple[T.ModelRun, bool]:
+    """The run's spec, naming the role chosen for it when the runner lists interchangeable roles (P2M_MODEL_EITHER)
+    and the spec names no model (`model_pick`: chosen at the task's first start, read back at every later one); and
+    whether its role is such a choice (this task's or its leaf's first task's)."""
+    if spec.get("model"):
+        return spec, bool(spec.get("model_chosen"))
+    raw, trial, tid = c.paths(spec).raw, str(spec["trial"]), str(spec["task"])
+    listed = MP.roles(c.env)
+    try:
+        role = (
+            MP.pick(listed, raw, trial, tid, _stats(c), c.store, c.log)
+            if listed
+            else MP.recall(raw, trial, tid, c.store)
+        )
+    except MP.PickError as e:
+        raise GiveBack(str(e)) from None
+    if role is None:  # no setting here and never chosen: as before
+        return spec, False
+    return cast(T.ModelRun, MP.with_role(spec, role)), True
 
 
 def _stats(c: Child) -> Callable[[], Json]:

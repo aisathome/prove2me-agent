@@ -350,8 +350,12 @@ def test_a_spec_names_its_model_only_beside_its_release() -> None:
     """`model` survives the check and every hole task's spec; without `release` a runtime from before the field would
     run the runners' model, so the contract refuses it."""
     d: dict[str, Any] = {**copy.deepcopy(SPECS["outline"]), "model": "new-model"}
-    with pytest.raises(spec.SpecError, match="'release' is a dependency of 'model'"):
+    with pytest.raises(spec.SpecError, match="'release' is a required property"):
         spec.check(d)
+    chosen = spec.check({**copy.deepcopy(d), "model_chosen": True})  # chosen at the leaf's start: no release needed
+    assert cast(dict[str, Any], chosen.raw)["model_chosen"] is True
+    with pytest.raises(spec.SpecError, match="'model' is a dependency of 'model_chosen'"):
+        spec.check({**copy.deepcopy(SPECS["outline"]), "model_chosen": True})
     d.update(v=3, release="rel-new", pins={**cast(dict[str, Any], d["pins"]), "spec": 3})
     s = spec.check(json.loads(json.dumps(d)))
     assert cast(dict[str, Any], s.raw)["model"] == "new-model"

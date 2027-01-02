@@ -223,6 +223,7 @@ TUNING: dict[str, str] = {
     "P2M_BUSY_FILE": "",  # a file holding the task id while a child runs (the scale-in reads it)
     "P2M_RELEASES": "",  # the runner's list of unpacked releases, for tasks that name their release; unset: none
     "P2M_BOOT_RELEASE": "",  # the runner's boot release file: an idle worker restarts on a new one; unset: off
+    "P2M_MODEL_EITHER": "",  # model roles a task whose spec names no model may run on, chosen at its start; unset: off
     "P2M_WORKERS_PER_SLOT": "",  # model tasks per model slot online; unset: no slot gate limit
     "P2M_SLOT_IDLE_S": "",  # idle release: seconds after its last model request that a task still holds a slot
     "P2M_SLOT_STARTUP_S": "300",  # idle release: how long a task without a model request holds its slot at its start
