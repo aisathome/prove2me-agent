@@ -212,6 +212,8 @@ device, at most 1 GiB; the inputs tarball the same way into a folder of its own,
 Each input the run was not given comes from the snapshot: `--registry`, `--selections`, and the seed unless
 `--taken-seed` or `--state` is given (given flags win).
 A missing pointer or tarball, a mismatch or an unsafe archive fails the run.
+A tarball is never held in memory: it is written to a file beside the folder it unpacks into, hashed and unpacked
+from there a piece at a time, and the file is removed.
 `auto.json` records the snapshot as `catalog_store` (sha256, key, published_at, age_h, files, source, and `inputs`:
 sha256, key, files, parts and `used`, the inputs taken from it).
 A pointer without `inputs` is the catalog alone, as before.

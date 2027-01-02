@@ -98,6 +98,14 @@ read even with `--catalog-from-store`, and the harness is not imported; an unapp
 `--dry-run` does everything but the gateway's and the store's writes; with `--recheck-from` it writes the root and runs
 the poster's dry run on it.
 `--recheck-from` is refused without `--dry-run`: a run that posts rechecks live.
+
+After each phase a run says one line of its memory, so a run on a memory-capped host shows which phase sets its peak:
+`replenish: mem phase=<name> rss_mb= hwm_mb= cg_anon_mb= cg_file_mb= cg_peak_mb=` (megabytes: the process's resident
+set and its high-water mark, and its cgroup's anonymous memory, page cache and peak; a number that cannot be read is
+left out, and off Linux nothing is said). The run's phases are `trigger`, `catalog-fetch`, `selected`,
+`packed-screened`, `uploaded` and `posted`; the selection, which runs in the same process, says its own on stderr as
+`auto: mem phase=...`: `inputs`, `caches` (with the sizes of the lookup cache and the definitions file, in bytes),
+`new-half`, `retries` and `root-written` (the cache save included).
 Environment: `P2M_GATEWAY`, `P2M_QUEUE_PROJECT`, `P2M_QUEUE_KEY` (the key file), `P2M_S3_BUCKET`, `P2M_S3_REGION`,
 `P2M_API_KEY` (the live recheck), `GITHUB_RUN_ID`, `GITHUB_STEP_SUMMARY`.
 
